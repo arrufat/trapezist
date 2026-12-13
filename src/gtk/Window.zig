@@ -49,6 +49,7 @@ const properties = @import("properties.zig");
 const settings = @import("settings.zig");
 const signatures = @import("signatures.zig");
 const SignWithCertificate = @import("signatures/SignWithCertificate.zig");
+const signature_status = @import("signatures/status.zig");
 const decorations = @import("decorations.zig");
 const BookFont = @import("Window/BookFont.zig");
 const menus = @import("menus.zig");
@@ -83,8 +84,10 @@ split_view: *c.AdwOverlaySplitView,
 /// The split view's sidebar: the document's, or the start page's details
 sidebar_stack: *c.GtkStack,
 toolbar_view: *c.AdwToolbarView,
-/// What a signed document's signatures say together, once checked
-signed_banner: *c.AdwBanner,
+/// What a signed document's signatures say together, once checked on opening it
+signed_toast: ?*c.AdwToast = null,
+/// The document shown was just opened, so its signatures' check is toasted
+toast_signatures: bool = false,
 window_title: *c.AdwWindowTitle,
 /// Shows `window_title`, or `header_search` while searching
 title_stack: *c.GtkStack,
@@ -292,11 +295,6 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.adw_header_bar_pack_end(header_bar, progress.widget());
 
     c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, header_bar));
-    const signed_banner = cast(*c.AdwBanner, c.adw_banner_new(""));
-    // Its titles are plain text
-    c.adw_banner_set_use_markup(signed_banner, 0);
-    c.adw_banner_set_button_label(signed_banner, tr("_Show Signatures"));
-    c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, signed_banner));
     // Annotation tools while annotating in a narrow window; wide, they sit right of the pages
     c.adw_toolbar_view_add_bottom_bar(toolbar_view, annot_bar.widget());
     c.adw_toolbar_view_set_bottom_bar_style(toolbar_view, c.ADW_TOOLBAR_RAISED);
@@ -407,7 +405,6 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .split_view = split_view,
         .sidebar_stack = sidebar_stack,
         .toolbar_view = toolbar_view,
-        .signed_banner = signed_banner,
         .window_title = window_title,
         .title_stack = title_stack,
         .stack = stack,
@@ -437,7 +434,6 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     };
     self.find.connect();
     self.progress.connect();
-    connect(signed_banner, "button-clicked", &onShowSignatures, self);
     self.syncLayoutToggles();
     self.layout.fit_width_padding = 0;
 
@@ -595,8 +591,10 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?geometry.ScrollPos
 
     self.last_reported_page = std.math.maxInt(usize);
     self.sidebar.loadDocument(new_doc, self.renderer.?, self.surface_scale);
-    // Another document's, until this one's are checked; the same one's stays meanwhile
-    if (keep == null) c.adw_banner_set_revealed(self.signed_banner, 0);
+    if (keep == null) {
+        self.dismissSignedToast();
+        self.toast_signatures = true;
+    }
     if (self.session.path) |p| self.sidebar.signatures.check(self.io, p, self.session.password);
     self.updatePageIndicator(if (keep) |pos| pos.y else 0.0);
     self.updateChapter(if (keep) |pos| pos.y else 0.0);
@@ -645,7 +643,9 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
     // Its search ends with it: the header shows the title again
     if (update_ui) self.find.leave(false) else self.find.clear(false);
     self.sidebar.clear(update_ui);
-    if (update_ui) c.adw_banner_set_revealed(self.signed_banner, 0);
+    // Torn down with the window otherwise
+    if (update_ui) self.dismissSignedToast() else self.signed_toast = null;
+    self.toast_signatures = false;
     self.history.clear();
     if (self.hover != .none) {
         self.hover = .none;
@@ -2240,15 +2240,38 @@ fn onSidebarEvent(userdata: ?*anyopaque, event: Sidebar.Event) void {
         },
         .search_result => |index| self.find.select(index),
         .tab_shown => {},
-        .signatures_checked => |summary| {
-            var buf: [256]u8 = undefined;
-            c.adw_banner_set_title(self.signed_banner, summary.text(&buf).ptr);
-            c.adw_banner_set_revealed(self.signed_banner, 1);
-        },
+        .signatures_checked => |summary| self.toastSignatures(summary),
     }
 }
 
-fn onShowSignatures(_: *c.AdwBanner, data: ?*anyopaque) callconv(.c) void {
+/// Once per opening: gone after a while if all hold, else kept until closed
+fn toastSignatures(self: *Window, summary: signature_status.Summary) void {
+    if (!self.toast_signatures) return;
+    self.toast_signatures = false;
+    var buf: [256]u8 = undefined;
+    const toast = c.adw_toast_new(summary.text(&buf).ptr);
+    c.adw_toast_set_use_markup(toast, 0);
+    c.adw_toast_set_button_label(toast, tr("_Show Signatures"));
+    if (summary.verdict != .valid) {
+        c.adw_toast_set_timeout(toast, 0);
+        c.adw_toast_set_priority(toast, c.ADW_TOAST_PRIORITY_HIGH);
+    }
+    connect(toast, "button-clicked", &onShowSignatures, self);
+    connect(toast, "dismissed", &onSignedToastDismissed, self);
+    self.signed_toast = toast;
+    c.adw_toast_overlay_add_toast(self.toast_overlay, toast);
+}
+
+fn dismissSignedToast(self: *Window) void {
+    if (self.signed_toast) |t| c.adw_toast_dismiss(t);
+}
+
+fn onSignedToastDismissed(toast: *c.AdwToast, data: ?*anyopaque) callconv(.c) void {
+    const self = cast(*Window, data.?);
+    if (self.signed_toast == toast) self.signed_toast = null;
+}
+
+fn onShowSignatures(_: *c.AdwToast, data: ?*anyopaque) callconv(.c) void {
     const self = cast(*Window, data.?);
     self.sidebar.showSignatures();
     c.adw_overlay_split_view_set_show_sidebar(self.split_view, 1);
