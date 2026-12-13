@@ -444,14 +444,16 @@ fn tokenHolds(token: *ssl.PKCS7, tst: *ssl.TS_TST_INFO, si: *ssl.CMS_SignerInfo)
     defer ssl.TS_VERIFY_CTX_free(ctx);
     // The context frees both
     const imprint: [*]u8 = @ptrCast(ssl.CRYPTO_memdup(&digest, len, null, 0) orelse return error.OutOfMemory);
+    // The setters take a long, 32 bits on Windows
+    const imprint_len: c_long = @intCast(len);
     const store = try trustStore();
     _ = ssl.X509_STORE_up_ref(store);
     if (comptime @hasDecl(ssl, "TS_VERIFY_CTX_set0_store")) {
         _ = ssl.TS_VERIFY_CTX_set0_store(ctx, store);
-        _ = ssl.TS_VERIFY_CTX_set0_imprint(ctx, imprint, len);
+        _ = ssl.TS_VERIFY_CTX_set0_imprint(ctx, imprint, imprint_len);
     } else {
         _ = ssl.TS_VERIFY_CTX_set_store(ctx, store);
-        _ = ssl.TS_VERIFY_CTX_set_imprint(ctx, imprint, len);
+        _ = ssl.TS_VERIFY_CTX_set_imprint(ctx, imprint, imprint_len);
     }
     _ = ssl.TS_VERIFY_CTX_set_flags(ctx, ssl.TS_VFY_VERSION | ssl.TS_VFY_SIGNATURE | ssl.TS_VFY_IMPRINT);
     return ssl.TS_RESP_verify_token(ctx, token) == 1;
