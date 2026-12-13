@@ -182,7 +182,7 @@ fn show(self: *Preview, doc: *Document, path: [:0]const u8) void {
     self.renderer = renderer;
     self.path = copy;
     self.sidebar.loadDocument(doc, renderer, Canvas.getSurfaceScale(self.sidebar.thumb_canvas));
-    self.sidebar.signatures.check(w.io, copy, null);
+    self.sidebar.signatures.check(w.io, copy, null, false);
     self.sidebar.setActivePage(self.wanted_page);
     if (self.query != null) self.performSearch();
 }

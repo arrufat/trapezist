@@ -40,7 +40,7 @@ const THUMB_FOLLOW_PAUSE_US: i64 = 3 * std.time.us_per_s;
 pub const OutlineKey = enum { rename, delete };
 
 /// The stack's pages, by name; Layers names its own
-const Tab = enum { details, pages, outline, annots };
+pub const Tab = enum { details, pages, outline, annots, signatures };
 
 /// A sidebar click or key request for the window; menus go on the sidebar's root at
 /// (x, y) in `widget`
@@ -58,7 +58,7 @@ pub const Event = union(enum) {
     search_result: usize,
     /// Another tab was shown
     tab_shown,
-    /// The document's signatures were checked, on opening or saving it
+    /// The document's signatures were checked on opening it
     signatures_checked: signature_status.Summary,
 };
 
@@ -630,13 +630,12 @@ fn tabShown(self: *const Sidebar, tab: Tab) bool {
 /// `password`, as saving changes whether the file changed since
 pub fn refreshSignatures(self: *Sidebar, io: std.Io, path: [:0]const u8, password: ?[:0]const u8) void {
     self.signatures.load(self.doc);
-    self.signatures.check(io, path, password);
+    self.signatures.check(io, path, password, false);
 }
 
 /// Show the Signatures tab, if the document has any
 pub fn showSignatures(self: *Sidebar) void {
-    if (c.gtk_stack_page_get_visible(self.signatures.page) == 0) return;
-    c.gtk_stack_set_visible_child_name(self.stack, "signatures");
+    if (c.gtk_stack_page_get_visible(self.signatures.page) != 0) self.showTab(.signatures);
 }
 
 /// Tell the window what the signatures checked say together

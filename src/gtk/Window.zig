@@ -86,8 +86,6 @@ sidebar_stack: *c.GtkStack,
 toolbar_view: *c.AdwToolbarView,
 /// What a signed document's signatures say together, once checked on opening it
 signed_toast: ?*c.AdwToast = null,
-/// Toast the next signatures check: the document was just opened
-toast_signatures: bool = false,
 window_title: *c.AdwWindowTitle,
 /// Shows `window_title`, or `header_search` while searching
 title_stack: *c.GtkStack,
@@ -591,11 +589,7 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?geometry.ScrollPos
 
     self.last_reported_page = std.math.maxInt(usize);
     self.sidebar.loadDocument(new_doc, self.renderer.?, self.surface_scale);
-    if (keep == null) {
-        self.dismissSignedToast();
-        self.toast_signatures = true;
-    }
-    if (self.session.path) |p| self.sidebar.signatures.check(self.io, p, self.session.password);
+    if (self.session.path) |p| self.sidebar.signatures.check(self.io, p, self.session.password, keep == null);
     self.updatePageIndicator(if (keep) |pos| pos.y else 0.0);
     self.updateChapter(if (keep) |pos| pos.y else 0.0);
     self.updateZoomLabel();
@@ -645,7 +639,6 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
     self.sidebar.clear(update_ui);
     // Torn down with the window otherwise
     if (update_ui) self.dismissSignedToast() else self.signed_toast = null;
-    self.toast_signatures = false;
     self.history.clear();
     if (self.hover != .none) {
         self.hover = .none;
@@ -2244,10 +2237,8 @@ fn onSidebarEvent(userdata: ?*anyopaque, event: Sidebar.Event) void {
     }
 }
 
-/// Once per opening: gone after a while if all hold, else kept until closed
+/// Gone after a while if all hold, else kept until closed
 fn toastSignatures(self: *Window, summary: signature_status.Summary) void {
-    if (!self.toast_signatures) return;
-    self.toast_signatures = false;
     var buf: [256]u8 = undefined;
     const toast = c.adw_toast_new(summary.text(&buf).ptr);
     c.adw_toast_set_use_markup(toast, 0);

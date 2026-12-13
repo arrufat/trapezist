@@ -30,7 +30,7 @@ const Target = struct { page: ?usize, widget: ?i32 };
 
 /// Create the tab in `stack`, hidden until a signed document is shown
 pub fn create(allocator: std.mem.Allocator, stack: *c.GtkStack) Signatures {
-    const tab = Sidebar.listTab(stack, "signatures", tr("Signatures"), "signature-symbolic", c.GTK_SELECTION_SINGLE);
+    const tab = Sidebar.listTab(stack, @tagName(Sidebar.Tab.signatures), tr("Signatures"), "signature-symbolic", c.GTK_SELECTION_SINGLE);
     return .{ .allocator = allocator, .page = tab.page, .list = tab.list };
 }
 
@@ -57,11 +57,12 @@ pub fn load(self: *Signatures, doc: ?*Document) void {
 }
 
 /// Check the signatures listed against the file at `path`, opened with `password`, and
-/// show them checked; the file is read on a thread of its own, as checking reads all of it
-pub fn check(self: *Signatures, io: std.Io, path: [:0]const u8, password: ?[:0]const u8) void {
+/// show them checked, telling the window if `opened`; the file is read on a thread of its
+/// own, as checking reads all of it
+pub fn check(self: *Signatures, io: std.Io, path: [:0]const u8, password: ?[:0]const u8, opened: bool) void {
     self.dropChecking();
     if (self.targets.items.len == 0) return;
-    const job = Checking.create(self, io, path, password) catch return;
+    const job = Checking.create(self, io, path, password, opened) catch return;
     const thread = std.Thread.spawn(.{}, Checking.run, .{job}) catch return job.destroy();
     thread.detach();
     self.checking = job;
@@ -94,11 +95,12 @@ const Checking = struct {
     io: std.Io,
     path: [:0]u8,
     password: ?[:0]u8,
+    opened: bool,
     result: []Document.Signature = &.{},
 
     const gpa = std.heap.c_allocator;
 
-    fn create(owner: *Signatures, io: std.Io, path: [:0]const u8, password: ?[:0]const u8) !*Checking {
+    fn create(owner: *Signatures, io: std.Io, path: [:0]const u8, password: ?[:0]const u8, opened: bool) !*Checking {
         const job = try gpa.create(Checking);
         errdefer gpa.destroy(job);
         const path_copy = try gpa.dupeSentinel(u8, path, 0);
@@ -108,6 +110,7 @@ const Checking = struct {
             .io = io,
             .path = path_copy,
             .password = if (password) |p| try gpa.dupeSentinel(u8, p, 0) else null,
+            .opened = opened,
         };
         return job;
     }
@@ -135,6 +138,7 @@ const Checking = struct {
         // As listed but checked; the file read may hold none, as when it changed since
         if (job.result.len != owner.targets.items.len) return;
         owner.show(job.result);
+        if (!job.opened) return;
         const sidebar: *Sidebar = @fieldParentPtr("signatures", owner);
         sidebar.signaturesChecked(.of(job.result));
     }
