@@ -787,6 +787,24 @@ fn widgetPage(self: Read, pdf: *mc.pdf_document, w: *mupdf.Obj) mupdf.Error!?usi
     return null;
 }
 
+/// Where signature field `num`'s value sits in the file, and the value
+pub fn signatureSlot(self: Read, allocator: Allocator, num: i32) Error!?Document.SignatureSlot {
+    const fz = self.fz;
+    const pdf = self.pdf orelse return null;
+    const field = try self.call(.pdf_new_indirect, .{ pdf, num, 0 }) orelse return null;
+    defer mc.pdf_drop_obj(fz, field);
+    var ranges: [2]mc.fz_range = undefined;
+    if (try self.call(.pdf_signature_byte_range, .{ pdf, field, null }) != 2) return null;
+    _ = try self.call(.pdf_signature_byte_range, .{ pdf, field, &ranges });
+    var contents: [*c]u8 = null;
+    const len = try self.call(.pdf_signature_contents, .{ pdf, field, &contents });
+    defer mc.fz_free(fz, contents);
+    if (contents == null) return null;
+    const start = std.math.cast(u64, ranges[0].offset + @as(i64, @intCast(ranges[0].length))) orelse return null;
+    const end = std.math.cast(u64, ranges[1].offset) orelse return null;
+    return .{ .start = start, .end = end, .value = try allocator.dupe(u8, @as([*]const u8, @ptrCast(contents))[0..len]) };
+}
+
 fn checkSignature(self: Read, allocator: Allocator, pdf: *mc.pdf_document, field: *mupdf.Obj, opts: signing.CheckOptions) (Error || signing.Error)!?signing.Check {
     if (comptime !signing.available) return null;
     var contents: [*c]u8 = null;

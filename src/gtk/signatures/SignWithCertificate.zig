@@ -13,7 +13,7 @@ const ui = @import("../ui.zig");
 const dialogs = @import("../dialogs.zig");
 const settings = @import("../settings.zig");
 const signatures = @import("../signatures.zig");
-const sig_status = @import("status.zig");
+const Signing = @import("Signing.zig");
 const draw = @import("../draw.zig");
 const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
@@ -45,7 +45,7 @@ pub const Job = struct {
     }
 
     /// How it signs and shows, its details written in `buf`
-    fn options(job: *const Job, buf: []u8) Document.SignOptions {
+    pub fn options(job: *const Job, buf: []u8) Document.SignOptions {
         const shown = signOptions(job.appearance, job.image_path, job.ink, details(job.holder, job.chosen.reason, job.chosen.location, buf));
         var opts = job.chosen.options();
         opts.image_path = shown.image_path;
@@ -521,36 +521,9 @@ fn askWhereToSave(job: *Job) void {
 }
 
 fn onSaveChosen(job: *Job, path: ?[:0]const u8) void {
-    defer job.deinit();
-    sign(job, path orelse return);
-}
-
-fn sign(job: *Job, dest: [:0]const u8) void {
-    const w = job.window;
-    const doc = w.doc orelse return;
-    if (doc != job.doc) return;
-    const session = &w.session;
-    const own_file = if (session.path) |p| std.mem.eql(u8, p, dest) else false;
-
-    var text_buf: [1024]u8 = undefined;
-    // Writing its own file, it mustn't reload as if changed elsewhere
-    if (own_file) session.watch(null);
-    const signed = doc.signWithCertificate(job.page, job.target, job.chosen.cert, job.options(&text_buf), dest) catch |err| {
-        w.showDocError(switch (err) {
-            error.WouldBreakSignatures => tr("This document can only be saved whole, which would break its signatures"),
-            error.SaveFailed => tr("Couldn't save the signed copy"),
-            error.Revoked => tr("The certificate was revoked by its issuer, so it can't sign"),
-            error.SignFailed, error.NotPdf, error.OutOfMemory => tr("Couldn't sign the document"),
-        });
-        // It holds a signature that was never made, which saving would make
-        if (err == error.SaveFailed) session.reload() else if (own_file) session.watch(session.path);
-        return;
-    };
-    // The copy's signed state, not this one's: more changes would go after the signature
-    session.openCopy(dest);
-    if (!signed.timestamp_failed and !signed.revocation_failed) return w.showToast(tr("Document signed"));
-    if (signed.timestamp_failed) w.showToast(sig_status.unstamped());
-    if (signed.revocation_failed) w.showToast(sig_status.unrevoked());
+    const dest = path orelse return job.deinit();
+    if (job.window.doc != job.doc) return job.deinit();
+    Signing.start(job, dest);
 }
 
 /// The lines beside the signature: who, when, why and where

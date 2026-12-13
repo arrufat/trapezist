@@ -5443,3 +5443,40 @@ test "signing a repaired document writes it whole, unless that would break its s
     try std.testing.expect(!doc.canSaveIncrementally());
     try std.testing.expectError(error.WouldBreakSignatures, doc.signWithCertificate(0, .{ .rect = .{ .x0 = 72, .y0 = 200, .x1 = 272, .y1 = 250 } }, cert, .{}, signed));
 }
+
+test "a signature saved with room for a timestamp gets it after, still intact" {
+    if (comptime !signing.available) return error.SkipZigTest;
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+    const path = tmpPath("trapezist_stamp_later.pdf");
+    const signed = tmpPath("trapezist_stamp_later_signed.pdf");
+    defer for ([_][:0]const u8{ path, signed }) |p| std.Io.Dir.deleteFileAbsolute(io, p) catch {};
+    try writeBlankPdf(io, path, 1);
+    const cert = try testCertificate();
+    defer cert.deinit();
+    const server = try signing.TestPki.issue("Later Timestamp Server", null, "critical,digitalSignature", false);
+    defer server.deinit();
+    try signing.TestPki.forTimestamping(server, null);
+    signing.TestNet.server = server;
+    defer signing.TestNet.reset();
+
+    const opts: Document.SignOptions = .{ .timestamp_url = signing.TestNet.tsa_url };
+    const obj = blk: {
+        const doc = try Document.open(alloc, io, path, null, &err_buf);
+        defer doc.deinit();
+        const signer = try Document.prepareSigner(io, cert, opts);
+        defer signing.releaseSigner(signer);
+        break :blk (try doc.signPrepared(0, .{ .rect = .{ .x0 = 72, .y0 = 72, .x1 = 272, .y1 = 122 } }, cert, signer, opts, signed)).obj;
+    };
+    try Document.timestampSignatureFile(alloc, signing.TestNet.online(), signed, null, obj, signing.TestNet.tsa_url);
+
+    const doc = try Document.open(alloc, io, signed, null, &err_buf);
+    defer doc.deinit();
+    const sigs = try doc.signatures(alloc);
+    defer Document.freeSignatures(alloc, sigs);
+    try std.testing.expectEqual(1, sigs.len);
+    try std.testing.expect(sigs[0].check.?.intact);
+    try std.testing.expect(sigs[0].check.?.timestamp != null);
+    try std.testing.expectEqual(false, sigs[0].changed.?);
+}

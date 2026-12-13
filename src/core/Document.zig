@@ -3614,15 +3614,31 @@ pub const SignError = error{
 /// document, as it holds a signature that wasn't made. Asking the timestamp server waits
 /// on the network, so keep this off a UI's thread.
 pub fn signWithCertificate(self: *Document, page_index: usize, target: SignTarget, cert: signing.Certificate, opts: SignOptions, dest_path_z: [:0]const u8) SignError!SignResult {
+    const signer = cert.signer(.{ .online = .{ .io = self.io }, .tsa_url = opts.timestamp_url }) catch |e| return signerError(e);
+    defer signing.releaseSigner(signer);
+    return self.signPrepared(page_index, target, cert, signer, opts, dest_path_z);
+}
+
+/// A signer for `signPrepared`, having asked `cert`'s issuers whether it was revoked, with
+/// room for `timestampSignatureFile` to add `opts.timestamp_url`'s timestamp; on the
+/// network, on any thread. Free with `signing.releaseSigner`.
+pub fn prepareSigner(io: Io, cert: signing.Certificate, opts: SignOptions) SignError!signing.Prepared {
+    return cert.signer(.{ .online = .{ .io = io }, .timestamp_later = opts.timestamp_url != null }) catch |e| signerError(e);
+}
+
+fn signerError(e: signing.SignerError) SignError {
+    return switch (e) {
+        error.Revoked => error.Revoked,
+        else => keepOom(e, error.SignFailed),
+    };
+}
+
+/// As `signWithCertificate`, signing with `signer`, from `cert`
+pub fn signPrepared(self: *Document, page_index: usize, target: SignTarget, cert: signing.Certificate, signer: signing.Prepared, opts: SignOptions, dest_path_z: [:0]const u8) SignError!SignResult {
     const incremental = self.canSaveIncrementally();
     if (!incremental and (self.read(self.root_ctx, Read.isSigned, .{}) catch return error.SignFailed)) return error.WouldBreakSignatures;
     const info = cert.info(self.allocator) catch |e| return keepOom(e, error.SignFailed);
     defer info.deinit(self.allocator);
-    const signer = cert.signer(.{ .online = .{ .io = self.io }, .tsa_url = opts.timestamp_url }) catch |e| return switch (e) {
-        error.Revoked => error.Revoked,
-        else => keepOom(e, error.SignFailed),
-    };
-    defer mc.pdf_drop_signer(mupdf.context(self.root_ctx), signer);
 
     if (target == .rect and !(target.rect.x1 > target.rect.x0 and target.rect.y1 > target.rect.y0)) return error.SignFailed;
     const obj = try self.editStep("Sign", false, error.SignFailed, Edit.signField, .{ page_index, target, signer, opts, info.name, info.display_name });
@@ -3640,6 +3656,58 @@ pub fn signWithCertificate(self: *Document, page_index: usize, target: SignTarge
 /// `e`, if out of memory, else `other`
 fn keepOom(e: anyerror, other: SignError) SignError {
     return if (e == error.OutOfMemory) error.OutOfMemory else other;
+}
+
+/// Where a signature's value sits in its file: its hex string, '<' to '>'
+pub const SignatureSlot = struct {
+    start: u64,
+    end: u64,
+    /// As the file holds it, zero-padded; owned
+    value: []u8,
+};
+
+pub const TimestampFileError = error{ TimestampFailed, SaveFailed, OutOfMemory };
+
+/// Have `url` timestamp signature field `obj` of the PDF at `path_z`, opened with
+/// `password_z`, signed with room for it: the token goes over the value's zero padding,
+/// in a copy moved over the file, so the bytes signed stay as they were. MuPDF can't add
+/// one after signing: drop this when it can. On the network, on any thread.
+pub fn timestampSignatureFile(allocator: Allocator, online: signing.Online, path_z: [:0]const u8, password_z: ?[:0]const u8, obj: i32, url: [:0]const u8) TimestampFileError!void {
+    const io = online.io;
+    const slot = blk: {
+        var err_buf: [256]u8 = @splat(0);
+        const doc = open(allocator, io, path_z, password_z, &err_buf) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.TimestampFailed;
+        defer doc.deinit();
+        const found = doc.read(doc.root_ctx, Read.signatureSlot, .{ allocator, obj }) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.TimestampFailed;
+        break :blk found orelse return error.TimestampFailed;
+    };
+    defer allocator.free(slot.value);
+    const stamped = try signing.timestamp(allocator, slot.value, online, url);
+    defer allocator.free(stamped);
+    if (slot.end < slot.start + 2 or stamped.len * 2 > slot.end - slot.start - 2) return error.TimestampFailed;
+    const hex = try allocator.alloc(u8, @intCast(slot.end - slot.start - 2));
+    defer allocator.free(hex);
+    @memset(hex, '0');
+    const digits = "0123456789abcdef";
+    for (stamped, 0..) |b, i| {
+        hex[2 * i] = digits[b >> 4];
+        hex[2 * i + 1] = digits[b & 0xf];
+    }
+
+    const beside = Files.Beside.init(path_z) catch return error.SaveFailed;
+    Io.Dir.copyFileAbsolute(path_z, beside.path(), io, .{}) catch return error.SaveFailed;
+    errdefer beside.abandon(io);
+    {
+        const file = Io.Dir.openFileAbsolute(io, beside.path(), .{ .mode = .read_write }) catch return error.SaveFailed;
+        defer file.close(io);
+        var marks: [2]u8 = undefined;
+        if ((file.readPositionalAll(io, marks[0..1], slot.start) catch return error.SaveFailed) != 1 or
+            (file.readPositionalAll(io, marks[1..2], slot.end - 1) catch return error.SaveFailed) != 1 or
+            marks[0] != '<' or marks[1] != '>') return error.TimestampFailed;
+        file.writePositionalAll(io, hex, slot.start + 1) catch return error.SaveFailed;
+        file.sync(io) catch return error.SaveFailed;
+    }
+    beside.commit(io, path_z) catch return error.SaveFailed;
 }
 
 pub fn save(

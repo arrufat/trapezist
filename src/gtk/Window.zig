@@ -49,6 +49,7 @@ const properties = @import("properties.zig");
 const settings = @import("settings.zig");
 const signatures = @import("signatures.zig");
 const SignWithCertificate = @import("signatures/SignWithCertificate.zig");
+const Signing = @import("signatures/Signing.zig");
 const signature_status = @import("signatures/status.zig");
 const decorations = @import("decorations.zig");
 const BookFont = @import("Window/BookFont.zig");
@@ -141,6 +142,8 @@ tools: Tools = .{},
 cropping: Cropping = .{},
 comparing: Comparing = .{},
 recognizing: Recognizing = .{},
+/// Signing with a certificate, its network steps on threads
+signing: ?*Signing = null,
 bookmarks: Bookmarks = .{},
 layout: Layout,
 cache: ui.TextureCache,
@@ -606,6 +609,7 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
     self.tools.exporting.stop(update_ui);
     self.cropping.stop(false);
     self.recognizing.stop(false);
+    if (self.signing) |s| s.detach(update_ui);
     self.comparing.documentClosed();
     // The Properties dialog edits this document, so close it first
     if (self.properties_dialog) |dialog| {

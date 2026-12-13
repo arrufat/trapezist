@@ -34,9 +34,22 @@ pub const Error = error{
     OutOfMemory,
 };
 
-/// The timestamp server couldn't be reached or gave no token for the signature, which is
-/// then made without
-const StampError = error{ TimestampFailed, OutOfMemory };
+/// The timestamp server couldn't be reached or gave no token for the signature
+pub const StampError = error{ TimestampFailed, OutOfMemory };
+
+/// `der`, a CMS signature, with `url`'s timestamp over its value, DER-encoded: the token
+/// is unsigned, so what it signs and its value are as they were; caller frees
+pub fn timestamp(allocator: Allocator, der: []const u8, online: Online, url: [:0]const u8) StampError![]u8 {
+    if (comptime !available) return error.TimestampFailed;
+    defer ssl.ERR_clear_error();
+    var p: [*c]const u8 = der.ptr;
+    const cms = ssl.d2i_CMS_ContentInfo(null, &p, std.math.cast(c_long, der.len) orelse return error.TimestampFailed) orelse return error.TimestampFailed;
+    defer ssl.CMS_ContentInfo_free(cms);
+    try addTimestamp(cms, .{ .url = @constCast(url), .online = online });
+    var out: [*c]u8 = null;
+    const n = ssl.i2d_CMS_ContentInfo(cms, &out);
+    return ownDer(allocator, out, n, error.TimestampFailed);
+}
 
 const Key = if (available) ssl.EVP_PKEY else anyopaque;
 const X509 = if (available) ssl.X509 else anyopaque;
@@ -79,7 +92,17 @@ pub const SignerOptions = struct {
     online: ?Online = null,
     /// The RFC 3161 server timestamping each signature
     tsa_url: ?[:0]const u8 = null,
+    /// Keep room for a timestamp `timestamp` adds after saving, instead of `tsa_url`'s
+    timestamp_later: bool = false,
 };
+
+/// A signer from `Certificate.signer`, for MuPDF; free with `releaseSigner`
+pub const Prepared = *mc.pdf_pkcs7_signer;
+
+pub fn releaseSigner(signer: Prepared) void {
+    if (comptime !available) return;
+    Signer.drop(null, signer);
+}
 
 /// Signing with a certificate its issuer says was revoked
 pub const SignerError = Error || error{Revoked};
@@ -171,7 +194,7 @@ pub const Certificate = struct {
         var dry: Cms = try .begin(s.cert, s.revocation);
         const empty = try dry.finish(gpa, null);
         defer gpa.free(empty);
-        s.max_size = empty.len + if (url != null) timestamp_room else spare_room;
+        s.max_size = empty.len + if (url != null or opts.timestamp_later) timestamp_room else spare_room;
         return &s.base;
     }
 };
@@ -1536,34 +1559,34 @@ fn testSignatureWith(fz: *mc.fz_context, leaf: TestPki.Issued, issuers: []const 
 
 /// The network for tests, in process: a timestamp server at `ago` seconds before now, an
 /// OCSP responder saying `revoked` was revoked `revoked_ago` ago, and a CRL
-const TestNet = struct {
-    var server: ?TestPki.Issued = null;
-    var ago: c_long = 0;
-    var ocsp_signer: ?TestPki.Issued = null;
-    var revoked: ?*X509 = null;
-    var revoked_ago: c_long = 0;
-    var crl: ?[]const u8 = null;
+pub const TestNet = struct {
+    pub var server: ?TestPki.Issued = null;
+    pub var ago: c_long = 0;
+    pub var ocsp_signer: ?TestPki.Issued = null;
+    pub var revoked: ?*X509 = null;
+    pub var revoked_ago: c_long = 0;
+    pub var crl: ?[]const u8 = null;
     /// OCSP requests answered
-    var asked: usize = 0;
+    pub var asked: usize = 0;
     /// The EU's list of lists, and the list it names at `list_url`
-    var lotl: ?[]const u8 = null;
-    var list: ?[]const u8 = null;
-    var lists_fetched: usize = 0;
+    pub var lotl: ?[]const u8 = null;
+    pub var list: ?[]const u8 = null;
+    pub var lists_fetched: usize = 0;
 
-    const list_url = "http://lists.test/li.xml";
+    pub const list_url = "http://lists.test/li.xml";
 
-    const tsa_url = "http://tsa.test/";
+    pub const tsa_url = "http://tsa.test/";
 
-    fn online() Online {
+    pub fn online() Online {
         return .{ .io = std.Io.Threaded.global_single_threaded.io(), .fetch = fetch };
     }
 
     /// Timestamped, the issuers asked
-    fn stamped() SignerOptions {
+    pub fn stamped() SignerOptions {
         return .{ .online = online(), .tsa_url = tsa_url };
     }
 
-    fn reset() void {
+    pub fn reset() void {
         server = null;
         ago = 0;
         ocsp_signer = null;
@@ -1577,7 +1600,7 @@ const TestNet = struct {
     }
 
     fn fetch(_: std.Io, allocator: Allocator, url: []const u8, post: ?Post) anyerror![]u8 {
-        if (std.mem.eql(u8, url, tsa_url)) return timestamp(allocator, (post orelse return error.HttpFailed).body);
+        if (std.mem.eql(u8, url, tsa_url)) return token(allocator, (post orelse return error.HttpFailed).body);
         if (std.mem.startsWith(u8, url, "http://ocsp.test/")) return ocsp(allocator, (post orelse return error.HttpFailed).body);
         if (std.mem.startsWith(u8, url, "http://crl.test/")) return allocator.dupe(u8, crl orelse return error.HttpFailed);
         if (std.mem.eql(u8, url, trusted_lists.lotl_url)) return allocator.dupe(u8, lotl orelse return error.HttpFailed);
@@ -1619,7 +1642,7 @@ const TestNet = struct {
         return ownDer(allocator, out, n, error.TestPkiFailed);
     }
 
-    fn timestamp(allocator: Allocator, request: []const u8) ![]u8 {
+    fn token(allocator: Allocator, request: []const u8) ![]u8 {
         const signer = server orelse return error.HttpFailed;
         const ctx = ssl.TS_RESP_CTX_new() orelse return error.OutOfMemory;
         defer ssl.TS_RESP_CTX_free(ctx);
