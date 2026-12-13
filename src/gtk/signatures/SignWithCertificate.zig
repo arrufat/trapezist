@@ -1,7 +1,9 @@
-//! Sign with Certificate: a key and certificate from a PKCS#12 file (.p12, .pfx) sign the
-//! document, in a box placed on the page after the dialog (Annotator/SignaturePlacement),
-//! in a signature field the document has, or shown on no page, and the signed copy is saved
-//! as a new file, then opened. The password is never kept; the file's path is.
+//! Sign with Certificate: a key and certificate from a PKCS#12 file (.p12, .pfx) or a smart
+//! card sign the document, in a box placed on the page after the dialog
+//! (Annotator/SignaturePlacement), in a signature field the document has, or shown on no
+//! page, and the signed copy is saved as a new file, then opened. The password or PIN is
+//! never kept, but by a card that asks for it at each signature; the file's path, or the
+//! card's certificate, is.
 const std = @import("std");
 const c = @import("c");
 const core = @import("core");
@@ -152,6 +154,11 @@ const State = struct {
     path: ?[:0]u8 = null,
     /// Unlocked and fit to sign with
     cert: ?signing.Certificate = null,
+    /// What signs: the file, or one of the certificates on the cards present, once found
+    source: *c.AdwComboRow,
+    cards: []signing.pkcs11.Found = &.{},
+    /// Index in `cards` of the one chosen; null for the file
+    card: ?usize = null,
     holder: ?[:0]u8 = null,
 
     fn dropCert(state: *State) void {
@@ -217,6 +224,11 @@ fn present(window: *Window, subject: Subject) void {
     const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 18);
     const cert_group = ui.cast(*c.AdwPreferencesGroup, c.adw_preferences_group_new());
     c.gtk_box_append(ui.cast(*c.GtkBox, box), ui.cast(*c.GtkWidget, cert_group));
+    // Shown once cards are found
+    const source = ui.cast(*c.AdwComboRow, c.adw_combo_row_new());
+    c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, source), tr("Sign With"));
+    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, source), 0);
+    c.adw_preferences_group_add(cert_group, ui.cast(*c.GtkWidget, source));
     const file = rows.buttonRow(cert_group, tr("Certificate File"), tr("_Choose…"));
     c.gtk_button_set_use_underline(ui.cast(*c.GtkButton, file.button), 1);
     const password = rows.passwordRow(cert_group, tr("Password"));
@@ -233,6 +245,7 @@ fn present(window: *Window, subject: Subject) void {
         .file_row = file.row,
         .password = password,
         .status = status,
+        .source = source,
         .reason = undefined,
         .location = undefined,
     };
@@ -268,8 +281,9 @@ fn present(window: *Window, subject: Subject) void {
     c.adw_dialog_present(ui.cast(*c.AdwDialog, alert), ui.cast(*c.GtkWidget, window.window));
 
     state.built = true;
-    if (settings.certificatePath()) |last| setFile(state, last);
+    if (settings.certificatePath()) |last| if (!std.mem.startsWith(u8, last, card_scheme)) setFile(state, last);
     showAppearance(state);
+    findCards(state);
 }
 
 /// Choosing what shows on the page; a field of the document's can't be invisible
@@ -391,12 +405,26 @@ fn unlock(state: *State, password: [:0]const u8, quietly: bool) void {
             error.Unreadable, error.Unavailable, error.SigningFailed, error.NotSignature, error.OutOfMemory => tr("The certificate file can't be read"),
         }, null, true);
     };
+    accept(state, cert, path);
+}
+
+/// Sign with `cert` if it may, remembering it as `remember`; owns `cert`
+fn accept(state: *State, cert: signing.Certificate, remember: [:0]const u8) void {
     // Kept only if fit to sign with
     var kept = false;
     defer if (!kept) cert.deinit();
-    const info = cert.info(gpa) catch return setStatus(state, tr("The certificate file can't be read"), null, true);
+    const info = cert.info(gpa) catch return setStatus(state, tr("The certificate can't be read"), null, true);
     defer info.deinit(gpa);
+    if (!describe(state, info)) return;
+    state.holder = gpa.dupeSentinel(u8, info.display_name, 0) catch return;
+    state.cert = cert;
+    kept = true;
+    settings.setCertificatePath(remember);
+    c.adw_alert_dialog_set_response_enabled(state.alert, "sign", 1);
+}
 
+/// Say whose the certificate is, and until when; false, saying why, if it can't sign
+fn describe(state: *State, info: signing.Info) bool {
     var until_buf: [64]u8 = undefined;
     // As the user's locale writes dates
     const until = ui.formatDateAs(info.not_after, "%x", &until_buf) orelse "";
@@ -410,15 +438,121 @@ fn unlock(state: *State, password: [:0]const u8, quietly: bool) void {
         tr("This certificate isn't valid yet")
     else
         null;
-    if (problem) |p| return setStatus(state, p, info.name.ptr, true);
-
-    state.holder = gpa.dupeSentinel(u8, info.display_name, 0) catch return;
-    state.cert = cert;
-    kept = true;
-    settings.setCertificatePath(path);
+    if (problem) |p| {
+        setStatus(state, p, info.name.ptr, true);
+        return false;
+    }
     // Translators: the certificate's issuer, then the date it expires
     setStatus(state, info.name.ptr, i18n.print(&buf, tr("Issued by %s, valid until %s"), .{ info.issuer.ptr, until.ptr }).ptr, false);
-    c.adw_alert_dialog_set_response_enabled(state.alert, "sign", 1);
+    return true;
+}
+
+const card_scheme = "pkcs11:";
+
+/// Lists the certificates on the cards present, off the main thread: reading a card
+/// takes a while
+const CardSearch = struct {
+    /// Referenced, keeping the state
+    alert: *c.AdwAlertDialog,
+    module: ?[:0]u8,
+    found: []signing.pkcs11.Found = &.{},
+
+    fn run(search: *CardSearch) void {
+        search.found = signing.cardCertificates(gpa, search.module) catch &.{};
+        _ = c.g_idle_add_once(&done, search);
+    }
+
+    fn done(data: ?*anyopaque) callconv(.c) void {
+        const search: *CardSearch = @ptrCast(@alignCast(data.?));
+        defer search.destroy();
+        const state = ui.cast(*State, c.g_object_get_data(ui.cast(*c.GObject, search.alert), "tpz-state") orelse return signing.pkcs11.freeFound(gpa, search.found));
+        showCards(state, search.found);
+    }
+
+    fn destroy(search: *CardSearch) void {
+        if (search.module) |m| gpa.free(m);
+        c.g_object_unref(search.alert);
+        gpa.destroy(search);
+    }
+};
+
+fn findCards(state: *State) void {
+    const search = gpa.create(CardSearch) catch return;
+    _ = c.g_object_ref(state.alert);
+    search.* = .{ .alert = state.alert, .module = null };
+    if (settings.smartCardModule()) |m| search.module = gpa.dupeSentinel(u8, m, 0) catch return search.destroy();
+    const thread = std.Thread.spawn(.{}, CardSearch.run, .{search}) catch return search.destroy();
+    thread.detach();
+}
+
+/// Offer `found`, owned, beside the file, choosing the card last signed with if it's in
+fn showCards(state: *State, found: []signing.pkcs11.Found) void {
+    if (found.len == 0) return signing.pkcs11.freeFound(gpa, found);
+    state.cards = found;
+    const names = c.gtk_string_list_new(null);
+    defer c.g_object_unref(names);
+    c.gtk_string_list_append(names, tr("Certificate File"));
+    var chosen: c_uint = 0;
+    const last = settings.certificatePath() orelse "";
+    for (found, 1..) |*f, i| {
+        var buf: [512]u8 = undefined;
+        const info = signing.cardInfo(gpa, f) catch null;
+        defer if (info) |in| in.deinit(gpa);
+        const holder: [:0]const u8 = if (info) |in| in.name else f.label;
+        // Translators: a certificate's holder, then its name on the card
+        c.gtk_string_list_append(names, if (f.label.len > 0 and info != null) i18n.print(&buf, tr("%s (%s)"), .{ holder.ptr, f.label.ptr }).ptr else holder.ptr);
+        var uri_buf: [256]u8 = undefined;
+        if (signing.cardUri(f, &uri_buf)) |uri| if (std.mem.eql(u8, uri, last)) {
+            chosen = @intCast(i);
+        };
+    }
+    c.adw_combo_row_set_model(state.source, ui.cast(*c.GListModel, names));
+    c.adw_combo_row_set_selected(state.source, chosen);
+    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.source), 1);
+    ui.connect(state.source, "notify::selected", &onSourceChosen, state);
+    if (chosen != 0) chooseSource(state);
+}
+
+fn onSourceChosen(_: *c.AdwComboRow, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
+    chooseSource(ui.cast(*State, data.?));
+}
+
+/// The file or card chosen, unlocked at once if it asks for no PIN here
+fn chooseSource(state: *State) void {
+    const i = c.adw_combo_row_get_selected(state.source);
+    state.dropCert();
+    c.gtk_editable_set_text(state.password, "");
+    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.status), 0);
+    state.card = if (i >= 1 and i <= state.cards.len) i - 1 else null;
+    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.file_row), @intFromBool(state.card == null));
+    c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, state.password), if (state.card == null) tr("Password") else tr("PIN"));
+    defer updatePreview(state);
+    const f = &state.cards[
+        state.card orelse {
+            if (state.path != null) unlock(state, "", true);
+            return;
+        }
+    ];
+    if (signing.cardInfo(gpa, f)) |info| {
+        defer info.deinit(gpa);
+        _ = describe(state, info);
+    } else |_| {}
+    if (f.pin_pad or !f.login) return unlockCard(state, f, null);
+    _ = c.gtk_widget_grab_focus(ui.cast(*c.GtkWidget, state.password));
+}
+
+/// Log in to `found`'s card with `pin`, null for none or the reader's keypad
+fn unlockCard(state: *State, found: *const signing.pkcs11.Found, pin: ?[]const u8) void {
+    state.dropCert();
+    defer updatePreview(state);
+    const cert = signing.Certificate.openCard(found, pin) catch |err| return setStatus(state, switch (err) {
+        error.WrongPin => tr("Wrong PIN"),
+        error.PinLocked => tr("The card's PIN is locked"),
+        error.NoKey => tr("The card has no key for this certificate"),
+        else => tr("The card can't be read"),
+    }, null, true);
+    var buf: [256]u8 = undefined;
+    accept(state, cert, signing.cardUri(found, &buf) orelse "");
 }
 
 fn setStatus(state: *State, title: [*:0]const u8, subtitle: ?[*:0]const u8, failed: bool) void {
@@ -452,7 +586,8 @@ fn onFileChosen(state: *State, path: ?[:0]const u8) void {
 
 fn onPasswordApplied(_: *c.AdwEntryRow, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
-    unlock(state, std.mem.span(c.gtk_editable_get_text(state.password)), false);
+    const text = std.mem.span(c.gtk_editable_get_text(state.password));
+    if (state.card) |i| unlockCard(state, &state.cards[i], text) else unlock(state, text, false);
 }
 
 fn onResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) callconv(.c) void {
@@ -650,5 +785,6 @@ fn freeState(data: ?*anyopaque) callconv(.c) void {
     if (state.path) |p| gpa.free(p);
     if (state.image) |i| gpa.free(i);
     if (state.newest_seen) |n| gpa.free(n);
+    if (state.cards.len > 0) signing.pkcs11.freeFound(gpa, state.cards);
     gpa.destroy(state);
 }

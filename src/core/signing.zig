@@ -1,5 +1,5 @@
-//! Certificate signatures: a key and its certificates from a PKCS#12 file (.p12, .pfx), and
-//! MuPDF's signer interface over OpenSSL. Signatures are PAdES baseline: CMS, detached,
+//! Certificate signatures: a key and its certificates from a PKCS#12 file (.p12, .pfx) or
+//! a smart card, and MuPDF's signer interface over OpenSSL. Signatures are PAdES baseline: CMS, detached,
 //! with the ESS signing-certificate-v2 attribute and no signing time, which PAdES keeps in
 //! the signature dictionary's /M. MuPDF's own OpenSSL signer, which most builds leave
 //! out, signs with SHA-1 and without the issuers, which validators now refuse.
@@ -12,6 +12,7 @@ const Allocator = std.mem.Allocator;
 const mc = @import("mupdf_c");
 const ssl = @import("openssl_c");
 const mupdf = @import("mupdf.zig");
+pub const pkcs11 = @import("signing/pkcs11.zig");
 pub const trusted_lists = @import("signing/trusted_lists.zig");
 
 /// Whether this build links OpenSSL; without, nothing here works
@@ -107,9 +108,66 @@ pub fn releaseSigner(signer: Prepared) void {
 /// Signing with a certificate its issuer says was revoked
 pub const SignerError = Error || error{Revoked};
 
+pub const CardError = Error || pkcs11.Error;
+
+/// The certificates on the cards present that may sign, through `module`, or the
+/// default one if null: those of authorities left out
+pub fn cardCertificates(allocator: Allocator, module: ?[]const u8) CardError![]pkcs11.Found {
+    if (comptime !available) return error.Unavailable;
+    return cardCertificatesOf(allocator, try pkcs11.load(module));
+}
+
+fn cardCertificatesOf(allocator: Allocator, module: *pkcs11.Module) CardError![]pkcs11.Found {
+    defer ssl.ERR_clear_error();
+    const all = try pkcs11.certificates(allocator, module);
+    var n: usize = 0;
+    for (all) |f| {
+        const x = parseX509(f.der) orelse {
+            f.deinit(allocator);
+            continue;
+        };
+        defer ssl.X509_free(x);
+        if (ssl.X509_check_ca(x) != 0) {
+            f.deinit(allocator);
+            continue;
+        }
+        all[n] = f;
+        n += 1;
+    }
+    return allocator.realloc(all, n) catch all[0..n];
+}
+
+/// What `found`'s certificate says of its holder and itself, before logging in
+pub fn cardInfo(allocator: Allocator, found: *const pkcs11.Found) Error!Info {
+    if (comptime !available) return error.Unavailable;
+    const x = parseX509(found.der) orelse return error.NoCertificate;
+    defer ssl.X509_free(x);
+    return certInfo(allocator, x);
+}
+
+/// A RFC 7512 URI naming `found`, to find it again
+pub fn cardUri(found: *const pkcs11.Found, buf: []u8) ?[:0]const u8 {
+    var w: std.Io.Writer = .fixed(buf);
+    w.print("pkcs11:serial={s};id=", .{found.serial}) catch return null;
+    for (found.id) |b| w.print("%{X:0>2}", .{b}) catch return null;
+    w.writeByte(0) catch return null;
+    return buf[0 .. w.end - 1 :0];
+}
+
+fn parseX509(der: []const u8) ?*X509 {
+    var p: [*c]const u8 = der.ptr;
+    return ssl.d2i_X509(null, &p, std.math.cast(c_long, der.len) orelse return null);
+}
+
 /// A private key, its certificate and the issuers' certificates that came with it
+/// Where a certificate's private key is
+const PrivateKey = union(enum) {
+    file: *Key,
+    card: *pkcs11.Key,
+};
+
 pub const Certificate = struct {
-    key: *Key,
+    key: PrivateKey,
     leaf: *X509,
     /// Issuers, as the file holds them; null if none
     chain: ?*X509Stack,
@@ -147,12 +205,55 @@ pub const Certificate = struct {
             freeChain(ch);
             chain = null;
         };
-        return .{ .key = k, .leaf = l, .chain = chain };
+        return .{ .key = .{ .file = k }, .leaf = l, .chain = chain };
+    }
+
+    /// `found`'s certificate, its key on the card, logged in to with `pin`, null for the
+    /// reader's keypad or none; the authorities' certificates on the same card are its chain
+    pub fn openCard(found: *const pkcs11.Found, pin: ?[]const u8) CardError!Certificate {
+        if (comptime !available) return error.Unavailable;
+        defer ssl.ERR_clear_error();
+        const leaf = parseX509(found.der) orelse return error.NoCertificate;
+        errdefer ssl.X509_free(leaf);
+        const algorithm: pkcs11.Algorithm = switch (ssl.EVP_PKEY_get_base_id(ssl.X509_get0_pubkey(leaf) orelse return error.NoCertificate)) {
+            ssl.EVP_PKEY_RSA => .rsa,
+            ssl.EVP_PKEY_EC => .ecdsa,
+            else => return error.NoKey,
+        };
+        const gpa = std.heap.c_allocator;
+        const all = try pkcs11.certificates(gpa, found.module);
+        defer pkcs11.freeFound(gpa, all);
+        var chain: ?*X509Stack = null;
+        errdefer freeChain(chain);
+        for (all) |other| {
+            if (other.slot != found.slot or std.mem.eql(u8, other.der, found.der)) continue;
+            const x = parseX509(other.der) orelse continue;
+            if (ssl.X509_check_ca(x) == 0) {
+                ssl.X509_free(x);
+                continue;
+            }
+            const ch = chain orelse blk: {
+                chain = @ptrCast(ssl.OPENSSL_sk_new_null() orelse {
+                    ssl.X509_free(x);
+                    return error.OutOfMemory;
+                });
+                break :blk chain.?;
+            };
+            if (ssl.OPENSSL_sk_push(@ptrCast(ch), x) == 0) {
+                ssl.X509_free(x);
+                return error.OutOfMemory;
+            }
+        }
+        const key = try pkcs11.Key.open(found, algorithm, pin);
+        return .{ .key = .{ .card = key }, .leaf = leaf, .chain = chain };
     }
 
     pub fn deinit(self: Certificate) void {
         if (comptime !available) return;
-        ssl.EVP_PKEY_free(self.key);
+        switch (self.key) {
+            .file => |k| ssl.EVP_PKEY_free(k),
+            .card => |k| k.release(),
+        }
         ssl.X509_free(self.leaf);
         freeChain(self.chain);
     }
@@ -160,7 +261,10 @@ pub const Certificate = struct {
     /// Another reference to the same key and certificates; `deinit` both
     fn share(self: Certificate) Error!Certificate {
         const chain = if (self.chain) |ch| ssl.X509_chain_up_ref(ch) orelse return error.OutOfMemory else null;
-        _ = ssl.EVP_PKEY_up_ref(self.key);
+        switch (self.key) {
+            .file => |k| _ = ssl.EVP_PKEY_up_ref(k),
+            .card => |k| _ = k.keep(),
+        }
         _ = ssl.X509_up_ref(self.leaf);
         return .{ .key = self.key, .leaf = self.leaf, .chain = chain };
     }
@@ -192,7 +296,7 @@ pub const Certificate = struct {
         errdefer if (s.revocation) |r| gpa.free(r);
         // A signature's size doesn't depend on what it signs
         var dry: Cms = try .begin(s.cert, s.revocation);
-        const empty = try dry.finish(gpa, null);
+        const empty = try dry.finish(gpa, null, .dry);
         defer gpa.free(empty);
         s.max_size = empty.len + if (url != null or opts.timestamp_later) timestamp_room else spare_room;
         return &s.base;
@@ -801,6 +905,7 @@ fn archiveDer(allocator: Allocator, answers: Answers) Error![]u8 {
 /// Just enough DER for Adobe's archive: definite lengths, one-byte tags
 const der_ = struct {
     const sequence = 0x30;
+    const set = 0x31;
 
     fn context(n: u8) u8 {
         return 0xa0 | n;
@@ -1060,40 +1165,69 @@ const StreamBio = struct {
 /// A detached CMS signature being made over data written to it in parts
 const Cms = struct {
     cms: *ssl.CMS_ContentInfo,
-    bio: *ssl.BIO,
+    si: *ssl.CMS_SignerInfo,
+    md: *const ssl.EVP_MD,
+    hash: *ssl.EVP_MD_CTX,
+    cert: Certificate,
 
-    // OpenSSL before 3.5 can't leave the signing time out; PAdES validators then warn
-    const no_signing_time = if (@hasDecl(ssl, "CMS_NO_SIGNING_TIME")) ssl.CMS_NO_SIGNING_TIME else 0;
-    const flags = ssl.CMS_DETACHED | ssl.CMS_BINARY | ssl.CMS_PARTIAL | ssl.CMS_NOSMIMECAP | ssl.CMS_CADES | no_signing_time;
+    // Signing time left out: PAdES keeps it in /M
+    const flags = ssl.CMS_DETACHED | ssl.CMS_BINARY | ssl.CMS_PARTIAL | ssl.CMS_NOSMIMECAP | ssl.CMS_CADES;
 
-    /// Signed by `cert`, keeping `revocation`, an archive `archiveDer` made, if given
+    /// Signed by `cert`, keeping `revocation`, an archive `archiveDer` made, if given.
+    /// OpenSSL builds it around the public key; `finish` signs, as a card's key can't be
+    /// OpenSSL's.
     fn begin(cert: Certificate, revocation: ?[]const u8) Error!Cms {
         errdefer ssl.ERR_clear_error();
+        const public = ssl.X509_get0_pubkey(cert.leaf) orelse return error.SigningFailed;
         // The key's default digest: SHA-256 for RSA and EC keys
-        const cms = ssl.CMS_sign(cert.leaf, cert.key, cert.chain, null, flags) orelse return error.SigningFailed;
+        const cms = ssl.CMS_sign(cert.leaf, public, cert.chain, null, flags) orelse return error.SigningFailed;
         errdefer ssl.CMS_ContentInfo_free(cms);
+        const si = firstSignerInfo(cms) orelse return error.SigningFailed;
         if (revocation) |r| {
             const obj = archivalObject() orelse return error.OutOfMemory;
             defer ssl.ASN1_OBJECT_free(obj);
-            const si = firstSignerInfo(cms) orelse return error.SigningFailed;
             if (ssl.CMS_signed_add1_attr_by_OBJ(si, obj, ssl.V_ASN1_SEQUENCE, r.ptr, @intCast(r.len)) != 1) return error.SigningFailed;
         }
-        const bio = ssl.CMS_dataInit(cms, null) orelse return error.SigningFailed;
-        return .{ .cms = cms, .bio = bio };
+        var alg: ?*ssl.X509_ALGOR = null;
+        ssl.CMS_SignerInfo_get0_algs(si, null, null, &alg, null);
+        var obj: ?*const ssl.ASN1_OBJECT = null;
+        ssl.X509_ALGOR_get0(&obj, null, null, alg orelse return error.SigningFailed);
+        const md = ssl.EVP_get_digestbynid(ssl.OBJ_obj2nid(obj)) orelse return error.SigningFailed;
+        const hash = ssl.EVP_MD_CTX_new() orelse return error.OutOfMemory;
+        errdefer ssl.EVP_MD_CTX_free(hash);
+        if (ssl.EVP_DigestInit_ex(hash, md, null) != 1) return error.SigningFailed;
+        return .{ .cms = cms, .si = si, .md = md, .hash = hash, .cert = cert };
     }
 
     fn write(self: *Cms, bytes: []const u8) Error!void {
         if (bytes.len == 0) return;
-        var written: usize = 0;
-        if (ssl.BIO_write_ex(self.bio, bytes.ptr, bytes.len, &written) != 1 or written != bytes.len) return error.SigningFailed;
+        if (ssl.EVP_DigestUpdate(self.hash, bytes.ptr, bytes.len) != 1) return error.SigningFailed;
     }
+
+    /// `.dry` measures: a placeholder as long as the signature could be, the card not asked
+    const Mode = enum { sign, dry };
 
     /// The signature, DER-encoded, timestamped by `stamp`'s server if given, which says
     /// whether that failed; frees the rest
-    fn finish(self: *Cms, allocator: Allocator, stamp: ?*Stamp) Error![]u8 {
+    fn finish(self: *Cms, allocator: Allocator, stamp: ?*Stamp, mode: Mode) Error![]u8 {
         defer self.abandon();
         errdefer ssl.ERR_clear_error();
-        if (ssl.CMS_dataFinal(self.cms, self.bio) != 1) return error.SigningFailed;
+        var digest: [ssl.EVP_MAX_MD_SIZE]u8 = undefined;
+        var digest_len: c_uint = 0;
+        if (ssl.EVP_DigestFinal_ex(self.hash, &digest, &digest_len) != 1 or
+            ssl.CMS_signed_add1_attr_by_NID(self.si, ssl.NID_pkcs9_messageDigest, ssl.V_ASN1_OCTET_STRING, &digest, @intCast(digest_len)) != 1 or
+            ssl.CMS_signed_add1_attr_by_NID(self.si, ssl.NID_pkcs9_contentType, ssl.V_ASN1_OBJECT, ssl.OBJ_nid2obj(ssl.NID_pkcs7_data), -1) != 1) return error.SigningFailed;
+        const value = switch (mode) {
+            .sign => blk: {
+                const attrs = try signedAttributes(allocator, self.si);
+                defer allocator.free(attrs);
+                break :blk try signWith(allocator, self.cert, self.md, attrs);
+            },
+            .dry => try allocator.alloc(u8, @intCast(ssl.EVP_PKEY_get_size(ssl.X509_get0_pubkey(self.cert.leaf)))),
+        };
+        defer allocator.free(value);
+        if (mode == .dry) @memset(value, 0xff);
+        if (ssl.ASN1_STRING_set(ssl.CMS_SignerInfo_get0_signature(self.si), value.ptr, @intCast(value.len)) != 1) return error.OutOfMemory;
         // Signed without it if the server fails, which the signer then says
         if (stamp) |st| addTimestamp(self.cms, st.*) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
@@ -1105,10 +1239,112 @@ const Cms = struct {
     }
 
     fn abandon(self: *Cms) void {
-        ssl.BIO_free_all(self.bio);
+        ssl.EVP_MD_CTX_free(self.hash);
         ssl.CMS_ContentInfo_free(self.cms);
     }
 };
+
+/// What a signer signs: its signed attributes as a DER SET OF, sorted as DER sorts them
+fn signedAttributes(allocator: Allocator, si: *ssl.CMS_SignerInfo) Error![]u8 {
+    var parts: std.ArrayList([]u8) = .empty;
+    defer {
+        for (parts.items) |p| allocator.free(p);
+        parts.deinit(allocator);
+    }
+    var i: c_int = 0;
+    while (i < ssl.CMS_signed_get_attr_count(si)) : (i += 1) {
+        var out: [*c]u8 = null;
+        const n = ssl.i2d_X509_ATTRIBUTE(ssl.CMS_signed_get_attr(si, i), &out);
+        try parts.append(allocator, try ownDer(allocator, out, n, error.SigningFailed));
+    }
+    std.mem.sortUnstable([]u8, parts.items, {}, struct {
+        fn lessThan(_: void, a: []u8, b: []u8) bool {
+            return std.mem.order(u8, a, b) == .lt;
+        }
+    }.lessThan);
+    const inner = der_.total(parts.items);
+    var out: std.Io.Writer.Allocating = try .initCapacity(allocator, der_.size(inner));
+    errdefer out.deinit();
+    der_.header(&out.writer, der_.set, inner) catch return error.OutOfMemory;
+    for (parts.items) |p| out.writer.writeAll(p) catch return error.OutOfMemory;
+    return out.toOwnedSlice() catch error.OutOfMemory;
+}
+
+/// `cert`'s signature of `tbs`, hashed with `md`: PKCS#1 v1.5 for RSA, DER for ECDSA
+fn signWith(allocator: Allocator, cert: Certificate, md: *const ssl.EVP_MD, tbs: []const u8) Error![]u8 {
+    switch (cert.key) {
+        .file => |key| {
+            const ctx = ssl.EVP_MD_CTX_new() orelse return error.OutOfMemory;
+            defer ssl.EVP_MD_CTX_free(ctx);
+            var len: usize = 0;
+            if (ssl.EVP_DigestSignInit_ex(ctx, null, ssl.EVP_MD_get0_name(md), null, null, key, null) != 1 or
+                ssl.EVP_DigestSign(ctx, null, &len, tbs.ptr, tbs.len) != 1) return error.SigningFailed;
+            const sig = try allocator.alloc(u8, len);
+            errdefer allocator.free(sig);
+            if (ssl.EVP_DigestSign(ctx, sig.ptr, &len, tbs.ptr, tbs.len) != 1) return error.SigningFailed;
+            return shrink(allocator, sig, len);
+        },
+        .card => |key| {
+            var digest: [ssl.EVP_MAX_MD_SIZE]u8 = undefined;
+            var digest_len: c_uint = 0;
+            if (ssl.EVP_Digest(tbs.ptr, tbs.len, &digest, &digest_len, md, null) != 1) return error.SigningFailed;
+            const hashed = digest[0..digest_len];
+            switch (key.algorithm) {
+                .rsa => {
+                    const info = try digestInfo(allocator, md, hashed);
+                    defer allocator.free(info);
+                    return key.sign(allocator, info) catch |e| if (e == error.OutOfMemory) error.OutOfMemory else error.SigningFailed;
+                },
+                .ecdsa => {
+                    const raw = key.sign(allocator, hashed) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.SigningFailed;
+                    defer allocator.free(raw);
+                    return ecdsaDer(allocator, raw);
+                },
+            }
+        },
+    }
+}
+
+fn shrink(allocator: Allocator, bytes: []u8, len: usize) error{OutOfMemory}![]u8 {
+    if (len == bytes.len) return bytes;
+    defer allocator.free(bytes);
+    return allocator.dupe(u8, bytes[0..len]);
+}
+
+/// PKCS#1's DigestInfo for `digest`, made with `md`, which RSA signs
+fn digestInfo(allocator: Allocator, md: *const ssl.EVP_MD, digest: []const u8) Error![]u8 {
+    const sig = ssl.X509_SIG_new() orelse return error.OutOfMemory;
+    defer ssl.X509_SIG_free(sig);
+    var alg: ?*ssl.X509_ALGOR = null;
+    var value: ?*ssl.ASN1_OCTET_STRING = null;
+    ssl.X509_SIG_getm(sig, &alg, &value);
+    if (ssl.X509_ALGOR_set0(alg, ssl.OBJ_nid2obj(ssl.EVP_MD_get_type(md)), ssl.V_ASN1_NULL, null) != 1 or
+        ssl.ASN1_OCTET_STRING_set(value, digest.ptr, @intCast(digest.len)) != 1) return error.OutOfMemory;
+    var out: [*c]u8 = null;
+    const n = ssl.i2d_X509_SIG(sig, &out);
+    return ownDer(allocator, out, n, error.SigningFailed);
+}
+
+/// A card's ECDSA signature, r then s, as DER's ECDSA-Sig-Value
+fn ecdsaDer(allocator: Allocator, raw: []const u8) Error![]u8 {
+    if (raw.len == 0 or raw.len % 2 != 0) return error.SigningFailed;
+    const half = raw.len / 2;
+    const sig = ssl.ECDSA_SIG_new() orelse return error.OutOfMemory;
+    defer ssl.ECDSA_SIG_free(sig);
+    const r = ssl.BN_bin2bn(raw.ptr, @intCast(half), null) orelse return error.OutOfMemory;
+    const s = ssl.BN_bin2bn(raw[half..].ptr, @intCast(half), null) orelse {
+        ssl.BN_free(r);
+        return error.OutOfMemory;
+    };
+    if (ssl.ECDSA_SIG_set0(sig, r, s) != 1) {
+        ssl.BN_free(r);
+        ssl.BN_free(s);
+        return error.SigningFailed;
+    }
+    var out: [*c]u8 = null;
+    const n = ssl.i2d_ECDSA_SIG(sig, &out);
+    return ownDer(allocator, out, n, error.SigningFailed);
+}
 
 /// A signer's timestamp server, owning its URL, and whether it failed the last signature
 const Stamp = struct {
@@ -1181,7 +1417,7 @@ const Signer = struct {
                 try cms.write(buf[0..n]);
             }
         }
-        return cms.finish(std.heap.c_allocator, if (s.stamp) |*st| st else null);
+        return cms.finish(std.heap.c_allocator, if (s.stamp) |*st| st else null, .sign);
     }
 
     /// The holder's name parts, for the signature's appearance; MuPDF frees each with fz_free
@@ -1332,7 +1568,16 @@ pub const TestPki = struct {
 
     /// As `issue`, with more subject entries, as .{ "GN", "MARÍA" }
     pub fn issueNamed(cn: [*:0]const u8, entries: []const [2][*:0]const u8, issuer: ?Issued, usage: [*:0]const u8, ca: bool) !Issued {
-        const key = ssl.EVP_PKEY_Q_keygen(null, null, "EC", @as([*:0]const u8, "P-256")) orelse return error.TestPkiFailed;
+        return issueKey(ssl.EVP_PKEY_Q_keygen(null, null, "EC", @as([*:0]const u8, "P-256")) orelse return error.TestPkiFailed, cn, entries, issuer, usage, ca);
+    }
+
+    /// As `issue`, with an RSA key
+    pub fn issueRsa(cn: [*:0]const u8, issuer: ?Issued, usage: [*:0]const u8) !Issued {
+        return issueKey(ssl.EVP_PKEY_Q_keygen(null, null, "RSA", @as(usize, 2048)) orelse return error.TestPkiFailed, cn, &.{}, issuer, usage, false);
+    }
+
+    /// Owns `key`, even when it fails
+    fn issueKey(key: *Key, cn: [*:0]const u8, entries: []const [2][*:0]const u8, issuer: ?Issued, usage: [*:0]const u8, ca: bool) !Issued {
         errdefer ssl.EVP_PKEY_free(key);
         const x = ssl.X509_new() orelse return error.OutOfMemory;
         errdefer ssl.X509_free(x);
@@ -2122,7 +2367,7 @@ test "MuPDF's signer signs what it reads, as PAdES, with the issuers" {
     try std.testing.expectEqual(2, stack.num(certs));
     const si: ?*ssl.CMS_SignerInfo = @ptrCast(ssl.OPENSSL_sk_value(@ptrCast(ssl.CMS_get0_SignerInfos(cms)), 0));
     try std.testing.expect(ssl.CMS_signed_get_attr_by_NID(si, ssl.NID_id_smime_aa_signingCertificateV2, -1) >= 0);
-    if (Cms.no_signing_time != 0) try std.testing.expect(ssl.CMS_signed_get_attr_by_NID(si, ssl.NID_pkcs9_signingTime, -1) < 0);
+    try std.testing.expect(ssl.CMS_signed_get_attr_by_NID(si, ssl.NID_pkcs9_signingTime, -1) < 0);
     var md: ?*ssl.X509_ALGOR = null;
     ssl.CMS_SignerInfo_get0_algs(si, null, null, &md, null);
     var oid: ?*const ssl.ASN1_OBJECT = null;
@@ -2148,4 +2393,64 @@ test "MuPDF's signer names the holder for the signature's appearance" {
     try std.testing.expectEqualStrings("Test Signer", std.mem.span(dn.*.cn));
     try std.testing.expectEqualStrings("ES", std.mem.span(dn.*.c));
     try std.testing.expect(dn.*.o == null);
+}
+
+fn testDer(x: *X509) ![]u8 {
+    var out: [*c]u8 = null;
+    const n = ssl.i2d_X509(x, &out);
+    return ownDer(std.testing.allocator, out, n, error.TestPkiFailed);
+}
+
+/// Signs `data` with `leaf`'s key on a `TestCard`, its PIN given; whether the signature
+/// verifies, with `root` carried
+fn testCardSigning(leaf: TestPki.Issued, root: TestPki.Issued, always: bool) !void {
+    const alloc = std.testing.allocator;
+    const leaf_der = try testDer(leaf.cert);
+    defer alloc.free(leaf_der);
+    const root_der = try testDer(root.cert);
+    defer alloc.free(root_der);
+    const card = pkcs11.TestCard.install(leaf.key, leaf_der, root_der);
+    pkcs11.TestCard.always = always;
+
+    const found = try cardCertificatesOf(alloc, card);
+    defer pkcs11.freeFound(alloc, found);
+    try std.testing.expectEqual(1, found.len);
+    try std.testing.expectEqualStrings("Test Card", found[0].token);
+    try std.testing.expectEqualStrings("42", found[0].serial);
+    try std.testing.expectError(error.WrongPin, Certificate.openCard(&found[0], "0000"));
+    const cert = try Certificate.openCard(&found[0], "1234");
+    defer cert.deinit();
+
+    const ctx = mupdf.Ctx.init(0) orelse return error.OutOfMemory;
+    defer ctx.deinit();
+    const data = "signed on a card";
+    const sig = try signThroughMuPdf(mupdf.context(ctx), cert, .{}, data, null);
+    defer alloc.free(sig);
+    try std.testing.expect(try verifyDetached(sig, data));
+    try std.testing.expectEqual(1, pkcs11.TestCard.signed);
+
+    var p: [*c]const u8 = sig.ptr;
+    const cms = ssl.d2i_CMS_ContentInfo(null, &p, @intCast(sig.len)) orelse return error.TestUnexpectedResult;
+    defer ssl.CMS_ContentInfo_free(cms);
+    const certs = ssl.CMS_get1_certs(cms) orelse return error.TestUnexpectedResult;
+    defer stack.freeX509s(certs);
+    try std.testing.expectEqual(2, stack.num(certs));
+}
+
+test "a card's RSA key signs once its PIN is given, its authority's certificate carried" {
+    if (comptime !available) return error.SkipZigTest;
+    const root = try TestPki.issue("Card Root CA", null, "critical,keyCertSign,cRLSign", true);
+    defer root.deinit();
+    const leaf = try TestPki.issueRsa("Card Signer", root, "critical,digitalSignature,nonRepudiation");
+    defer leaf.deinit();
+    try testCardSigning(leaf, root, false);
+}
+
+test "a card's ECDSA key that asks for the PIN before each signature signs" {
+    if (comptime !available) return error.SkipZigTest;
+    const root = try TestPki.issue("Card EC Root CA", null, "critical,keyCertSign,cRLSign", true);
+    defer root.deinit();
+    const leaf = try TestPki.issue("Card EC Signer", root, "critical,nonRepudiation", false);
+    defer leaf.deinit();
+    try testCardSigning(leaf, root, true);
 }

@@ -40,6 +40,8 @@ pub const Settings = struct {
     certificate_path: [std.fs.max_path_bytes]u8 = @splat(0),
     /// Where certificate signatures are timestamped; empty for nowhere
     timestamp_server: [256]u8 = @splat(0),
+    /// The PKCS#11 module smart cards are reached through; empty for the system's
+    smart_card_module: [std.fs.max_path_bytes]u8 = @splat(0),
     /// What a certificate signature last showed
     signature_appearance: SignatureAppearance = .full,
     /// The colour handwritten signatures are put in; null for as drawn
@@ -113,6 +115,11 @@ fn writeFixed(key: [:0]const u8, buf: []u8, value: []const u8) void {
 /// The server certificate signatures are timestamped by; null for none
 pub fn timestampServer() ?[:0]const u8 {
     return nonEmpty(&current.timestamp_server);
+}
+
+/// The PKCS#11 module smart cards are reached through; null for the system's
+pub fn smartCardModule() ?[:0]const u8 {
+    return nonEmpty(&current.smart_card_module);
 }
 
 /// The string in zero-padded `buf`, null if empty
@@ -267,6 +274,7 @@ const keys = [_][:0]const u8{
     "ocr-language",
     "certificate-path",
     "timestamp-server",
+    "smart-card-module",
     "signature-appearance",
     "signature-ink",
 };
@@ -312,6 +320,8 @@ fn read(s: *c.GSettings, key: [:0]const u8) void {
         readFixed(s, key, &current.certificate_path);
     } else if (eql(u8, k, "timestamp-server")) {
         readFixed(s, key, &current.timestamp_server);
+    } else if (eql(u8, k, "smart-card-module")) {
+        readFixed(s, key, &current.smart_card_module);
     } else if (eql(u8, k, "signature-appearance")) {
         const name = c.g_settings_get_string(s, key.ptr);
         defer c.g_free(name);
@@ -375,10 +385,13 @@ pub fn showDialog(parent: *c.GtkWidget) void {
     const manage_row = rows.navigationRow(sigs, tr("Handwritten Signatures"), tr("Draw, import and put them in order"));
     ui.connect(manage_row, "activated", &onManageSignatures, null);
 
-    const certs = rows.group(page, tr("Certificate Signatures"), tr("Signing asks the certificate's issuer whether it was revoked, and a timestamp server when the signature was made, so it can be checked after the certificate expires. The server gets only a fingerprint of the signature. Leave it empty for none."));
+    const certs = rows.group(page, tr("Certificate Signatures"), tr("Signing asks the certificate's issuer whether it was revoked, and a timestamp server when the signature was made, so it can be checked after the certificate expires. The server gets only a fingerprint of the signature. Leave the server empty for none, and the smart card module empty for the system's."));
     const tsa_row = rows.entryRow(certs, tr("Timestamp Server"), timestampServer() orelse "");
     c.adw_entry_row_set_show_apply_button(tsa_row, 1);
     ui.connect(tsa_row, "apply", &onTimestampServerApplied, null);
+    const module_row = rows.entryRow(certs, tr("Smart Card Module"), smartCardModule() orelse "");
+    c.adw_entry_row_set_show_apply_button(module_row, 1);
+    ui.connect(module_row, "apply", &onSmartCardModuleApplied, null);
     const revocation_row = rows.switchRow(certs, tr("Check Signatures Online"), tr("Asks the issuer whether the certificate was revoked, when the signature doesn't say, and fetches the EU's trusted authorities for its country"), current.check_revocation_online);
     ui.connect(revocation_row, "notify::active", &onCheckRevocationChanged, null);
 
@@ -393,6 +406,12 @@ fn onTimestampServerApplied(row: *c.AdwEntryRow, _: ?*anyopaque) callconv(.c) vo
     const text = std.mem.trim(u8, std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, row))), " \t");
     writeFixed("timestamp-server", &current.timestamp_server, text);
     c.gtk_editable_set_text(ui.cast(*c.GtkEditable, row), timestampServer() orelse "");
+}
+
+fn onSmartCardModuleApplied(row: *c.AdwEntryRow, _: ?*anyopaque) callconv(.c) void {
+    const text = std.mem.trim(u8, std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, row))), " \t");
+    writeFixed("smart-card-module", &current.smart_card_module, text);
+    c.gtk_editable_set_text(ui.cast(*c.GtkEditable, row), smartCardModule() orelse "");
 }
 
 fn onCheckRevocationChanged(row: *c.AdwSwitchRow, _: ?*c.GParamSpec, _: ?*anyopaque) callconv(.c) void {

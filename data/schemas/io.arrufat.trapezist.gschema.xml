@@ -72,6 +72,11 @@
       <summary>Timestamp server</summary>
       <description>The RFC 3161 server that timestamps certificate signatures; empty for none</description>
     </key>
+    <key name="smart-card-module" type="s">
+      <default>""</default>
+      <summary>Smart card module</summary>
+      <description>The PKCS#11 module certificate signatures reach smart cards through; empty for the system's</description>
+    </key>
     <key name="signature-ink" type="s">
       <default>""</default>
       <summary>Signature ink</summary>
