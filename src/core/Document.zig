@@ -1316,32 +1316,39 @@ pub const Signature = struct {
     }
 };
 
-/// The document's signed signatures, each checked; empty if none or not a PDF. Free with
-/// `freeSignatures`. Checking reads all the file each covers: `listSignatures`, then
-/// `checkedSignaturesOf` on another thread, keep that off a UI's.
+/// How signatures are checked
+pub const Checking = struct {
+    /// Ask issuers whether certificates were revoked when the file doesn't say
+    online: ?signing.Online = null,
+};
+
+/// The document's signed signatures, each checked offline; empty if none or not a PDF.
+/// Free with `freeSignatures`. Checking reads all the file each covers: `listSignatures`,
+/// then `checkedSignaturesOf` on another thread, keep that off a UI's.
 pub fn signatures(self: *Document, allocator: Allocator) ![]Signature {
-    return self.readSignatures(allocator, true);
+    return self.readSignatures(allocator, .{});
 }
 
 /// As `signatures`, none checked
 pub fn listSignatures(self: *Document, allocator: Allocator) ![]Signature {
-    return self.readSignatures(allocator, false);
+    return self.readSignatures(allocator, null);
 }
 
-fn readSignatures(self: *Document, allocator: Allocator, checked: bool) ![]Signature {
-    return self.read(self.root_ctx, Read.signatures, .{ allocator, checked }) catch |e| switch (e) {
+fn readSignatures(self: *Document, allocator: Allocator, checking: ?Checking) ![]Signature {
+    return self.read(self.root_ctx, Read.signatures, .{ allocator, checking }) catch |e| switch (e) {
         error.OutOfMemory => e,
         error.MuPdf => self.fail(error.SignaturesFailed),
     };
 }
 
 /// The signatures of the file at `path_z`, opened with `password_z`, each checked, as
-/// `signatures`; on a thread of its own, the file opened apart from any other
-pub fn checkedSignaturesOf(allocator: Allocator, io: Io, path_z: [:0]const u8, password_z: ?[:0]const u8) ![]Signature {
+/// `signatures` but asking issuers `online` if set; on a thread of its own, the file
+/// opened apart from any other
+pub fn checkedSignaturesOf(allocator: Allocator, io: Io, path_z: [:0]const u8, password_z: ?[:0]const u8, online: bool) ![]Signature {
     var err_buf: [256]u8 = @splat(0);
     const doc = try open(allocator, io, path_z, password_z, &err_buf);
     defer doc.deinit();
-    return doc.signatures(allocator);
+    return doc.readSignatures(allocator, .{ .online = if (online) .{ .io = io } else null });
 }
 
 pub fn freeSignatures(allocator: Allocator, items: []const Signature) void {
@@ -3585,10 +3592,14 @@ pub const SignResult = struct {
     obj: i32,
     /// Made without the timestamp asked for, as the server failed
     timestamp_failed: bool,
+    /// Made without its certificates' revocation status, as an issuer couldn't be reached
+    revocation_failed: bool,
 };
 
 pub const SignError = error{
     SignFailed,
+    /// The certificate's issuer says it was revoked
+    Revoked,
     SaveFailed,
     /// The document can only be written whole, which would break the signatures it has
     WouldBreakSignatures,
@@ -3607,8 +3618,10 @@ pub fn signWithCertificate(self: *Document, page_index: usize, target: SignTarge
     if (!incremental and (self.read(self.root_ctx, Read.isSigned, .{}) catch return error.SignFailed)) return error.WouldBreakSignatures;
     const info = cert.info(self.allocator) catch |e| return keepOom(e, error.SignFailed);
     defer info.deinit(self.allocator);
-    const tsa: ?signing.Tsa = if (opts.timestamp_url) |url| .{ .url = url, .io = self.io } else null;
-    const signer = cert.signer(tsa) catch |e| return keepOom(e, error.SignFailed);
+    const signer = cert.signer(.{ .online = .{ .io = self.io }, .tsa_url = opts.timestamp_url }) catch |e| return switch (e) {
+        error.Revoked => error.Revoked,
+        else => keepOom(e, error.SignFailed),
+    };
     defer mc.pdf_drop_signer(mupdf.context(self.root_ctx), signer);
 
     if (target == .rect and !(target.rect.x1 > target.rect.x0 and target.rect.y1 > target.rect.y0)) return error.SignFailed;
@@ -3621,7 +3634,7 @@ pub fn signWithCertificate(self: *Document, page_index: usize, target: SignTarge
         if (self.needPdf()) |pdf| pdf.disallow_new_increments = 0 else |_| {}
     }
     self.save(dest_path_z, incremental) catch |e| return keepOom(e, error.SaveFailed);
-    return .{ .obj = obj, .timestamp_failed = signing.timestampFailed(signer) };
+    return .{ .obj = obj, .timestamp_failed = signing.timestampFailed(signer), .revocation_failed = signing.revocationFailed(signer) };
 }
 
 /// `e`, if out of memory, else `other`

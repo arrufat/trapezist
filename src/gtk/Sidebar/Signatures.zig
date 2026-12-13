@@ -5,6 +5,7 @@ const Signatures = @This();
 
 const std = @import("std");
 const c = @import("c");
+const settings = @import("../settings.zig");
 const Document = @import("core").Document;
 const Sidebar = @import("../Sidebar.zig");
 const status = @import("../signatures/status.zig");
@@ -96,6 +97,8 @@ const Checking = struct {
     path: [:0]u8,
     password: ?[:0]u8,
     opened: bool,
+    /// Check revocation online, as set when it began
+    online: bool,
     result: []Document.Signature = &.{},
 
     const gpa = std.heap.c_allocator;
@@ -111,6 +114,7 @@ const Checking = struct {
             .path = path_copy,
             .password = if (password) |p| try gpa.dupeSentinel(u8, p, 0) else null,
             .opened = opened,
+            .online = settings.current.check_revocation_online,
         };
         return job;
     }
@@ -126,7 +130,7 @@ const Checking = struct {
     }
 
     fn run(job: *Checking) void {
-        job.result = Document.checkedSignaturesOf(gpa, job.io, job.path, job.password) catch &.{};
+        job.result = Document.checkedSignaturesOf(gpa, job.io, job.path, job.password, job.online) catch &.{};
         _ = c.g_idle_add_once(&done, job);
     }
 

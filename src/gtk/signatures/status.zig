@@ -21,9 +21,21 @@ pub fn broken(sig: Document.Signature) bool {
     return if (sig.check) |ch| !ch.intact else false;
 }
 
+/// Its certificate was revoked before it signed, as far as can be told
+pub fn revoked(sig: Document.Signature) bool {
+    return if (sig.check) |ch| ch.revocation.status == .revoked else false;
+}
+
 /// Whether check `ch` holds, and how far its certificate is trusted
 pub fn line(buf: []u8, ch: signing.Check) [:0]const u8 {
     if (!ch.intact) return std.mem.span(tr("Broken: the signed content was altered"));
+    if (ch.revocation.status == .revoked) {
+        var date_buf: [128]u8 = undefined;
+        const when = if (ch.revocation.revoked_at) |t| ui.formatDate(t, &date_buf) else null;
+        // Translators: %s is when, as "20 May 2025, 13:02"
+        if (when) |w| return i18n.print(buf, tr("Not valid: the certificate was revoked %s"), .{w.ptr});
+        return std.mem.span(tr("Not valid: the certificate was revoked"));
+    }
     const issuer: [*:0]const u8 = if (ch.signer) |s| s.issuer.ptr else "";
     return switch (ch.trust) {
         // Translators: %s is who issued the signer's certificate, as "AC FNMT Usuarios"
@@ -45,6 +57,7 @@ pub fn eachLine(sig: Document.Signature, where: bool, ctx: anytype, comptime emi
     var date_buf: [128]u8 = undefined;
     if (sig.date) |d| if (ui.formatDate(d, &date_buf)) |when| emit(ctx, i18n.print(&buf, tr("Signed %s"), .{when.ptr}), true);
     if (sig.check) |ch| if (ch.timestamp) |t| emit(ctx, timestampLine(&buf, t), true);
+    if (sig.check) |ch| if (revocationLine(&buf, ch)) |l| emit(ctx, l, true);
     if (sig.reason) |r| emit(ctx, i18n.print(&buf, tr("Reason: %s"), .{r.ptr}), true);
     if (where) if (sig.location) |l| emit(ctx, i18n.print(&buf, tr("Location: %s"), .{l.ptr}), true);
     if (changedLine(sig)) |l| emit(ctx, l, true);
@@ -58,6 +71,31 @@ fn timestampLine(buf: []u8, t: signing.Timestamp) [:0]const u8 {
     // Translators: %s is when, then the timestamp server's name, as "DigiCert Timestamp 2025"
     if (t.server.len > 0) return i18n.print(buf, tr("Timestamped %s by %s"), .{ when.ptr, t.server.ptr });
     return i18n.print(buf, tr("Timestamped %s"), .{when.ptr});
+}
+
+/// Whether its certificates were revoked, unless `line` says so or none is trusted
+fn revocationLine(buf: []u8, ch: signing.Check) ?[:0]const u8 {
+    if (ch.trust != .trusted and ch.trust != .expired) return null;
+    const r = ch.revocation;
+    return switch (r.status) {
+        .revoked => null,
+        .good => if (r.revoked_at) |t| blk: {
+            var date_buf: [128]u8 = undefined;
+            const when = ui.formatDate(t, &date_buf) orelse break :blk std.mem.span(tr("The certificate was revoked after this signature"));
+            // Translators: %s is when, as "20 May 2025, 13:02"
+            break :blk i18n.print(buf, tr("The certificate was revoked %s, after this signature"), .{when.ptr});
+        } else std.mem.span(if (r.stored)
+            tr("Not revoked when signed; the file keeps its issuer's word, so it can be checked later")
+        else
+            tr("Not revoked, as its issuer says")),
+        .unknown => std.mem.span(tr("Whether the certificate was revoked couldn't be checked")),
+        .unchecked => std.mem.span(tr("Whether the certificate was revoked wasn't checked")),
+    };
+}
+
+/// For signatures made without revocation status
+pub fn unrevoked() [*:0]const u8 {
+    return tr("Signed without the certificate's revocation status, as its issuer couldn't be reached");
 }
 
 /// For signatures made without the timestamp asked for
@@ -80,7 +118,7 @@ pub fn changedLine(sig: Document.Signature) ?[:0]const u8 {
 pub fn icon(sig: Document.Signature) ?[*:0]const u8 {
     const changed = sig.changed orelse false;
     const ch = sig.check orelse return if (changed) "dialog-warning-symbolic" else null;
-    if (!ch.intact) return "dialog-error-symbolic";
+    if (!ch.intact or ch.revocation.status == .revoked) return "dialog-error-symbolic";
     if (ch.trust != .trusted or changed) return "dialog-warning-symbolic";
     return "object-select-symbolic";
 }
@@ -93,10 +131,11 @@ pub const Summary = struct {
     one: bool,
 
     /// Worst first
-    pub const Verdict = enum { broken, unchecked, untrusted, changed, valid };
+    pub const Verdict = enum { broken, revoked, unchecked, untrusted, changed, valid };
 
     pub fn of(sigs: []const Document.Signature) Summary {
         var broken_n: usize = 0;
+        var revoked_n: usize = 0;
         var unchecked_n: usize = 0;
         var untrusted_n: usize = 0;
         // Changed after the last signature only if none covers the whole file
@@ -107,10 +146,11 @@ pub const Summary = struct {
                 unchecked_n += 1;
                 continue;
             };
-            if (broken(sig)) broken_n += 1 else if (ch.trust != .trusted) untrusted_n += 1;
+            if (broken(sig)) broken_n += 1 else if (revoked(sig)) revoked_n += 1 else if (ch.trust != .trusted) untrusted_n += 1;
         }
         const one = sigs.len == 1;
         if (broken_n > 0) return .{ .verdict = .broken, .count = broken_n, .one = one };
+        if (revoked_n > 0) return .{ .verdict = .revoked, .count = revoked_n, .one = one };
         if (unchecked_n > 0) return .{ .verdict = .unchecked, .count = unchecked_n, .one = one };
         if (untrusted_n > 0) return .{ .verdict = .untrusted, .count = untrusted_n, .one = one };
         return .{ .verdict = if (any_unchanged) .valid else .changed, .count = sigs.len, .one = one };
@@ -123,6 +163,10 @@ pub const Summary = struct {
                 std.mem.span(tr("Signed, but the signature is broken: the document was altered after signing"))
             else
                 i18n.print(buf, i18n.trn("Signed, but %d signature is broken: the document was altered after signing", "Signed, but %d signatures are broken: the document was altered after signing", self.count), .{n}),
+            .revoked => if (self.one)
+                std.mem.span(tr("Signed, but the signer's certificate was revoked"))
+            else
+                i18n.print(buf, i18n.trn("Signed, but %d signer's certificate was revoked", "Signed, but %d signers' certificates were revoked", self.count), .{n}),
             .unchecked => if (self.one)
                 std.mem.span(tr("Signed, but the signature can't be checked"))
             else

@@ -348,7 +348,7 @@ fn addSignatures(page: *c.AdwPreferencesPage, doc: *Document) void {
         if (sig.check != null) break true;
     } else false;
     const g = rows.group(page, tr("Signatures"), if (checked)
-        tr("Checked against the system's trusted authorities, but not for revocation")
+        tr("Checked against the system's trusted authorities; revocation only as the file says")
     else
         tr("Names are as each signature gives them; certificates aren't checked"));
     for (sigs) |sig| {

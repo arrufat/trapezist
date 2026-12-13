@@ -62,6 +62,11 @@
       <summary>Signing certificate</summary>
       <description>The PKCS#12 file (.p12, .pfx) last signed with, offered first; never its password</description>
     </key>
+    <key name="check-revocation-online" type="b">
+      <default>true</default>
+      <summary>Check revocation online</summary>
+      <description>Ask a certificate's issuer whether it was revoked when a signature doesn't keep its word</description>
+    </key>
     <key name="timestamp-server" type="s">
       <default>"http://timestamp.digicert.com"</default>
       <summary>Timestamp server</summary>

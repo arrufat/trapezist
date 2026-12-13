@@ -539,6 +539,7 @@ fn sign(job: *Job, dest: [:0]const u8) void {
         w.showDocError(switch (err) {
             error.WouldBreakSignatures => tr("This document can only be saved whole, which would break its signatures"),
             error.SaveFailed => tr("Couldn't save the signed copy"),
+            error.Revoked => tr("The certificate was revoked by its issuer, so it can't sign"),
             error.SignFailed, error.NotPdf, error.OutOfMemory => tr("Couldn't sign the document"),
         });
         // It holds a signature that was never made, which saving would make
@@ -547,7 +548,9 @@ fn sign(job: *Job, dest: [:0]const u8) void {
     };
     // The copy's signed state, not this one's: more changes would go after the signature
     session.openCopy(dest);
-    w.showToast(if (signed.timestamp_failed) sig_status.unstamped() else tr("Document signed"));
+    if (!signed.timestamp_failed and !signed.revocation_failed) return w.showToast(tr("Document signed"));
+    if (signed.timestamp_failed) w.showToast(sig_status.unstamped());
+    if (signed.revocation_failed) w.showToast(sig_status.unrevoked());
 }
 
 /// The lines beside the signature: who, when, why and where

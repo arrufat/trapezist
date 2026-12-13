@@ -16,6 +16,8 @@ const Document = @import("core").Document;
 pub const Settings = struct {
     /// Image drags also offer the image data, which apps like Files then save as a PNG
     drag_image_data: bool = false,
+    /// Check signatures' revocation online when the file doesn't say
+    check_revocation_online: bool = true,
     /// Unset: everywhere but GNOME
     server_decorations: ?bool = null,
     /// For new windows; hiding it in a wide window clears this
@@ -252,6 +254,7 @@ fn missing() ?*c.GSettings {
 
 const keys = [_][:0]const u8{
     "drag-image-data",
+    "check-revocation-online",
     "server-decorations",
     "show-sidebar",
     "window-width",
@@ -273,6 +276,8 @@ fn read(s: *c.GSettings, key: [:0]const u8) void {
     const eql = std.mem.eql;
     if (eql(u8, k, "drag-image-data")) {
         current.drag_image_data = c.g_settings_get_boolean(s, key.ptr) != 0;
+    } else if (eql(u8, k, "check-revocation-online")) {
+        current.check_revocation_online = c.g_settings_get_boolean(s, key.ptr) != 0;
     } else if (eql(u8, k, "server-decorations")) {
         // Unset follows the desktop
         const set = c.g_settings_get_user_value(s, key.ptr);
@@ -370,10 +375,12 @@ pub fn showDialog(parent: *c.GtkWidget) void {
     const manage_row = rows.navigationRow(sigs, tr("Handwritten Signatures"), tr("Draw, import and put them in order"));
     ui.connect(manage_row, "activated", &onManageSignatures, null);
 
-    const certs = rows.group(page, tr("Certificate Signatures"), tr("A timestamp server proves when each signature was made, so it holds after its certificate expires. The server gets only a fingerprint of the signature. Leave it empty for none."));
+    const certs = rows.group(page, tr("Certificate Signatures"), tr("Signing asks the certificate's issuer whether it was revoked, and a timestamp server when the signature was made, so it can be checked after the certificate expires. The server gets only a fingerprint of the signature. Leave it empty for none."));
     const tsa_row = rows.entryRow(certs, tr("Timestamp Server"), timestampServer() orelse "");
     c.adw_entry_row_set_show_apply_button(tsa_row, 1);
     ui.connect(tsa_row, "apply", &onTimestampServerApplied, null);
+    const revocation_row = rows.switchRow(certs, tr("Check Revocation Online"), tr("For signatures that don't keep their issuer's word; tells the issuer which certificate is checked"), current.check_revocation_online);
+    ui.connect(revocation_row, "notify::active", &onCheckRevocationChanged, null);
 
     const images = rows.group(page, tr("Images"), null);
     const drag_row = rows.switchRow(images, tr("Drag Image Data"), tr("For apps that don't accept files"), current.drag_image_data);
@@ -386,6 +393,13 @@ fn onTimestampServerApplied(row: *c.AdwEntryRow, _: ?*anyopaque) callconv(.c) vo
     const text = std.mem.trim(u8, std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, row))), " \t");
     writeFixed("timestamp-server", &current.timestamp_server, text);
     c.gtk_editable_set_text(ui.cast(*c.GtkEditable, row), timestampServer() orelse "");
+}
+
+fn onCheckRevocationChanged(row: *c.AdwSwitchRow, _: ?*c.GParamSpec, _: ?*anyopaque) callconv(.c) void {
+    const on = c.adw_switch_row_get_active(row) != 0;
+    if (on == current.check_revocation_online) return;
+    current.check_revocation_online = on;
+    write("check-revocation-online", c.g_variant_new_boolean(@intFromBool(on)));
 }
 
 fn onManageSignatures(row: *c.AdwActionRow, _: ?*anyopaque) callconv(.c) void {

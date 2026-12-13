@@ -659,8 +659,12 @@ pub fn parseFormData(self: Read, allocator: Allocator, bytes: []const u8) Error!
 
 /// The signed signature fields, in field order, with `checked` each checked; empty if not
 /// a PDF. Free with `Document.freeSignatures`.
-pub fn signatures(self: Read, allocator: Allocator, checked: bool) Error![]Document.Signature {
+pub fn signatures(self: Read, allocator: Allocator, checking: ?Document.Checking) Error![]Document.Signature {
     const pdf = self.pdf orelse return &.{};
+    var dss: Dss = .{};
+    defer dss.deinit(self.fz, allocator);
+    if (checking != null) try dss.load(self, allocator, pdf);
+    const opts: ?signing.CheckOptions = if (checking) |ch| .{ .stored = dss.stored(), .online = ch.online } else null;
     var list: std.ArrayList(Document.Signature) = .empty;
     errdefer {
         for (list.items) |s| s.deinit(allocator);
@@ -668,10 +672,52 @@ pub fn signatures(self: Read, allocator: Allocator, checked: bool) Error![]Docum
     }
     const fields = try mupdf.formFields(self.fz, pdf);
     for (0..try mupdf.arrayLen(self.fz, fields)) |i| {
-        try self.appendSignatures(allocator, &list, pdf, try mupdf.arrayGet(self.fz, fields, i), 0, checked);
+        try self.appendSignatures(allocator, &list, pdf, try mupdf.arrayGet(self.fz, fields, i), 0, opts);
     }
     return list.toOwnedSlice(allocator);
 }
+
+/// A file's Document Security Store (ISO 32000-2, 12.8.4.3), DER-encoded. MuPDF reads
+/// none: drop this when it does.
+const Dss = struct {
+    buffers: std.ArrayList(*mc.fz_buffer) = .empty,
+    certs: std.ArrayList([]const u8) = .empty,
+    ocsps: std.ArrayList([]const u8) = .empty,
+    crls: std.ArrayList([]const u8) = .empty,
+
+    fn load(self: *Dss, read: Read, allocator: Allocator, pdf: *mc.pdf_document) Error!void {
+        const fz = read.fz;
+        const root = try mupdf.get(fz, try read.call(.pdf_trailer, .{pdf}), "Root");
+        const dss = try mupdf.getPath(fz, root, "DSS") orelse return;
+        inline for (.{ .{ "Certs", &self.certs }, .{ "OCSPs", &self.ocsps }, .{ "CRLs", &self.crls } }) |entry| {
+            const list = try mupdf.getPath(fz, dss, entry[0]);
+            for (0..try mupdf.arrayLen(fz, list)) |i| {
+                const obj = try mupdf.arrayGet(fz, list, i) orelse continue;
+                if (try read.call(.pdf_is_stream, .{obj}) == 0) continue;
+                const buf = try read.call(.pdf_load_stream, .{obj}) orelse continue;
+                self.buffers.append(allocator, buf) catch |e| {
+                    mc.fz_drop_buffer(fz, buf);
+                    return e;
+                };
+                var data: [*c]u8 = null;
+                const len = mc.fz_buffer_storage(fz, buf, &data);
+                if (data != null and len > 0) try entry[1].append(allocator, data[0..len]);
+            }
+        }
+    }
+
+    fn stored(self: Dss) signing.Stored {
+        return .{ .certs = self.certs.items, .ocsps = self.ocsps.items, .crls = self.crls.items };
+    }
+
+    fn deinit(self: *Dss, fz: *mupdf.Context, allocator: Allocator) void {
+        for (self.buffers.items) |b| mc.fz_drop_buffer(fz, b);
+        self.buffers.deinit(allocator);
+        self.certs.deinit(allocator);
+        self.ocsps.deinit(allocator);
+        self.crls.deinit(allocator);
+    }
+};
 
 /// Whether a field is signed, checking none of them
 pub fn isSigned(self: Read) Error!bool {
@@ -693,12 +739,12 @@ fn anySigned(self: Read, pdf: *mc.pdf_document, field: ?*mupdf.Obj, depth: usize
     return try self.call(.pdf_signature_is_signed, .{ pdf, field }) != 0;
 }
 
-fn appendSignatures(self: Read, allocator: Allocator, list: *std.ArrayList(Document.Signature), pdf: *mc.pdf_document, field: ?*mupdf.Obj, depth: usize, checked: bool) Error!void {
+fn appendSignatures(self: Read, allocator: Allocator, list: *std.ArrayList(Document.Signature), pdf: *mc.pdf_document, field: ?*mupdf.Obj, depth: usize, checking: ?signing.CheckOptions) Error!void {
     const fz = self.fz;
     if (field == null or depth > 32) return;
     const kids = try mupdf.get(fz, field, "Kids");
     for (0..try mupdf.arrayLen(fz, kids)) |i| {
-        try self.appendSignatures(allocator, list, pdf, try mupdf.arrayGet(fz, kids, i), depth + 1, checked);
+        try self.appendSignatures(allocator, list, pdf, try mupdf.arrayGet(fz, kids, i), depth + 1, checking);
     }
     if (!try mupdf.isName(fz, try self.call(.pdf_dict_get_inheritable, .{ field, mupdf.pdfName("FT") }), "Sig")) return;
     if (try self.call(.pdf_signature_is_signed, .{ pdf, field }) == 0) return;
@@ -719,7 +765,7 @@ fn appendSignatures(self: Read, allocator: Allocator, list: *std.ArrayList(Docum
         sig.widget = mc.pdf_to_num(fz, w);
         sig.page = try self.widgetPage(pdf, w);
     }
-    if (checked) sig.check = self.checkSignature(allocator, pdf, field.?) catch |e| switch (e) {
+    if (checking) |opts| sig.check = self.checkSignature(allocator, pdf, field.?, opts) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         // Damaged, or of a kind not checked, as adbe.pkcs7.sha1's
         else => null,
@@ -741,7 +787,7 @@ fn widgetPage(self: Read, pdf: *mc.pdf_document, w: *mupdf.Obj) mupdf.Error!?usi
     return null;
 }
 
-fn checkSignature(self: Read, allocator: Allocator, pdf: *mc.pdf_document, field: *mupdf.Obj) (Error || signing.Error)!?signing.Check {
+fn checkSignature(self: Read, allocator: Allocator, pdf: *mc.pdf_document, field: *mupdf.Obj, opts: signing.CheckOptions) (Error || signing.Error)!?signing.Check {
     if (comptime !signing.available) return null;
     var contents: [*c]u8 = null;
     const len = try self.call(.pdf_signature_contents, .{ pdf, field, &contents });
@@ -749,7 +795,7 @@ fn checkSignature(self: Read, allocator: Allocator, pdf: *mc.pdf_document, field
     if (contents == null) return null;
     const in = (try self.call(.pdf_signature_hash_bytes, .{ pdf, field })) orelse return null;
     defer mc.fz_drop_stream(self.fz, in);
-    return try signing.check(allocator, self.fz, @as([*]const u8, @ptrCast(contents))[0..len], in);
+    return try signing.check(allocator, self.fz, @as([*]const u8, @ptrCast(contents))[0..len], in, opts);
 }
 
 /// Checks document scripts, the open action, and field and annotation actions

@@ -69,6 +69,8 @@ succeeded: usize = 0,
 failed: usize = 0,
 /// Signed without the timestamp asked for
 unstamped: usize = 0,
+/// Signed without an issuer's word on the certificate
+unrevoked: usize = 0,
 compare_summary: Document.Files.CompareSummary = .{},
 compare_err: ?Document.Files.CompareError = null,
 message: [256]u8 = @splat(0),
@@ -191,6 +193,7 @@ fn runSign(job: *Job, batch: *const SignWithCertificate.Chosen) void {
             if (j.unstamped > 0) opts.timestamp_url = null;
             const signed = try Document.signFile(std.heap.c_allocator, j.io, src, dest, pw, b.cert, opts);
             if (signed.timestamp_failed) j.unstamped += 1;
+            if (signed.revocation_failed) j.unrevoked += 1;
         }
     }.write);
 }

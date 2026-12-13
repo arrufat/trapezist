@@ -1032,6 +1032,7 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
             i18n.print(&buf, i18n.trn("Removed recognized text from %d PDF in %s", "Removed recognized text from %d PDFs in %s", job.succeeded), .{ ok_c, name })),
         .sign => {
             if (job.unstamped > 0) w.showToast(signature_status.unstamped());
+            if (job.unrevoked > 0) w.showToast(signature_status.unrevoked());
             if (job.failed > 0) return w.showToast(i18n.print(&buf, i18n.trn("Signed %d of %d PDF", "Signed %d of %d PDFs", n), .{ ok_c, n_c }));
             if (n > 1) return w.showToast(i18n.print(&buf, i18n.trn("Signed %d PDF in %s", "Signed %d PDFs in %s", job.succeeded), .{ ok_c, name }));
             // The copy's signed state, as signing in the document does
