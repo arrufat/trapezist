@@ -67,6 +67,8 @@ before: ?u64 = null,
 /// Set on the thread: sources, or parts of one, done and not
 succeeded: usize = 0,
 failed: usize = 0,
+/// Signed without the timestamp asked for
+unstamped: usize = 0,
 compare_summary: Document.Files.CompareSummary = .{},
 compare_err: ?Document.Files.CompareError = null,
 message: [256]u8 = @splat(0),
@@ -184,7 +186,8 @@ fn runRemoveRecognized(job: *Job) void {
 fn runSign(job: *Job, batch: *const SignWithCertificate.Chosen) void {
     job.eachCopy(Tools.signed_suffix, "sign", batch, struct {
         fn write(b: *const SignWithCertificate.Chosen, j: *Job, src: [:0]const u8, dest: [:0]const u8, pw: ?[:0]const u8) !void {
-            try Document.signFile(std.heap.c_allocator, j.io, src, dest, pw, b.cert, b.options());
+            const signed = try Document.signFile(std.heap.c_allocator, j.io, src, dest, pw, b.cert, b.options());
+            if (signed.timestamp_failed) j.unstamped += 1;
         }
     }.write);
 }

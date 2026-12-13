@@ -36,6 +36,8 @@ pub const Settings = struct {
     ocr_language: [32]u8 = @splat(0),
     /// The PKCS#12 file last signed with, NUL-terminated; empty for none
     certificate_path: [std.fs.max_path_bytes]u8 = @splat(0),
+    /// Where certificate signatures are timestamped; empty for nowhere
+    timestamp_server: [256]u8 = default_timestamp_server,
     /// What a certificate signature last showed
     signature_appearance: SignatureAppearance = .full,
     /// The colour handwritten signatures are put in; null for as drawn
@@ -105,6 +107,21 @@ fn writeFixed(key: [:0]const u8, buf: []u8, value: []const u8) void {
     @memset(buf, 0);
     @memcpy(buf[0..value.len], value);
     write(key, c.g_variant_new_string(@ptrCast(buf.ptr)));
+}
+
+/// Free, with no account, and trusted by the system's roots, so its timestamps check
+const default_timestamp_server = fixed(256, "http://timestamp.digicert.com");
+
+fn fixed(comptime n: usize, comptime text: []const u8) [n]u8 {
+    var buf: [n]u8 = @splat(0);
+    @memcpy(buf[0..text.len], text);
+    return buf;
+}
+
+/// The server certificate signatures are timestamped by; null for none
+pub fn timestampServer() ?[:0]const u8 {
+    const url = std.mem.sliceTo(&current.timestamp_server, 0);
+    return if (url.len > 0) current.timestamp_server[0..url.len :0] else null;
 }
 
 /// String setting `key` into `buf`, zero-padded; empty if it doesn't fit
@@ -251,6 +268,7 @@ const keys = [_][:0]const u8{
     "annotation-author",
     "ocr-language",
     "certificate-path",
+    "timestamp-server",
     "signature-appearance",
     "signature-ink",
 };
@@ -292,6 +310,8 @@ fn read(s: *c.GSettings, key: [:0]const u8) void {
         readFixed(s, key, &current.ocr_language);
     } else if (eql(u8, k, "certificate-path")) {
         readFixed(s, key, &current.certificate_path);
+    } else if (eql(u8, k, "timestamp-server")) {
+        readFixed(s, key, &current.timestamp_server);
     } else if (eql(u8, k, "signature-appearance")) {
         const name = c.g_settings_get_string(s, key.ptr);
         defer c.g_free(name);
@@ -355,11 +375,22 @@ pub fn showDialog(parent: *c.GtkWidget) void {
     const manage_row = rows.navigationRow(sigs, tr("Handwritten Signatures"), tr("Draw, import and put them in order"));
     ui.connect(manage_row, "activated", &onManageSignatures, null);
 
+    const certs = rows.group(page, tr("Certificate Signatures"), tr("A timestamp server proves when each signature was made, so it holds after its certificate expires. The server gets only a fingerprint of the signature. Leave it empty for none."));
+    const tsa_row = rows.entryRow(certs, tr("Timestamp Server"), timestampServer() orelse "");
+    c.adw_entry_row_set_show_apply_button(tsa_row, 1);
+    ui.connect(tsa_row, "apply", &onTimestampServerApplied, null);
+
     const images = rows.group(page, tr("Images"), null);
     const drag_row = rows.switchRow(images, tr("Drag Image Data"), tr("For apps that don't accept files"), current.drag_image_data);
     ui.connect(drag_row, "notify::active", &onDragImageDataChanged, null);
 
     c.adw_dialog_present(ui.pageDialog(tr("Preferences"), &.{c.adw_header_bar_new()}, page, 560), parent);
+}
+
+fn onTimestampServerApplied(row: *c.AdwEntryRow, _: ?*anyopaque) callconv(.c) void {
+    const text = std.mem.trim(u8, std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, row))), " \t");
+    writeFixed("timestamp-server", &current.timestamp_server, text);
+    c.gtk_editable_set_text(ui.cast(*c.GtkEditable, row), timestampServer() orelse "");
 }
 
 fn onManageSignatures(row: *c.AdwActionRow, _: ?*anyopaque) callconv(.c) void {

@@ -14,6 +14,7 @@ const dialogs = @import("../dialogs.zig");
 const tools = @import("../tools.zig");
 const recognize = @import("../recognize.zig");
 const SignWithCertificate = @import("../signatures/SignWithCertificate.zig");
+const signature_status = @import("../signatures/status.zig");
 const watermarks = @import("../watermarks.zig");
 const ui = @import("../ui.zig");
 const i18n = @import("../i18n.zig");
@@ -1030,6 +1031,7 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
         else
             i18n.print(&buf, i18n.trn("Removed recognized text from %d PDF in %s", "Removed recognized text from %d PDFs in %s", job.succeeded), .{ ok_c, name })),
         .sign => {
+            if (job.unstamped > 0) w.showToast(signature_status.unstamped());
             if (job.failed > 0) return w.showToast(i18n.print(&buf, i18n.trn("Signed %d of %d PDF", "Signed %d of %d PDFs", n), .{ ok_c, n_c }));
             if (n > 1) return w.showToast(i18n.print(&buf, i18n.trn("Signed %d PDF in %s", "Signed %d PDFs in %s", job.succeeded), .{ ok_c, name }));
             // The copy's signed state, as signing in the document does

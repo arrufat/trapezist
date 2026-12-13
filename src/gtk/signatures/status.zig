@@ -44,9 +44,25 @@ pub fn eachLine(sig: Document.Signature, where: bool, ctx: anytype, comptime emi
     if (sig.check) |ch| emit(ctx, line(&buf, ch), false);
     var date_buf: [128]u8 = undefined;
     if (sig.date) |d| if (ui.formatDate(d, &date_buf)) |when| emit(ctx, i18n.print(&buf, tr("Signed %s"), .{when.ptr}), true);
+    if (sig.check) |ch| if (ch.timestamp) |t| emit(ctx, timestampLine(&buf, t), true);
     if (sig.reason) |r| emit(ctx, i18n.print(&buf, tr("Reason: %s"), .{r.ptr}), true);
     if (where) if (sig.location) |l| emit(ctx, i18n.print(&buf, tr("Location: %s"), .{l.ptr}), true);
     if (changedLine(sig)) |l| emit(ctx, l, true);
+}
+
+/// When timestamp `t` says the signature was made, and by whom; or that it doesn't hold
+fn timestampLine(buf: []u8, t: signing.Timestamp) [:0]const u8 {
+    if (!t.holds) return std.mem.span(tr("Its timestamp can't be trusted"));
+    var date_buf: [128]u8 = undefined;
+    const when = ui.formatDate(t.time, &date_buf) orelse return std.mem.span(tr("Timestamped"));
+    // Translators: %s is when, then the timestamp server's name, as "DigiCert Timestamp 2025"
+    if (t.server.len > 0) return i18n.print(buf, tr("Timestamped %s by %s"), .{ when.ptr, t.server.ptr });
+    return i18n.print(buf, tr("Timestamped %s"), .{when.ptr});
+}
+
+/// For signatures made without the timestamp asked for
+pub fn unstamped() [*:0]const u8 {
+    return tr("Signed without a timestamp, as the timestamp server couldn't be reached");
 }
 
 /// Whether the file was saved again since, unless broken, where that reads as untouched
