@@ -133,7 +133,10 @@ const Checking = struct {
         const owner = job.owner orelse return;
         owner.checking = null;
         // As listed but checked; the file read may hold none, as when it changed since
-        if (job.result.len == owner.targets.items.len) owner.show(job.result);
+        if (job.result.len != owner.targets.items.len) return;
+        owner.show(job.result);
+        const sidebar: *Sidebar = @fieldParentPtr("signatures", owner);
+        sidebar.signaturesChecked(.of(job.result));
     }
 };
 

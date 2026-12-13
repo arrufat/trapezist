@@ -68,3 +68,59 @@ pub fn icon(sig: Document.Signature) ?[*:0]const u8 {
     if (ch.trust != .trusted or changed) return "dialog-warning-symbolic";
     return "object-select-symbolic";
 }
+
+/// What a document's signatures say together, for a banner on opening it
+pub const Summary = struct {
+    verdict: Verdict,
+    /// Signatures in all, and how many give the verdict
+    total: usize,
+    count: usize,
+
+    /// The worst first: broken outweighs untrusted, which outweighs changed since
+    pub const Verdict = enum { broken, unchecked, untrusted, changed, valid };
+
+    pub fn of(sigs: []const Document.Signature) Summary {
+        var broken_n: usize = 0;
+        var unchecked_n: usize = 0;
+        var untrusted_n: usize = 0;
+        // Each signature but the last is followed by a later one's save; the document
+        // changed after all of them only if none covers the whole file
+        var any_unchanged = false;
+        for (sigs) |sig| {
+            if (sig.check) |ch| {
+                if (!ch.intact) broken_n += 1 else if (ch.trust != .trusted) untrusted_n += 1;
+            } else unchecked_n += 1;
+            if (sig.changed != true) any_unchanged = true;
+        }
+        const total = sigs.len;
+        if (broken_n > 0) return .{ .verdict = .broken, .total = total, .count = broken_n };
+        if (unchecked_n > 0) return .{ .verdict = .unchecked, .total = total, .count = unchecked_n };
+        if (untrusted_n > 0) return .{ .verdict = .untrusted, .total = total, .count = untrusted_n };
+        if (!any_unchanged) return .{ .verdict = .changed, .total = total, .count = total };
+        return .{ .verdict = .valid, .total = total, .count = total };
+    }
+
+    pub fn text(self: Summary, buf: []u8) [:0]const u8 {
+        const n: c_int = @intCast(@min(self.count, std.math.maxInt(c_int)));
+        const one = self.total == 1;
+        return switch (self.verdict) {
+            .broken => if (one)
+                std.mem.span(tr("Signed, but the signature is broken: the document was altered after signing"))
+            else
+                i18n.print(buf, i18n.trn("Signed, but %d signature is broken: the document was altered after signing", "Signed, but %d signatures are broken: the document was altered after signing", self.count), .{n}),
+            .unchecked => if (one)
+                std.mem.span(tr("Signed, but the signature can't be checked"))
+            else
+                i18n.print(buf, i18n.trn("Signed, but %d signature can't be checked", "Signed, but %d signatures can't be checked", self.count), .{n}),
+            .untrusted => if (one)
+                std.mem.span(tr("Signed, but the signer isn't certified by a trusted authority"))
+            else
+                i18n.print(buf, i18n.trn("Signed, but %d signer isn't certified by a trusted authority", "Signed, but %d signers aren't certified by a trusted authority", self.count), .{n}),
+            .changed => std.mem.span(tr("Signed and valid, but the document was changed after signing")),
+            .valid => if (one)
+                std.mem.span(tr("Signed, and the signature is valid"))
+            else
+                std.mem.span(tr("Signed, and all signatures are valid")),
+        };
+    }
+};

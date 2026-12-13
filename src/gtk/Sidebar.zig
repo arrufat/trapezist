@@ -19,6 +19,7 @@ const Canvas = @import("Canvas.zig");
 const PageLabels = @import("PageLabels.zig");
 const Layers = @import("Sidebar/Layers.zig");
 const Signatures = @import("Sidebar/Signatures.zig");
+const signature_status = @import("signatures/status.zig");
 const cast = ui.cast;
 const connect = ui.connect;
 const i18n = @import("i18n.zig");
@@ -57,6 +58,8 @@ pub const Event = union(enum) {
     search_result: usize,
     /// Another tab was shown
     tab_shown,
+    /// The document's signatures were checked, on opening or saving it
+    signatures_checked: signature_status.Summary,
 };
 
 allocator: Allocator,
@@ -628,6 +631,17 @@ fn tabShown(self: *const Sidebar, tab: Tab) bool {
 pub fn refreshSignatures(self: *Sidebar, io: std.Io, path: [:0]const u8, password: ?[:0]const u8) void {
     self.signatures.load(self.doc);
     self.signatures.check(io, path, password);
+}
+
+/// Show the Signatures tab, if the document has any
+pub fn showSignatures(self: *Sidebar) void {
+    if (c.gtk_stack_page_get_visible(self.signatures.page) == 0) return;
+    c.gtk_stack_set_visible_child_name(self.stack, "signatures");
+}
+
+/// Tell the window what the signatures checked say together
+pub fn signaturesChecked(self: *Sidebar, summary: signature_status.Summary) void {
+    self.emit(.{ .signatures_checked = summary });
 }
 
 /// Show `page` from `y_pt` down, as a click in a tab does
