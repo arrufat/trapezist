@@ -265,17 +265,37 @@ var trust_lock: mupdf.Mutex = .{};
 var trust_store: ?*ssl.X509_STORE = null;
 var stream_method: ?*ssl.BIO_METHOD = null;
 
-/// The roots signatures are trusted by: the system's, for any purpose, as OpenSSL finds
-/// them. Kept for the process's life.
+/// Authorities the EU Trusted Lists grant, missing from systems' roots; from
+/// signing/update-trusted.py
+const eu_trusted = @embedFile("signing/trusted.pem");
+
+/// What signatures are trusted by: the system's roots, for any purpose, as OpenSSL finds
+/// them, and `eu_trusted`, which are mostly not roots. Kept for the process's life.
 fn trustStore() Error!*ssl.X509_STORE {
     trust_lock.lock();
     defer trust_lock.unlock();
     if (trust_store) |s| return s;
     const s = ssl.X509_STORE_new() orelse return error.OutOfMemory;
+    errdefer ssl.X509_STORE_free(s);
     // Without system roots nothing is trusted, which checking then says
     _ = ssl.X509_STORE_set_default_paths(s);
+    try addCerts(s, eu_trusted);
+    // A chain may end at one of eu_trusted
+    _ = ssl.X509_STORE_set_flags(s, ssl.X509_V_FLAG_PARTIAL_CHAIN);
     trust_store = s;
     return s;
+}
+
+/// Trust each certificate of `pem`
+fn addCerts(store: *ssl.X509_STORE, pem: []const u8) Error!void {
+    const bio = ssl.BIO_new_mem_buf(pem.ptr, std.math.cast(c_int, pem.len) orelse return error.OutOfMemory) orelse return error.OutOfMemory;
+    defer _ = ssl.BIO_free(bio);
+    while (ssl.PEM_read_bio_X509(bio, null, null, null)) |x| {
+        defer ssl.X509_free(x);
+        if (ssl.X509_STORE_add_cert(store, x) != 1) return error.OutOfMemory;
+    }
+    // Reading stops at the end with an error queued
+    ssl.ERR_clear_error();
 }
 
 /// Trust `x` as a root, beside the system's
@@ -794,6 +814,37 @@ test "a signature's certificate is trusted through its issuers, while in its tim
     defer expired.deinit(std.testing.allocator);
     try std.testing.expect(expired.intact);
     try std.testing.expectEqual(Trust.expired, expired.trust);
+}
+
+test "a signature is trusted through an issuing authority trusted on its own, as the EU lists give" {
+    if (comptime !available) return error.SkipZigTest;
+    const ctx = mupdf.Ctx.init(0) orelse return error.OutOfMemory;
+    defer ctx.deinit();
+    const fz = mupdf.context(ctx);
+    const data = "The parties agree to the terms below.";
+
+    const root = try TestPki.issue("Untrusted Root CA", null, "critical,keyCertSign,cRLSign", true);
+    defer root.deinit();
+    const ca = try TestPki.issue("Listed Issuing CA", root, "critical,keyCertSign,cRLSign", true);
+    defer ca.deinit();
+    const leaf = try TestPki.issue("Test Signer", ca, "critical,digitalSignature,nonRepudiation", false);
+    defer leaf.deinit();
+    // The signature carries its root, which isn't trusted
+    const sig = try testSignature(fz, leaf, &.{ ca.cert, root.cert }, data);
+    defer std.testing.allocator.free(sig);
+    try trustForTesting(ca.cert);
+    const result = try checkOver(fz, sig, data);
+    defer result.deinit(std.testing.allocator);
+    try std.testing.expectEqual(Trust.trusted, result.trust);
+}
+
+test "the EU lists' authorities are read" {
+    if (comptime !available) return error.SkipZigTest;
+    const store = ssl.X509_STORE_new() orelse return error.OutOfMemory;
+    defer ssl.X509_STORE_free(store);
+    try addCerts(store, eu_trusted);
+    const objs = ssl.X509_STORE_get0_objects(store);
+    try std.testing.expect(stack.num(objs) > 0);
 }
 
 test "MuPDF's signer signs what it reads, as PAdES, with the issuers" {
