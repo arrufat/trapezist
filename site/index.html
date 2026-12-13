@@ -45,6 +45,8 @@
       <li><strong>Compression, repair</strong> and <strong>password protection</strong> with AES-256</li>
       <li><strong>Flattening</strong> of annotations and form fields into the page</li>
       <li><strong>Bookmarks</strong> and document properties</li>
+      <li><strong>Compare</strong> two versions of a PDF side by side</li>
+      <li><strong>Recognize text (OCR)</strong> on scanned pages</li>
       <li><strong>Export</strong> to Word, OpenDocument, HTML, text or images</li>
       <li><strong>Undo and redo</strong> for every change</li>
     </ul>
@@ -54,7 +56,7 @@
          alt="A paper with highlights, a framed figure and a note, listed in the sidebar">
     <ul class="card">
       <li>Highlights, notes, shapes, freehand drawing, pictures and stamps, with replies</li>
-      <li>Forms filled in from the keyboard, and saved signatures placed with a click</li>
+      <li>Create and fill in forms, export form data, and place saved signatures with a click</li>
       <li>A dark mode that keeps colours recognizable</li>
       <li>Ebooks with a choice of typeface and text size</li>
       <li>Dual pages and right-to-left reading</li>
@@ -68,7 +70,8 @@
           The <a href="https://github.com/arrufat/trapezist/releases/latest/download/trapezist-x86_64.flatpak">Flatpak bundle</a>
           needs the GNOME runtime from Flathub:
         </p>
-        <pre>flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+        <pre>flatpak remote-add --user --if-not-exists flathub \
+  https://dl.flathub.org/repo/flathub.flatpakrepo
 flatpak install --user trapezist-x86_64.flatpak</pre>
         <p>
           Or the <a href="https://github.com/arrufat/trapezist/releases/latest/download/Trapezist-x86_64.AppImage">AppImage</a>,
@@ -78,10 +81,26 @@ flatpak install --user trapezist-x86_64.flatpak</pre>
       <section>
         <h3>Windows</h3>
         <p>
-          The <a href="https://github.com/arrufat/trapezist/releases/latest/download/trapezist-setup-x86_64.exe">installer</a>
-          needs no admin rights. There is also a
+          Recommended (automatic updates, no SmartScreen warning):
+        </p>
+        <p>
+          <a class="store-badge" href="https://apps.microsoft.com/detail/9P5HSJSN2XR9" aria-label="Get it from Microsoft">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 64" width="135" height="48" role="img" aria-label="Get it from Microsoft">
+              <rect x=".5" y=".5" width="179" height="63" rx="6" fill="#000" stroke="#767676"/>
+              <rect x="16" y="19" width="12" height="12" fill="#f25022"/>
+              <rect x="30" y="19" width="12" height="12" fill="#7fba00"/>
+              <rect x="16" y="33" width="12" height="12" fill="#00a4ef"/>
+              <rect x="30" y="33" width="12" height="12" fill="#ffb900"/>
+              <text x="53" y="25" fill="#fff" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" font-weight="400">Get it from</text>
+              <text x="53" y="45" fill="#fff" font-family="'Segoe UI', system-ui, sans-serif" font-size="21" font-weight="600">Microsoft</text>
+            </svg>
+          </a>
+        </p>
+        <p>
+          Or download the <a href="https://github.com/arrufat/trapezist/releases/latest/download/trapezist-setup-x86_64.exe">installer</a>
+          (no admin rights needed) or
           <a href="https://github.com/arrufat/trapezist/releases/latest/download/trapezist-windows-x86_64.zip">portable zip</a>.
-          The releases aren't signed yet: when SmartScreen warns, choose
+          The direct downloads aren't signed yet: when SmartScreen warns, choose
           <em>More info &gt; Run anyway</em>.
         </p>
       </section>

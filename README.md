@@ -61,13 +61,14 @@ And for everyday reading and review:
 
 ### Windows
 
-Download the installer from the
+Install from the [Microsoft Store](https://apps.microsoft.com/detail/9P5HSJSN2XR9)
+(recommended: automatic updates and no SmartScreen warning), or download the installer from the
 [latest release](https://github.com/arrufat/trapezist/releases/latest/download/trapezist-setup-x86_64.exe),
 or the portable zip from the [releases page](https://github.com/arrufat/trapezist/releases).
 
-The installer doesn't need admin rights, and can offer Trapezist for its file types in
+The direct installer doesn't need admin rights, and can offer Trapezist for its file types in
 **Open with** and **Settings > Default apps**. Uninstalling removes everything it added.
-The releases aren't signed yet, so Windows SmartScreen warns about them: choose
+The direct downloads aren't signed yet, so Windows SmartScreen warns about them: choose
 **More info > Run anyway**.
 
 ### Linux
