@@ -400,6 +400,7 @@ pub fn addField(self: Edit, page_index: usize, kind: Document.FieldKind, rect: R
     const mk = (try self.call(.pdf_dict_put_dict, .{ obj, name("MK"), @as(c_int, 2) })).?;
     try self.putGray(mk, "BC", 0);
     try self.putGray(mk, "BG", 1);
+    try mupdf.turnWithPage(self.fz, page, obj);
     const bs = (try self.call(.pdf_dict_put_dict, .{ obj, name("BS"), @as(c_int, 2) })).?;
     try self.call(.pdf_dict_put_int, .{ bs, name("W"), @as(i64, 1) });
     try self.call(.pdf_dict_put, .{ bs, name("S"), name("S") });
@@ -456,10 +457,9 @@ pub fn signField(self: Edit, page_index: usize, target: SignTarget, signer: *mc.
     // None for a field without size, an invisible signature
     const appearance = if (mc.fz_is_empty_rect(rect) != 0) null else try signatureAppearance(self.fz, rect, opts, shown);
     defer mc.fz_drop_display_list(self.fz, appearance);
-    // Turned against the page's /Rotate, which MuPDF's signing doesn't do; drop once it does
+    // Turned as the widget is, which MuPDF's signing doesn't do; drop once it does
     if (appearance) |list| {
-        const rotate = try self.call(.pdf_to_int, .{try self.call(.pdf_dict_get_inheritable, .{ page.obj, name("Rotate") })});
-        const turn = mc.fz_rotate(@floatFromInt(@mod(rotate, 360)));
+        const turn = mc.fz_rotate(@floatFromInt(try mupdf.widgetTurn(self.fz, annot)));
         try self.call(.pdf_set_annot_appearance_from_display_list, .{ annot, "N", null, turn, list });
     }
     try self.call(.pdf_sign_signature_with_appearance, .{ annot, signer, self.now, null });
@@ -518,6 +518,7 @@ fn addSignatureField(self: Edit, page: *Page, rect: Rect, lock: bool) Error!*Ann
     try self.call(.pdf_dict_put, .{ obj, name("FT"), name("Sig") });
     try self.call(.pdf_dict_put_int, .{ obj, name("F"), @as(i64, mc.PDF_ANNOT_IS_PRINT) });
     try self.call(.pdf_dict_put_text_string, .{ obj, name("DA"), "/Helv 0 Tf 0 g" });
+    try mupdf.turnWithPage(self.fz, page, obj);
     if (lock) {
         const l = (try self.call(.pdf_dict_put_dict, .{ obj, name("Lock"), @as(c_int, 1) })).?;
         try self.call(.pdf_dict_put, .{ l, name("Action"), name("All") });

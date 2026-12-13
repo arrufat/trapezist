@@ -331,6 +331,29 @@ pub fn markFieldDirty(fz: *Context, field: ?*Obj, depth: usize) Error!void {
     for (0..try arrayLen(fz, kids)) |i| try markFieldDirty(fz, try arrayGet(fz, kids, i), depth + 1);
 }
 
+/// How far widget `annot` is drawn turned, counter-clockwise: its /MK /R, else its page's
+/// /Rotate, as a widget upright on a page stored turned is
+pub fn widgetTurn(fz: *Context, annot: *c.pdf_annot) Error!i32 {
+    const obj = c.pdf_annot_obj(fz, annot);
+    if (try get(fz, try get(fz, obj, "MK"), "R")) |r| return @mod(try call(fz, .pdf_to_int, .{r}), 360);
+    const page = c.pdf_annot_page(fz, annot) orelse return 0;
+    return pageTurn(fz, page);
+}
+
+/// The page's /Rotate, from 0 to 270
+fn pageTurn(fz: *Context, page: *c.pdf_page) Error!i32 {
+    return @mod(try call(fz, .pdf_to_int, .{try call(fz, .pdf_dict_get_inheritable, .{ page.obj, pdfName("Rotate") })}), 360);
+}
+
+/// Give a new widget on `page` the page's /Rotate as its /MK /R, so MuPDF draws it
+/// upright as the page shows
+pub fn turnWithPage(fz: *Context, page: *c.pdf_page, obj: ?*Obj) Error!void {
+    const rotate = try pageTurn(fz, page);
+    if (rotate == 0) return;
+    const mk = try get(fz, obj, "MK") orelse (try call(fz, .pdf_dict_put_dict, .{ obj, pdfName("MK"), @as(c_int, 1) })).?;
+    try call(fz, .pdf_dict_put_int, .{ mk, pdfName("R"), @as(i64, rotate) });
+}
+
 /// Redraw the changed widgets of `field`, or of every field if null, on pages not open.
 /// MuPDF redraws a widget when its page next loads, but a document saved before then
 /// keeps the old look.

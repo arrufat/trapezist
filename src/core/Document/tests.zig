@@ -5011,6 +5011,33 @@ test "signing with a certificate saves a PAdES signature over the file, and a se
     }
 }
 
+test "a field added on a page stored turned is drawn upright, in the box as shown" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+    const path = tmpPath("trapezist_field_rotated_test.pdf");
+    const saved = tmpPath("trapezist_field_rotated_test_saved.pdf");
+    defer for ([_][:0]const u8{ path, saved }) |p| std.Io.Dir.deleteFileAbsolute(io, p) catch {};
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Rotate 90 >>",
+    });
+    {
+        const doc = try Document.open(alloc, io, path, null, &err_buf);
+        defer doc.deinit();
+        const obj = try doc.addField(0, .text, .{ .x0 = 72, .y0 = 72, .x1 = 372, .y1 = 102 }, null);
+        try doc.setTextWidgetValue(0, obj, "Upright");
+        try doc.save(saved, true);
+    }
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, saved, alloc, .limited(16 * 1024 * 1024));
+    defer alloc.free(bytes);
+    // Turned back by the page's rotation, which MuPDF reads from /MK /R
+    try std.testing.expect(std.mem.find(u8, bytes, "/R 90") != null);
+    try std.testing.expect(std.mem.find(u8, bytes, "/BBox[0 0 300 30]") != null);
+    try std.testing.expect(std.mem.find(u8, bytes, "/Matrix[0 1 -1 0 ") != null);
+}
+
 test "a signature on a page stored turned is drawn upright where it was put" {
     if (comptime !signing.available) return error.SkipZigTest;
     const alloc = std.testing.allocator;
