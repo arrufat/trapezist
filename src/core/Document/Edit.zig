@@ -456,7 +456,13 @@ pub fn signField(self: Edit, page_index: usize, target: SignTarget, signer: *mc.
     // None for a field without size, an invisible signature
     const appearance = if (mc.fz_is_empty_rect(rect) != 0) null else try signatureAppearance(self.fz, rect, opts, shown);
     defer mc.fz_drop_display_list(self.fz, appearance);
-    try self.call(.pdf_sign_signature_with_appearance, .{ annot, signer, self.now, appearance });
+    // Turned against the page's /Rotate, which MuPDF's signing doesn't do; drop once it does
+    if (appearance) |list| {
+        const rotate = try self.call(.pdf_to_int, .{try self.call(.pdf_dict_get_inheritable, .{ page.obj, name("Rotate") })});
+        const turn = mc.fz_rotate(@floatFromInt(@mod(rotate, 360)));
+        try self.call(.pdf_set_annot_appearance_from_display_list, .{ annot, "N", null, turn, list });
+    }
+    try self.call(.pdf_sign_signature_with_appearance, .{ annot, signer, self.now, null });
     // MuPDF starts a new increment for any change after signing (ensure_incremental_xref),
     // which the signature wouldn't cover; these changes, and the dates saving updates, are
     // the signature's own. Document clears this after saving. Drop it, but for the dates,

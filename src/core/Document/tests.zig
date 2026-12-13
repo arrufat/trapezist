@@ -5011,6 +5011,48 @@ test "signing with a certificate saves a PAdES signature over the file, and a se
     }
 }
 
+test "a signature on a page stored turned is drawn upright where it was put" {
+    if (comptime !signing.available) return error.SkipZigTest;
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+    const path = tmpPath("trapezist_sign_rotated_test.pdf");
+    const signed = tmpPath("trapezist_sign_rotated_test_signed.pdf");
+    defer for ([_][:0]const u8{ path, signed }) |p| std.Io.Dir.deleteFileAbsolute(io, p) catch {};
+    const cert = try testCertificate();
+    defer cert.deinit();
+    const rect: geometry.RectPt = .{ .x0 = 72, .y0 = 72, .x1 = 272, .y1 = 122 };
+    // The appearance keeps the box's shape as shown, turned back by the page's /Rotate
+    inline for (.{ .{ 90, "/Matrix[0 1 -1 0 0 0]" }, .{ 180, "/Matrix[-1 0 0 -1 0 0]" }, .{ 270, "/Matrix[0 -1 1 0 0 0]" } }) |case| {
+        try writePdf(io, path, &.{
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            std.fmt.comptimePrint("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Rotate {d} >>", .{case[0]}),
+        });
+        var obj: i32 = undefined;
+        {
+            const doc = try Document.open(alloc, io, path, null, &err_buf);
+            defer doc.deinit();
+            obj = try doc.signWithCertificate(0, .{ .rect = rect }, cert, .{ .text = "Signed by Test Signer" }, signed);
+        }
+        const doc = try Document.open(alloc, io, signed, null, &err_buf);
+        defer doc.deinit();
+        const sigs = try doc.signatures(alloc);
+        defer Document.freeSignatures(alloc, sigs);
+        try std.testing.expect(sigs[0].check.?.intact);
+        const at = doc.findAnnot(.{ .page_index = 0, .obj_num = obj }).?.rect;
+        try std.testing.expectApproxEqAbs(rect.x0, at.x0, 0.01);
+        try std.testing.expectApproxEqAbs(rect.y0, at.y0, 0.01);
+        try std.testing.expectApproxEqAbs(rect.x1, at.x1, 0.01);
+        try std.testing.expectApproxEqAbs(rect.y1, at.y1, 0.01);
+
+        const bytes = try std.Io.Dir.cwd().readFileAlloc(io, signed, alloc, .limited(16 * 1024 * 1024));
+        defer alloc.free(bytes);
+        try std.testing.expect(std.mem.find(u8, bytes, "/BBox[0 0 200 50]") != null);
+        try std.testing.expect(std.mem.find(u8, bytes, case[1]) != null);
+    }
+}
+
 test "a signature is checked: intact until a byte it covers changes, and by whose certificate" {
     if (comptime !signing.available) return error.SkipZigTest;
     const alloc = std.testing.allocator;

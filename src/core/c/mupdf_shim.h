@@ -70,6 +70,7 @@ extern "C" {
     DO(pdf_set_annot_default_appearance, (fz_context *fz, pdf_annot *annot, const char *font, float size, int n, const float *color), (fz, annot, font, size, n, color)) \
     DO(pdf_set_annot_opacity, (fz_context *fz, pdf_annot *annot, float opacity), (fz, annot, opacity)) \
     DO(pdf_set_annot_icon_name, (fz_context *fz, pdf_annot *annot, const char *name), (fz, annot, name)) \
+    DO(pdf_set_annot_appearance_from_display_list, (fz_context *fz, pdf_annot *annot, const char *appearance, const char *state, fz_matrix ctm, fz_display_list *list), (fz, annot, appearance, state, ctm, list)) \
     DO(pdf_set_annot_appearance, (fz_context *fz, pdf_annot *annot, const char *appearance, const char *state, fz_matrix ctm, fz_rect bbox, pdf_obj *res, fz_buffer *contents), (fz, annot, appearance, state, ctm, bbox, res, contents)) \
     DO(pdf_set_annot_field_value, (fz_context *fz, pdf_document *doc, pdf_annot *annot, const char *text, int ignore_triggers), (fz, doc, annot, text, ignore_triggers)) \
     DO(pdf_annot_line, (fz_context *fz, pdf_annot *annot, fz_point *a, fz_point *b), (fz, annot, a, b)) \
