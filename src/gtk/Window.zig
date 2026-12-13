@@ -141,8 +141,6 @@ tools: Tools = .{},
 cropping: Cropping = .{},
 comparing: Comparing = .{},
 recognizing: Recognizing = .{},
-/// Signing the document with a certificate, on a thread of its own
-signing: ?*SignWithCertificate.Signing = null,
 bookmarks: Bookmarks = .{},
 layout: Layout,
 cache: ui.TextureCache,
@@ -608,7 +606,6 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
     self.tools.exporting.stop(update_ui);
     self.cropping.stop(false);
     self.recognizing.stop(false);
-    if (self.signing) |s| s.finishNow(update_ui);
     self.comparing.documentClosed();
     // The Properties dialog edits this document, so close it first
     if (self.properties_dialog) |dialog| {

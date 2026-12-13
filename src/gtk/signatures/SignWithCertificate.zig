@@ -46,11 +46,13 @@ pub const Job = struct {
 
     /// How it signs and shows, its details written in `buf`
     fn options(job: *const Job, buf: []u8) Document.SignOptions {
-        var opts = signOptions(job.appearance, job.image_path, job.ink, details(job.holder, job.chosen.reason, job.chosen.location, buf));
-        opts.reason = job.chosen.reason;
-        opts.location = job.chosen.location;
+        const shown = signOptions(job.appearance, job.image_path, job.ink, details(job.holder, job.chosen.reason, job.chosen.location, buf));
+        var opts = job.chosen.options();
+        opts.image_path = shown.image_path;
+        opts.show_name = shown.show_name;
+        opts.ink = shown.ink;
+        opts.text = shown.text;
         opts.lock_fields = job.lock_fields;
-        opts.timestamp_url = settings.timestampServer();
         return opts;
     }
 };
@@ -386,7 +388,7 @@ fn unlock(state: *State, password: [:0]const u8, quietly: bool) void {
             error.NotPkcs12 => tr("Not a certificate file"),
             error.NoKey => tr("The file has no private key to sign with"),
             error.NoCertificate => tr("The file has no certificate"),
-            error.Unreadable, error.Unavailable, error.SigningFailed, error.NotSignature, error.TimestampFailed, error.OutOfMemory => tr("The certificate file can't be read"),
+            error.Unreadable, error.Unavailable, error.SigningFailed, error.NotSignature, error.OutOfMemory => tr("The certificate file can't be read"),
         }, null, true);
     };
     // Kept only if fit to sign with
@@ -519,94 +521,34 @@ fn askWhereToSave(job: *Job) void {
 }
 
 fn onSaveChosen(job: *Job, path: ?[:0]const u8) void {
-    const dest = path orelse return job.deinit();
-    const w = job.window;
-    if (w.doc != job.doc) return job.deinit();
-    Signing.start(job, dest) catch {
-        job.deinit();
-        w.showToast(tr("Couldn't sign the document"));
-    };
+    defer job.deinit();
+    sign(job, path orelse return);
 }
 
-/// Signing and saving on a thread of its own, as the timestamp server is asked over the
-/// network, with the window insensitive meanwhile; closing the document waits for it
-pub const Signing = struct {
-    job: *Job,
-    dest: [:0]u8,
-    own_file: bool,
-    thread: std.Thread = undefined,
-    result: Document.SignError!Document.SignResult = error.SignFailed,
-    /// The document closed meanwhile, maybe with its window
-    closed: bool = false,
+fn sign(job: *Job, dest: [:0]const u8) void {
+    const w = job.window;
+    const doc = w.doc orelse return;
+    if (doc != job.doc) return;
+    const session = &w.session;
+    const own_file = if (session.path) |p| std.mem.eql(u8, p, dest) else false;
 
-    fn start(job: *Job, path: [:0]const u8) !void {
-        const w = job.window;
-        const self = try gpa.create(Signing);
-        errdefer gpa.destroy(self);
-        const dest = try gpa.dupeSentinel(u8, path, 0);
-        errdefer gpa.free(dest);
-        const own_file = if (w.session.path) |p| std.mem.eql(u8, p, dest) else false;
-        self.* = .{ .job = job, .dest = dest, .own_file = own_file };
-        // Writing its own file, it mustn't reload as if changed elsewhere
-        if (own_file) w.session.watch(null);
-        self.thread = std.Thread.spawn(.{}, run, .{self}) catch |e| {
-            if (own_file) w.session.watch(w.session.path);
-            return e;
-        };
-        w.signing = self;
-        c.gtk_widget_set_sensitive(ui.cast(*c.GtkWidget, w.split_view), 0);
-        w.progress.show(self, tr("Signing"), null);
-    }
-
-    fn run(self: *Signing) void {
-        const job = self.job;
-        var text_buf: [1024]u8 = undefined;
-        self.result = job.doc.signWithCertificate(job.page, job.target, job.chosen.cert, job.options(&text_buf), self.dest);
-        _ = c.g_idle_add_once(&done, self);
-    }
-
-    /// Wait for it, as the document is closing, its window too unless `update_ui`; its
-    /// end then only frees it
-    pub fn finishNow(self: *Signing, update_ui: bool) void {
-        self.settle(update_ui);
-        self.closed = true;
-    }
-
-    fn settle(self: *Signing, update_ui: bool) void {
-        self.thread.join();
-        const w = self.job.window;
-        w.signing = null;
-        if (!update_ui) return;
-        c.gtk_widget_set_sensitive(ui.cast(*c.GtkWidget, w.split_view), 1);
-        w.progress.hide(self);
-    }
-
-    fn done(data: ?*anyopaque) callconv(.c) void {
-        const self: *Signing = @ptrCast(@alignCast(data.?));
-        defer {
-            self.job.deinit();
-            gpa.free(self.dest);
-            gpa.destroy(self);
-        }
-        if (self.closed) return;
-        self.settle(true);
-        const w = self.job.window;
-        const session = &w.session;
-        const signed = self.result catch |err| {
-            w.showDocError(switch (err) {
-                error.WouldBreakSignatures => tr("This document can only be saved whole, which would break its signatures"),
-                error.SaveFailed => tr("Couldn't save the signed copy"),
-                error.SignFailed, error.NotPdf, error.OutOfMemory => tr("Couldn't sign the document"),
-            });
-            // It holds a signature that was never made, which saving would make
-            if (err == error.SaveFailed) session.reload() else if (self.own_file) session.watch(session.path);
-            return;
-        };
-        // The copy's signed state, not this one's: more changes would go after the signature
-        session.openCopy(self.dest);
-        w.showToast(if (signed.timestamp_failed) sig_status.unstamped() else tr("Document signed"));
-    }
-};
+    var text_buf: [1024]u8 = undefined;
+    // Writing its own file, it mustn't reload as if changed elsewhere
+    if (own_file) session.watch(null);
+    const signed = doc.signWithCertificate(job.page, job.target, job.chosen.cert, job.options(&text_buf), dest) catch |err| {
+        w.showDocError(switch (err) {
+            error.WouldBreakSignatures => tr("This document can only be saved whole, which would break its signatures"),
+            error.SaveFailed => tr("Couldn't save the signed copy"),
+            error.SignFailed, error.NotPdf, error.OutOfMemory => tr("Couldn't sign the document"),
+        });
+        // It holds a signature that was never made, which saving would make
+        if (err == error.SaveFailed) session.reload() else if (own_file) session.watch(session.path);
+        return;
+    };
+    // The copy's signed state, not this one's: more changes would go after the signature
+    session.openCopy(dest);
+    w.showToast(if (signed.timestamp_failed) sig_status.unstamped() else tr("Document signed"));
+}
 
 /// The lines beside the signature: who, when, why and where
 fn details(holder: [:0]const u8, reason: []const u8, location: []const u8, buf: []u8) [:0]const u8 {

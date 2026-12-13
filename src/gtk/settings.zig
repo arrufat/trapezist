@@ -37,7 +37,7 @@ pub const Settings = struct {
     /// The PKCS#12 file last signed with, NUL-terminated; empty for none
     certificate_path: [std.fs.max_path_bytes]u8 = @splat(0),
     /// Where certificate signatures are timestamped; empty for nowhere
-    timestamp_server: [256]u8 = default_timestamp_server,
+    timestamp_server: [256]u8 = @splat(0),
     /// What a certificate signature last showed
     signature_appearance: SignatureAppearance = .full,
     /// The colour handwritten signatures are put in; null for as drawn
@@ -92,8 +92,7 @@ pub fn setOcrLanguage(code: []const u8) void {
 
 /// The PKCS#12 file last signed with, if any
 pub fn certificatePath() ?[:0]const u8 {
-    const path = std.mem.sliceTo(&current.certificate_path, 0);
-    return if (path.len > 0) current.certificate_path[0..path.len :0] else null;
+    return nonEmpty(&current.certificate_path);
 }
 
 pub fn setCertificatePath(path: []const u8) void {
@@ -109,19 +108,15 @@ fn writeFixed(key: [:0]const u8, buf: []u8, value: []const u8) void {
     write(key, c.g_variant_new_string(@ptrCast(buf.ptr)));
 }
 
-/// Free, with no account, and trusted by the system's roots, so its timestamps check
-const default_timestamp_server = fixed(256, "http://timestamp.digicert.com");
-
-fn fixed(comptime n: usize, comptime text: []const u8) [n]u8 {
-    var buf: [n]u8 = @splat(0);
-    @memcpy(buf[0..text.len], text);
-    return buf;
-}
-
 /// The server certificate signatures are timestamped by; null for none
 pub fn timestampServer() ?[:0]const u8 {
-    const url = std.mem.sliceTo(&current.timestamp_server, 0);
-    return if (url.len > 0) current.timestamp_server[0..url.len :0] else null;
+    return nonEmpty(&current.timestamp_server);
+}
+
+/// The string in zero-padded `buf`, null if empty
+fn nonEmpty(buf: []const u8) ?[:0]const u8 {
+    const len = std.mem.findScalar(u8, buf, 0) orelse return null;
+    return if (len > 0) buf[0..len :0] else null;
 }
 
 /// String setting `key` into `buf`, zero-padded; empty if it doesn't fit

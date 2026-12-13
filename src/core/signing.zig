@@ -30,18 +30,21 @@ pub const Error = error{
     SigningFailed,
     /// Bytes that aren't a CMS signature
     NotSignature,
-    /// The timestamp server couldn't be reached or gave no token for the signature
-    TimestampFailed,
     OutOfMemory,
 };
+
+/// The timestamp server couldn't be reached or gave no token for the signature, which is
+/// then made without
+const StampError = error{ TimestampFailed, OutOfMemory };
 
 const Key = if (available) ssl.EVP_PKEY else anyopaque;
 const X509 = if (available) ssl.X509 else anyopaque;
 const X509Stack = if (available) ssl.struct_stack_st_X509 else anyopaque;
 
-/// Room left in the signature's placeholder past what a signature takes without one, for
-/// an RFC 3161 timestamp token and the server's certificates
-const timestamp_room = 16 * 1024;
+/// Room left in the signature's placeholder past what a dry run takes: for a signature
+/// a little longer, and with a timestamp server, its token and certificates
+const spare_room: usize = 8 * 1024;
+const timestamp_room: usize = 16 * 1024;
 
 /// A timestamp server (RFC 3161), asked for a token over each signature made
 pub const Tsa = struct {
@@ -148,7 +151,7 @@ pub const Certificate = struct {
         var dry: Cms = try .begin(s.cert);
         const empty = try dry.finish(gpa, null);
         defer gpa.free(empty);
-        s.max_size = empty.len + timestamp_room;
+        s.max_size = empty.len + if (tsa != null) timestamp_room else spare_room;
         return &s.base;
     }
 };
@@ -330,8 +333,8 @@ fn trustOf(leaf: *X509, certs: ?*X509Stack, at: ?i64) Error!Trust {
 // ---- Timestamps (RFC 3161), over a signature's value: PAdES B-T ----
 
 /// Have `tsa` timestamp the first signature of `cms`, made but not yet encoded
-fn addTimestamp(cms: *ssl.CMS_ContentInfo, tsa: Tsa) Error!void {
-    const si = firstSignerInfo(cms) orelse return error.SigningFailed;
+fn addTimestamp(cms: *ssl.CMS_ContentInfo, tsa: Tsa) StampError!void {
+    const si = firstSignerInfo(cms) orelse return error.TimestampFailed;
     var imprint: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(octets(ssl.CMS_SignerInfo_get0_signature(si)), &imprint, .{});
     var nonce: u64 = undefined;
@@ -349,7 +352,7 @@ fn addTimestamp(cms: *ssl.CMS_ContentInfo, tsa: Tsa) Error!void {
 }
 
 /// A request for a token over SHA-256 `imprint`, with the server's certificate, DER-encoded
-fn timestampRequest(allocator: Allocator, imprint: *const [32]u8, nonce: u64) Error![]u8 {
+fn timestampRequest(allocator: Allocator, imprint: *const [32]u8, nonce: u64) StampError![]u8 {
     const req = ssl.TS_REQ_new() orelse return error.OutOfMemory;
     defer ssl.TS_REQ_free(req);
     const msg = ssl.TS_MSG_IMPRINT_new() orelse return error.OutOfMemory;
@@ -368,14 +371,12 @@ fn timestampRequest(allocator: Allocator, imprint: *const [32]u8, nonce: u64) Er
         ssl.TS_REQ_set_cert_req(req, 1) != 1) return error.TimestampFailed;
     var out: [*c]u8 = null;
     const len = ssl.i2d_TS_REQ(req, &out);
-    if (len <= 0) return error.TimestampFailed;
-    defer ssl.CRYPTO_free(out, null, 0);
-    return allocator.dupe(u8, out[0..@intCast(len)]);
+    return ownDer(allocator, out, len, error.TimestampFailed);
 }
 
 /// The token of `response`, DER-encoded, if granted over `imprint` with `nonce`; whether
 /// its server is trusted is for checking to say
-fn tokenOf(allocator: Allocator, response: []const u8, imprint: *const [32]u8, nonce: u64) Error![]u8 {
+fn tokenOf(allocator: Allocator, response: []const u8, imprint: *const [32]u8, nonce: u64) StampError![]u8 {
     var p: [*c]const u8 = response.ptr;
     const resp = ssl.d2i_TS_RESP(null, &p, std.math.cast(c_long, response.len) orelse return error.TimestampFailed) orelse return error.TimestampFailed;
     defer ssl.TS_RESP_free(resp);
@@ -388,7 +389,13 @@ fn tokenOf(allocator: Allocator, response: []const u8, imprint: *const [32]u8, n
     if (ssl.ASN1_INTEGER_get_uint64(&got, ssl.TS_TST_INFO_get_nonce(tst)) != 1 or got != nonce) return error.TimestampFailed;
     var out: [*c]u8 = null;
     const len = ssl.i2d_PKCS7(ssl.TS_RESP_get_token(resp) orelse return error.TimestampFailed, &out);
-    if (len <= 0) return error.TimestampFailed;
+    return ownDer(allocator, out, len, error.TimestampFailed);
+}
+
+/// A copy of the `len` bytes OpenSSL encoded at `out`, which it frees; `fail` if it
+/// encoded none
+fn ownDer(allocator: Allocator, out: [*c]u8, len: c_int, comptime fail: anytype) (error{OutOfMemory} || @TypeOf(fail))![]u8 {
+    if (len <= 0) return fail;
     defer ssl.CRYPTO_free(out, null, 0);
     return allocator.dupe(u8, out[0..@intCast(len)]);
 }
@@ -429,19 +436,14 @@ fn tokenHolds(token: *ssl.PKCS7, tst: *ssl.TS_TST_INFO, si: *ssl.CMS_SignerInfo)
     ssl.X509_ALGOR_get0(&obj, null, null, ssl.TS_MSG_IMPRINT_get_algo(ssl.TS_TST_INFO_get_msg_imprint(tst)));
     const md = ssl.EVP_get_digestbyobj(obj) orelse return false;
     const value = octets(ssl.CMS_SignerInfo_get0_signature(si));
-    const imprint: [*]u8 = @ptrCast(ssl.CRYPTO_malloc(ssl.EVP_MAX_MD_SIZE, null, 0) orelse return error.OutOfMemory);
+    var digest: [ssl.EVP_MAX_MD_SIZE]u8 = undefined;
     var len: c_uint = 0;
-    if (ssl.EVP_Digest(value.ptr, value.len, imprint, &len, md, null) != 1) {
-        ssl.CRYPTO_free(imprint, null, 0);
-        return false;
-    }
+    if (ssl.EVP_Digest(value.ptr, value.len, &digest, &len, md, null) != 1) return false;
 
-    const ctx = ssl.TS_VERIFY_CTX_new() orelse {
-        ssl.CRYPTO_free(imprint, null, 0);
-        return error.OutOfMemory;
-    };
+    const ctx = ssl.TS_VERIFY_CTX_new() orelse return error.OutOfMemory;
     defer ssl.TS_VERIFY_CTX_free(ctx);
     // The context frees both
+    const imprint: [*]u8 = @ptrCast(ssl.CRYPTO_memdup(&digest, len, null, 0) orelse return error.OutOfMemory);
     const store = try trustStore();
     _ = ssl.X509_STORE_up_ref(store);
     if (comptime @hasDecl(ssl, "TS_VERIFY_CTX_set0_store")) {
@@ -564,14 +566,12 @@ const Cms = struct {
         if (ssl.CMS_dataFinal(self.cms, self.bio) != 1) return error.SigningFailed;
         // Signed without it if the server fails, which the signer then says
         if (stamp) |st| addTimestamp(self.cms, st.tsa) catch |e| switch (e) {
-            error.OutOfMemory => return e,
-            else => st.failed = true,
+            error.OutOfMemory => return error.OutOfMemory,
+            error.TimestampFailed => st.failed = true,
         };
         var out: [*c]u8 = null;
         const n = ssl.i2d_CMS_ContentInfo(self.cms, &out);
-        if (n <= 0) return error.SigningFailed;
-        defer ssl.CRYPTO_free(out, null, 0);
-        return allocator.dupe(u8, out[0..@intCast(n)]);
+        return ownDer(allocator, out, n, error.SigningFailed);
     }
 
     fn abandon(self: *Cms) void {
@@ -771,9 +771,7 @@ pub const TestPki = struct {
         defer ssl.PKCS12_free(file);
         var out: [*c]u8 = null;
         const n = ssl.i2d_PKCS12(file, &out);
-        if (n <= 0) return error.TestPkiFailed;
-        defer ssl.CRYPTO_free(out, null, 0);
-        return std.testing.allocator.dupe(u8, out[0..@intCast(n)]);
+        return ownDer(std.testing.allocator, out, n, error.TestPkiFailed);
     }
 
     pub const Issued = struct {
@@ -822,18 +820,23 @@ pub const TestPki = struct {
     pub fn expire(cert: Issued, issuer: Issued) !void {
         _ = ssl.X509_gmtime_adj(ssl.X509_getm_notBefore(cert.cert), -2 * std.time.s_per_day);
         _ = ssl.X509_gmtime_adj(ssl.X509_getm_notAfter(cert.cert), -std.time.s_per_day);
-        if (ssl.X509_sign(cert.cert, issuer.key, ssl.EVP_sha256()) <= 0) return error.TestPkiFailed;
+        try resign(cert, issuer);
     }
 
     /// Make `cert` valid from `seconds` ago, as `issuer` (itself without) signs it again
     pub fn backdate(cert: Issued, issuer: ?Issued, seconds: c_long) !void {
         _ = ssl.X509_gmtime_adj(ssl.X509_getm_notBefore(cert.cert), -seconds);
-        if (ssl.X509_sign(cert.cert, (issuer orelse cert).key, ssl.EVP_sha256()) <= 0) return error.TestPkiFailed;
+        try resign(cert, issuer);
     }
 
     /// Make `cert` a timestamp server's, as `issuer` (itself without) signs it again
     pub fn forTimestamping(cert: Issued, issuer: ?Issued) !void {
         try addExt(cert.cert, ssl.NID_ext_key_usage, "critical,timeStamping");
+        try resign(cert, issuer);
+    }
+
+    /// Sign `cert` again after a change, as `issuer`, itself without
+    fn resign(cert: Issued, issuer: ?Issued) !void {
         if (ssl.X509_sign(cert.cert, (issuer orelse cert).key, ssl.EVP_sha256()) <= 0) return error.TestPkiFailed;
     }
 
@@ -844,13 +847,9 @@ pub const TestPki = struct {
     }
 };
 
-/// Sign `data` through `cert`'s MuPDF signer, as MuPDF does when saving
-fn signThroughMuPdf(fz: *mc.fz_context, cert: Certificate, data: []const u8) ![]u8 {
-    return signThroughMuPdfStamped(fz, cert, null, data);
-}
-
-/// As `signThroughMuPdf`, timestamped by `tsa` if given
-fn signThroughMuPdfStamped(fz: *mc.fz_context, cert: Certificate, tsa: ?Tsa, data: []const u8) ![]u8 {
+/// Sign `data` through `cert`'s MuPDF signer, as MuPDF does when saving, timestamped by
+/// `tsa` if given; `failed` says if that failed
+fn signThroughMuPdf(fz: *mc.fz_context, cert: Certificate, tsa: ?Tsa, data: []const u8, failed: ?*bool) ![]u8 {
     const s = try cert.signer(tsa);
     defer mc.pdf_drop_signer(fz, s);
     const stm = try mupdf.call(fz, .fz_open_memory, .{ data.ptr, data.len });
@@ -860,6 +859,7 @@ fn signThroughMuPdfStamped(fz: *mc.fz_context, cert: Certificate, tsa: ?Tsa, dat
     errdefer std.testing.allocator.free(out);
     const n = s.*.create_digest.?(fz, s, stm, out.ptr, out.len);
     if (n <= 0 or @as(usize, @intCast(n)) > room) return error.SigningFailed;
+    if (failed) |f| f.* = timestampFailed(s);
     return std.testing.allocator.realloc(out, @intCast(n));
 }
 
@@ -966,7 +966,7 @@ fn testSignatureStamped(fz: *mc.fz_context, leaf: TestPki.Issued, issuers: []con
     defer std.testing.allocator.free(file);
     const cert = try Certificate.open(file, "secret");
     defer cert.deinit();
-    return signThroughMuPdfStamped(fz, cert, tsa, data);
+    return signThroughMuPdf(fz, cert, tsa, data, null);
 }
 
 /// A timestamp server answering in process, as OpenSSL's responder, with `server`'s
@@ -996,9 +996,7 @@ const TestTsa = struct {
         defer ssl.TS_RESP_free(resp);
         var out: [*c]u8 = null;
         const n = ssl.i2d_TS_RESP(resp, &out);
-        if (n <= 0) return error.TestPkiFailed;
-        defer ssl.CRYPTO_free(out, null, 0);
-        return allocator.dupe(u8, out[0..@intCast(n)]);
+        return ownDer(allocator, out, n, error.TestPkiFailed);
     }
 
     fn now(_: ?*ssl.TS_RESP_CTX, _: ?*anyopaque, sec: [*c]c_long, usec: [*c]c_long) callconv(.c) c_int {
@@ -1101,16 +1099,11 @@ test "a signature is made without its timestamp when the server fails, which the
     defer std.testing.allocator.free(file);
     const cert = try Certificate.open(file, "secret");
     defer cert.deinit();
-    const s = try cert.signer(.{ .url = "test:", .io = undefined, .post = TestTsa.unreachableServer });
-    defer mc.pdf_drop_signer(fz, s);
-    const stm = try mupdf.call(fz, .fz_open_memory, .{ data.ptr, data.len });
-    defer mc.fz_drop_stream(fz, stm);
-    const out = try std.testing.allocator.alloc(u8, s.*.max_digest_size.?(fz, s));
-    defer std.testing.allocator.free(out);
-    const n = s.*.create_digest.?(fz, s, stm, out.ptr, out.len);
-    try std.testing.expect(n > 0);
-    try std.testing.expect(timestampFailed(s));
-    const result = try checkOver(fz, out[0..@intCast(n)], data);
+    var failed = false;
+    const sig = try signThroughMuPdf(fz, cert, .{ .url = "test:", .io = undefined, .post = TestTsa.unreachableServer }, data, &failed);
+    defer std.testing.allocator.free(sig);
+    try std.testing.expect(failed);
+    const result = try checkOver(fz, sig, data);
     defer result.deinit(std.testing.allocator);
     try std.testing.expect(result.intact);
     try std.testing.expectEqual(null, result.timestamp);
@@ -1244,7 +1237,7 @@ test "MuPDF's signer signs what it reads, as PAdES, with the issuers" {
     defer std.testing.allocator.free(data);
     for (data, 0..) |*b, i| b.* = @truncate(i *% 31);
 
-    const sig = try signThroughMuPdf(fz, cert, data);
+    const sig = try signThroughMuPdf(fz, cert, null, data, null);
     defer std.testing.allocator.free(sig);
     try std.testing.expect(try verifyDetached(sig, data));
     data[1000] +%= 1;
