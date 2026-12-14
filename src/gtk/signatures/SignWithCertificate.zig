@@ -129,6 +129,14 @@ const State = struct {
     alert: *c.AdwAlertDialog,
     file_row: *c.AdwActionRow,
     password: *c.GtkEditable,
+    /// In the password row, unlocking with what's typed, and the spinner while a card
+    /// checks the PIN; once unlocked the row hides, and `lock_button` beside the holder
+    /// brings it back
+    unlock_button: *c.GtkWidget,
+    lock_button: *c.GtkWidget,
+    spinner: *c.GtkWidget,
+    /// A card is checking the PIN
+    unlocking: bool = false,
     /// Whose the certificate is, or why it can't sign
     status: *c.AdwActionRow,
     /// The handwritten signature shown beside the details, if any, and its button; but
@@ -167,6 +175,18 @@ const State = struct {
         state.cert = null;
         state.holder = null;
         c.adw_alert_dialog_set_response_enabled(state.alert, "sign", 0);
+        state.showLock();
+    }
+
+    /// The password row while locked, a spinner in it while a card checks the PIN; the
+    /// padlock beside the holder once unlocked. The row stays editable while checking,
+    /// as libadwaita dims a read-only one; the PIN checked is a copy.
+    fn showLock(state: *State) void {
+        const open = state.cert != null;
+        c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.password), @intFromBool(!open));
+        c.gtk_widget_set_visible(state.spinner, @intFromBool(state.unlocking));
+        c.gtk_widget_set_visible(state.unlock_button, @intFromBool(!state.unlocking));
+        c.gtk_widget_set_visible(state.lock_button, @intFromBool(open));
     }
 };
 
@@ -232,9 +252,16 @@ fn present(window: *Window, subject: Subject) void {
     const file = rows.buttonRow(cert_group, tr("Certificate File"), tr("_Choose…"));
     c.gtk_button_set_use_underline(ui.cast(*c.GtkButton, file.button), 1);
     const password = rows.passwordRow(cert_group, tr("Password"));
-    c.adw_entry_row_set_show_apply_button(ui.cast(*c.AdwEntryRow, password), 1);
+    const unlock_button = padlock("changes-prevent-symbolic", tr("Unlock"));
+    c.adw_entry_row_add_suffix(ui.cast(*c.AdwEntryRow, password), unlock_button);
+    const spinner = c.adw_spinner_new();
+    c.gtk_widget_set_visible(spinner, 0);
+    c.adw_entry_row_add_suffix(ui.cast(*c.AdwEntryRow, password), spinner);
     const status = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, status), 0);
+    const lock_button = padlock("changes-allow-symbolic", tr("Lock"));
+    c.gtk_widget_set_visible(lock_button, 0);
+    c.adw_action_row_add_suffix(status, lock_button);
     c.adw_preferences_group_add(cert_group, ui.cast(*c.GtkWidget, status));
 
     const state = gpa.create(State) catch return;
@@ -244,6 +271,9 @@ fn present(window: *Window, subject: Subject) void {
         .alert = alert,
         .file_row = file.row,
         .password = password,
+        .unlock_button = unlock_button,
+        .lock_button = lock_button,
+        .spinner = spinner,
         .status = status,
         .source = source,
         .reason = undefined,
@@ -274,7 +304,9 @@ fn present(window: *Window, subject: Subject) void {
 
     c.adw_alert_dialog_set_extra_child(alert, box);
     ui.connect(file.button, "clicked", &onChooseClicked, state);
-    ui.connect(password, "apply", &onPasswordApplied, state);
+    ui.connect(password, "entry-activated", &onPasswordApplied, state);
+    ui.connect(unlock_button, "clicked", &onUnlockClicked, state);
+    ui.connect(lock_button, "clicked", &onLockClicked, state);
     ui.connect(alert, "response", &onResponse, state);
     ui.connect(state.reason, "changed", &onDetailsChanged, state);
     ui.connect(state.location, "changed", &onDetailsChanged, state);
@@ -419,6 +451,7 @@ fn accept(state: *State, cert: signing.Certificate, remember: [:0]const u8) void
     state.holder = gpa.dupeSentinel(u8, info.display_name, 0) catch return;
     state.cert = cert;
     kept = true;
+    state.showLock();
     settings.setCertificatePath(remember);
     c.adw_alert_dialog_set_response_enabled(state.alert, "sign", 1);
 }
@@ -573,18 +606,71 @@ fn chooseSource(state: *State) void {
     _ = c.gtk_widget_grab_focus(ui.cast(*c.GtkWidget, state.password));
 }
 
-/// Log in to `found`'s card with `pin`, null for none or the reader's keypad
+/// Log in to `found`'s card with `pin`, null for none or the reader's keypad, off the
+/// main thread: a DNIe sets up a secure channel first, and a keypad waits for the user
 fn unlockCard(state: *State, found: *const signing.pkcs11.Found, pin: ?[]const u8) void {
+    if (state.unlocking) return;
     state.dropCert();
-    defer updatePreview(state);
-    const cert = signing.Certificate.openCard(found, pin) catch |err| return setStatus(state, switch (err) {
-        error.WrongPin => tr("Wrong PIN"),
-        error.PinLocked => tr("The card's PIN is locked"),
-        error.NoKey => tr("The card has no key for this certificate"),
-        else => tr("The card can't be read"),
-    }, null, true);
-    var buf: [256]u8 = undefined;
-    accept(state, cert, signing.cardUri(found, &buf) orelse "");
+    updatePreview(state);
+    const job = gpa.create(CardUnlock) catch return;
+    job.* = .{ .alert = state.alert, .found = found };
+    _ = c.g_object_ref(state.alert);
+    if (pin) |p| job.pin = gpa.dupe(u8, p) catch return job.destroy();
+    const thread = std.Thread.spawn(.{}, CardUnlock.run, .{job}) catch return job.destroy();
+    thread.detach();
+    setUnlocking(state, true);
+}
+
+/// Logging in to a card, for `unlockCard`
+const CardUnlock = struct {
+    /// Referenced, keeping the state, and `found` in it
+    alert: *c.AdwAlertDialog,
+    found: *const signing.pkcs11.Found,
+    pin: ?[]u8 = null,
+    result: signing.CardError!signing.Certificate = error.TokenFailed,
+
+    fn run(job: *CardUnlock) void {
+        job.result = signing.Certificate.openCard(job.found, job.pin);
+        _ = c.g_idle_add_once(&done, job);
+    }
+
+    fn done(data: ?*anyopaque) callconv(.c) void {
+        const job: *CardUnlock = @ptrCast(@alignCast(data.?));
+        defer job.destroy();
+        const state = ui.cast(*State, c.g_object_get_data(ui.cast(*c.GObject, job.alert), "tpz-state") orelse return job.discard());
+        setUnlocking(state, false);
+        // Closed meanwhile
+        if (c.gtk_widget_get_mapped(ui.cast(*c.GtkWidget, job.alert)) == 0) return job.discard();
+        defer updatePreview(state);
+        const cert = job.result catch |err| return setStatus(state, switch (err) {
+            error.WrongPin => tr("Wrong PIN"),
+            error.PinLocked => tr("The card's PIN is locked"),
+            error.NoKey => tr("The card has no key for this certificate"),
+            else => tr("The card can't be read"),
+        }, null, true);
+        var buf: [256]u8 = undefined;
+        accept(state, cert, signing.cardUri(job.found, &buf) orelse "");
+    }
+
+    fn discard(job: *CardUnlock) void {
+        if (job.result) |cert| cert.deinit() else |_| {}
+    }
+
+    fn destroy(job: *CardUnlock) void {
+        if (job.pin) |p| {
+            std.crypto.secureZero(u8, p);
+            gpa.free(p);
+        }
+        c.g_object_unref(job.alert);
+        gpa.destroy(job);
+    }
+};
+
+/// While a card checks the PIN: a spinner for the padlock, and nothing to change
+fn setUnlocking(state: *State, on: bool) void {
+    state.unlocking = on;
+    state.showLock();
+    c.gtk_widget_set_sensitive(ui.cast(*c.GtkWidget, state.source), @intFromBool(!on));
 }
 
 fn setStatus(state: *State, title: [*:0]const u8, subtitle: ?[*:0]const u8, failed: bool) void {
@@ -617,8 +703,43 @@ fn onFileChosen(state: *State, path: ?[:0]const u8) void {
     setFile(state, path orelse return);
 }
 
-fn onPasswordApplied(_: *c.AdwEntryRow, data: ?*anyopaque) callconv(.c) void {
+fn padlock(icon: [*:0]const u8, tooltip: [*:0]const u8) *c.GtkWidget {
+    const button = c.gtk_button_new_from_icon_name(icon);
+    c.gtk_widget_set_valign(button, c.GTK_ALIGN_CENTER);
+    c.gtk_widget_add_css_class(button, "flat");
+    c.gtk_widget_set_tooltip_text(button, tooltip);
+    // As libadwaita's apply button: the field keeps the focus, so its edit icon and a
+    // selection of all the text don't flash
+    c.gtk_widget_set_focus_on_click(button, 0);
+    return button;
+}
+
+fn onUnlockClicked(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
+    applyPassword(ui.cast(*State, data.?));
+}
+
+/// Lock again, to type another password or PIN
+fn onLockClicked(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
+    state.dropCert();
+    c.gtk_editable_set_text(state.password, "");
+    // A card's certificate is still described: it's read without the PIN
+    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.status), 0);
+    if (state.card) |i| if (signing.cardInfo(gpa, &state.cards[i])) |info| {
+        defer info.deinit(gpa);
+        _ = describe(state, info);
+    } else |_| {};
+    updatePreview(state);
+    _ = c.gtk_widget_grab_focus(ui.cast(*c.GtkWidget, state.password));
+}
+
+fn onPasswordApplied(_: *c.AdwEntryRow, data: ?*anyopaque) callconv(.c) void {
+    applyPassword(ui.cast(*State, data.?));
+}
+
+/// Open the file or log in to the card with what's typed
+fn applyPassword(state: *State) void {
+    if (state.cert != null) return;
     const text = std.mem.span(c.gtk_editable_get_text(state.password));
     if (state.card) |i| unlockCard(state, &state.cards[i], text) else unlock(state, text, false);
 }
