@@ -349,12 +349,19 @@ const certificate_types = [_]FileType{
     .{ "application/x-pkcs12", "pfx" },
 };
 
+/// Shared libraries, as PKCS#11 modules are
+const module_types = [_]FileType{
+    .{ "application/x-sharedlib", "so" },
+    .{ "application/x-msdownload", "dll" },
+    .{ "application/x-mach-binary", "dylib" },
+};
+
 const form_data_types = [_]FileType{
     .{ "application/vnd.fdf", "fdf" },
     .{ "application/vnd.adobe.xfdf", "xfdf" },
 };
 
-pub const Files = enum { pdf, documents, images, png, jpeg, text, docx, odt, html, cbz, svg, csv, form_data, certificates };
+pub const Files = enum { pdf, documents, images, png, jpeg, text, docx, odt, html, cbz, svg, csv, form_data, certificates, modules };
 
 /// Caller owns the dialog
 pub fn fileDialog(title: [*:0]const u8, files: Files) *c.GtkFileDialog {
@@ -373,6 +380,7 @@ pub fn fileDialog(title: [*:0]const u8, files: Files) *c.GtkFileDialog {
         .csv => .{ tr("CSV Files"), export_types[6..7] },
         .form_data => .{ tr("Form Data (FDF, XFDF)"), &form_data_types },
         .certificates => .{ tr("Certificates (.p12, .pfx)"), &certificate_types },
+        .modules => .{ tr("PKCS#11 Modules"), &module_types },
     };
     const filter = c.gtk_file_filter_new();
     defer c.g_object_unref(filter);

@@ -8,6 +8,7 @@ const ui = @import("ui.zig");
 const i18n = @import("i18n.zig");
 const tr = i18n.tr;
 const rows = @import("rows.zig");
+const dialogs = @import("dialogs.zig");
 const signatures = @import("signatures.zig");
 const decorations = @import("decorations.zig");
 const Window = @import("Window.zig");
@@ -398,16 +399,17 @@ pub fn showDialog(parent: *c.GtkWidget) void {
     const manage_row = rows.navigationRow(sigs, tr("Handwritten Signatures"), tr("Draw, import and put them in order"));
     ui.connect(manage_row, "activated", &onManageSignatures, null);
 
-    const certs = rows.group(page, tr("Certificate Signatures"), tr("Signing asks the certificate's issuer whether it was revoked, and a timestamp server when the signature was made, so it can be checked after the certificate expires. The server gets only a fingerprint of the signature. Leave the server empty for the default, and the smart card module empty for the system's."));
+    const certs = rows.group(page, tr("Certificate Signatures"), tr("Signing asks the certificate's issuer whether it was revoked, and a timestamp server when the signature was made, so it can be checked after the certificate expires. The server gets only a fingerprint of the signature. Leave the server empty for the default, The smart card module is the library that reaches the cards, such as OpenSC's or a token maker's."));
     const stamp_row = rows.switchRow(certs, tr("Timestamp Signatures"), tr("Proves when each signature was made"), current.timestamp_signatures);
     const tsa_row = rows.entryRow(certs, tr("Timestamp Server"), timestampServerChosen());
     c.adw_entry_row_set_show_apply_button(tsa_row, 1);
     c.gtk_widget_set_sensitive(ui.cast(*c.GtkWidget, tsa_row), @intFromBool(current.timestamp_signatures));
     ui.connect(tsa_row, "apply", &onTimestampServerApplied, null);
     ui.connect(stamp_row, "notify::active", &onTimestampSignaturesChanged, tsa_row);
-    const module_row = rows.entryRow(certs, tr("Smart Card Module"), smartCardModule() orelse "");
-    c.adw_entry_row_set_show_apply_button(module_row, 1);
-    ui.connect(module_row, "apply", &onSmartCardModuleApplied, null);
+    const module = rows.fileRow(certs, tr("Smart Card Module"), tr("Use the System's"));
+    showModule(module.row);
+    ui.connect(module.choose, "clicked", &onChooseModule, module.row);
+    ui.connect(module.clear, "clicked", &onClearModule, module.row);
     const revocation_row = rows.switchRow(certs, tr("Check Signatures Online"), tr("Asks the issuer whether the certificate was revoked, when the signature doesn't say, and fetches the EU's trusted authorities for its country"), current.check_revocation_online);
     ui.connect(revocation_row, "notify::active", &onCheckRevocationChanged, null);
 
@@ -434,10 +436,40 @@ fn onTimestampServerApplied(row: *c.AdwEntryRow, _: ?*anyopaque) callconv(.c) vo
     c.gtk_editable_set_text(ui.cast(*c.GtkEditable, row), timestampServerChosen().ptr);
 }
 
-fn onSmartCardModuleApplied(row: *c.AdwEntryRow, _: ?*anyopaque) callconv(.c) void {
-    const text = std.mem.trim(u8, std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, row))), " \t");
-    writeFixed("smart-card-module", &current.smart_card_module, text);
-    c.gtk_editable_set_text(ui.cast(*c.GtkEditable, row), smartCardModule() orelse "");
+/// The module chosen under its row's title, and the clear button only with one
+fn showModule(row: *c.AdwActionRow) void {
+    const module = smartCardModule();
+    // Translators: the smart card module when none was chosen
+    c.adw_action_row_set_subtitle(row, if (module) |m| m.ptr else tr("The system's"));
+    // The clear button, added first
+    const clear = c.gtk_widget_get_prev_sibling(c.adw_action_row_get_activatable_widget(row));
+    if (clear) |w| c.gtk_widget_set_visible(w, @intFromBool(module != null));
+}
+
+fn onChooseModule(button: *c.GtkButton, row: ?*anyopaque) callconv(.c) void {
+    const dialog = dialogs.fileDialog(tr("Choose Smart Card Module"), .modules);
+    // Where it is, else where the system keeps them
+    const folder = if (smartCardModule()) |m| std.Io.Dir.path.dirname(m) else if (builtin.os.tag == .linux) "/usr/lib/pkcs11" else null;
+    if (folder) |f| {
+        var buf: [std.fs.max_path_bytes]u8 = undefined;
+        if (std.fmt.bufPrintSentinel(&buf, "{s}", .{f}, 0)) |z| {
+            const file = c.g_file_new_for_path(z.ptr);
+            defer c.g_object_unref(file);
+            if (c.g_file_query_exists(file, null) != 0) c.gtk_file_dialog_set_initial_folder(dialog, file);
+        } else |_| {}
+    }
+    const parent = ui.cast(*c.GtkWindow, c.gtk_widget_get_root(ui.cast(*c.GtkWidget, button)));
+    dialogs.showOpenDialog(parent, dialog, c.AdwActionRow, ui.cast(*c.AdwActionRow, row.?), onModuleChosen);
+}
+
+fn onModuleChosen(row: *c.AdwActionRow, path: [:0]const u8) void {
+    writeFixed("smart-card-module", &current.smart_card_module, path);
+    showModule(row);
+}
+
+fn onClearModule(_: *c.GtkButton, row: ?*anyopaque) callconv(.c) void {
+    writeFixed("smart-card-module", &current.smart_card_module, "");
+    showModule(ui.cast(*c.AdwActionRow, row.?));
 }
 
 fn onCheckRevocationChanged(row: *c.AdwSwitchRow, _: ?*c.GParamSpec, _: ?*anyopaque) callconv(.c) void {
