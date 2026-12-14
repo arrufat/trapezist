@@ -657,14 +657,17 @@ pub fn parseFormData(self: Read, allocator: Allocator, bytes: []const u8) Error!
     return FormData.parse(self.fz, allocator, bytes);
 }
 
-/// The signed signature fields, in field order, with `checked` each checked; empty if not
-/// a PDF. Free with `Document.freeSignatures`.
-pub fn signatures(self: Read, allocator: Allocator, checking: ?Document.Checking) Error![]Document.Signature {
+/// The signed signature fields, in field order, with `checking` each checked, the file's
+/// DSS read for it; empty if not a PDF. Free with `Document.freeSignatures`.
+pub fn signatures(self: Read, allocator: Allocator, checking: ?signing.CheckOptions) Error![]Document.Signature {
     const pdf = self.pdf orelse return &.{};
     var dss: signing.Stored = .{};
     defer dss.deinit(allocator);
-    if (checking != null) try self.loadDss(allocator, pdf, &dss);
-    const opts: ?signing.CheckOptions = if (checking) |ch| .{ .stored = &dss, .online = ch.online } else null;
+    var opts = checking;
+    if (opts) |*o| {
+        try self.loadDss(allocator, pdf, &dss);
+        o.stored = &dss;
+    }
     var list: std.ArrayList(Document.Signature) = .empty;
     errdefer {
         for (list.items) |s| s.deinit(allocator);

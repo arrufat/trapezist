@@ -1317,12 +1317,6 @@ pub const Signature = struct {
     }
 };
 
-/// How signatures are checked
-pub const Checking = struct {
-    /// Ask issuers whether certificates were revoked when the file doesn't say
-    online: ?signing.Online = null,
-};
-
 /// The document's signed signatures, each checked offline; empty if none or not a PDF.
 /// Free with `freeSignatures`. Checking reads all the file each covers: `listSignatures`,
 /// then `checkedSignaturesOf` on another thread, keep that off a UI's.
@@ -1335,7 +1329,8 @@ pub fn listSignatures(self: *Document, allocator: Allocator) ![]Signature {
     return self.readSignatures(allocator, null);
 }
 
-fn readSignatures(self: *Document, allocator: Allocator, checking: ?Checking) ![]Signature {
+/// Null for none checked; the file's own DSS is read for `checking.stored`
+fn readSignatures(self: *Document, allocator: Allocator, checking: ?signing.CheckOptions) ![]Signature {
     return self.read(self.root_ctx, Read.signatures, .{ allocator, checking }) catch |e| switch (e) {
         error.OutOfMemory => e,
         error.MuPdf => self.fail(error.SignaturesFailed),
