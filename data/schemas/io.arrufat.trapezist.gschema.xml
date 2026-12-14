@@ -67,10 +67,15 @@
       <summary>Check revocation online</summary>
       <description>Ask a certificate's issuer whether it was revoked when a signature doesn't keep its word</description>
     </key>
+    <key name="timestamp-signatures" type="b">
+      <default>true</default>
+      <summary>Timestamp signatures</summary>
+      <description>Have a timestamp server sign when certificate signatures were made</description>
+    </key>
     <key name="timestamp-server" type="s">
-      <default>"http://timestamp.digicert.com"</default>
+      <default>""</default>
       <summary>Timestamp server</summary>
-      <description>The RFC 3161 server that timestamps certificate signatures; empty for none</description>
+      <description>The RFC 3161 server that timestamps certificate signatures; empty for DigiCert's</description>
     </key>
     <key name="smart-card-module" type="s">
       <default>""</default>

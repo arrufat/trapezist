@@ -38,7 +38,9 @@ pub const Settings = struct {
     ocr_language: [32]u8 = @splat(0),
     /// The PKCS#12 file last signed with, NUL-terminated; empty for none
     certificate_path: [std.fs.max_path_bytes]u8 = @splat(0),
-    /// Where certificate signatures are timestamped; empty for nowhere
+    /// Certificate signatures are timestamped
+    timestamp_signatures: bool = true,
+    /// Where; empty for `default_timestamp_server`
     timestamp_server: [256]u8 = @splat(0),
     /// The PKCS#11 module smart cards are reached through; empty for the system's
     smart_card_module: [std.fs.max_path_bytes]u8 = @splat(0),
@@ -112,9 +114,17 @@ fn writeFixed(key: [:0]const u8, buf: []u8, value: []const u8) void {
     write(key, c.g_variant_new_string(@ptrCast(buf.ptr)));
 }
 
+pub const default_timestamp_server = "http://timestamp.digicert.com";
+
 /// The server certificate signatures are timestamped by; null for none
 pub fn timestampServer() ?[:0]const u8 {
-    return nonEmpty(&current.timestamp_server);
+    if (!current.timestamp_signatures) return null;
+    return timestampServerChosen();
+}
+
+/// Even while timestamps are off
+fn timestampServerChosen() [:0]const u8 {
+    return nonEmpty(&current.timestamp_server) orelse default_timestamp_server;
 }
 
 /// The PKCS#11 module smart cards are reached through; null for the system's
@@ -273,6 +283,7 @@ const keys = [_][:0]const u8{
     "annotation-author",
     "ocr-language",
     "certificate-path",
+    "timestamp-signatures",
     "timestamp-server",
     "smart-card-module",
     "signature-appearance",
@@ -318,6 +329,8 @@ fn read(s: *c.GSettings, key: [:0]const u8) void {
         readFixed(s, key, &current.ocr_language);
     } else if (eql(u8, k, "certificate-path")) {
         readFixed(s, key, &current.certificate_path);
+    } else if (eql(u8, k, "timestamp-signatures")) {
+        current.timestamp_signatures = c.g_settings_get_boolean(s, key.ptr) != 0;
     } else if (eql(u8, k, "timestamp-server")) {
         readFixed(s, key, &current.timestamp_server);
     } else if (eql(u8, k, "smart-card-module")) {
@@ -385,10 +398,13 @@ pub fn showDialog(parent: *c.GtkWidget) void {
     const manage_row = rows.navigationRow(sigs, tr("Handwritten Signatures"), tr("Draw, import and put them in order"));
     ui.connect(manage_row, "activated", &onManageSignatures, null);
 
-    const certs = rows.group(page, tr("Certificate Signatures"), tr("Signing asks the certificate's issuer whether it was revoked, and a timestamp server when the signature was made, so it can be checked after the certificate expires. The server gets only a fingerprint of the signature. Leave the server empty for none, and the smart card module empty for the system's."));
-    const tsa_row = rows.entryRow(certs, tr("Timestamp Server"), timestampServer() orelse "");
+    const certs = rows.group(page, tr("Certificate Signatures"), tr("Signing asks the certificate's issuer whether it was revoked, and a timestamp server when the signature was made, so it can be checked after the certificate expires. The server gets only a fingerprint of the signature. Leave the server empty for the default, and the smart card module empty for the system's."));
+    const stamp_row = rows.switchRow(certs, tr("Timestamp Signatures"), tr("Proves when each signature was made"), current.timestamp_signatures);
+    const tsa_row = rows.entryRow(certs, tr("Timestamp Server"), timestampServerChosen());
     c.adw_entry_row_set_show_apply_button(tsa_row, 1);
+    c.gtk_widget_set_sensitive(ui.cast(*c.GtkWidget, tsa_row), @intFromBool(current.timestamp_signatures));
     ui.connect(tsa_row, "apply", &onTimestampServerApplied, null);
+    ui.connect(stamp_row, "notify::active", &onTimestampSignaturesChanged, tsa_row);
     const module_row = rows.entryRow(certs, tr("Smart Card Module"), smartCardModule() orelse "");
     c.adw_entry_row_set_show_apply_button(module_row, 1);
     ui.connect(module_row, "apply", &onSmartCardModuleApplied, null);
@@ -402,10 +418,20 @@ pub fn showDialog(parent: *c.GtkWidget) void {
     c.adw_dialog_present(ui.pageDialog(tr("Preferences"), &.{c.adw_header_bar_new()}, page, 560), parent);
 }
 
+fn onTimestampSignaturesChanged(row: *c.AdwSwitchRow, _: ?*c.GParamSpec, server_row: ?*anyopaque) callconv(.c) void {
+    const on = c.adw_switch_row_get_active(row) != 0;
+    c.gtk_widget_set_sensitive(ui.cast(*c.GtkWidget, server_row.?), @intFromBool(on));
+    if (on == current.timestamp_signatures) return;
+    current.timestamp_signatures = on;
+    write("timestamp-signatures", c.g_variant_new_boolean(@intFromBool(on)));
+}
+
 fn onTimestampServerApplied(row: *c.AdwEntryRow, _: ?*anyopaque) callconv(.c) void {
     const text = std.mem.trim(u8, std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, row))), " \t");
-    writeFixed("timestamp-server", &current.timestamp_server, text);
-    c.gtk_editable_set_text(ui.cast(*c.GtkEditable, row), timestampServer() orelse "");
+    // The default kept as none chosen, so it follows if it changes
+    writeFixed("timestamp-server", &current.timestamp_server, if (std.mem.eql(u8, text, default_timestamp_server)) "" else text);
+    // When emptied, show the default
+    c.gtk_editable_set_text(ui.cast(*c.GtkEditable, row), timestampServerChosen().ptr);
 }
 
 fn onSmartCardModuleApplied(row: *c.AdwEntryRow, _: ?*anyopaque) callconv(.c) void {
