@@ -334,6 +334,7 @@ fn certInfo(allocator: Allocator, leaf: *X509) Error!Info {
         .not_before = epochSeconds(ssl.X509_get0_notBefore(leaf)),
         .not_after = epochSeconds(ssl.X509_get0_notAfter(leaf)),
         .for_signing = usage & (ssl.KU_DIGITAL_SIGNATURE | ssl.KU_NON_REPUDIATION) != 0,
+        .for_documents = usage & ssl.KU_NON_REPUDIATION != 0,
     };
 }
 
@@ -350,6 +351,9 @@ pub const Info = struct {
     not_after: i64,
     /// Whether its key usage allows signing: certificates only for encryption don't
     for_signing: bool,
+    /// Whether it's for signing documents (non-repudiation), not only for logging in, as
+    /// a DNIe's authentication certificate
+    for_documents: bool,
 
     pub fn deinit(self: Info, allocator: Allocator) void {
         allocator.free(self.name);

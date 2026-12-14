@@ -442,9 +442,20 @@ fn describe(state: *State, info: signing.Info) bool {
         setStatus(state, p, info.name.ptr, true);
         return false;
     }
+    if (!info.for_documents and state.card != null and cardForDocuments(state)) {
+        setStatus(state, tr("This certificate is for logging in"), tr("Signatures made with it aren't qualified: choose the signing certificate for documents"), false);
+        c.gtk_widget_add_css_class(ui.cast(*c.GtkWidget, state.status), "warning");
+        return true;
+    }
     // Translators: the certificate's issuer, then the date it expires
     setStatus(state, info.name.ptr, i18n.print(&buf, tr("Issued by %s, valid until %s"), .{ info.issuer.ptr, until.ptr }).ptr, false);
     return true;
+}
+
+/// Whether a card present has a certificate for signing documents
+fn cardForDocuments(state: *State) bool {
+    for (state.cards) |*f| if (forDocuments(f)) return true;
+    return false;
 }
 
 const card_scheme = "pkcs11:";
@@ -488,6 +499,12 @@ fn findCards(state: *State) void {
 /// Offer `found`, owned, beside the file, choosing the card last signed with if it's in
 fn showCards(state: *State, found: []signing.pkcs11.Found) void {
     if (found.len == 0) return signing.pkcs11.freeFound(gpa, found);
+    // Those for signing documents first
+    std.mem.sort(signing.pkcs11.Found, found, {}, struct {
+        fn before(_: void, a: signing.pkcs11.Found, b: signing.pkcs11.Found) bool {
+            return forDocuments(&a) and !forDocuments(&b);
+        }
+    }.before);
     state.cards = found;
     const names = c.gtk_string_list_new(null);
     defer c.g_object_unref(names);
@@ -496,11 +513,7 @@ fn showCards(state: *State, found: []signing.pkcs11.Found) void {
     const last = settings.certificatePath() orelse "";
     for (found, 1..) |*f, i| {
         var buf: [512]u8 = undefined;
-        const info = signing.cardInfo(gpa, f) catch null;
-        defer if (info) |in| in.deinit(gpa);
-        const holder: [:0]const u8 = if (info) |in| in.name else f.label;
-        // Translators: a certificate's holder, then its name on the card
-        c.gtk_string_list_append(names, if (f.label.len > 0 and info != null) i18n.print(&buf, tr("%s (%s)"), .{ holder.ptr, f.label.ptr }).ptr else holder.ptr);
+        c.gtk_string_list_append(names, cardName(&buf, f).ptr);
         var uri_buf: [256]u8 = undefined;
         if (signing.cardUri(f, &uri_buf)) |uri| if (std.mem.eql(u8, uri, last)) {
             chosen = @intCast(i);
@@ -511,6 +524,25 @@ fn showCards(state: *State, found: []signing.pkcs11.Found) void {
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.source), 1);
     ui.connect(state.source, "notify::selected", &onSourceChosen, state);
     if (chosen != 0) chooseSource(state);
+}
+
+/// A card's certificate as the list names it: its purpose first, as a narrow row cuts
+/// the end off
+fn cardName(buf: []u8, f: *const signing.pkcs11.Found) [:0]const u8 {
+    const info = signing.cardInfo(gpa, f) catch return f.label;
+    defer info.deinit(gpa);
+    return i18n.print(buf, if (info.for_documents)
+        // Translators: a card certificate for signing documents, then its holder
+        tr("Signing: %s")
+    else
+        // Translators: a card certificate for logging in, as a DNIe's, then its holder
+        tr("Authentication: %s"), .{info.display_name.ptr});
+}
+
+fn forDocuments(f: *const signing.pkcs11.Found) bool {
+    const info = signing.cardInfo(gpa, f) catch return false;
+    defer info.deinit(gpa);
+    return info.for_documents;
 }
 
 fn onSourceChosen(_: *c.AdwComboRow, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
@@ -562,6 +594,7 @@ fn setStatus(state: *State, title: [*:0]const u8, subtitle: ?[*:0]const u8, fail
     c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, state.status), title);
     c.adw_action_row_set_subtitle(state.status, subtitle orelse "");
     if (failed) c.gtk_widget_add_css_class(row, "error") else c.gtk_widget_remove_css_class(row, "error");
+    c.gtk_widget_remove_css_class(row, "warning");
     c.gtk_widget_set_visible(row, 1);
 }
 
