@@ -497,38 +497,74 @@ const card_scheme = "pkcs11:";
 
 /// Lists the certificates on the cards present, off the main thread: reading a card
 /// takes a while
+/// `job` run on a thread of its own, as a card may take long: `job.run()` there, then
+/// on the main thread `job.done(state)` while the dialog's state is there, else
+/// `job.drop()`; `job.deinit()` after either. The dialog, and its state, is kept till
+/// then. Whether it started; `job.deinit()` is called if not.
+fn inBackground(state: *State, job: anytype) bool {
+    const Work = @TypeOf(job);
+    const Task = struct {
+        alert: *c.AdwAlertDialog,
+        job: Work,
+
+        fn run(task: *@This()) void {
+            task.job.run();
+            _ = c.g_idle_add_once(&done, task);
+        }
+
+        fn done(data: ?*anyopaque) callconv(.c) void {
+            const task: *@This() = @ptrCast(@alignCast(data.?));
+            defer {
+                task.job.deinit();
+                c.g_object_unref(task.alert);
+                gpa.destroy(task);
+            }
+            const st = c.g_object_get_data(ui.cast(*c.GObject, task.alert), "tpz-state") orelse return task.job.drop();
+            task.job.done(ui.cast(*State, st));
+        }
+    };
+    var j = job;
+    const task = gpa.create(Task) catch {
+        j.deinit();
+        return false;
+    };
+    task.* = .{ .alert = state.alert, .job = job };
+    _ = c.g_object_ref(state.alert);
+    const thread = std.Thread.spawn(.{}, Task.run, .{task}) catch {
+        task.job.deinit();
+        c.g_object_unref(task.alert);
+        gpa.destroy(task);
+        return false;
+    };
+    thread.detach();
+    return true;
+}
+
+/// Looking for the cards present, for `findCards`
 const CardSearch = struct {
-    /// Referenced, keeping the state
-    alert: *c.AdwAlertDialog,
     module: ?[:0]u8,
     found: []signing.pkcs11.Found = &.{},
 
     fn run(search: *CardSearch) void {
         search.found = signing.cardCertificates(gpa, search.module) catch &.{};
-        _ = c.g_idle_add_once(&done, search);
     }
 
-    fn done(data: ?*anyopaque) callconv(.c) void {
-        const search: *CardSearch = @ptrCast(@alignCast(data.?));
-        defer search.destroy();
-        const state = ui.cast(*State, c.g_object_get_data(ui.cast(*c.GObject, search.alert), "tpz-state") orelse return signing.pkcs11.freeFound(gpa, search.found));
+    fn done(search: *CardSearch, state: *State) void {
         showCards(state, search.found);
     }
 
-    fn destroy(search: *CardSearch) void {
+    fn drop(search: *CardSearch) void {
+        signing.pkcs11.freeFound(gpa, search.found);
+    }
+
+    fn deinit(search: *CardSearch) void {
         if (search.module) |m| gpa.free(m);
-        c.g_object_unref(search.alert);
-        gpa.destroy(search);
     }
 };
 
 fn findCards(state: *State) void {
-    const search = gpa.create(CardSearch) catch return;
-    _ = c.g_object_ref(state.alert);
-    search.* = .{ .alert = state.alert, .module = null };
-    if (settings.smartCardModule()) |m| search.module = gpa.dupeSentinel(u8, m, 0) catch return search.destroy();
-    const thread = std.Thread.spawn(.{}, CardSearch.run, .{search}) catch return search.destroy();
-    thread.detach();
+    const module = if (settings.smartCardModule()) |m| gpa.dupeSentinel(u8, m, 0) catch return else null;
+    _ = inBackground(state, CardSearch{ .module = module });
 }
 
 /// Offer `found`, owned, beside the file, choosing the card last signed with if it's in
@@ -608,35 +644,25 @@ fn unlockCard(state: *State, found: *const signing.pkcs11.Found, pin: ?[]const u
     if (state.unlocking) return;
     state.dropCert();
     updatePreview(state);
-    const job = gpa.create(CardUnlock) catch return;
-    job.* = .{ .alert = state.alert, .found = found };
-    _ = c.g_object_ref(state.alert);
-    if (pin) |p| job.pin = gpa.dupe(u8, p) catch return job.destroy();
-    const thread = std.Thread.spawn(.{}, CardUnlock.run, .{job}) catch return job.destroy();
-    thread.detach();
-    setUnlocking(state, true);
+    const pin_copy = if (pin) |p| gpa.dupe(u8, p) catch return else null;
+    if (inBackground(state, CardUnlock{ .found = found, .pin = pin_copy })) setUnlocking(state, true);
 }
 
 /// Logging in to a card, for `unlockCard`
 const CardUnlock = struct {
-    /// Referenced, keeping the state, and `found` in it
-    alert: *c.AdwAlertDialog,
+    /// In the state, kept with it
     found: *const signing.pkcs11.Found,
     pin: ?[]u8 = null,
     result: signing.CardError!signing.Certificate = error.TokenFailed,
 
     fn run(job: *CardUnlock) void {
         job.result = signing.Certificate.openCard(job.found, job.pin);
-        _ = c.g_idle_add_once(&done, job);
     }
 
-    fn done(data: ?*anyopaque) callconv(.c) void {
-        const job: *CardUnlock = @ptrCast(@alignCast(data.?));
-        defer job.destroy();
-        const state = ui.cast(*State, c.g_object_get_data(ui.cast(*c.GObject, job.alert), "tpz-state") orelse return job.discard());
+    fn done(job: *CardUnlock, state: *State) void {
         setUnlocking(state, false);
         // Closed meanwhile
-        if (c.gtk_widget_get_mapped(ui.cast(*c.GtkWidget, job.alert)) == 0) return job.discard();
+        if (c.gtk_widget_get_mapped(ui.cast(*c.GtkWidget, state.alert)) == 0) return job.drop();
         defer updatePreview(state);
         const cert = job.result catch |err| return setStatus(state, switch (err) {
             error.WrongPin => tr("Wrong PIN"),
@@ -648,17 +674,15 @@ const CardUnlock = struct {
         accept(state, cert, signing.cardUri(job.found, &buf) orelse "");
     }
 
-    fn discard(job: *CardUnlock) void {
+    fn drop(job: *CardUnlock) void {
         if (job.result) |cert| cert.deinit() else |_| {}
     }
 
-    fn destroy(job: *CardUnlock) void {
+    fn deinit(job: *CardUnlock) void {
         if (job.pin) |p| {
             std.crypto.secureZero(u8, p);
             gpa.free(p);
         }
-        c.g_object_unref(job.alert);
-        gpa.destroy(job);
     }
 };
 
