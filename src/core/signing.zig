@@ -38,18 +38,33 @@ pub const Error = error{
 /// The timestamp server couldn't be reached or gave no token for the signature
 pub const StampError = error{ TimestampFailed, OutOfMemory };
 
-/// `der`, a CMS signature, with `url`'s timestamp over its value, DER-encoded: the token
-/// is unsigned, so what it signs and its value are as they were; caller frees
-pub fn timestamp(allocator: Allocator, der: []const u8, online: Online, url: [:0]const u8) StampError![]u8 {
-    if (comptime !available) return error.TimestampFailed;
+/// A deferred signer's signature, from `signLater`
+pub const Later = struct {
+    /// DER-encoded; caller frees
+    der: []u8,
+    timestamp_failed: bool,
+};
+
+/// The signature deferred `signer` makes over what `source.next(buf)` reads, until it
+/// gives 0: the bytes a saved file's signature covers. Timestamped by `url`'s server if
+/// given, signed without if that fails. Asks the card, and the network: on any thread.
+pub fn signLater(allocator: Allocator, signer: Prepared, online: Online, url: ?[:0]const u8, source: anytype) Error!Later {
+    if (comptime !available) return error.Unavailable;
     defer ssl.ERR_clear_error();
-    var p: [*c]const u8 = der.ptr;
-    const cms = ssl.d2i_CMS_ContentInfo(null, &p, std.math.cast(c_long, der.len) orelse return error.TimestampFailed) orelse return error.TimestampFailed;
-    defer ssl.CMS_ContentInfo_free(cms);
-    try addTimestamp(cms, .{ .url = @constCast(url), .online = online });
-    var out: [*c]u8 = null;
-    const n = ssl.i2d_CMS_ContentInfo(cms, &out);
-    return ownDer(allocator, out, n, error.TimestampFailed);
+    const s = Signer.from(signer);
+    var cms: Cms = try .begin(s.cert, s.revocation);
+    {
+        errdefer cms.abandon();
+        var buf: [64 * 1024]u8 = undefined;
+        while (true) {
+            const n = source.next(&buf) catch return error.SigningFailed;
+            if (n == 0) break;
+            try cms.write(buf[0..n]);
+        }
+    }
+    var stamp: ?Stamp = if (url) |u| .{ .url = @constCast(u), .online = online } else null;
+    const der = try cms.finish(allocator, if (stamp) |*st| st else null, .sign);
+    return .{ .der = der, .timestamp_failed = if (stamp) |st| st.failed else false };
 }
 
 const Key = if (available) ssl.EVP_PKEY else anyopaque;
@@ -93,8 +108,9 @@ pub const SignerOptions = struct {
     online: ?Online = null,
     /// The RFC 3161 server timestamping each signature
     tsa_url: ?[:0]const u8 = null,
-    /// Keep room for a timestamp `timestamp` adds after saving, instead of `tsa_url`'s
-    timestamp_later: bool = false,
+    /// Give MuPDF a placeholder, for `signLater` to sign the saved file off the thread
+    /// saving, with room for a timestamp; `tsa_url` is then unused
+    deferred: bool = false,
 };
 
 /// A signer from `Certificate.signer`, for MuPDF; free with `releaseSigner`
@@ -283,7 +299,7 @@ pub const Certificate = struct {
         const gpa = std.heap.c_allocator;
         const s = try gpa.create(Signer);
         errdefer gpa.destroy(s);
-        s.* = .{ .cert = try self.share(), .max_size = 0 };
+        s.* = .{ .cert = try self.share(), .max_size = 0, .deferred = opts.deferred };
         errdefer s.cert.deinit();
         const url: ?[:0]u8 = if (opts.online != null) if (opts.tsa_url) |u| try gpa.dupeSentinel(u8, u, 0) else null else null;
         errdefer if (url) |u| gpa.free(u);
@@ -298,7 +314,7 @@ pub const Certificate = struct {
         var dry: Cms = try .begin(s.cert, s.revocation);
         const empty = try dry.finish(gpa, null, .dry);
         defer gpa.free(empty);
-        s.max_size = empty.len + if (url != null or opts.timestamp_later) timestamp_room else spare_room;
+        s.max_size = empty.len + if (url != null or opts.deferred) timestamp_room else spare_room;
         return &s.base;
     }
 };
@@ -1369,6 +1385,8 @@ const Signer = struct {
     refs: std.atomic.Value(u32) = .init(1),
     cert: Certificate,
     max_size: usize,
+    /// Signing only a placeholder, for `signLater`
+    deferred: bool = false,
     stamp: ?Stamp = null,
     /// The issuers' word on the certificates, kept in each signature
     revocation: ?[]u8 = null,
@@ -1403,6 +1421,12 @@ const Signer = struct {
     /// signing failed, which MuPDF throws for
     fn createDigest(fz: ?*mc.fz_context, base: [*c]mc.pdf_pkcs7_signer, in: ?*mc.fz_stream, digest: [*c]u8, digest_len: usize) callconv(.c) c_int {
         const s = from(base);
+        // Zeros, which MuPDF pads to the room kept
+        if (s.deferred) {
+            if (digest == null or digest_len == 0) return 0;
+            digest[0] = 0;
+            return 1;
+        }
         const sig = s.sign(fz.?, in.?) catch return 0;
         defer std.heap.c_allocator.free(sig);
         // Longer than the room: MuPDF throws on the length it's told

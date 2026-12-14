@@ -47,7 +47,7 @@ pub const Task = union(enum) {
 
     /// Has a Stop button while running
     pub fn cancelable(task: Task) bool {
-        return task == .recognize or task == .compare;
+        return task == .recognize or task == .compare or task == .sign;
     }
 };
 
@@ -189,6 +189,8 @@ fn runSign(job: *Job, batch: *const SignWithCertificate.Chosen) void {
     job.eachCopy(Tools.signed_suffix, "sign", batch, struct {
         fn write(b: *const SignWithCertificate.Chosen, j: *Job, src: [:0]const u8, dest: [:0]const u8, pw: ?[:0]const u8) !void {
             var opts = b.options();
+            // Stopped, the copy being signed isn't written either
+            opts.stop = &j.cancel;
             // A server that failed once isn't asked again for each of the rest
             if (j.unstamped > 0) opts.timestamp_url = null;
             const signed = try Document.signFile(std.heap.c_allocator, j.io, src, dest, pw, b.cert, opts);

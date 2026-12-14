@@ -546,7 +546,13 @@ pub fn signChosen(self: *Tools, batch: SignWithCertificate.Chosen) void {
 }
 
 fn onStopJob(data: *anyopaque) void {
-    cast(*Job, data).cancel.store(true, .monotonic);
+    const job = cast(*Job, data);
+    job.cancel.store(true, .monotonic);
+    if (job.task != .sign) return;
+    // A card or a server may not answer for long: done now, what it signs thrown away
+    const w = job.owner.window();
+    w.progress.hide(job);
+    w.showToast(tr("Signing stopped"));
 }
 
 fn onJobTick(data: ?*anyopaque) callconv(.c) c.gboolean {
@@ -958,6 +964,7 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
     if (self.from_doc) session.watch(session.path);
     const same = self.from_doc and if (session.path) |p| std.mem.eql(u8, p, job.sources[0]) else false;
 
+    if (job.task == .sign and job.canceled()) return;
     if (job.task == .recognize and job.canceled()) return w.showToast(tr("Stopped recognizing text"));
     if (job.task == .compare and (job.canceled() or (if (job.compare_err) |e| e == error.Canceled else false))) return w.showToast(tr("Stopped comparing"));
     if (job.succeeded == 0) {

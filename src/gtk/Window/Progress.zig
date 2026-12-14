@@ -50,7 +50,7 @@ pub fn create() Progress {
     c.gtk_box_append(ui.cast(*c.GtkBox, icons), spinner);
 
     const list = ui.cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 12));
-    c.gtk_widget_set_size_request(ui.cast(*c.GtkWidget, list), 300, -1);
+    c.gtk_widget_set_size_request(ui.cast(*c.GtkWidget, list), 220, -1);
     const popover = c.gtk_popover_new();
     c.gtk_popover_set_child(ui.cast(*c.GtkPopover, popover), ui.cast(*c.GtkWidget, list));
 

@@ -3584,12 +3584,16 @@ pub const SignOptions = struct {
     lock_fields: bool = false,
     /// The RFC 3161 server to timestamp the signature; none without
     timestamp_url: ?[:0]const u8 = null,
+    /// Set to stop: `signWithCertificate` then writes nothing, even once signed
+    stop: ?*const std.atomic.Value(bool) = null,
 };
 
 /// A certificate signature made
 pub const SignResult = struct {
     /// Its field's object number
     obj: i32,
+    /// Where it sits in the file saved
+    slot: SignatureSlot = .{ .start = 0, .end = 0, .tail_end = 0 },
     /// Made without the timestamp asked for, as the server failed
     timestamp_failed: bool,
     /// Made without its certificates' revocation status, as an issuer couldn't be reached
@@ -3610,20 +3614,27 @@ pub const SignError = error{
 /// Sign `target` on page `page_index` with `cert` and save the signed document at
 /// `dest_path_z`, which may be the document's own file. Earlier signatures stay valid:
 /// the document is saved incrementally where it can be, else whole if it has none.
-/// Afterwards, open `dest_path_z` for more changes; if saving failed, reopen the
-/// document, as it holds a signature that wasn't made. Asking the timestamp server waits
-/// on the network, so keep this off a UI's thread.
+/// Saved beside it first, it's moved into place once signed, so a card or a server that
+/// fails, or `opts.stop`, leaves no file. Afterwards, open `dest_path_z` for more changes;
+/// if it failed, reopen the document, as it holds a signature that wasn't made. Asks the
+/// card and the network, so keep this off a UI's thread.
 pub fn signWithCertificate(self: *Document, page_index: usize, target: SignTarget, cert: signing.Certificate, opts: SignOptions, dest_path_z: [:0]const u8) SignError!SignResult {
-    const signer = cert.signer(.{ .online = .{ .io = self.io }, .tsa_url = opts.timestamp_url }) catch |e| return signerError(e);
+    const signer = try prepareSigner(self.io, cert);
     defer signing.releaseSigner(signer);
-    return self.signPrepared(page_index, target, cert, signer, opts, dest_path_z);
+    const work = Files.Beside.init(dest_path_z) catch return error.SaveFailed;
+    errdefer work.abandon(self.io);
+    var result = try self.signPrepared(page_index, target, cert, signer, opts, work.path());
+    result.timestamp_failed = try completeSignatureFile(self.allocator, .{ .io = self.io }, work.path(), result.slot, signer, opts.timestamp_url);
+    if (opts.stop) |stop| if (stop.load(.acquire)) return error.SignFailed;
+    work.commit(self.io, dest_path_z) catch return error.SaveFailed;
+    return result;
 }
 
-/// A signer for `signPrepared`, having asked `cert`'s issuers whether it was revoked, with
-/// room for `timestampSignatureFile` to add `opts.timestamp_url`'s timestamp; on the
-/// network, on any thread. Free with `signing.releaseSigner`.
-pub fn prepareSigner(io: Io, cert: signing.Certificate, opts: SignOptions) SignError!signing.Prepared {
-    return cert.signer(.{ .online = .{ .io = io }, .timestamp_later = opts.timestamp_url != null }) catch |e| signerError(e);
+/// A signer for `signPrepared`, having asked `cert`'s issuers whether it was revoked; it
+/// saves a placeholder, which `completeSignatureFile` signs. On the network, on any
+/// thread. Free with `signing.releaseSigner`.
+pub fn prepareSigner(io: Io, cert: signing.Certificate) SignError!signing.Prepared {
+    return cert.signer(.{ .online = .{ .io = io }, .deferred = true }) catch |e| signerError(e);
 }
 
 fn signerError(e: signing.SignerError) SignError {
@@ -3650,7 +3661,9 @@ pub fn signPrepared(self: *Document, page_index: usize, target: SignTarget, cert
         if (self.needPdf()) |pdf| pdf.disallow_new_increments = 0 else |_| {}
     }
     self.save(dest_path_z, incremental) catch |e| return keepOom(e, error.SaveFailed);
-    return .{ .obj = obj, .timestamp_failed = signing.timestampFailed(signer), .revocation_failed = signing.revocationFailed(signer) };
+    // Saving wrote the byte range it signs into the field
+    const slot = (self.read(self.root_ctx, Read.signatureSlot, .{obj}) catch |e| return keepOom(e, error.SignFailed)) orelse return error.SignFailed;
+    return .{ .obj = obj, .slot = slot, .timestamp_failed = signing.timestampFailed(signer), .revocation_failed = signing.revocationFailed(signer) };
 }
 
 /// `e`, if out of memory, else `other`
@@ -3658,56 +3671,67 @@ fn keepOom(e: anyerror, other: SignError) SignError {
     return if (e == error.OutOfMemory) error.OutOfMemory else other;
 }
 
-/// Where a signature's value sits in its file: its hex string, '<' to '>'
+/// Where a signature's value sits in its file, its hex string '<' to '>' from `start`
+/// to `end`, and the bytes it covers: those before, and those from `end` to `tail_end`
 pub const SignatureSlot = struct {
     start: u64,
     end: u64,
-    /// As the file holds it, zero-padded; owned
-    value: []u8,
+    tail_end: u64,
 };
 
-pub const TimestampFileError = error{ TimestampFailed, SaveFailed, OutOfMemory };
-
-/// Have `url` timestamp signature field `obj` of the PDF at `path_z`, opened with
-/// `password_z`, signed with room for it: the token goes over the value's zero padding,
-/// in a copy moved over the file, so the bytes signed stay as they were. MuPDF can't add
-/// one after signing: drop this when it can. On the network, on any thread.
-pub fn timestampSignatureFile(allocator: Allocator, online: signing.Online, path_z: [:0]const u8, password_z: ?[:0]const u8, obj: i32, url: [:0]const u8) TimestampFileError!void {
+/// Sign the PDF at `path_z`, saved by `signPrepared` with `signer`'s placeholder at
+/// `slot`: the signature, timestamped by `url`'s server if given, goes over the
+/// placeholder. Whether the timestamp failed. Asks the card and the network, so a UI
+/// keeps it off its thread: MuPDF signs as it saves, on the document's. Drop this when
+/// MuPDF can sign a saved file.
+pub fn completeSignatureFile(allocator: Allocator, online: signing.Online, path_z: [:0]const u8, slot: SignatureSlot, signer: signing.Prepared, url: ?[:0]const u8) SignError!bool {
     const io = online.io;
-    const slot = blk: {
-        var err_buf: [256]u8 = @splat(0);
-        const doc = open(allocator, io, path_z, password_z, &err_buf) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.TimestampFailed;
-        defer doc.deinit();
-        const found = doc.read(doc.root_ctx, Read.signatureSlot, .{ allocator, obj }) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.TimestampFailed;
-        break :blk found orelse return error.TimestampFailed;
-    };
-    defer allocator.free(slot.value);
-    const stamped = try signing.timestamp(allocator, slot.value, online, url);
-    defer allocator.free(stamped);
-    if (slot.end < slot.start + 2 or stamped.len * 2 > slot.end - slot.start - 2) return error.TimestampFailed;
-    const hex = try allocator.alloc(u8, @intCast(slot.end - slot.start - 2));
-    defer allocator.free(hex);
-    @memset(hex, '0');
-    const digits = "0123456789abcdef";
-    for (stamped, 0..) |b, i| {
-        hex[2 * i] = digits[b >> 4];
-        hex[2 * i + 1] = digits[b & 0xf];
-    }
+    if (slot.end < slot.start + 2 or slot.tail_end < slot.end) return error.SignFailed;
+    const file = Io.Dir.openFileAbsolute(io, path_z, .{ .mode = .read_write }) catch return error.SaveFailed;
+    defer file.close(io);
 
-    const beside = Files.Beside.init(path_z) catch return error.SaveFailed;
-    Io.Dir.copyFileAbsolute(path_z, beside.path(), io, .{}) catch return error.SaveFailed;
-    errdefer beside.abandon(io);
-    {
-        const file = Io.Dir.openFileAbsolute(io, beside.path(), .{ .mode = .read_write }) catch return error.SaveFailed;
-        defer file.close(io);
-        var marks: [2]u8 = undefined;
-        if ((file.readPositionalAll(io, marks[0..1], slot.start) catch return error.SaveFailed) != 1 or
-            (file.readPositionalAll(io, marks[1..2], slot.end - 1) catch return error.SaveFailed) != 1 or
-            marks[0] != '<' or marks[1] != '>') return error.TimestampFailed;
-        file.writePositionalAll(io, hex, slot.start + 1) catch return error.SaveFailed;
-        file.sync(io) catch return error.SaveFailed;
+    const Covered = struct {
+        io: Io,
+        file: Io.File,
+        ranges: [2][2]u64,
+        i: usize = 0,
+
+        pub fn next(self: *@This(), buf: []u8) !usize {
+            while (self.i < self.ranges.len) {
+                const r = &self.ranges[self.i];
+                if (r[0] == r[1]) {
+                    self.i += 1;
+                    continue;
+                }
+                const want: usize = @intCast(@min(buf.len, r[1] - r[0]));
+                const n = try self.file.readPositionalAll(self.io, buf[0..want], r[0]);
+                if (n == 0) return error.EndOfStream;
+                r[0] += n;
+                return n;
+            }
+            return 0;
+        }
+    };
+    var covered: Covered = .{ .io = io, .file = file, .ranges = .{ .{ 0, slot.start }, .{ slot.end, slot.tail_end } } };
+    const signed = signing.signLater(allocator, signer, online, url, &covered) catch |e| return keepOom(e, error.SignFailed);
+    defer allocator.free(signed.der);
+
+    if (signed.der.len * 2 > slot.end - slot.start - 2) return error.SignFailed;
+    const hex = try allocator.alloc(u8, signed.der.len * 2);
+    defer allocator.free(hex);
+    const digits = "0123456789abcdef";
+    for (signed.der, 0..) |b, k| {
+        hex[2 * k] = digits[b >> 4];
+        hex[2 * k + 1] = digits[b & 0xf];
     }
-    beside.commit(io, path_z) catch return error.SaveFailed;
+    var marks: [2]u8 = undefined;
+    if ((file.readPositionalAll(io, marks[0..1], slot.start) catch return error.SaveFailed) != 1 or
+        (file.readPositionalAll(io, marks[1..2], slot.end - 1) catch return error.SaveFailed) != 1 or
+        marks[0] != '<' or marks[1] != '>') return error.SignFailed;
+    // The rest of the placeholder stays zeros
+    file.writePositionalAll(io, hex, slot.start + 1) catch return error.SaveFailed;
+    file.sync(io) catch return error.SaveFailed;
+    return signed.timestamp_failed;
 }
 
 pub fn save(

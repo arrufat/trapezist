@@ -5444,13 +5444,13 @@ test "signing a repaired document writes it whole, unless that would break its s
     try std.testing.expectError(error.WouldBreakSignatures, doc.signWithCertificate(0, .{ .rect = .{ .x0 = 72, .y0 = 200, .x1 = 272, .y1 = 250 } }, cert, .{}, signed));
 }
 
-test "a signature saved with room for a timestamp gets it after, still intact" {
+test "a signature saved with a placeholder is made after, timestamped or not, and intact" {
     if (comptime !signing.available) return error.SkipZigTest;
     const alloc = std.testing.allocator;
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
-    const path = tmpPath("trapezist_stamp_later.pdf");
-    const signed = tmpPath("trapezist_stamp_later_signed.pdf");
+    const path = tmpPath("trapezist_sign_later.pdf");
+    const signed = tmpPath("trapezist_sign_later_signed.pdf");
     defer for ([_][:0]const u8{ path, signed }) |p| std.Io.Dir.deleteFileAbsolute(io, p) catch {};
     try writeBlankPdf(io, path, 1);
     const cert = try testCertificate();
@@ -5461,22 +5461,53 @@ test "a signature saved with room for a timestamp gets it after, still intact" {
     signing.TestNet.server = server;
     defer signing.TestNet.reset();
 
-    const opts: Document.SignOptions = .{ .timestamp_url = signing.TestNet.tsa_url };
-    const obj = blk: {
-        const doc = try Document.open(alloc, io, path, null, &err_buf);
-        defer doc.deinit();
-        const signer = try Document.prepareSigner(io, cert, opts);
+    for ([_]?[:0]const u8{ signing.TestNet.tsa_url, null }) |url| {
+        const signer = try Document.prepareSigner(io, cert);
         defer signing.releaseSigner(signer);
-        break :blk (try doc.signPrepared(0, .{ .rect = .{ .x0 = 72, .y0 = 72, .x1 = 272, .y1 = 122 } }, cert, signer, opts, signed)).obj;
-    };
-    try Document.timestampSignatureFile(alloc, signing.TestNet.online(), signed, null, obj, signing.TestNet.tsa_url);
+        const slot = blk: {
+            const doc = try Document.open(alloc, io, path, null, &err_buf);
+            defer doc.deinit();
+            break :blk (try doc.signPrepared(0, .{ .rect = .{ .x0 = 72, .y0 = 72, .x1 = 272, .y1 = 122 } }, cert, signer, .{}, signed)).slot;
+        };
+        // Saved, it's a placeholder that doesn't verify
+        {
+            const doc = try Document.open(alloc, io, signed, null, &err_buf);
+            defer doc.deinit();
+            const sigs = try doc.signatures(alloc);
+            defer Document.freeSignatures(alloc, sigs);
+            try std.testing.expect(sigs[0].check == null or !sigs[0].check.?.intact);
+        }
+        try std.testing.expect(!try Document.completeSignatureFile(alloc, signing.TestNet.online(), signed, slot, signer, url));
 
-    const doc = try Document.open(alloc, io, signed, null, &err_buf);
+        const doc = try Document.open(alloc, io, signed, null, &err_buf);
+        defer doc.deinit();
+        const sigs = try doc.signatures(alloc);
+        defer Document.freeSignatures(alloc, sigs);
+        try std.testing.expectEqual(1, sigs.len);
+        try std.testing.expect(sigs[0].check.?.intact);
+        try std.testing.expectEqual(url != null, sigs[0].check.?.timestamp != null);
+        try std.testing.expectEqual(false, sigs[0].changed.?);
+    }
+}
+
+test "a signature stopped leaves no file, though made" {
+    if (comptime !signing.available) return error.SkipZigTest;
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+    const path = tmpPath("trapezist_sign_stopped.pdf");
+    const signed = tmpPath("trapezist_sign_stopped_signed.pdf");
+    for ([_][:0]const u8{ path, signed }) |p| std.Io.Dir.deleteFileAbsolute(io, p) catch {};
+    defer for ([_][:0]const u8{ path, signed }) |p| std.Io.Dir.deleteFileAbsolute(io, p) catch {};
+    try writeBlankPdf(io, path, 1);
+    const cert = try testCertificate();
+    defer cert.deinit();
+    var stop: std.atomic.Value(bool) = .init(true);
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
-    const sigs = try doc.signatures(alloc);
-    defer Document.freeSignatures(alloc, sigs);
-    try std.testing.expectEqual(1, sigs.len);
-    try std.testing.expect(sigs[0].check.?.intact);
-    try std.testing.expect(sigs[0].check.?.timestamp != null);
-    try std.testing.expectEqual(false, sigs[0].changed.?);
+    try std.testing.expectError(error.SignFailed, doc.signWithCertificate(0, .invisible, cert, .{ .stop = &stop }, signed));
+    try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().statFile(io, signed, .{}));
+    const work = try std.fmt.allocPrint(alloc, "{s}.tpz.tmp", .{signed});
+    defer alloc.free(work);
+    try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().statFile(io, work, .{}));
 }

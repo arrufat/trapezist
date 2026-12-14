@@ -787,22 +787,20 @@ fn widgetPage(self: Read, pdf: *mc.pdf_document, w: *mupdf.Obj) mupdf.Error!?usi
     return null;
 }
 
-/// Where signature field `num`'s value sits in the file, and the value
-pub fn signatureSlot(self: Read, allocator: Allocator, num: i32) Error!?Document.SignatureSlot {
+/// Where signature field `num`'s value sits in the file, and the bytes it covers, as its
+/// byte range says: read as numbers, as the document in memory may be the one saved from,
+/// which MuPDF's own reading checks against
+pub fn signatureSlot(self: Read, num: i32) Error!?Document.SignatureSlot {
     const fz = self.fz;
     const pdf = self.pdf orelse return null;
     const field = try self.call(.pdf_new_indirect, .{ pdf, num, 0 }) orelse return null;
     defer mc.pdf_drop_obj(fz, field);
-    var ranges: [2]mc.fz_range = undefined;
-    if (try self.call(.pdf_signature_byte_range, .{ pdf, field, null }) != 2) return null;
-    _ = try self.call(.pdf_signature_byte_range, .{ pdf, field, &ranges });
-    var contents: [*c]u8 = null;
-    const len = try self.call(.pdf_signature_contents, .{ pdf, field, &contents });
-    defer mc.fz_free(fz, contents);
-    if (contents == null) return null;
-    const start = std.math.cast(u64, ranges[0].offset + @as(i64, @intCast(ranges[0].length))) orelse return null;
-    const end = std.math.cast(u64, ranges[1].offset) orelse return null;
-    return .{ .start = start, .end = end, .value = try allocator.dupe(u8, @as([*]const u8, @ptrCast(contents))[0..len]) };
+    const range = try mupdf.get(fz, try mupdf.get(fz, field, "V"), "ByteRange");
+    if (try self.call(.pdf_array_len, .{range}) != 4) return null;
+    var n: [4]u64 = undefined;
+    for (&n, 0..) |*v, i| v.* = std.math.cast(u64, try self.call(.pdf_to_int64, .{try mupdf.arrayGet(fz, range, i)})) orelse return null;
+    if (n[0] != 0) return null;
+    return .{ .start = n[1], .end = n[2], .tail_end = n[2] + n[3] };
 }
 
 fn checkSignature(self: Read, allocator: Allocator, pdf: *mc.pdf_document, field: *mupdf.Obj, opts: signing.CheckOptions) (Error || signing.Error)!?signing.Check {
