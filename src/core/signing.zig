@@ -180,7 +180,14 @@ pub fn cardCertificates(allocator: Allocator, module: ?[]const u8) CardError![]p
 fn cardCertificatesOf(allocator: Allocator, module: *pkcs11.Module) CardError![]pkcs11.Found {
     defer ssl.ERR_clear_error();
     const all = try pkcs11.certificates(allocator, module);
+    // Authorities first, kept by what they issued on their card
+    var cas: std.ArrayList(pkcs11.Found) = .empty;
+    defer {
+        for (cas.items) |f| f.deinit(allocator);
+        cas.deinit(allocator);
+    }
     var n: usize = 0;
+    errdefer for (all[0..n]) |f| f.deinit(allocator);
     for (all) |f| {
         const x = parseX509(f.der) orelse {
             f.deinit(allocator);
@@ -188,12 +195,30 @@ fn cardCertificatesOf(allocator: Allocator, module: *pkcs11.Module) CardError![]
         };
         defer ssl.X509_free(x);
         if (ssl.X509_check_ca(x) != 0) {
-            f.deinit(allocator);
+            cas.append(allocator, f) catch |e| {
+                f.deinit(allocator);
+                return e;
+            };
             continue;
         }
         all[n] = f;
         all[n].for_documents = forDocuments(x);
         n += 1;
+    }
+    for (all[0..n]) |*f| {
+        var issuers: std.ArrayList([]u8) = .empty;
+        errdefer {
+            for (issuers.items) |d| allocator.free(d);
+            issuers.deinit(allocator);
+        }
+        for (cas.items) |ca| if (ca.slot == f.slot) {
+            const der = try allocator.dupe(u8, ca.der);
+            issuers.append(allocator, der) catch |e| {
+                allocator.free(der);
+                return e;
+            };
+        };
+        f.issuers = try issuers.toOwnedSlice(allocator);
     }
     return allocator.realloc(all, n) catch all[0..n];
 }
@@ -286,20 +311,10 @@ pub const Certificate = struct {
             ssl.EVP_PKEY_EC => .ecdsa,
             else => return error.NoKey,
         };
-        const gpa = std.heap.c_allocator;
-        const all = try pkcs11.certificates(gpa, found.module);
-        defer pkcs11.freeFound(gpa, all);
+        // The authorities on the card, as found with it
         var chain: ?*X509Stack = null;
         errdefer freeChain(chain);
-        for (all) |other| {
-            if (other.slot != found.slot or std.mem.eql(u8, other.der, found.der)) continue;
-            const x = parseX509(other.der) orelse continue;
-            if (ssl.X509_check_ca(x) == 0) {
-                ssl.X509_free(x);
-                continue;
-            }
-            try stack.pushNew(&chain, x);
-        }
+        for (found.issuers) |der| if (parseX509(der)) |x| try stack.pushNew(&chain, x);
         const key = try pkcs11.Key.open(found, algorithm, pin);
         return .{ .key = .{ .card = key }, .leaf = leaf, .chain = chain };
     }

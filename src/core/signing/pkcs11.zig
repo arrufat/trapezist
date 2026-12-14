@@ -199,8 +199,13 @@ pub const Found = struct {
     pin_locked: bool,
     /// For signing documents, as its key usage says; set by `signing.cardCertificates`
     for_documents: bool = false,
+    /// The authorities' certificates on the same card, DER-encoded; set by
+    /// `signing.cardCertificates`
+    issuers: []const []u8 = &.{},
 
     pub fn deinit(f: Found, allocator: Allocator) void {
+        for (f.issuers) |d| allocator.free(d);
+        allocator.free(f.issuers);
         allocator.free(f.token);
         allocator.free(f.serial);
         allocator.free(f.label);
