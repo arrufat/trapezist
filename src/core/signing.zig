@@ -800,6 +800,74 @@ fn revocationOf(allocator: Allocator, si: *ssl.CMS_SignerInfo, leaf: *X509, untr
     return result;
 }
 
+/// Issuers' answers fetched this process, kept a while: a document checked again, as
+/// after saving it, or certificates sharing a CRL, don't ask again
+const answer_cache = struct {
+    const max_age_s = 30 * std.time.s_per_min;
+    var lock: mupdf.Mutex = .{};
+    /// The oldest written over when full
+    var entries: [32]?Entry = @splat(null);
+
+    const Entry = struct { key: Digest, der: []u8, at: i64 };
+    const Digest = [std.crypto.hash.sha2.Sha256.digest_length]u8;
+
+    /// What's asked of `url`, about `c` unless null, as a CRL is the same for all
+    fn key(url: []const u8, c: ?*X509) Digest {
+        var h: std.crypto.hash.sha2.Sha256 = .init(.{});
+        h.update(url);
+        if (c) |x| {
+            var md: [ssl.EVP_MAX_MD_SIZE]u8 = undefined;
+            var len: c_uint = 0;
+            if (ssl.X509_digest(x, ssl.EVP_sha256(), &md, &len) == 1) h.update(md[0..len]);
+        }
+        return h.finalResult();
+    }
+
+    fn now(io: std.Io) i64 {
+        return std.Io.Timestamp.now(io, .real).toSeconds();
+    }
+
+    /// A copy of what was kept under `k`, if fresh
+    fn get(allocator: Allocator, io: std.Io, k: Digest) error{OutOfMemory}!?[]u8 {
+        lock.lock();
+        defer lock.unlock();
+        for (entries) |e| if (e) |entry| if (std.mem.eql(u8, &entry.key, &k) and now(io) - entry.at < max_age_s) {
+            return try allocator.dupe(u8, entry.der);
+        };
+        return null;
+    }
+
+    fn clear() void {
+        lock.lock();
+        defer lock.unlock();
+        for (&entries) |*e| if (e.*) |entry| {
+            std.heap.c_allocator.free(entry.der);
+            e.* = null;
+        };
+    }
+
+    /// Keep a copy of `der` under `k`; skipped without memory
+    fn put(io: std.Io, k: Digest, der: []const u8) void {
+        const copy = std.heap.c_allocator.dupe(u8, der) catch return;
+        lock.lock();
+        defer lock.unlock();
+        var slot: usize = 0;
+        for (entries, 0..) |e, i| {
+            const entry = e orelse {
+                slot = i;
+                break;
+            };
+            if (std.mem.eql(u8, &entry.key, &k)) {
+                slot = i;
+                break;
+            }
+            if (entry.at < entries[slot].?.at) slot = i;
+        }
+        if (entries[slot]) |old| std.heap.c_allocator.free(old.der);
+        entries[slot] = .{ .key = k, .der = copy, .at = now(io) };
+    }
+};
+
 /// Ask `c`'s issuer whether it was revoked: OCSP first, else its CRL
 fn askIssuer(allocator: Allocator, online: Online, c: *X509, issuer: *X509) Error!Asked {
     var buf: [1024]u8 = undefined;
@@ -810,10 +878,15 @@ fn askIssuer(allocator: Allocator, online: Online, c: *X509, issuer: *X509) Erro
     }
     if (crlUrl(c, &buf)) |url| {
         tried = true;
-        const der = try online.ask(allocator, url, null) orelse return .failed;
+        const k = answer_cache.key(url, null);
+        const cached = try answer_cache.get(allocator, online.io, k);
+        const der = cached orelse try online.ask(allocator, url, null) orelse return .failed;
         if (parseCrl(der)) |crl| {
             defer ssl.X509_CRL_free(crl);
-            if (crlSays(crl, c, issuer)) |s| return .{ .said = .{ .said = s, .der = der, .kind = .crl } };
+            if (crlSays(crl, c, issuer)) |s| {
+                if (cached == null) answer_cache.put(online.io, k, der);
+                return .{ .said = .{ .said = s, .der = der, .kind = .crl } };
+            }
         }
         allocator.free(der);
     }
@@ -821,6 +894,14 @@ fn askIssuer(allocator: Allocator, online: Online, c: *X509, issuer: *X509) Erro
 }
 
 fn askOcsp(allocator: Allocator, online: Online, url: []const u8, c: *X509, issuer: *X509) Error!?Asked {
+    const k = answer_cache.key(url, c);
+    if (try answer_cache.get(allocator, online.io, k)) |der| {
+        if (ocspBasic(der)) |basic| {
+            defer ssl.OCSP_BASICRESP_free(basic);
+            if (ocspSays(basic, c, issuer)) |s| return .{ .said = .{ .said = s, .der = der, .kind = .ocsp } };
+        }
+        allocator.free(der);
+    }
     const req = ssl.OCSP_REQUEST_new() orelse return error.OutOfMemory;
     defer ssl.OCSP_REQUEST_free(req);
     const id = ssl.OCSP_cert_to_id(null, c, issuer) orelse return error.OutOfMemory;
@@ -835,7 +916,10 @@ fn askOcsp(allocator: Allocator, online: Online, url: []const u8, c: *X509, issu
     const der = try online.ask(allocator, url, .{ .body = body, .content_type = "application/ocsp-request" }) orelse return null;
     if (ocspBasic(der)) |basic| {
         defer ssl.OCSP_BASICRESP_free(basic);
-        if (ocspSays(basic, c, issuer)) |s| return .{ .said = .{ .said = s, .der = der, .kind = .ocsp } };
+        if (ocspSays(basic, c, issuer)) |s| {
+            answer_cache.put(online.io, k, der);
+            return .{ .said = .{ .said = s, .der = der, .kind = .ocsp } };
+        }
     }
     allocator.free(der);
     return null;
@@ -1949,6 +2033,7 @@ pub const TestNet = struct {
         lotl = null;
         list = null;
         lists_fetched = 0;
+        answer_cache.clear();
     }
 
     fn fetch(_: std.Io, allocator: Allocator, url: []const u8, post: ?Post) anyerror![]u8 {
@@ -2167,6 +2252,25 @@ test "a signature keeps its issuer's word that its certificate isn't revoked, ch
     try std.testing.expectEqual(1, TestNet.asked);
 }
 
+test "an issuer asked online isn't asked again while its answer is fresh" {
+    if (comptime !available) return error.SkipZigTest;
+    const ctx = mupdf.Ctx.init(0) orelse return error.OutOfMemory;
+    defer ctx.deinit();
+    const fz = mupdf.context(ctx);
+    const data = "The parties agree to the terms below.";
+    const pki = try RevocationPki.init("Asked Once Root CA", true, false);
+    defer pki.deinit();
+
+    const sig = try testSignature(pki.leaf, &.{pki.root.cert}, data);
+    defer std.testing.allocator.free(sig);
+    for (0..2) |_| {
+        const result = try checkOverWith(fz, sig, data, .{ .online = TestNet.online() });
+        defer result.deinit(std.testing.allocator);
+        try std.testing.expectEqual(Revocation.Status.good, result.revocation.status);
+    }
+    try std.testing.expectEqual(1, TestNet.asked);
+}
+
 test "a certificate its issuer says was revoked doesn't sign" {
     if (comptime !available) return error.SkipZigTest;
     const ctx = mupdf.Ctx.init(0) orelse return error.OutOfMemory;
@@ -2287,6 +2391,7 @@ test "an issuer's word is taken only from it, or from a responder it named for O
 
     for ([_]struct { TestPki.Issued, bool }{ .{ stranger, false }, .{ named, true }, .{ unnamed, false } }) |case| {
         TestNet.ocsp_signer = case[0];
+        answer_cache.clear();
         const asked = try askIssuer(std.testing.allocator, TestNet.online(), pki.leaf.cert, pki.root.cert);
         if (asked == .said) std.testing.allocator.free(asked.said.der);
         try std.testing.expectEqual(case[1], asked == .said);
