@@ -240,6 +240,8 @@ fn present(window: *Window, subject: Subject) void {
     c.adw_alert_dialog_set_response_appearance(alert, "sign", c.ADW_RESPONSE_SUGGESTED);
     c.adw_alert_dialog_set_response_enabled(alert, "sign", 0);
     c.adw_alert_dialog_set_close_response(alert, "cancel");
+    // Room for a card certificate's holder in the source row
+    c.adw_alert_dialog_set_prefer_wide_layout(alert, 1);
 
     const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 18);
     const cert_group = ui.cast(*c.AdwPreferencesGroup, c.adw_preferences_group_new());
@@ -566,10 +568,10 @@ fn cardName(buf: []u8, f: *const signing.pkcs11.Found) [:0]const u8 {
     defer info.deinit(gpa);
     return i18n.print(buf, if (info.for_documents)
         // Translators: a card certificate for signing documents, then its holder
-        tr("Signing: %s")
+        tr("Sign: %s")
     else
         // Translators: a card certificate for logging in, as a DNIe's, then its holder
-        tr("Authentication: %s"), .{info.display_name.ptr});
+        tr("Auth: %s"), .{info.display_name.ptr});
 }
 
 fn forDocuments(f: *const signing.pkcs11.Found) bool {
