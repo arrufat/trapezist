@@ -85,6 +85,44 @@ pub const Online = struct {
 
 pub const Post = struct { body: []const u8, content_type: []const u8 };
 
+/// Stopping work on another thread: what it waits on from the network is canceled
+pub const Stop = struct {
+    io: std.Io,
+    event: std.Io.Event = .unset,
+
+    pub fn init(io: std.Io) Stop {
+        return .{ .io = io };
+    }
+
+    /// From any thread
+    pub fn set(stop: *Stop) void {
+        stop.event.set(stop.io);
+    }
+
+    /// `function(args)`, canceled once set: a network wait it's in then fails with
+    /// `error.Canceled`, so it ends soon; a card's call isn't `Io`'s, and runs on. Its
+    /// result either way: blocks until it ends, so a UI calls it on another thread.
+    pub fn run(stop: *Stop, function: anytype, args: std.meta.ArgsTuple(@TypeOf(function))) @typeInfo(@TypeOf(function)).@"fn".return_type.? {
+        const Result = @typeInfo(@TypeOf(function)).@"fn".return_type.?;
+        const Either = union(enum) { done: Result, stopped: std.Io.Cancelable!void };
+        var buf: [2]Either = undefined;
+        var select: std.Io.Select(Either) = .init(stop.io, &buf);
+        select.concurrent(.done, function, args) catch return @call(.auto, function, args);
+        select.concurrent(.stopped, std.Io.Event.wait, .{ &stop.event, stop.io }) catch {};
+        // A thread of the caller's own, never canceled
+        switch (select.await() catch unreachable) {
+            .done => |r| {
+                select.cancelDiscard();
+                return r;
+            },
+            .stopped => return switch (select.cancel().?) {
+                .done => |r| r,
+                .stopped => unreachable,
+            },
+        }
+    }
+};
+
 fn httpFetch(io: std.Io, allocator: Allocator, url: []const u8, post: ?Post) anyerror![]u8 {
     var client: std.http.Client = .{ .allocator = allocator, .io = io };
     defer client.deinit();
@@ -2481,4 +2519,23 @@ test "a card's ECDSA key that asks for the PIN before each signature signs" {
     const leaf = try TestPki.issue("Card EC Signer", root, "critical,nonRepudiation", false);
     defer leaf.deinit();
     try testCardSigning(leaf, root, true);
+}
+
+test "work canceled on stop ends at its next network wait, its result kept" {
+    const io = std.testing.io;
+    const Work = struct {
+        fn run(i: std.Io, never: *std.Io.Event) error{Canceled}!u8 {
+            try never.wait(i);
+            return 1;
+        }
+        fn quick() u8 {
+            return 2;
+        }
+    };
+    var never: std.Io.Event = .unset;
+    var stop: Stop = .init(io);
+    stop.set();
+    try std.testing.expectError(error.Canceled, stop.run(Work.run, .{ io, &never }));
+    var unset: Stop = .init(io);
+    try std.testing.expectEqual(2, unset.run(Work.quick, .{}));
 }

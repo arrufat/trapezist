@@ -548,6 +548,7 @@ pub fn signChosen(self: *Tools, batch: SignWithCertificate.Chosen) void {
 fn onStopJob(data: *anyopaque) void {
     const job = cast(*Job, data);
     job.cancel.store(true, .monotonic);
+    job.stop.set();
     if (job.task != .sign) return;
     // A card or a server may not answer for long: done now, what it signs thrown away
     const w = job.owner.window();
@@ -899,6 +900,7 @@ fn startJob(self: *Tools, task: Job.Task, dest: [:0]const u8) !void {
         .owner = self,
         .allocator = a,
         .io = w.io,
+        .stop = .init(w.io),
         .ctx = ctx,
         .task = task,
         .sources = sources,
@@ -923,6 +925,7 @@ fn startJob(self: *Tools, task: Job.Task, dest: [:0]const u8) !void {
 pub fn deinit(self: *Tools) void {
     if (self.job) |job| {
         job.cancel.store(true, .monotonic);
+        job.stop.set();
         job.thread.join();
         const idle = job.idle.load(.acquire);
         if (idle != 0) _ = c.g_source_remove(idle);

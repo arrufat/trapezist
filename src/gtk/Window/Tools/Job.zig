@@ -5,6 +5,7 @@ const Job = @This();
 const std = @import("std");
 const c = @import("c");
 
+const signing = @import("core").signing;
 const Document = @import("core").Document;
 const mupdf = @import("core").mupdf;
 const Tools = @import("../Tools.zig");
@@ -78,6 +79,8 @@ message: [256]u8 = @splat(0),
 done: std.atomic.Value(usize) = .init(0),
 /// Set to stop, from the main thread
 cancel: std.atomic.Value(bool) = .init(false),
+/// Set with `cancel`: what the thread waits on from the network is canceled
+stop: signing.Stop,
 /// The idle that finishes the job, set once the thread queued it
 idle: std.atomic.Value(c_uint) = .init(0),
 
@@ -193,7 +196,7 @@ fn runSign(job: *Job, batch: *const SignWithCertificate.Chosen) void {
             opts.stop = &j.cancel;
             // A server that failed once isn't asked again for each of the rest
             if (j.unstamped > 0) opts.timestamp_url = null;
-            const signed = try Document.signFile(std.heap.c_allocator, j.io, src, dest, pw, b.cert, opts);
+            const signed = try j.stop.run(Document.signFile, .{ std.heap.c_allocator, j.io, src, dest, pw, b.cert, opts });
             if (signed.timestamp_failed) j.unstamped += 1;
             if (signed.revocation_failed) j.unrevoked += 1;
         }

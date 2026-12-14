@@ -41,6 +41,8 @@ saved: bool = false,
 failure: ?SignError = null,
 /// Stopping and finishing race: only one of them happens
 stage: std.atomic.Value(Stage) = .init(.working),
+/// Set by Stop: what the threads wait on from the network is canceled
+stop: signing.Stop,
 
 const Stage = enum(u8) { working, stopped, committing };
 
@@ -70,6 +72,7 @@ fn begin(job: *SignWithCertificate.Job, dest: [:0]const u8) !void {
         .window = w,
         .job = job,
         .io = w.io,
+        .stop = .init(w.io),
         .dest = dest_copy,
         .work = work,
         .url = url,
@@ -88,7 +91,7 @@ fn spawn(self: *Signing, comptime f: fn (*Signing) void) !void {
 
 /// On a thread: the issuers asked
 fn prepare(self: *Signing) void {
-    self.signer = Document.prepareSigner(self.io, self.job.chosen.cert);
+    self.signer = self.stop.run(Document.prepareSigner, .{ self.io, self.job.chosen.cert });
     _ = c.g_idle_add_once(&prepared, self);
 }
 
@@ -118,7 +121,8 @@ fn prepared(data: ?*anyopaque) callconv(.c) void {
 
 /// On a thread: the saved copy signed, timestamped, and moved into place unless stopped
 fn complete(self: *Signing) void {
-    if (Document.completeSignatureFile(gpa, .{ .io = self.io }, self.work, self.result.slot, self.signer catch unreachable, self.url)) |unstamped| {
+    const signer = self.signer catch unreachable;
+    if (self.stop.run(Document.completeSignatureFile, .{ gpa, .{ .io = self.io }, self.work, self.result.slot, signer, self.url })) |unstamped| {
         self.result.timestamp_failed = unstamped;
     } else |err| self.failure = err;
     const moved = self.failure == null and self.stage.cmpxchgStrong(.working, .committing, .acq_rel, .acquire) == null and
@@ -145,6 +149,7 @@ fn onStop(owner: *anyopaque) void {
     const self: *Signing = @ptrCast(@alignCast(owner));
     // Already moving the copy into place: done in a moment
     if (self.stage.cmpxchgStrong(.working, .stopped, .acq_rel, .acquire) != null) return;
+    self.stop.set();
     const w = self.window orelse return;
     self.release(true);
     self.restore(w);
