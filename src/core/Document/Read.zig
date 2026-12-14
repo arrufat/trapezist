@@ -661,10 +661,10 @@ pub fn parseFormData(self: Read, allocator: Allocator, bytes: []const u8) Error!
 /// a PDF. Free with `Document.freeSignatures`.
 pub fn signatures(self: Read, allocator: Allocator, checking: ?Document.Checking) Error![]Document.Signature {
     const pdf = self.pdf orelse return &.{};
-    var dss: Dss = .{};
-    defer dss.deinit(self.fz, allocator);
-    if (checking != null) try dss.load(self, allocator, pdf);
-    const opts: ?signing.CheckOptions = if (checking) |ch| .{ .stored = dss.stored(), .online = ch.online } else null;
+    var dss: signing.Stored = .{};
+    defer dss.deinit(allocator);
+    if (checking != null) try self.loadDss(allocator, pdf, &dss);
+    const opts: ?signing.CheckOptions = if (checking) |ch| .{ .stored = &dss, .online = ch.online } else null;
     var list: std.ArrayList(Document.Signature) = .empty;
     errdefer {
         for (list.items) |s| s.deinit(allocator);
@@ -677,47 +677,25 @@ pub fn signatures(self: Read, allocator: Allocator, checking: ?Document.Checking
     return list.toOwnedSlice(allocator);
 }
 
-/// A file's Document Security Store (ISO 32000-2, 12.8.4.3), DER-encoded. MuPDF reads
+/// The file's Document Security Store (ISO 32000-2, 12.8.4.3) into `dss`. MuPDF reads
 /// none: drop this when it does.
-const Dss = struct {
-    buffers: std.ArrayList(*mc.fz_buffer) = .empty,
-    certs: std.ArrayList([]const u8) = .empty,
-    ocsps: std.ArrayList([]const u8) = .empty,
-    crls: std.ArrayList([]const u8) = .empty,
-
-    fn load(self: *Dss, read: Read, allocator: Allocator, pdf: *mc.pdf_document) Error!void {
-        const fz = read.fz;
-        const root = try mupdf.get(fz, try read.call(.pdf_trailer, .{pdf}), "Root");
-        const dss = try mupdf.getPath(fz, root, "DSS") orelse return;
-        inline for (.{ .{ "Certs", &self.certs }, .{ "OCSPs", &self.ocsps }, .{ "CRLs", &self.crls } }) |entry| {
-            const list = try mupdf.getPath(fz, dss, entry[0]);
-            for (0..try mupdf.arrayLen(fz, list)) |i| {
-                const obj = try mupdf.arrayGet(fz, list, i) orelse continue;
-                if (try read.call(.pdf_is_stream, .{obj}) == 0) continue;
-                const buf = try read.call(.pdf_load_stream, .{obj}) orelse continue;
-                self.buffers.append(allocator, buf) catch |e| {
-                    mc.fz_drop_buffer(fz, buf);
-                    return e;
-                };
-                var data: [*c]u8 = null;
-                const len = mc.fz_buffer_storage(fz, buf, &data);
-                if (data != null and len > 0) try entry[1].append(allocator, data[0..len]);
-            }
+fn loadDss(self: Read, allocator: Allocator, pdf: *mc.pdf_document, dss: *signing.Stored) Error!void {
+    const fz = self.fz;
+    const root = try mupdf.get(fz, try self.call(.pdf_trailer, .{pdf}), "Root");
+    const store = try mupdf.getPath(fz, root, "DSS") orelse return;
+    inline for (.{ .{ "Certs", .cert }, .{ "OCSPs", .ocsp }, .{ "CRLs", .crl } }) |entry| {
+        const list = try mupdf.getPath(fz, store, entry[0]);
+        for (0..try mupdf.arrayLen(fz, list)) |i| {
+            const obj = try mupdf.arrayGet(fz, list, i) orelse continue;
+            if (try self.call(.pdf_is_stream, .{obj}) == 0) continue;
+            const buf = try self.call(.pdf_load_stream, .{obj}) orelse continue;
+            defer mc.fz_drop_buffer(fz, buf);
+            var data: [*c]u8 = null;
+            const len = mc.fz_buffer_storage(fz, buf, &data);
+            if (data != null and len > 0) try dss.add(allocator, entry[1], data[0..len]);
         }
     }
-
-    fn stored(self: Dss) signing.Stored {
-        return .{ .certs = self.certs.items, .ocsps = self.ocsps.items, .crls = self.crls.items };
-    }
-
-    fn deinit(self: *Dss, fz: *mupdf.Context, allocator: Allocator) void {
-        for (self.buffers.items) |b| mc.fz_drop_buffer(fz, b);
-        self.buffers.deinit(allocator);
-        self.certs.deinit(allocator);
-        self.ocsps.deinit(allocator);
-        self.crls.deinit(allocator);
-    }
-};
+}
 
 /// Whether a field is signed, checking none of them
 pub fn isSigned(self: Read) Error!bool {

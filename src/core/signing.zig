@@ -70,6 +70,8 @@ pub fn signLater(allocator: Allocator, signer: Prepared, online: Online, url: ?[
 const Key = if (available) ssl.EVP_PKEY else anyopaque;
 const X509 = if (available) ssl.X509 else anyopaque;
 const X509Stack = if (available) ssl.struct_stack_st_X509 else anyopaque;
+const OcspResponse = if (available) ssl.OCSP_BASICRESP else anyopaque;
+const Crl = if (available) ssl.X509_CRL else anyopaque;
 
 /// Room left in the signature's placeholder past what a dry run takes: for a signature
 /// a little longer, and a timestamp server's token and certificates
@@ -488,16 +490,61 @@ pub const Revocation = struct {
 
 /// What checking a signature may use besides it
 pub const CheckOptions = struct {
-    /// The file's DSS
-    stored: Stored = .{},
+    /// The file's DSS, borrowed
+    stored: ?*const Stored = null,
     /// Ask the issuers when the file doesn't say
     online: ?Online = null,
 };
 
+/// Certificates and issuers' answers on whether they were revoked, decoded once: a file's
+/// DSS, which each of its signatures is checked with, or what a signature keeps
 pub const Stored = struct {
-    certs: []const []const u8 = &.{},
-    ocsps: []const []const u8 = &.{},
-    crls: []const []const u8 = &.{},
+    certs: std.ArrayList(*X509) = .empty,
+    ocsps: std.ArrayList(*OcspResponse) = .empty,
+    crls: std.ArrayList(*Crl) = .empty,
+
+    pub const Kind = enum { cert, ocsp, crl };
+
+    /// `der` decoded and kept, unless it's not a `kind`
+    pub fn add(self: *Stored, allocator: Allocator, kind: Kind, der: []const u8) error{OutOfMemory}!void {
+        if (comptime !available) return;
+        defer ssl.ERR_clear_error();
+        switch (kind) {
+            .cert => {
+                const x = parseX509(der) orelse return;
+                errdefer ssl.X509_free(x);
+                try self.certs.append(allocator, x);
+            },
+            .ocsp => {
+                const basic = ocspBasic(der) orelse return;
+                errdefer ssl.OCSP_BASICRESP_free(basic);
+                try self.ocsps.append(allocator, basic);
+            },
+            .crl => {
+                const crl = parseCrl(der) orelse return;
+                errdefer ssl.X509_CRL_free(crl);
+                try self.crls.append(allocator, crl);
+            },
+        }
+    }
+
+    pub fn deinit(self: *Stored, allocator: Allocator) void {
+        if (comptime available) {
+            for (self.certs.items) |x| ssl.X509_free(x);
+            for (self.ocsps.items) |b| ssl.OCSP_BASICRESP_free(b);
+            for (self.crls.items) |crl| ssl.X509_CRL_free(crl);
+        }
+        self.certs.deinit(allocator);
+        self.ocsps.deinit(allocator);
+        self.crls.deinit(allocator);
+    }
+
+    /// What any answer says of `c`, issued by `issuer`
+    fn about(self: *const Stored, c: *X509, issuer: *X509) ?Said {
+        for (self.ocsps.items) |b| if (ocspSays(b, c, issuer)) |s| return s;
+        for (self.crls.items) |crl| if (crlSays(crl, c, issuer)) |s| return s;
+        return null;
+    }
 };
 
 /// Check `der`, a detached CMS signature, against what `in` reads: MuPDF's stream over a
@@ -527,7 +574,10 @@ pub fn check(allocator: Allocator, fz: *mc.fz_context, der: []const u8, in: *mc.
     const at = if (stamp) |t| if (t.holds) t.time else null else null;
     const untrusted = certs orelse try stack.new();
     defer if (certs == null) stack.freeX509s(untrusted);
-    for (opts.stored.certs) |c| if (parseX509(c)) |x| stack.push(untrusted, x) catch {};
+    if (opts.stored) |st| for (st.certs.items) |x| {
+        _ = ssl.X509_up_ref(x);
+        stack.push(untrusted, x) catch {};
+    };
     var trust = try trustOf(leaf, untrusted, at);
     if (trust == .untrusted) if (opts.online) |online| {
         if (try trustListed(allocator, fz, online, leaf, untrusted)) trust = try trustOf(leaf, untrusted, at);
@@ -626,21 +676,15 @@ const Asked = union(enum) {
     said: struct { said: Said, der: []u8, kind: enum { ocsp, crl } },
 };
 
-/// The issuers' answers on a signature's certificates, DER-encoded, borrowed
-const Answers = struct {
+/// The issuers' answers on a signature's certificates, DER-encoded, borrowed: for
+/// `archiveDer`
+const Archive = struct {
     ocsps: std.ArrayList([]const u8) = .empty,
     crls: std.ArrayList([]const u8) = .empty,
 
-    fn deinit(self: *Answers, allocator: Allocator) void {
+    fn deinit(self: *Archive, allocator: Allocator) void {
         self.ocsps.deinit(allocator);
         self.crls.deinit(allocator);
-    }
-
-    /// What any of them says of `c`, issued by `issuer`
-    fn about(self: Answers, c: *X509, issuer: *X509) ?Said {
-        for (self.ocsps.items) |der| if (ocspSays(der, c, issuer)) |s| return s;
-        for (self.crls.items) |der| if (crlSays(der, c, issuer)) |s| return s;
-        return null;
     }
 };
 
@@ -655,7 +699,7 @@ fn keepRevocation(allocator: Allocator, online: Online, cert: *Certificate) Sign
         for (owned.items) |d| allocator.free(d);
         owned.deinit(allocator);
     }
-    var answers: Answers = .{};
+    var answers: Archive = .{};
     defer answers.deinit(allocator);
     var failed = false;
     var pairs: ChainPairs = .{ .chain = chain };
@@ -716,11 +760,9 @@ const ChainPairs = struct {
 
 /// Whether `leaf`'s chain was revoked by `at`, else now: as `si` keeps, the DSS, else online
 fn revocationOf(allocator: Allocator, si: *ssl.CMS_SignerInfo, leaf: *X509, untrusted: *X509Stack, at: ?i64, opts: CheckOptions) Error!Revocation {
-    var answers: Answers = .{};
-    defer answers.deinit(allocator);
-    try archived(allocator, si, &answers);
-    try answers.ocsps.appendSlice(allocator, opts.stored.ocsps);
-    try answers.crls.appendSlice(allocator, opts.stored.crls);
+    var kept: Stored = .{};
+    defer kept.deinit(allocator);
+    try archived(allocator, si, &kept);
 
     const chain = try chainOf(leaf, untrusted);
     defer stack.freeX509s(chain);
@@ -729,7 +771,7 @@ fn revocationOf(allocator: Allocator, si: *ssl.CMS_SignerInfo, leaf: *X509, untr
     var any = false;
     while (pairs.next()) |pair| {
         any = true;
-        var said = answers.about(pair.cert, pair.issuer);
+        var said = kept.about(pair.cert, pair.issuer) orelse if (opts.stored) |st| st.about(pair.cert, pair.issuer) else null;
         if (said == null) {
             result.stored = false;
             if (opts.online) |online| switch (try askIssuer(allocator, online, pair.cert, pair.issuer)) {
@@ -769,7 +811,10 @@ fn askIssuer(allocator: Allocator, online: Online, c: *X509, issuer: *X509) Erro
     if (crlUrl(c, &buf)) |url| {
         tried = true;
         const der = try online.ask(allocator, url, null) orelse return .failed;
-        if (crlSays(der, c, issuer)) |s| return .{ .said = .{ .said = s, .der = der, .kind = .crl } };
+        if (parseCrl(der)) |crl| {
+            defer ssl.X509_CRL_free(crl);
+            if (crlSays(crl, c, issuer)) |s| return .{ .said = .{ .said = s, .der = der, .kind = .crl } };
+        }
         allocator.free(der);
     }
     return if (tried) .failed else .nowhere;
@@ -788,20 +833,27 @@ fn askOcsp(allocator: Allocator, online: Online, url: []const u8, c: *X509, issu
     const body = ownDer(allocator, out, len, error.OutOfMemory) catch return error.OutOfMemory;
     defer allocator.free(body);
     const der = try online.ask(allocator, url, .{ .body = body, .content_type = "application/ocsp-request" }) orelse return null;
-    if (ocspSays(der, c, issuer)) |s| return .{ .said = .{ .said = s, .der = der, .kind = .ocsp } };
+    if (ocspBasic(der)) |basic| {
+        defer ssl.OCSP_BASICRESP_free(basic);
+        if (ocspSays(basic, c, issuer)) |s| return .{ .said = .{ .said = s, .der = der, .kind = .ocsp } };
+    }
     allocator.free(der);
     return null;
 }
 
-/// What OCSP response `der` says of `c`, of any age, if signed by `issuer` or a responder
-/// it authorized
-fn ocspSays(der: []const u8, c: *X509, issuer: *X509) ?Said {
+/// The answer in OCSP response `der`, if it's a successful one; free with
+/// OCSP_BASICRESP_free
+fn ocspBasic(der: []const u8) ?*OcspResponse {
     var p: [*c]const u8 = der.ptr;
     const resp = ssl.d2i_OCSP_RESPONSE(null, &p, std.math.cast(c_long, der.len) orelse return null) orelse return null;
     defer ssl.OCSP_RESPONSE_free(resp);
     if (ssl.OCSP_response_status(resp) != ssl.OCSP_RESPONSE_STATUS_SUCCESSFUL) return null;
-    const basic = ssl.OCSP_response_get1_basic(resp) orelse return null;
-    defer ssl.OCSP_BASICRESP_free(basic);
+    return ssl.OCSP_response_get1_basic(resp);
+}
+
+/// What OCSP answer `basic` says of `c`, of any age, if signed by `issuer` or a responder
+/// it authorized
+fn ocspSays(basic: *OcspResponse, c: *X509, issuer: *X509) ?Said {
     if (!ocspSignedFor(basic, issuer)) return null;
     for ([_]?*const ssl.EVP_MD{ ssl.EVP_sha1(), ssl.EVP_sha256() }) |md| {
         const id = ssl.OCSP_cert_to_id(md, c, issuer) orelse return null;
@@ -838,11 +890,13 @@ fn ocspSignedFor(basic: *ssl.OCSP_BASICRESP, issuer: *X509) bool {
     return ssl.OCSP_basic_verify(basic, only, null, ssl.OCSP_NOVERIFY | ssl.OCSP_NOINTERN) == 1;
 }
 
-/// What CRL `der` says of `c`, if `issuer` signed it
-fn crlSays(der: []const u8, c: *X509, issuer: *X509) ?Said {
+fn parseCrl(der: []const u8) ?*Crl {
     var p: [*c]const u8 = der.ptr;
-    const crl = ssl.d2i_X509_CRL(null, &p, std.math.cast(c_long, der.len) orelse return null) orelse return null;
-    defer ssl.X509_CRL_free(crl);
+    return ssl.d2i_X509_CRL(null, &p, std.math.cast(c_long, der.len) orelse return null);
+}
+
+/// What `crl` says of `c`, if `issuer` signed it
+fn crlSays(crl: *Crl, c: *X509, issuer: *X509) ?Said {
     if (ssl.X509_NAME_cmp(ssl.X509_CRL_get_issuer(crl), ssl.X509_get_issuer_name(c)) != 0) return null;
     if (ssl.X509_CRL_verify(crl, ssl.X509_get0_pubkey(issuer)) != 1) {
         ssl.ERR_clear_error();
@@ -892,8 +946,8 @@ fn webUrl(url: []const u8, buf: []u8) ?[]const u8 {
     return buf[0..url.len];
 }
 
-/// The answers `si` keeps in Adobe's attribute, borrowed, into `answers`
-fn archived(allocator: Allocator, si: *ssl.CMS_SignerInfo, answers: *Answers) Error!void {
+/// The answers `si` keeps in Adobe's attribute, into `answers`
+fn archived(allocator: Allocator, si: *ssl.CMS_SignerInfo, answers: *Stored) Error!void {
     const obj = archivalObject() orelse return error.OutOfMemory;
     defer ssl.ASN1_OBJECT_free(obj);
     const i = ssl.CMS_signed_get_attr_by_OBJ(si, obj, -1);
@@ -910,8 +964,8 @@ fn archived(allocator: Allocator, si: *ssl.CMS_SignerInfo, answers: *Answers) Er
         if (list.tag != der_.sequence) continue;
         var items = list.body;
         while (der_.next(&items)) |item| switch (part.tag) {
-            der_.context(0) => try answers.crls.append(allocator, item.whole),
-            der_.context(1) => try answers.ocsps.append(allocator, item.whole),
+            der_.context(0) => try answers.add(allocator, .crl, item.whole),
+            der_.context(1) => try answers.add(allocator, .ocsp, item.whole),
             else => {},
         };
     }
@@ -919,7 +973,7 @@ fn archived(allocator: Allocator, si: *ssl.CMS_SignerInfo, answers: *Answers) Er
 
 /// Adobe's RevocationInfoArchival: SEQUENCE { crl [0] SEQUENCE OF CertificateList,
 /// ocsp [1] SEQUENCE OF OCSPResponse }; OpenSSL has no type for it
-fn archiveDer(allocator: Allocator, answers: Answers) Error![]u8 {
+fn archiveDer(allocator: Allocator, answers: Archive) Error![]u8 {
     const lists = [_]struct { u8, []const []const u8 }{ .{ der_.context(0), answers.crls.items }, .{ der_.context(1), answers.ocsps.items } };
     var size: usize = 0;
     for (lists) |l| if (l[1].len > 0) {
@@ -2210,7 +2264,10 @@ test "answers the file keeps apart, as its DSS, are checked offline" {
         else => return error.TestUnexpectedResult,
     };
     defer std.testing.allocator.free(answer);
-    const result = try checkOverWith(fz, sig, data, .{ .stored = .{ .ocsps = &.{answer} } });
+    var stored: Stored = .{};
+    defer stored.deinit(std.testing.allocator);
+    try stored.add(std.testing.allocator, .ocsp, answer);
+    const result = try checkOverWith(fz, sig, data, .{ .stored = &stored });
     defer result.deinit(std.testing.allocator);
     try std.testing.expectEqual(Revocation.Status.good, result.revocation.status);
     try std.testing.expect(result.revocation.stored);
@@ -2444,7 +2501,7 @@ test "MuPDF's signer names the holder for the signature's appearance" {
     try std.testing.expect(dn.*.o == null);
 }
 
-fn testDer(x: *X509) ![]u8 {
+pub fn testDer(x: *X509) ![]u8 {
     var out: [*c]u8 = null;
     const n = ssl.i2d_X509(x, &out);
     return ownDer(std.testing.allocator, out, n, error.TestPkiFailed);

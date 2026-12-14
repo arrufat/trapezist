@@ -5516,3 +5516,59 @@ test "a signature stopped leaves no file, though made" {
     var it = dir.iterate();
     while (try it.next(io)) |entry| try std.testing.expect(!std.mem.startsWith(u8, entry.name, std.fs.path.basename(signed)));
 }
+
+test "an issuer the file's DSS keeps makes its signatures' chains, read once for all" {
+    if (comptime !signing.available) return error.SkipZigTest;
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+    const path = tmpPath("trapezist_dss.pdf");
+    const once = tmpPath("trapezist_dss_once.pdf");
+    const signed = tmpPath("trapezist_dss_signed.pdf");
+    defer for ([_][:0]const u8{ path, once, signed }) |p| std.Io.Dir.deleteFileAbsolute(io, p) catch {};
+    try writeBlankPdf(io, path, 1);
+
+    const root = try signing.TestPki.issue("DSS Document Root CA", null, "critical,keyCertSign,cRLSign", true);
+    defer root.deinit();
+    try signing.trustForTesting(root.cert);
+    const middle = try signing.TestPki.issue("DSS Document Intermediate CA", root, "critical,keyCertSign,cRLSign", true);
+    defer middle.deinit();
+    const leaf = try signing.TestPki.issue("Test Signer", middle, "critical,digitalSignature,nonRepudiation", false);
+    defer leaf.deinit();
+    // Its issuer not carried in the signatures
+    const file = try signing.TestPki.p12(leaf, &.{}, "secret", 0, true);
+    defer alloc.free(file);
+    const cert = try signing.Certificate.open(file, "secret");
+    defer cert.deinit();
+    const signer = try Document.prepareSigner(io, cert);
+    defer signing.releaseSigner(signer);
+    _ = try Document.signFile(alloc, io, path, once, null, cert, signer, .{});
+    _ = try Document.signFile(alloc, io, once, signed, null, cert, signer, .{});
+
+    const doc = try Document.open(alloc, io, signed, null, &err_buf);
+    defer doc.deinit();
+    const before = try doc.signatures(alloc);
+    defer Document.freeSignatures(alloc, before);
+    try std.testing.expectEqual(2, before.len);
+    for (before) |sig| try std.testing.expectEqual(signing.Trust.untrusted, sig.check.?.trust);
+
+    const fz = mupdf.context(doc.root_ctx);
+    const pdf = mc.pdf_specifics(fz, doc.doc.fz) orelse return error.NotPdf;
+    const der = try signing.testDer(middle.cert);
+    defer alloc.free(der);
+    const buf = mc.fz_new_buffer_from_copied_data(fz, der.ptr, der.len);
+    defer mc.fz_drop_buffer(fz, buf);
+    const stream = mc.pdf_add_stream(fz, pdf, buf, null, 0);
+    defer mc.pdf_drop_obj(fz, stream);
+    const certs = mc.pdf_new_array(fz, pdf, 1);
+    defer mc.pdf_drop_obj(fz, certs);
+    mc.pdf_array_push(fz, certs, stream);
+    const dss = mc.pdf_new_dict(fz, pdf, 1);
+    defer mc.pdf_drop_obj(fz, dss);
+    mc.pdf_dict_puts(fz, dss, "Certs", certs);
+    mc.pdf_dict_puts(fz, mc.pdf_dict_gets(fz, mc.pdf_trailer(fz, pdf), "Root"), "DSS", dss);
+
+    const after = try doc.signatures(alloc);
+    defer Document.freeSignatures(alloc, after);
+    for (after) |sig| try std.testing.expectEqual(signing.Trust.trusted, sig.check.?.trust);
+}
