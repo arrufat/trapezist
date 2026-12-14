@@ -702,16 +702,31 @@ fn keepRevocation(allocator: Allocator, online: Online, cert: *Certificate) Sign
     var answers: Archive = .{};
     defer answers.deinit(allocator);
     var failed = false;
-    var pairs: ChainPairs = .{ .chain = chain };
-    while (pairs.next()) |pair| switch (try askIssuer(allocator, online, pair.cert, pair.issuer)) {
+    const pairs = try chainPairs(allocator, chain);
+    defer allocator.free(pairs);
+    const asked = try allocator.alloc(Error!Asked, pairs.len);
+    defer allocator.free(asked);
+    askAll(allocator, online, pairs, asked);
+    var revoked = false;
+    var oom = false;
+    for (asked) |a| switch (a catch {
+        oom = true;
+        continue;
+    }) {
         .nowhere => {},
         .failed => failed = true,
-        .said => |a| {
-            try owned.append(allocator, a.der);
-            if (a.said.revoked_at != null) return error.Revoked;
-            try (if (a.kind == .ocsp) &answers.ocsps else &answers.crls).append(allocator, a.der);
+        .said => |got| {
+            owned.append(allocator, got.der) catch {
+                allocator.free(got.der);
+                oom = true;
+                continue;
+            };
+            if (got.said.revoked_at != null) revoked = true;
+            try (if (got.kind == .ocsp) &answers.ocsps else &answers.crls).append(allocator, got.der);
         },
     };
+    if (oom) return error.OutOfMemory;
+    if (revoked) return error.Revoked;
     if (answers.ocsps.items.len == 0 and answers.crls.items.len == 0) return .{ .archive = null, .failed = failed };
     return .{ .archive = try archiveDer(allocator, answers), .failed = failed };
 }
@@ -741,22 +756,35 @@ fn chainOf(leaf: *X509, untrusted: ?*X509Stack) Error!*X509Stack {
     return ssl.X509_STORE_CTX_get1_chain(ctx) orelse error.OutOfMemory;
 }
 
-/// Each certificate of a chain with its issuer, roots left out
-const ChainPairs = struct {
-    chain: *X509Stack,
-    i: usize = 0,
+const Pair = struct { cert: *X509, issuer: *X509 };
 
-    fn next(self: *ChainPairs) ?struct { cert: *X509, issuer: *X509 } {
-        const n: usize = @intCast(stack.num(self.chain));
-        while (self.i + 1 < n) {
-            defer self.i += 1;
-            const c = stack.x509(self.chain, self.i);
-            if (ssl.X509_check_issued(c, c) == ssl.X509_V_OK) continue;
-            return .{ .cert = c, .issuer = stack.x509(self.chain, self.i + 1) };
-        }
-        return null;
+/// Each certificate of `chain` with its issuer, roots left out; caller frees
+fn chainPairs(allocator: Allocator, chain: *X509Stack) error{OutOfMemory}![]Pair {
+    const n: usize = @intCast(stack.num(chain));
+    var pairs: std.ArrayList(Pair) = .empty;
+    errdefer pairs.deinit(allocator);
+    for (0..n -| 1) |i| {
+        const c = stack.x509(chain, i);
+        if (ssl.X509_check_issued(c, c) == ssl.X509_V_OK) continue;
+        try pairs.append(allocator, .{ .cert = c, .issuer = stack.x509(chain, i + 1) });
     }
-};
+    return pairs.toOwnedSlice(allocator);
+}
+
+/// Each of `pairs`' issuers asked at once, into `out`, as long; whatever it says, free
+/// each answer's DER
+fn askAll(allocator: Allocator, online: Online, pairs: []const Pair, out: []Error!Asked) void {
+    const Ask = struct {
+        fn into(a: Allocator, o: Online, pair: Pair, result: *Error!Asked) void {
+            result.* = askIssuer(a, o, pair.cert, pair.issuer);
+        }
+    };
+    @memset(out, .failed);
+    var group: std.Io.Group = .init;
+    for (pairs, out) |pair, *result| group.async(online.io, Ask.into, .{ allocator, online, pair, result });
+    // Canceled, those not asked yet stay failed
+    group.await(online.io) catch group.cancel(online.io);
+}
 
 /// Whether `leaf`'s chain was revoked by `at`, else now: as `si` keeps, the DSS, else online
 fn revocationOf(allocator: Allocator, si: *ssl.CMS_SignerInfo, leaf: *X509, untrusted: *X509Stack, at: ?i64, opts: CheckOptions) Error!Revocation {
@@ -766,23 +794,41 @@ fn revocationOf(allocator: Allocator, si: *ssl.CMS_SignerInfo, leaf: *X509, untr
 
     const chain = try chainOf(leaf, untrusted);
     defer stack.freeX509s(chain);
+    const pairs = try chainPairs(allocator, chain);
+    defer allocator.free(pairs);
+    if (pairs.len == 0) return .{};
     var result: Revocation = .{ .status = .good, .stored = true };
-    var pairs: ChainPairs = .{ .chain = chain };
-    var any = false;
-    while (pairs.next()) |pair| {
-        any = true;
-        var said = kept.about(pair.cert, pair.issuer) orelse if (opts.stored) |st| st.about(pair.cert, pair.issuer) else null;
-        if (said == null) {
-            result.stored = false;
-            if (opts.online) |online| switch (try askIssuer(allocator, online, pair.cert, pair.issuer)) {
-                .nowhere, .failed => {},
-                .said => |a| {
-                    allocator.free(a.der);
-                    said = a.said;
-                },
-            };
-        }
-        const s = said orelse {
+    const said = try allocator.alloc(?Said, pairs.len);
+    defer allocator.free(said);
+    var missing: std.ArrayList(usize) = .empty;
+    defer missing.deinit(allocator);
+    for (pairs, said, 0..) |pair, *s, i| {
+        s.* = kept.about(pair.cert, pair.issuer) orelse if (opts.stored) |st| st.about(pair.cert, pair.issuer) else null;
+        if (s.* == null) try missing.append(allocator, i);
+    }
+    if (missing.items.len > 0) result.stored = false;
+    if (opts.online) |online| if (missing.items.len > 0) {
+        const unsure = try allocator.alloc(Pair, missing.items.len);
+        defer allocator.free(unsure);
+        for (missing.items, unsure) |i, *p| p.* = pairs[i];
+        const asked = try allocator.alloc(Error!Asked, unsure.len);
+        defer allocator.free(asked);
+        askAll(allocator, online, unsure, asked);
+        var failure: ?Error = null;
+        for (missing.items, asked) |i, a| switch (a catch |e| {
+            failure = e;
+            continue;
+        }) {
+            .nowhere, .failed => {},
+            .said => |got| {
+                allocator.free(got.der);
+                said[i] = got.said;
+            },
+        };
+        if (failure) |e| return e;
+    };
+    for (said) |maybe| {
+        const s = maybe orelse {
             if (result.status == .good) result.status = if (opts.online != null) .unknown else .unchecked;
             continue;
         };
@@ -795,7 +841,6 @@ fn revocationOf(allocator: Allocator, si: *ssl.CMS_SignerInfo, leaf: *X509, untr
         result = .{ .status = .revoked, .revoked_at = when };
         break;
     }
-    if (!any) return .{};
     if (result.status != .good and result.status != .revoked) result.stored = false;
     return result;
 }
@@ -2014,7 +2059,7 @@ pub const TestNet = struct {
     pub const tsa_url = "http://tsa.test/";
 
     pub fn online() Online {
-        return .{ .io = std.Io.Threaded.global_single_threaded.io(), .fetch = fetch };
+        return .{ .io = std.testing.io, .fetch = fetch };
     }
 
     /// Timestamped, the issuers asked
@@ -2053,7 +2098,7 @@ pub const TestNet = struct {
     }
 
     fn ocsp(allocator: Allocator, request: []const u8) ![]u8 {
-        asked += 1;
+        _ = @atomicRmw(usize, &asked, .Add, 1, .monotonic);
         const signer = ocsp_signer orelse return error.HttpFailed;
         var p: [*c]const u8 = request.ptr;
         const req = ssl.d2i_OCSP_REQUEST(null, &p, @intCast(request.len)) orelse return error.TestPkiFailed;
