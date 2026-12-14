@@ -96,18 +96,46 @@ pub const Post = struct { body: []const u8, content_type: []const u8 };
 pub const Stop = struct {
     io: std.Io,
     event: std.Io.Event = .unset,
+    state: std.atomic.Value(State) = .init(.running),
+
+    const State = enum(u8) {
+        running,
+        /// Between `hold` and `release`
+        held,
+        /// Set while held: stopped on `release`
+        due,
+        stopped,
+    };
 
     pub fn init(io: std.Io) Stop {
         return .{ .io = io };
     }
 
-    /// From any thread
-    pub fn set(stop: *Stop) void {
+    /// From any thread: stopped now, else, while held, once released; whether now
+    pub fn set(stop: *Stop) bool {
+        if (stop.state.cmpxchgStrong(.running, .stopped, .acq_rel, .acquire)) |was| {
+            if (was == .held) _ = stop.state.cmpxchgStrong(.held, .due, .acq_rel, .acquire);
+            return false;
+        }
         stop.event.set(stop.io);
+        return true;
     }
 
     pub fn isSet(stop: *const Stop) bool {
-        return stop.event.isSet();
+        return stop.state.load(.acquire) == .stopped;
+    }
+
+    /// Not to stop until `release`, as for keeping what was made: false if stopped
+    /// already. Either the work is kept or it's stopped, not kept, never both.
+    pub fn hold(stop: *Stop) bool {
+        return stop.state.cmpxchgStrong(.running, .held, .acq_rel, .acquire) == null;
+    }
+
+    pub fn release(stop: *Stop) void {
+        if (stop.state.cmpxchgStrong(.held, .running, .acq_rel, .acquire) == null) return;
+        // Set meanwhile
+        stop.state.store(.stopped, .release);
+        stop.event.set(stop.io);
     }
 
     /// `function(args)`, canceled once set: a network wait it's in then fails with
@@ -2739,8 +2767,24 @@ test "work canceled on stop ends at its next network wait, its result kept" {
     };
     var never: std.Io.Event = .unset;
     var stop: Stop = .init(io);
-    stop.set();
+    try std.testing.expect(stop.set());
     try std.testing.expectError(error.Canceled, stop.run(Work.run, .{ io, &never }));
     var unset: Stop = .init(io);
     try std.testing.expectEqual(2, unset.run(Work.quick, .{}));
+}
+
+test "a stop held lets the work be kept, then stops" {
+    var stop: Stop = .init(std.testing.io);
+    try std.testing.expect(stop.hold());
+    try std.testing.expect(!stop.set());
+    try std.testing.expect(!stop.isSet());
+    stop.release();
+    try std.testing.expect(stop.isSet());
+    try std.testing.expect(!stop.hold());
+
+    var free: Stop = .init(std.testing.io);
+    try std.testing.expect(free.hold());
+    free.release();
+    try std.testing.expect(free.set());
+    try std.testing.expect(!free.hold());
 }

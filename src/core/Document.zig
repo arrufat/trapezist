@@ -3581,7 +3581,7 @@ pub const SignOptions = struct {
     /// The RFC 3161 server to timestamp the signature; none without
     timestamp_url: ?[:0]const u8 = null,
     /// Set to stop: `signWithCertificate` then writes nothing, even once signed
-    stop: ?*const signing.Stop = null,
+    stop: ?*signing.Stop = null,
 };
 
 /// A certificate signature made
@@ -3623,14 +3623,48 @@ pub fn signWithCertificate(self: *Document, page_index: usize, target: SignTarge
 /// As `signWithCertificate`, with `signer` from `prepareSigner`, as for signing many
 /// documents having asked the issuers once
 pub fn signWithSigner(self: *Document, page_index: usize, target: SignTarget, cert: signing.Certificate, signer: signing.Prepared, opts: SignOptions, dest_path_z: [:0]const u8) SignError!SignResult {
-    const work = Files.Beside.init(self.io, dest_path_z) catch return error.SaveFailed;
-    errdefer work.abandon(self.io);
-    var result = try self.signPrepared(page_index, target, cert, signer, opts, work.path());
-    result.timestamp_failed = try completeSignatureFile(self.allocator, .{ .io = self.io }, work.path(), result.slot, signer, opts.timestamp_url);
-    if (opts.stop) |stop| if (stop.isSet()) return error.SignFailed;
-    work.commit(self.io, dest_path_z) catch return error.SaveFailed;
-    return result;
+    var pending: PendingSignature = try .save(self, page_index, target, cert, signer, opts, dest_path_z);
+    pending.complete(self.allocator, .{ .io = self.io }, signer, opts.timestamp_url) catch |e| {
+        pending.abandon(self.io);
+        return e;
+    };
+    try pending.commit(self.io, dest_path_z, opts.stop);
+    return pending.result;
 }
+
+/// `signWithSigner`'s steps, for a UI to take on different threads: saved beside where
+/// it goes with a placeholder, then signed, then moved into place
+pub const PendingSignature = struct {
+    work: Files.Beside,
+    result: SignResult,
+
+    /// `doc` signed as `signWithSigner` says, with a placeholder, saved beside
+    /// `dest_path_z`; on the document's thread. Failing, `doc` holds a signature that
+    /// wasn't made.
+    pub fn save(doc: *Document, page_index: usize, target: SignTarget, cert: signing.Certificate, signer: signing.Prepared, opts: SignOptions, dest_path_z: [:0]const u8) SignError!PendingSignature {
+        const work = Files.Beside.init(doc.io, dest_path_z) catch return error.SaveFailed;
+        errdefer work.abandon(doc.io);
+        return .{ .work = work, .result = try doc.signPrepared(page_index, target, cert, signer, opts, work.path()) };
+    }
+
+    /// The placeholder signed by `signer` and timestamped by `url`'s server if given; on
+    /// any thread, as it asks the card and the network
+    pub fn complete(self: *PendingSignature, allocator: Allocator, online: signing.Online, signer: signing.Prepared, url: ?[:0]const u8) SignError!void {
+        self.result.timestamp_failed = try completeSignatureFile(allocator, online, self.work.path(), self.result.slot, signer, url);
+    }
+
+    /// Moved to `dest_path_z`, unless `stop` is set first; else, or failing, removed
+    pub fn commit(self: *const PendingSignature, io: Io, dest_path_z: [:0]const u8, stop: ?*signing.Stop) SignError!void {
+        errdefer self.abandon(io);
+        if (stop) |s| if (!s.hold()) return error.SignFailed;
+        defer if (stop) |s| s.release();
+        self.work.commit(io, dest_path_z) catch return error.SaveFailed;
+    }
+
+    pub fn abandon(self: *const PendingSignature, io: Io) void {
+        self.work.abandon(io);
+    }
+};
 
 /// A signer for `signPrepared`, having asked `cert`'s issuers whether it was revoked; it
 /// saves a placeholder, which `completeSignatureFile` signs. On the network, on any

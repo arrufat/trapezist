@@ -26,24 +26,20 @@ window: ?*Window,
 job: *SignWithCertificate.Job,
 io: std.Io,
 dest: [:0]u8,
-/// The copy saved and signed, moved to `dest` once done
-work: Document.Files.Beside,
 /// Owned; null for no timestamp
 url: ?[:0]u8,
 own_file: bool,
 thread: ?std.Thread = null,
 signer: SignError!signing.Prepared = error.SignFailed,
-result: Document.SignResult = .{ .obj = 0, .timestamp_failed = false, .revocation_failed = false },
+/// Saved with its placeholder beside `dest`, signed, then moved there
+pending: ?Document.PendingSignature = null,
 /// The document holds the placeholder signature: it reloads if this goes no further
 saved: bool = false,
 /// Why signing the saved copy failed, if it did
 failure: ?SignError = null,
-/// Stopping and finishing race: only one of them happens
-stage: std.atomic.Value(Stage) = .init(.working),
-/// Set by Stop: what the threads wait on from the network is canceled
+/// Set by Stop: what the threads wait on from the network is canceled, and the copy
+/// isn't moved into place
 stop: signing.Stop,
-
-const Stage = enum(u8) { working, stopped, committing };
 
 const SignError = Document.SignError;
 
@@ -62,8 +58,6 @@ fn begin(job: *SignWithCertificate.Job, dest: [:0]const u8) !void {
     errdefer gpa.destroy(self);
     const dest_copy = try gpa.dupeSentinel(u8, dest, 0);
     errdefer gpa.free(dest_copy);
-    // Its own, as a stopped one may still be writing
-    const work = try Document.Files.Beside.init(w.io, dest);
     const url = if (settings.timestampServer()) |u| try gpa.dupeSentinel(u8, u, 0) else null;
     errdefer if (url) |u| gpa.free(u);
     self.* = .{
@@ -72,7 +66,6 @@ fn begin(job: *SignWithCertificate.Job, dest: [:0]const u8) !void {
         .io = w.io,
         .stop = .init(w.io),
         .dest = dest_copy,
-        .work = work,
         .url = url,
         .own_file = if (w.session.path) |p| std.mem.eql(u8, p, dest) else false,
     };
@@ -102,8 +95,7 @@ fn prepared(data: ?*anyopaque) callconv(.c) void {
     var text_buf: [1024]u8 = undefined;
     // Writing its own file, it mustn't reload as if changed elsewhere
     if (self.own_file) w.session.watch(null);
-    self.result = doc.signPrepared(self.job.page, self.job.target, self.job.chosen.cert, signer, self.job.options(&text_buf), self.work.path()) catch |err| {
-        self.work.abandon(self.io);
+    self.pending = Document.PendingSignature.save(doc, self.job.page, self.job.target, self.job.chosen.cert, signer, self.job.options(&text_buf), self.dest) catch |err| {
         // It holds a signature that was never made, which saving would make
         if (err == error.SaveFailed) self.saved = true;
         self.restore(w);
@@ -111,7 +103,7 @@ fn prepared(data: ?*anyopaque) callconv(.c) void {
     };
     self.saved = true;
     self.spawn(complete) catch {
-        self.work.abandon(self.io);
+        self.pending.?.abandon(self.io);
         self.restore(w);
         return self.fail(error.SignFailed);
     };
@@ -120,15 +112,15 @@ fn prepared(data: ?*anyopaque) callconv(.c) void {
 /// On a thread: the saved copy signed, timestamped, and moved into place unless stopped
 fn complete(self: *Signing) void {
     const signer = self.signer catch unreachable;
-    if (self.stop.run(Document.completeSignatureFile, .{ gpa, .{ .io = self.io }, self.work.path(), self.result.slot, signer, self.url })) |unstamped| {
-        self.result.timestamp_failed = unstamped;
-    } else |err| self.failure = err;
-    const moved = self.failure == null and self.stage.cmpxchgStrong(.working, .committing, .acq_rel, .acquire) == null and
-        if (self.work.commit(self.io, self.dest)) true else |_| blk: {
-            self.failure = error.SaveFailed;
-            break :blk false;
+    const pending = &self.pending.?;
+    if (self.stop.run(Document.PendingSignature.complete, .{ pending, gpa, .{ .io = self.io }, signer, self.url })) {
+        pending.commit(self.io, self.dest, &self.stop) catch |err| {
+            self.failure = err;
         };
-    if (!moved) self.work.abandon(self.io);
+    } else |err| {
+        self.failure = err;
+        pending.abandon(self.io);
+    }
     _ = c.g_idle_add_once(&completed, self);
 }
 
@@ -146,8 +138,7 @@ fn completed(data: ?*anyopaque) callconv(.c) void {
 fn onStop(owner: *anyopaque) void {
     const self: *Signing = @ptrCast(@alignCast(owner));
     // Already moving the copy into place: done in a moment
-    if (self.stage.cmpxchgStrong(.working, .stopped, .acq_rel, .acquire) != null) return;
-    self.stop.set();
+    if (!self.stop.set()) return;
     const w = self.window orelse return;
     self.release(true);
     self.restore(w);
@@ -178,7 +169,7 @@ fn finish(self: *Signing) void {
     defer self.destroy();
     if (w.doc == null or w.doc != self.job.doc) return;
     w.session.openCopy(self.dest);
-    const r = self.result;
+    const r = self.pending.?.result;
     if (!r.timestamp_failed and !r.revocation_failed) return w.showToast(tr("Document signed"));
     if (r.timestamp_failed) w.showToast(status.unstamped());
     if (r.revocation_failed) w.showToast(status.unrevoked());

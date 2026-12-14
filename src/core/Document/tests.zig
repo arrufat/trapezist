@@ -5505,7 +5505,7 @@ test "a signature stopped leaves no file, though made" {
     const cert = try testCertificate();
     defer cert.deinit();
     var stop: signing.Stop = .init(io);
-    stop.set();
+    _ = stop.set();
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
     try std.testing.expectError(error.SignFailed, doc.signWithCertificate(0, .invisible, cert, .{ .stop = &stop }, signed));
