@@ -11,6 +11,7 @@ const attachments = @import("attachments.zig");
 const dialogs = @import("dialogs.zig");
 const Document = @import("core").Document;
 const status = @import("signatures/status.zig");
+const Signatures = @import("Sidebar/Signatures.zig");
 
 const PT_PER_MM = @import("core").geometry.PT_PER_MM;
 
@@ -149,6 +150,8 @@ pub fn show(
     parent: *c.GtkWidget,
     doc: *Document,
     path: []const u8,
+    /// As the sidebar checked them, off the main thread; null while it checks
+    checked: ?Signatures.Checked,
 ) ?*c.GtkWindow {
     const state = allocator.create(State) catch return null;
     state.* = .{
@@ -213,7 +216,7 @@ pub fn show(
         _ = addRow(format, tr("Paper Size"), paperSize(sz.width, sz.height, &size_buf));
     }
     if (doc.isPdf()) _ = addRow(format, tr("Contains JavaScript"), if (doc.hasJavaScript()) yes else no);
-    addSignatures(page, doc);
+    addSignatures(page, doc, checked);
 
     const header = c.adw_header_bar_new();
     if (doc.isPdf()) {
@@ -336,21 +339,26 @@ fn fillFonts(page: *c.AdwPreferencesPage, doc: *Document) void {
     }
 }
 
-/// A group for the document's signatures, if signed
-fn addSignatures(page: *c.AdwPreferencesPage, doc: *Document) void {
-    const sigs = doc.signatures(doc.allocator) catch {
+/// A group for the document's signatures, if signed: as `checked`, else as listed
+fn addSignatures(page: *c.AdwPreferencesPage, doc: *Document, checked: ?Signatures.Checked) void {
+    const listed = if (checked == null) doc.listSignatures(doc.allocator) catch {
         doc.clearError();
         return;
-    };
-    defer Document.freeSignatures(doc.allocator, sigs);
+    } else &.{};
+    defer if (checked == null) Document.freeSignatures(doc.allocator, listed);
+    const sigs = if (checked) |ch| ch.signatures else listed;
     if (sigs.len == 0) return;
-    const checked = for (sigs) |sig| {
+    const any_checked = for (sigs) |sig| {
         if (sig.check != null) break true;
     } else false;
-    const g = rows.group(page, tr("Signatures"), if (checked)
-        tr("Checked against the system's trusted authorities; revocation only as the file says")
+    const g = rows.group(page, tr("Signatures"), if (checked == null)
+        tr("Names are as each signature gives them; the certificates are still being checked")
+    else if (!any_checked)
+        tr("Names are as each signature gives them; certificates aren't checked")
+    else if (checked.?.online)
+        tr("Checked against the system's trusted authorities, asking issuers online when the file doesn't say")
     else
-        tr("Names are as each signature gives them; certificates aren't checked"));
+        tr("Checked against the system's trusted authorities; revocation only as the file says"));
     for (sigs) |sig| {
         const row = c.adw_action_row_new();
         const pref = ui.cast(*c.AdwPreferencesRow, row);

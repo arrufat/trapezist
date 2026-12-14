@@ -1682,6 +1682,7 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
                 cast(*c.GtkWidget, self.window),
                 doc,
                 self.session.path orelse "",
+                self.sidebar.signatures.checked,
             ) orelse return;
             self.properties_dialog = dialog;
             c.g_object_add_weak_pointer(@ptrCast(dialog), @ptrCast(&self.properties_dialog));

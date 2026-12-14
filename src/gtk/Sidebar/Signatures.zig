@@ -26,6 +26,14 @@ targets: std.ArrayList(Target) = .empty,
 doc: ?*Document = null,
 /// Checking its file's signatures, on a thread of its own
 checking: ?*Checking = null,
+/// The signatures as last checked, for Properties; owned
+checked: ?Checked = null,
+
+pub const Checked = struct {
+    signatures: []Document.Signature,
+    /// Issuers were asked online
+    online: bool,
+};
 
 const Target = struct { page: ?usize, widget: ?i32 };
 
@@ -42,12 +50,14 @@ pub fn connect(self: *Signatures) void {
 
 pub fn deinit(self: *Signatures) void {
     self.dropChecking();
+    self.dropChecked();
     self.targets.deinit(self.allocator);
 }
 
 /// List and check the signatures of `doc`, showing the tab if any; null clears it
 pub fn load(self: *Signatures, doc: ?*Document) void {
     self.dropChecking();
+    self.dropChecked();
     self.doc = doc;
     const sigs: []Document.Signature = if (doc) |d| d.listSignatures(self.allocator) catch blk: {
         d.clearError();
@@ -67,6 +77,12 @@ pub fn check(self: *Signatures, io: std.Io, path: [:0]const u8, password: ?[:0]c
     const thread = std.Thread.spawn(.{}, Checking.run, .{job}) catch return job.destroy();
     thread.detach();
     self.checking = job;
+}
+
+fn dropChecked(self: *Signatures) void {
+    const checked = self.checked orelse return;
+    Document.freeSignatures(Checking.gpa, checked.signatures);
+    self.checked = null;
 }
 
 /// No longer waiting on the check under way, which frees itself
@@ -142,9 +158,12 @@ const Checking = struct {
         // As listed but checked; the file read may hold none, as when it changed since
         if (job.result.len != owner.targets.items.len) return;
         owner.show(job.result);
+        owner.dropChecked();
+        owner.checked = .{ .signatures = job.result, .online = job.online };
+        job.result = &.{};
         if (!job.opened) return;
         const sidebar: *Sidebar = @fieldParentPtr("signatures", owner);
-        sidebar.signaturesChecked(.of(job.result));
+        sidebar.signaturesChecked(.of(owner.checked.?.signatures));
     }
 };
 
