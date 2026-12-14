@@ -197,6 +197,8 @@ pub const Found = struct {
     /// Typed on the reader's own keypad, not given
     pin_pad: bool,
     pin_locked: bool,
+    /// For signing documents, as its key usage says; set by `signing.cardCertificates`
+    for_documents: bool = false,
 
     pub fn deinit(f: Found, allocator: Allocator) void {
         allocator.free(f.token);

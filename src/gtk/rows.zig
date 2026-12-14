@@ -196,18 +196,28 @@ pub fn buttonRow(parent: anytype, title: [*:0]const u8, label: [*:0]const u8) st
 }
 
 /// A file's row: "Choose…" at its end opens a file dialog, and an icon button before it
-/// clears the file, hidden while there is none
+/// clears the file; show the file with `setFile`
 pub fn fileRow(parent: anytype, title: [*:0]const u8, clear_tip: [*:0]const u8) struct { row: *c.AdwActionRow, choose: *c.GtkWidget, clear: *c.GtkWidget } {
     const row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
     const clear = ui.iconButton("edit-clear-symbolic", clear_tip, &.{"flat"});
     c.gtk_widget_set_valign(clear, c.GTK_ALIGN_CENTER);
     c.adw_action_row_add_suffix(row, clear);
+    c.g_object_set_data(ui.cast(*c.GObject, row), clear_key, clear);
     const choose = c.gtk_button_new_with_label(tr("Choose…"));
     c.gtk_widget_set_valign(choose, c.GTK_ALIGN_CENTER);
     c.adw_action_row_add_suffix(row, choose);
     c.adw_action_row_set_activatable_widget(row, choose);
     add(parent, row, title, null);
     return .{ .row = row, .choose = choose, .clear = clear };
+}
+
+const clear_key = "tpz-clear";
+
+/// A `fileRow`'s file under its title, else `none`; the clear button only with one
+pub fn setFile(row: *c.AdwActionRow, path: ?[:0]const u8, none: [*:0]const u8) void {
+    c.adw_action_row_set_subtitle(row, if (path) |p| p.ptr else none);
+    const clear = c.g_object_get_data(ui.cast(*c.GObject, row), clear_key) orelse return;
+    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, clear), @intFromBool(path != null));
 }
 
 /// A color button at the row's end, without alpha

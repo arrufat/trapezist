@@ -549,11 +549,17 @@ fn onStopJob(data: *anyopaque) void {
     const job = cast(*Job, data);
     job.cancel.store(true, .monotonic);
     job.stop.set();
-    if (job.task != .sign) return;
-    // A card or a server may not answer for long: done now, what it signs thrown away
+    // Done now: a card or a server may not answer for long, and what's made after is
+    // thrown away
     const w = job.owner.window();
     w.progress.hide(job);
-    w.showToast(tr("Signing stopped"));
+    w.showToast(switch (job.task) {
+        .recognize => tr("Stopped recognizing text"),
+        .compare => tr("Stopped comparing"),
+        .sign => tr("Signing stopped"),
+        // Only `cancelable` tasks have Stop
+        else => unreachable,
+    });
 }
 
 fn onJobTick(data: ?*anyopaque) callconv(.c) c.gboolean {
@@ -967,9 +973,8 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
     if (self.from_doc) session.watch(session.path);
     const same = self.from_doc and if (session.path) |p| std.mem.eql(u8, p, job.sources[0]) else false;
 
-    if (job.task == .sign and job.canceled()) return;
-    if (job.task == .recognize and job.canceled()) return w.showToast(tr("Stopped recognizing text"));
-    if (job.task == .compare and (job.canceled() or (if (job.compare_err) |e| e == error.Canceled else false))) return w.showToast(tr("Stopped comparing"));
+    // Said when stopped
+    if (job.canceled()) return;
     if (job.succeeded == 0) {
         if (job.reason()) |r| std.log.warn("task failed: {s}", .{r});
         if (job.task == .compare) {

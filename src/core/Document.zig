@@ -1162,9 +1162,9 @@ pub fn removeTextLayersFile(
     return n;
 }
 
-/// The PDF `src_path_z`, opened with `password_z`, signed with `cert` and shown on no page,
-/// to `dest_path_z`; a document signed already keeps its signatures. Off a UI's thread,
-/// as `signWithCertificate`.
+/// The PDF `src_path_z`, opened with `password_z`, signed with `cert` through `signer`
+/// (from `prepareSigner`) and shown on no page, to `dest_path_z`; a document signed
+/// already keeps its signatures. Off a UI's thread, as `signWithCertificate`.
 pub fn signFile(
     allocator: Allocator,
     io: Io,
@@ -1172,13 +1172,14 @@ pub fn signFile(
     dest_path_z: [:0]const u8,
     password_z: ?[:0]const u8,
     cert: signing.Certificate,
+    signer: signing.Prepared,
     opts: SignOptions,
 ) !SignResult {
     var err_buf: [256]u8 = @splat(0);
     const doc = try open(allocator, io, src_path_z, password_z, &err_buf);
     defer doc.deinit();
     if (!doc.isPdf()) return error.NotPdf;
-    return doc.signWithCertificate(0, .invisible, cert, opts, dest_path_z);
+    return doc.signWithSigner(0, .invisible, cert, signer, opts, dest_path_z);
 }
 
 pub const RecognizeFileOptions = struct {
@@ -3585,7 +3586,7 @@ pub const SignOptions = struct {
     /// The RFC 3161 server to timestamp the signature; none without
     timestamp_url: ?[:0]const u8 = null,
     /// Set to stop: `signWithCertificate` then writes nothing, even once signed
-    stop: ?*const std.atomic.Value(bool) = null,
+    stop: ?*const signing.Stop = null,
 };
 
 /// A certificate signature made
@@ -3621,11 +3622,17 @@ pub const SignError = error{
 pub fn signWithCertificate(self: *Document, page_index: usize, target: SignTarget, cert: signing.Certificate, opts: SignOptions, dest_path_z: [:0]const u8) SignError!SignResult {
     const signer = try prepareSigner(self.io, cert);
     defer signing.releaseSigner(signer);
-    const work = Files.Beside.init(dest_path_z) catch return error.SaveFailed;
+    return self.signWithSigner(page_index, target, cert, signer, opts, dest_path_z);
+}
+
+/// As `signWithCertificate`, with `signer` from `prepareSigner`, as for signing many
+/// documents having asked the issuers once
+pub fn signWithSigner(self: *Document, page_index: usize, target: SignTarget, cert: signing.Certificate, signer: signing.Prepared, opts: SignOptions, dest_path_z: [:0]const u8) SignError!SignResult {
+    const work = Files.Beside.init(self.io, dest_path_z) catch return error.SaveFailed;
     errdefer work.abandon(self.io);
     var result = try self.signPrepared(page_index, target, cert, signer, opts, work.path());
     result.timestamp_failed = try completeSignatureFile(self.allocator, .{ .io = self.io }, work.path(), result.slot, signer, opts.timestamp_url);
-    if (opts.stop) |stop| if (stop.load(.acquire)) return error.SignFailed;
+    if (opts.stop) |stop| if (stop.isSet()) return error.SignFailed;
     work.commit(self.io, dest_path_z) catch return error.SaveFailed;
     return result;
 }
@@ -3634,7 +3641,7 @@ pub fn signWithCertificate(self: *Document, page_index: usize, target: SignTarge
 /// saves a placeholder, which `completeSignatureFile` signs. On the network, on any
 /// thread. Free with `signing.releaseSigner`.
 pub fn prepareSigner(io: Io, cert: signing.Certificate) SignError!signing.Prepared {
-    return cert.signer(.{ .online = .{ .io = io }, .deferred = true }) catch |e| signerError(e);
+    return cert.signer(.{ .online = .{ .io = io } }) catch |e| signerError(e);
 }
 
 fn signerError(e: signing.SignerError) SignError {
@@ -3663,7 +3670,7 @@ pub fn signPrepared(self: *Document, page_index: usize, target: SignTarget, cert
     self.save(dest_path_z, incremental) catch |e| return keepOom(e, error.SaveFailed);
     // Saving wrote the byte range it signs into the field
     const slot = (self.read(self.root_ctx, Read.signatureSlot, .{obj}) catch |e| return keepOom(e, error.SignFailed)) orelse return error.SignFailed;
-    return .{ .obj = obj, .slot = slot, .timestamp_failed = signing.timestampFailed(signer), .revocation_failed = signing.revocationFailed(signer) };
+    return .{ .obj = obj, .slot = slot, .timestamp_failed = false, .revocation_failed = signing.revocationFailed(signer) };
 }
 
 /// `e`, if out of memory, else `other`
@@ -3717,13 +3724,8 @@ pub fn completeSignatureFile(allocator: Allocator, online: signing.Online, path_
     defer allocator.free(signed.der);
 
     if (signed.der.len * 2 > slot.end - slot.start - 2) return error.SignFailed;
-    const hex = try allocator.alloc(u8, signed.der.len * 2);
+    const hex = try std.fmt.allocPrint(allocator, "{x}", .{signed.der});
     defer allocator.free(hex);
-    const digits = "0123456789abcdef";
-    for (signed.der, 0..) |b, k| {
-        hex[2 * k] = digits[b >> 4];
-        hex[2 * k + 1] = digits[b & 0xf];
-    }
     var marks: [2]u8 = undefined;
     if ((file.readPositionalAll(io, marks[0..1], slot.start) catch return error.SaveFailed) != 1 or
         (file.readPositionalAll(io, marks[1..2], slot.end - 1) catch return error.SaveFailed) != 1 or
@@ -3744,7 +3746,7 @@ pub fn save(
         try self.withPdf(error.SaveFailed, Write.save, .{ dest_path_z.ptr, true });
     } else {
         // Whole, beside it, as the document may be reading from it
-        var beside: Files.Beside = try .init(dest_path_z);
+        var beside: Files.Beside = try .init(self.io, dest_path_z);
         errdefer beside.abandon(self.io);
         const tmp = beside.path();
         try self.withPdf(error.SaveFailed, Write.save, .{ tmp.ptr, false });

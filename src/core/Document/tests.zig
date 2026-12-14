@@ -5296,8 +5296,10 @@ test "a file is signed into a copy, and signed again keeps the first signature" 
     try writeBlankPdf(io, path, 1);
     const cert = try testCertificate();
     defer cert.deinit();
-    _ = try Document.signFile(alloc, io, path, signed, null, cert, .{ .reason = "Approval" });
-    _ = try Document.signFile(alloc, io, signed, twice, null, cert, .{});
+    const signer = try Document.prepareSigner(io, cert);
+    defer signing.releaseSigner(signer);
+    _ = try Document.signFile(alloc, io, path, signed, null, cert, signer, .{ .reason = "Approval" });
+    _ = try Document.signFile(alloc, io, signed, twice, null, cert, signer, .{});
 
     const doc = try Document.open(alloc, io, twice, null, &err_buf);
     defer doc.deinit();
@@ -5502,12 +5504,15 @@ test "a signature stopped leaves no file, though made" {
     try writeBlankPdf(io, path, 1);
     const cert = try testCertificate();
     defer cert.deinit();
-    var stop: std.atomic.Value(bool) = .init(true);
+    var stop: signing.Stop = .init(io);
+    stop.set();
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
     try std.testing.expectError(error.SignFailed, doc.signWithCertificate(0, .invisible, cert, .{ .stop = &stop }, signed));
     try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().statFile(io, signed, .{}));
-    const work = try std.fmt.allocPrint(alloc, "{s}.tpz.tmp", .{signed});
-    defer alloc.free(work);
-    try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().statFile(io, work, .{}));
+    // Nor the copy saved beside it, whatever its name
+    var dir = try std.Io.Dir.openDirAbsolute(io, std.fs.path.dirname(signed).?, .{ .iterate = true });
+    defer dir.close(io);
+    var it = dir.iterate();
+    while (try it.next(io)) |entry| try std.testing.expect(!std.mem.startsWith(u8, entry.name, std.fs.path.basename(signed)));
 }

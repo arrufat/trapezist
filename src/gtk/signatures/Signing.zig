@@ -7,7 +7,6 @@
 const Signing = @This();
 
 const std = @import("std");
-const Io = std.Io;
 const c = @import("c");
 const core = @import("core");
 const Document = core.Document;
@@ -28,7 +27,7 @@ job: *SignWithCertificate.Job,
 io: std.Io,
 dest: [:0]u8,
 /// The copy saved and signed, moved to `dest` once done
-work: [:0]u8,
+work: Document.Files.Beside,
 /// Owned; null for no timestamp
 url: ?[:0]u8,
 own_file: bool,
@@ -64,8 +63,7 @@ fn begin(job: *SignWithCertificate.Job, dest: [:0]const u8) !void {
     const dest_copy = try gpa.dupeSentinel(u8, dest, 0);
     errdefer gpa.free(dest_copy);
     // Its own, as a stopped one may still be writing
-    const work = try std.fmt.allocPrintSentinel(gpa, "{s}.{x}.tpz.tmp", .{ dest, c.g_random_int() }, 0);
-    errdefer gpa.free(work);
+    const work = try Document.Files.Beside.init(w.io, dest);
     const url = if (settings.timestampServer()) |u| try gpa.dupeSentinel(u8, u, 0) else null;
     errdefer if (url) |u| gpa.free(u);
     self.* = .{
@@ -104,8 +102,8 @@ fn prepared(data: ?*anyopaque) callconv(.c) void {
     var text_buf: [1024]u8 = undefined;
     // Writing its own file, it mustn't reload as if changed elsewhere
     if (self.own_file) w.session.watch(null);
-    self.result = doc.signPrepared(self.job.page, self.job.target, self.job.chosen.cert, signer, self.job.options(&text_buf), self.work) catch |err| {
-        Io.Dir.deleteFileAbsolute(self.io, self.work) catch {};
+    self.result = doc.signPrepared(self.job.page, self.job.target, self.job.chosen.cert, signer, self.job.options(&text_buf), self.work.path()) catch |err| {
+        self.work.abandon(self.io);
         // It holds a signature that was never made, which saving would make
         if (err == error.SaveFailed) self.saved = true;
         self.restore(w);
@@ -113,7 +111,7 @@ fn prepared(data: ?*anyopaque) callconv(.c) void {
     };
     self.saved = true;
     self.spawn(complete) catch {
-        Io.Dir.deleteFileAbsolute(self.io, self.work) catch {};
+        self.work.abandon(self.io);
         self.restore(w);
         return self.fail(error.SignFailed);
     };
@@ -122,15 +120,15 @@ fn prepared(data: ?*anyopaque) callconv(.c) void {
 /// On a thread: the saved copy signed, timestamped, and moved into place unless stopped
 fn complete(self: *Signing) void {
     const signer = self.signer catch unreachable;
-    if (self.stop.run(Document.completeSignatureFile, .{ gpa, .{ .io = self.io }, self.work, self.result.slot, signer, self.url })) |unstamped| {
+    if (self.stop.run(Document.completeSignatureFile, .{ gpa, .{ .io = self.io }, self.work.path(), self.result.slot, signer, self.url })) |unstamped| {
         self.result.timestamp_failed = unstamped;
     } else |err| self.failure = err;
     const moved = self.failure == null and self.stage.cmpxchgStrong(.working, .committing, .acq_rel, .acquire) == null and
-        if (Io.Dir.renameAbsolute(self.work, self.dest, self.io)) true else |_| blk: {
+        if (self.work.commit(self.io, self.dest)) true else |_| blk: {
             self.failure = error.SaveFailed;
             break :blk false;
         };
-    if (!moved) Io.Dir.deleteFileAbsolute(self.io, self.work) catch {};
+    if (!moved) self.work.abandon(self.io);
     _ = c.g_idle_add_once(&completed, self);
 }
 
@@ -186,12 +184,9 @@ fn finish(self: *Signing) void {
     if (r.revocation_failed) w.showToast(status.unrevoked());
 }
 
-/// The document is closing, with its window unless `update_ui`: the threads finish alone
-pub fn detach(self: *Signing, update_ui: bool) void {
-    self.release(update_ui);
-}
-
-fn release(self: *Signing, update_ui: bool) void {
+/// Done with the window, which may be closing with the document unless `update_ui`: the
+/// threads finish alone
+pub fn release(self: *Signing, update_ui: bool) void {
     const w = self.window orelse return;
     self.window = null;
     w.signing = null;
@@ -207,6 +202,5 @@ fn destroy(self: *Signing) void {
     self.job.deinit();
     if (self.url) |u| gpa.free(u);
     gpa.free(self.dest);
-    gpa.free(self.work);
     gpa.destroy(self);
 }

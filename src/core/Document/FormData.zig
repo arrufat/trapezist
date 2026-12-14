@@ -324,9 +324,7 @@ fn parseFdfField(fz: *mc.fz_context, b: *Builder, field: ?*mupdf.Obj, depth: usi
 }
 
 fn parseXfdf(fz: *mc.fz_context, b: *Builder, bytes: []const u8) Error!void {
-    const buf = (try mupdf.call(fz, .fz_new_buffer_from_copied_data, .{ bytes.ptr, bytes.len })).?;
-    defer mc.fz_drop_buffer(fz, buf);
-    const xml = (try mupdf.call(fz, .fz_parse_xml, .{ buf, @as(c_int, 1) })).?;
+    const xml = try mupdf.parseXml(fz, bytes, true);
     defer mc.fz_drop_xml(fz, xml);
     const root = mc.fz_xml_find_dfs(mc.fz_xml_root(xml), "xfdf", null, null) orelse return mupdf.fail(fz, "Not an XFDF file");
     const fields = mc.fz_xml_find_down(root, "fields") orelse return;

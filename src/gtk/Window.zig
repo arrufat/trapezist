@@ -609,7 +609,7 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
     self.tools.exporting.stop(update_ui);
     self.cropping.stop(false);
     self.recognizing.stop(false);
-    if (self.signing) |s| s.detach(update_ui);
+    if (self.signing) |s| s.release(update_ui);
     self.comparing.documentClosed();
     // The Properties dialog edits this document, so close it first
     if (self.properties_dialog) |dialog| {

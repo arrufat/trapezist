@@ -11,14 +11,17 @@ const Write = @import("Write.zig");
 const Compare = @import("Compare.zig");
 
 /// A file written beside `dest`, then moved over it, so that a failure leaves `dest` as it
-/// was, and the file written may be the one read
+/// was, and the file written may be the one read. Named its own, so a write stopped but
+/// still going doesn't meet the next one.
 pub const Beside = struct {
     buf: [std.fs.max_path_bytes]u8 = undefined,
     len: usize = 0,
 
-    pub fn init(dest: []const u8) error{NameTooLong}!Beside {
+    pub fn init(io: Io, dest: []const u8) error{NameTooLong}!Beside {
         var b: Beside = .{};
-        b.len = (std.fmt.bufPrintSentinel(&b.buf, "{s}.tpz.tmp", .{dest}, 0) catch return error.NameTooLong).len;
+        var tag: [4]u8 = undefined;
+        io.random(&tag);
+        b.len = (std.fmt.bufPrintSentinel(&b.buf, "{s}.{x}.tpz.tmp", .{ dest, &tag }, 0) catch return error.NameTooLong).len;
         return b;
     }
 
@@ -164,7 +167,7 @@ pub fn rewrite(
     password_z: ?[:0]const u8,
     opts: RewriteOptions,
 ) !void {
-    var beside: Beside = try .init(dest_path_z);
+    var beside: Beside = try .init(io, dest_path_z);
     errdefer beside.abandon(io);
     const tmp = beside.path();
     try rewriteWith(ctx, .{ .path = src_path_z.ptr }, password_z, .{ .path = tmp.ptr }, opts);
@@ -247,7 +250,7 @@ fn rewriteWith(ctx: *mupdf.Ctx, src: Write.Source, password_z: ?[:0]const u8, de
 /// Merge all pages of `sources`, in order, into a new PDF at `dest_path_z`, written beside
 /// it, then moved over it; on any thread
 pub fn merge(io: Io, ctx: *mupdf.Ctx, sources: []const Source, dest_path_z: [:0]const u8) !void {
-    var beside: Beside = try .init(dest_path_z);
+    var beside: Beside = try .init(io, dest_path_z);
     errdefer beside.abandon(io);
     const tmp = beside.path();
     Write.mergeFiles(mupdf.context(ctx), sources, tmp.ptr) catch return error.MergeFailed;
@@ -269,7 +272,7 @@ pub fn extractPages(
     defer allocator.free(idx);
     for (pages, idx) |p, *i| i.* = @intCast(p);
     const pw = cPassword(password_z);
-    var beside: Beside = try .init(dest_path_z);
+    var beside: Beside = try .init(io, dest_path_z);
     errdefer beside.abandon(io);
     const tmp = beside.path();
     Write.extractPagesFromFile(mupdf.context(ctx), src_path_z.ptr, pw, idx, tmp.ptr) catch return error.ExtractFailed;
@@ -348,7 +351,7 @@ pub fn convert(
     to: Conversion,
 ) !void {
     if (to.format.perPage() and std.mem.findScalar(u8, dest_path_z, '%') != null) return convertTo(allocator, ctx, src_path_z, pages, dest_path_z, to);
-    var beside: Beside = try .init(dest_path_z);
+    var beside: Beside = try .init(io, dest_path_z);
     errdefer beside.abandon(io);
     try convertTo(allocator, ctx, src_path_z, pages, beside.path(), to);
     beside.commit(io, dest_path_z) catch return error.ExportFailed;

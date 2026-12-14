@@ -23,13 +23,13 @@ pub fn broken(sig: Document.Signature) bool {
 
 /// Its certificate was revoked before it signed, as far as can be told
 pub fn revoked(sig: Document.Signature) bool {
-    return if (sig.check) |ch| ch.revocation.status == .revoked else false;
+    return if (sig.check) |ch| ch.revoked() else false;
 }
 
 /// Whether check `ch` holds, and how far its certificate is trusted
 pub fn line(buf: []u8, ch: signing.Check) [:0]const u8 {
     if (!ch.intact) return std.mem.span(tr("Broken: the signed content was altered"));
-    if (ch.revocation.status == .revoked) {
+    if (ch.revoked()) {
         var date_buf: [128]u8 = undefined;
         const when = if (ch.revocation.revoked_at) |t| ui.formatDate(t, &date_buf) else null;
         // Translators: %s is when, as "20 May 2025, 13:02"
@@ -118,7 +118,7 @@ pub fn changedLine(sig: Document.Signature) ?[:0]const u8 {
 pub fn icon(sig: Document.Signature) ?[*:0]const u8 {
     const changed = sig.changed orelse false;
     const ch = sig.check orelse return if (changed) "dialog-warning-symbolic" else null;
-    if (!ch.intact or ch.revocation.status == .revoked) return "dialog-error-symbolic";
+    if (!ch.intact or ch.revoked()) return "dialog-error-symbolic";
     if (ch.trust != .trusted or changed) return "dialog-warning-symbolic";
     return "object-select-symbolic";
 }

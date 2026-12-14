@@ -489,7 +489,7 @@ fn describe(state: *State, info: signing.Info) bool {
 
 /// Whether a card present has a certificate for signing documents
 fn cardForDocuments(state: *State) bool {
-    for (state.cards) |*f| if (forDocuments(f)) return true;
+    for (state.cards) |f| if (f.for_documents) return true;
     return false;
 }
 
@@ -537,7 +537,7 @@ fn showCards(state: *State, found: []signing.pkcs11.Found) void {
     // Those for signing documents first
     std.mem.sort(signing.pkcs11.Found, found, {}, struct {
         fn before(_: void, a: signing.pkcs11.Found, b: signing.pkcs11.Found) bool {
-            return forDocuments(&a) and !forDocuments(&b);
+            return a.for_documents and !b.for_documents;
         }
     }.before);
     state.cards = found;
@@ -566,18 +566,12 @@ fn showCards(state: *State, found: []signing.pkcs11.Found) void {
 fn cardName(buf: []u8, f: *const signing.pkcs11.Found) [:0]const u8 {
     const info = signing.cardInfo(gpa, f) catch return f.label;
     defer info.deinit(gpa);
-    return i18n.print(buf, if (info.for_documents)
+    return i18n.print(buf, if (f.for_documents)
         // Translators: a card certificate for signing documents, then its holder
         tr("Sign: %s")
     else
         // Translators: a card certificate for logging in, as a DNIe's, then its holder
         tr("Auth: %s"), .{info.display_name.ptr});
-}
-
-fn forDocuments(f: *const signing.pkcs11.Found) bool {
-    const info = signing.cardInfo(gpa, f) catch return false;
-    defer info.deinit(gpa);
-    return info.for_documents;
 }
 
 fn onSourceChosen(_: *c.AdwComboRow, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
@@ -706,10 +700,8 @@ fn onFileChosen(state: *State, path: ?[:0]const u8) void {
 }
 
 fn padlock(icon: [*:0]const u8, tooltip: [*:0]const u8) *c.GtkWidget {
-    const button = c.gtk_button_new_from_icon_name(icon);
+    const button = ui.iconButton(icon, tooltip, &.{"flat"});
     c.gtk_widget_set_valign(button, c.GTK_ALIGN_CENTER);
-    c.gtk_widget_add_css_class(button, "flat");
-    c.gtk_widget_set_tooltip_text(button, tooltip);
     // As libadwaita's apply button: the field keeps the focus, so its edit icon and a
     // selection of all the text don't flash
     c.gtk_widget_set_focus_on_click(button, 0);

@@ -228,7 +228,7 @@ pub const Comparison = struct {
     pub fn writeReport(self: *const Comparison, io: Io, ctx: *mupdf.Ctx, old: Files.Source, new: Files.Source, dest_path_z: [:0]const u8, labels: Labels, cancel: diff.Cancel) Error!void {
         const allocator = self.allocator;
         const fz = mupdf.context(ctx);
-        var beside: Files.Beside = try .init(dest_path_z);
+        var beside: Files.Beside = try .init(io, dest_path_z);
         errdefer beside.abandon(io);
         var sides: [2]ReportSide = undefined;
         var opened: usize = 0;

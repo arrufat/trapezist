@@ -34,6 +34,8 @@ pub fn territoryOf(country: []const u8) ?usize {
 var lock: mupdf.Mutex = .{};
 /// Territories loaded, or tried, this process
 var tried: std.StaticBitSet(territories.len) = .empty;
+/// Where each territory's list is, from the list of lists once it was read this process
+var list_urls: ?[territories.len]?[]u8 = null;
 var dir_buf: [1024]u8 = undefined;
 var dir_len: usize = 0;
 
@@ -82,33 +84,39 @@ fn keep(io: std.Io, path: []const u8, pem: []const u8) void {
 }
 
 fn fetch(allocator: Allocator, fz: *mc.fz_context, online: Online, territory: usize) !?[]u8 {
-    const lotl = try online.fetch(online.io, allocator, lotl_url, null);
-    defer allocator.free(lotl);
-    const url = (try listUrl(allocator, fz, lotl, territories[territory])) orelse return null;
-    defer allocator.free(url);
+    if (list_urls == null) {
+        const lotl = try online.fetch(online.io, allocator, lotl_url, null);
+        defer allocator.free(lotl);
+        list_urls = try listUrls(std.heap.c_allocator, fz, lotl);
+    }
+    const url = list_urls.?[territory] orelse return null;
     const list = try online.fetch(online.io, allocator, url, null);
     defer allocator.free(list);
     return authorities(allocator, fz, list);
 }
 
-/// Where the list of lists `lotl` says `territory`'s list is; caller frees
-fn listUrl(allocator: Allocator, fz: *mc.fz_context, lotl: []const u8, territory: []const u8) !?[]u8 {
-    const xml = try parse(fz, lotl);
+/// Where the list of lists `lotl` says each territory's list is; caller frees each
+fn listUrls(allocator: Allocator, fz: *mc.fz_context, lotl: []const u8) ![territories.len]?[]u8 {
+    var urls: [territories.len]?[]u8 = @splat(null);
+    errdefer for (urls) |u| if (u) |v| allocator.free(v);
+    const xml = try mupdf.parseXml(fz, lotl, false);
     defer mc.fz_drop_xml(fz, xml);
     var it = mc.fz_xml_find_dfs(mc.fz_xml_root(xml), "OtherTSLPointer", null, null);
     while (it) |p| : (it = mc.fz_xml_find_next_dfs(p, "OtherTSLPointer", null, null)) {
-        if (!std.mem.eql(u8, textIn(p, "SchemeTerritory"), territory)) continue;
         if (!std.mem.eql(u8, textIn(p, "MimeType"), tsl_mime)) continue;
+        const t = for (territories, 0..) |code, i| {
+            if (std.mem.eql(u8, textIn(p, "SchemeTerritory"), code)) break i;
+        } else continue;
         const url = textIn(p, "TSLLocation");
-        if (url.len > 0) return try allocator.dupe(u8, url);
+        if (urls[t] == null and url.len > 0) urls[t] = try allocator.dupe(u8, url);
     }
-    return null;
+    return urls;
 }
 
 /// The certificates of the qualified authorities `list` grants, PEM-encoded; null if
 /// none. Caller frees.
 fn authorities(allocator: Allocator, fz: *mc.fz_context, list: []const u8) !?[]u8 {
-    const xml = try parse(fz, list);
+    const xml = try mupdf.parseXml(fz, list, false);
     defer mc.fz_drop_xml(fz, xml);
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -141,12 +149,6 @@ fn writePem(w: *std.Io.Writer, b64: []const u8) std.Io.Writer.Error!void {
     }
     if (col > 0) try w.writeByte('\n');
     try w.writeAll("-----END CERTIFICATE-----\n");
-}
-
-fn parse(fz: *mc.fz_context, bytes: []const u8) !*mc.fz_xml {
-    const buf = (try mupdf.call(fz, .fz_new_buffer_from_copied_data, .{ bytes.ptr, bytes.len })).?;
-    defer mc.fz_drop_buffer(fz, buf);
-    return (try mupdf.call(fz, .fz_parse_xml, .{ buf, @as(c_int, 0) })).?;
 }
 
 /// The text of the first `tag` within `top`, trimmed
@@ -207,10 +209,10 @@ test "a list's granted qualified authorities are read, each as PEM" {
     defer std.testing.allocator.free(lists.lotl);
     defer std.testing.allocator.free(lists.list);
 
-    const url = (try listUrl(std.testing.allocator, fz, lists.lotl, "LI")).?;
-    defer std.testing.allocator.free(url);
-    try std.testing.expectEqualStrings("http://lists.test/li.xml", url);
-    try std.testing.expectEqual(null, try listUrl(std.testing.allocator, fz, lists.lotl, "ES"));
+    const urls = try listUrls(std.testing.allocator, fz, lists.lotl);
+    defer for (urls) |u| if (u) |v| std.testing.allocator.free(v);
+    try std.testing.expectEqualStrings("http://lists.test/li.xml", urls[territoryOf("LI").?].?);
+    try std.testing.expectEqual(null, urls[territoryOf("ES").?]);
 
     const got = (try authorities(std.testing.allocator, fz, lists.list)).?;
     defer std.testing.allocator.free(got);

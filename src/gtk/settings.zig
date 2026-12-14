@@ -191,16 +191,28 @@ pub fn setBookFont(size: u8, family: BookFont) void {
 }
 
 pub fn setPublisherStyles(on: bool) void {
-    if (on == current.ebook_publisher_styles) return;
-    current.ebook_publisher_styles = on;
-    write("ebook-publisher-styles", c.g_variant_new_boolean(@intFromBool(on)));
+    writeBool("ebook-publisher-styles", &current.ebook_publisher_styles, on);
 }
 
 /// For new windows
 pub fn setShowSidebar(on: bool) void {
-    if (on == current.show_sidebar) return;
-    current.show_sidebar = on;
-    write("show-sidebar", c.g_variant_new_boolean(@intFromBool(on)));
+    writeBool("show-sidebar", &current.show_sidebar, on);
+}
+
+/// Keep `on` in `field` and save it as `key`, if it changed
+fn writeBool(key: [:0]const u8, field: *bool, on: bool) void {
+    if (on == field.*) return;
+    field.* = on;
+    write(key, c.g_variant_new_boolean(@intFromBool(on)));
+}
+
+/// A switch row's handler keeping its state in `current`'s `field`, saved as `key`
+fn switchSaves(comptime field: []const u8, comptime key: [:0]const u8) *const fn (*c.AdwSwitchRow, ?*c.GParamSpec, ?*anyopaque) callconv(.c) void {
+    return &struct {
+        fn changed(row: *c.AdwSwitchRow, _: ?*c.GParamSpec, _: ?*anyopaque) callconv(.c) void {
+            writeBool(key, &@field(current, field), c.adw_switch_row_get_active(row) != 0);
+        }
+    }.changed;
 }
 
 /// For new windows: the size before maximizing, if any
@@ -399,33 +411,25 @@ pub fn showDialog(parent: *c.GtkWidget) void {
     const manage_row = rows.navigationRow(sigs, tr("Handwritten Signatures"), tr("Draw, import and put them in order"));
     ui.connect(manage_row, "activated", &onManageSignatures, null);
 
-    const certs = rows.group(page, tr("Certificate Signatures"), tr("Signing asks the certificate's issuer whether it was revoked, and a timestamp server when the signature was made, so it can be checked after the certificate expires. The server gets only a fingerprint of the signature. Leave the server empty for the default, The smart card module is the library that reaches the cards, such as OpenSC's or a token maker's."));
+    const certs = rows.group(page, tr("Certificate Signatures"), tr("Signing asks the certificate's issuer whether it was revoked, and a timestamp server when the signature was made, so it can be checked after the certificate expires. The server gets only a fingerprint of the signature. Leave the server empty for the default. The smart card module is the library that reaches the cards, such as OpenSC's or a token maker's."));
     const stamp_row = rows.switchRow(certs, tr("Timestamp Signatures"), tr("Proves when each signature was made"), current.timestamp_signatures);
     const tsa_row = rows.entryRow(certs, tr("Timestamp Server"), timestampServerChosen());
     c.adw_entry_row_set_show_apply_button(tsa_row, 1);
-    c.gtk_widget_set_sensitive(ui.cast(*c.GtkWidget, tsa_row), @intFromBool(current.timestamp_signatures));
+    _ = c.g_object_bind_property(stamp_row, "active", tsa_row, "sensitive", c.G_BINDING_SYNC_CREATE);
     ui.connect(tsa_row, "apply", &onTimestampServerApplied, null);
-    ui.connect(stamp_row, "notify::active", &onTimestampSignaturesChanged, tsa_row);
+    ui.connect(stamp_row, "notify::active", switchSaves("timestamp_signatures", "timestamp-signatures"), null);
     const module = rows.fileRow(certs, tr("Smart Card Module"), tr("Use the System's"));
     showModule(module.row);
     ui.connect(module.choose, "clicked", &onChooseModule, module.row);
     ui.connect(module.clear, "clicked", &onClearModule, module.row);
     const revocation_row = rows.switchRow(certs, tr("Check Signatures Online"), tr("Asks the issuer whether the certificate was revoked, when the signature doesn't say, and fetches the EU's trusted authorities for its country"), current.check_revocation_online);
-    ui.connect(revocation_row, "notify::active", &onCheckRevocationChanged, null);
+    ui.connect(revocation_row, "notify::active", switchSaves("check_revocation_online", "check-revocation-online"), null);
 
     const images = rows.group(page, tr("Images"), null);
     const drag_row = rows.switchRow(images, tr("Drag Image Data"), tr("For apps that don't accept files"), current.drag_image_data);
-    ui.connect(drag_row, "notify::active", &onDragImageDataChanged, null);
+    ui.connect(drag_row, "notify::active", switchSaves("drag_image_data", "drag-image-data"), null);
 
     c.adw_dialog_present(ui.pageDialog(tr("Preferences"), &.{c.adw_header_bar_new()}, page, 560), parent);
-}
-
-fn onTimestampSignaturesChanged(row: *c.AdwSwitchRow, _: ?*c.GParamSpec, server_row: ?*anyopaque) callconv(.c) void {
-    const on = c.adw_switch_row_get_active(row) != 0;
-    c.gtk_widget_set_sensitive(ui.cast(*c.GtkWidget, server_row.?), @intFromBool(on));
-    if (on == current.timestamp_signatures) return;
-    current.timestamp_signatures = on;
-    write("timestamp-signatures", c.g_variant_new_boolean(@intFromBool(on)));
 }
 
 fn onTimestampServerApplied(row: *c.AdwEntryRow, _: ?*anyopaque) callconv(.c) void {
@@ -436,14 +440,9 @@ fn onTimestampServerApplied(row: *c.AdwEntryRow, _: ?*anyopaque) callconv(.c) vo
     c.gtk_editable_set_text(ui.cast(*c.GtkEditable, row), timestampServerChosen().ptr);
 }
 
-/// The module chosen under its row's title, and the clear button only with one
 fn showModule(row: *c.AdwActionRow) void {
-    const module = smartCardModule();
     // Translators: the smart card module when none was chosen
-    c.adw_action_row_set_subtitle(row, if (module) |m| m.ptr else tr("The system's"));
-    // The clear button, added first
-    const clear = c.gtk_widget_get_prev_sibling(c.adw_action_row_get_activatable_widget(row));
-    if (clear) |w| c.gtk_widget_set_visible(w, @intFromBool(module != null));
+    rows.setFile(row, smartCardModule(), tr("The system's"));
 }
 
 fn onChooseModule(button: *c.GtkButton, row: ?*anyopaque) callconv(.c) void {
@@ -472,22 +471,8 @@ fn onClearModule(_: *c.GtkButton, row: ?*anyopaque) callconv(.c) void {
     showModule(ui.cast(*c.AdwActionRow, row.?));
 }
 
-fn onCheckRevocationChanged(row: *c.AdwSwitchRow, _: ?*c.GParamSpec, _: ?*anyopaque) callconv(.c) void {
-    const on = c.adw_switch_row_get_active(row) != 0;
-    if (on == current.check_revocation_online) return;
-    current.check_revocation_online = on;
-    write("check-revocation-online", c.g_variant_new_boolean(@intFromBool(on)));
-}
-
 fn onManageSignatures(row: *c.AdwActionRow, _: ?*anyopaque) callconv(.c) void {
     _ = signatures.showManager(std.heap.c_allocator, ui.cast(*c.GtkWidget, row));
-}
-
-fn onDragImageDataChanged(row: *c.AdwSwitchRow, _: ?*c.GParamSpec, _: ?*anyopaque) callconv(.c) void {
-    const on = c.adw_switch_row_get_active(row) != 0;
-    if (on == current.drag_image_data) return;
-    current.drag_image_data = on;
-    write("drag-image-data", c.g_variant_new_boolean(@intFromBool(on)));
 }
 
 fn onAuthorApplied(row: *c.AdwEntryRow, _: ?*anyopaque) callconv(.c) void {

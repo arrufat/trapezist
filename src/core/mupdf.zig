@@ -283,6 +283,13 @@ pub fn formFields(fz: *Context, pdf: *c.pdf_document) Error!?*Obj {
     return getPath(fz, try call(fz, .pdf_trailer, .{pdf}), "Root/AcroForm/Fields");
 }
 
+/// `bytes` parsed as XML, namespace prefixes dropped; free with fz_drop_xml
+pub fn parseXml(fz: *Context, bytes: []const u8, preserve_white: bool) Error!*c.fz_xml {
+    const buf = (try call(fz, .fz_new_buffer_from_copied_data, .{ bytes.ptr, bytes.len })).?;
+    defer c.fz_drop_buffer(fz, buf);
+    return (try call(fz, .fz_parse_xml, .{ buf, @as(c_int, @intFromBool(preserve_white)) })).?;
+}
+
 pub fn arrayGet(fz: *Context, obj: ?*Obj, i: usize) Error!?*Obj {
     return call(fz, .pdf_array_get, .{ obj, @as(c_int, @intCast(i)) });
 }
