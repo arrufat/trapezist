@@ -1752,6 +1752,7 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
             if (dest) |d| self.scrollToView(d.x, d.y, null);
         },
         .close_document => self.tabs.closeShown(),
+        .new_tab => self.tabs.newTab(),
         .next_tab => self.tabs.step(.next),
         .prev_tab => self.tabs.step(.prev),
         .move_tab_left => self.tabs.move(.prev),

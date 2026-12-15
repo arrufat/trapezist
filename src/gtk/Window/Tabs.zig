@@ -48,6 +48,11 @@ pub fn create() Tabs {
     const bar = cast(*c.AdwTabBar, c.adw_tab_bar_new());
     c.adw_tab_bar_set_view(bar, view);
     c.adw_tab_bar_set_autohide(bar, 1);
+    const new_tab = c.gtk_button_new_from_icon_name("tab-new-symbolic");
+    c.gtk_widget_set_tooltip_text(new_tab, tr("New Tab"));
+    c.gtk_actionable_set_action_name(cast(*c.GtkActionable, new_tab), "win.new-tab");
+    c.gtk_widget_add_css_class(new_tab, "flat");
+    c.adw_tab_bar_set_end_action_widget(bar, new_tab);
     return .{ .view = view, .bar = bar };
 }
 
@@ -173,14 +178,18 @@ fn onBusyChanged(_: *c.GtkWidget, _: ?*c.GParamSpec, userdata: ?*anyopaque) call
 pub fn open(self: *Tabs, path: [:0]const u8, then: keymap.Action) void {
     if (find(path)) |tab| {
         const tw = tab.window;
+        // A new tab opened for it isn't needed
+        const w = self.window();
+        const recents_page = if (w.doc == null and w.tab.isRecents() and self.pageCount() > 1) w.tab.page else null;
         tw.tabs.select(tab);
+        if (recents_page) |p| c.adw_tab_view_close_page(self.view, p);
         c.gtk_window_present(cast(*c.GtkWindow, tw.window));
         if (then != .none and tab.isShown()) tw.executeAction(then);
         return;
     }
     const w = self.window();
-    // The start page's tab, unless it waits for a password
-    if (w.doc == null and w.tab.page == null and w.tab.session.pending_pw_path == null)
+    // The start page's tab, or a new tab's, unless it waits for a password
+    if (w.doc == null and w.tab.isRecents() and w.tab.session.pending_pw_path == null)
         return w.tab.session.openThen(path, then);
     const tab = Tab.create(w) catch return;
     self.pending.append(w.allocator, tab) catch return tab.destroy();
@@ -236,14 +245,36 @@ pub fn attach(self: *Tabs, tab: *Tab) bool {
     if (std.mem.findScalar(*Tab, self.pending.items, tab)) |i| _ = self.pending.swapRemove(i);
     const show = tab == w.tab or !self.busy();
     if (show and tab != w.tab) self.switchTo(tab);
+    // A new tab's has its page already
+    if (tab.page == null) self.addPage(tab);
+    if (show) c.adw_tab_view_set_selected_page(self.view, tab.page);
+    return show;
+}
+
+/// `tab` in the view, after the shown tab, as browsers open links
+fn addPage(self: *Tabs, tab: *Tab) void {
+    const w = self.window();
     self.list.append(w.allocator, tab) catch {};
     const child = c.adw_bin_new();
     c.g_object_set_data(cast(*c.GObject, child), Tab.KEY, tab);
-    // After the shown tab, as browsers open links
-    const at = if (w.tab.page) |p| c.adw_tab_view_get_page_position(self.view, p) + 1 else c.adw_tab_view_get_n_pages(self.view);
+    const at = if (w.tab.page) |p| c.adw_tab_view_get_page_position(self.view, p) + 1 else self.pageCount();
     tab.page = c.adw_tab_view_insert(self.view, child, at);
-    if (show) c.adw_tab_view_set_selected_page(self.view, tab.page);
-    return show;
+    tab.updatePage();
+}
+
+fn pageCount(self: *Tabs) c_int {
+    return c.adw_tab_view_get_n_pages(self.view);
+}
+
+/// A tab showing the recent documents, for the next one opened
+pub fn newTab(self: *Tabs) void {
+    const w = self.window();
+    if (self.busy()) return;
+    // Shown already
+    if (w.doc == null and w.tab.isRecents() and w.tab.session.pending_pw_path == null) return;
+    const tab = Tab.create(w) catch return;
+    self.addPage(tab);
+    c.adw_tab_view_set_selected_page(self.view, tab.page);
 }
 
 /// `tab` won't open after all
@@ -318,7 +349,10 @@ fn park(self: *Tabs) void {
 fn unpark(self: *Tabs) void {
     const w = self.window();
     const tab = w.tab;
-    const doc = tab.doc orelse return;
+    const doc = tab.doc orelse {
+        if (tab.isRecents()) w.showStart(null, null, null);
+        return;
+    };
     tab.doc = null;
     const parked = tab.parked;
     tab.parked = null;

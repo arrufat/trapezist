@@ -140,13 +140,14 @@ fn load(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8, reloadi
     };
 
     // Opened again while another tab is shown: it keeps where reading was
-    if (!self.shown() and t.page != null) {
+    if (!self.shown() and t.page != null and self.path != null) {
         if (t.doc) |old| old.deinit();
         t.doc = new_doc;
         t.updatePage();
         return;
     }
-    // In a tab of its own, unless the shown tab is the start page's or opens it again
+    // In a tab of its own, unless the shown tab is the start page's or a new tab's, or
+    // opens it again
     if (!self.shown() or t.page == null) {
         if (!w.tabs.attach(t)) return self.keep(new_doc, path_z, password_z);
     }

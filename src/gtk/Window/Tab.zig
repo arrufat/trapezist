@@ -1,6 +1,7 @@
 //! An open document, in a tab of its window: its file, and while another tab is shown,
 //! the document itself and where reading was. The shown tab's document is the window's
-//! `doc`, with the view it is shown in
+//! `doc`, with the view it is shown in. A tab with no file yet shows the recent documents,
+//! the next one opened opening in it
 const Tab = @This();
 
 const std = @import("std");
@@ -19,7 +20,7 @@ const tr = @import("../i18n.zig").tr;
 pub const KEY = "tpz-tab";
 
 window: *Window,
-/// In the window's tab view once its document opened
+/// In the window's tab view once its document opened, or opened as a new tab
 page: ?*c.AdwTabPage = null,
 /// The document while another tab is shown
 doc: ?*Document = null,
@@ -93,6 +94,11 @@ pub fn dropParked(self: *Tab) void {
     self.parked = null;
 }
 
+/// Shows the recent documents, for the next one opened
+pub fn isRecents(self: *const Tab) bool {
+    return self.session.path == null and self.doc == null;
+}
+
 pub fn isShown(self: *const Tab) bool {
     return self.window.tab == self;
 }
@@ -115,6 +121,7 @@ pub fn displayName(self: *const Tab) []const u8 {
 /// Its title, else its file name; a leading dot marks unsaved changes, as in the
 /// window's title
 pub fn title(self: *const Tab, buf: []u8) [:0]const u8 {
+    if (self.isRecents()) return std.mem.span(tr("Recent Documents"));
     var meta_buf: [256]u8 = undefined;
     const doc_title = if (self.document()) |d| d.title(&meta_buf) else null;
     const dot = if (self.session.dirty) "• " else "";
