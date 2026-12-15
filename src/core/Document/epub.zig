@@ -71,7 +71,7 @@ const Package = struct {
 
 /// The text of every `tag` element under `parent`, in order, trimmed and joined with
 /// `sep`; the first only if `sep` is empty. Null if none has any
-fn joined(allocator: Allocator, parent: ?*mc.fz_xml, tag: [*:0]const u8, sep: []const u8) Allocator.Error!?[:0]u8 {
+pub fn joined(allocator: Allocator, parent: ?*mc.fz_xml, tag: [*:0]const u8, sep: []const u8) Allocator.Error!?[:0]u8 {
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(allocator);
     var element = mc.fz_xml_find_dfs(parent, tag, null, null);

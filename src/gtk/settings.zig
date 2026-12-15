@@ -21,6 +21,8 @@ pub const Settings = struct {
     drag_image_data: bool = false,
     /// Check signatures' revocation online when the file doesn't say
     check_revocation_online: bool = true,
+    /// Offer to fill a paper's details from Crossref or arXiv
+    lookup_online: bool = true,
     /// Unset: everywhere but GNOME
     server_decorations: ?bool = null,
     /// For new windows; hiding it in a wide window clears this
@@ -385,6 +387,7 @@ fn missing() ?*c.GSettings {
 const keys = [_][:0]const u8{
     "drag-image-data",
     "check-revocation-online",
+    "lookup-online",
     "server-decorations",
     "show-sidebar",
     "window-width",
@@ -415,6 +418,8 @@ fn read(s: *c.GSettings, key: [:0]const u8) void {
         current.drag_image_data = c.g_settings_get_boolean(s, key.ptr) != 0;
     } else if (eql(u8, k, "check-revocation-online")) {
         current.check_revocation_online = c.g_settings_get_boolean(s, key.ptr) != 0;
+    } else if (eql(u8, k, "lookup-online")) {
+        current.lookup_online = c.g_settings_get_boolean(s, key.ptr) != 0;
     } else if (eql(u8, k, "server-decorations")) {
         // Unset follows the desktop
         const set = c.g_settings_get_user_value(s, key.ptr);
@@ -519,6 +524,8 @@ pub fn showDialog(parent: *c.GtkWidget) void {
     const add_folder = ui.iconButton("list-add-symbolic", tr("Add Folder…"), &.{"flat"});
     c.adw_preferences_group_set_header_suffix(folders_group, add_folder);
     ui.connect(add_folder, "clicked", &onAddFolder, null);
+    const lookup_row = rows.switchRow(folders_group, tr("Look Up Details Online"), tr("Offer to fill a paper's details from Crossref or arXiv, sending only its DOI or arXiv identifier"), current.lookup_online);
+    ui.connect(lookup_row, "notify::active", switchSaves("lookup_online", "lookup-online"), null);
     library_group = folders_group;
     // Forgotten as the dialog goes
     ui.connect(folders_group, "destroy", &onLibraryGroupGone, null);

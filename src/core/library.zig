@@ -10,6 +10,8 @@ const Document = @import("Document.zig");
 const epub = @import("Document/epub.zig");
 const comic = @import("Document/comic.zig");
 
+pub const lookup = @import("library/lookup.zig");
+
 /// What a library edits
 pub const Field = enum {
     title,
@@ -249,6 +251,32 @@ pub fn findIdentifier(allocator: Allocator, doc: *Document, buf: []u8) ?Identifi
     return .{ .kind = found.kind, .id = buf[0..found.id.len] };
 }
 
+/// As `findIdentifier`, of the document at `path`; the identifier written into `buf`
+pub fn identifierOf(allocator: Allocator, io: Io, path: [:0]const u8, buf: []u8) ?Identifier {
+    var err_buf: [256]u8 = undefined;
+    const doc = Document.openWithLayout(allocator, io, path, null, .{}, probe_store, &err_buf) catch return null;
+    defer doc.deinit();
+    return findIdentifier(allocator, doc, buf);
+}
+
+/// What someone typed or pasted as an identifier: a DOI, or an arXiv identifier, with or
+/// without "arXiv:", or either's address
+pub fn parseIdentifier(text: []const u8) ?Identifier {
+    const t = std.mem.trim(u8, text, " \t\r\n");
+    if (scanIdentifier(t)) |found| return found;
+    // "arxiv.org/abs/2101.00001", or the identifier alone
+    const start = if (std.mem.findLast(u8, t, "/abs/")) |at| at + 5 else if (std.mem.findLast(u8, t, "/pdf/")) |at| at + 5 else 0;
+    var prefixed: [64]u8 = undefined;
+    const rest = t[start..];
+    if (rest.len == 0 or rest.len + 6 > prefixed.len) return null;
+    const with = std.fmt.bufPrint(&prefixed, "arXiv:{s}", .{rest}) catch return null;
+    const found = scanIdentifier(with) orelse return null;
+    if (found.kind != .arxiv) return null;
+    // Within `text`, not the buffer
+    const at = std.mem.find(u8, rest, found.id) orelse return null;
+    return .{ .kind = .arxiv, .id = rest[at..][0..found.id.len] };
+}
+
 /// The first DOI or arXiv identifier in `text`, DOIs first as journals print both
 pub fn scanIdentifier(text: []const u8) ?Identifier {
     if (scanDoi(text)) |doi| return .{ .kind = .doi, .id = doi };
@@ -449,6 +477,10 @@ fn isReservedName(name: []const u8) bool {
 
 const tests = @import("Document/tests.zig");
 
+test {
+    _ = lookup;
+}
+
 test "a DOI or arXiv identifier is found in text, less the punctuation after it" {
     const doi = scanIdentifier("See https://doi.org/10.1145/3290605.3300356. Thanks").?;
     try std.testing.expectEqual(Identifier.Kind.doi, doi.kind);
@@ -460,6 +492,18 @@ test "a DOI or arXiv identifier is found in text, less the punctuation after it"
     try std.testing.expectEqualStrings("hep-th/9901001", scanIdentifier("ARXIV: hep-th/9901001").?.id);
     // A version number or a price is no DOI
     try std.testing.expect(scanIdentifier("version 10.12 costs 110.00/month, arXiv:12.3") == null);
+}
+
+test "an identifier is read as typed or pasted" {
+    const doi = parseIdentifier(" https://doi.org/10.1109/CVPR.2016.90 ").?;
+    try std.testing.expectEqual(Identifier.Kind.doi, doi.kind);
+    try std.testing.expectEqualStrings("10.1109/CVPR.2016.90", doi.id);
+    const bare = parseIdentifier("1706.03762v7").?;
+    try std.testing.expectEqual(Identifier.Kind.arxiv, bare.kind);
+    try std.testing.expectEqualStrings("1706.03762v7", bare.id);
+    const url = parseIdentifier("https://arxiv.org/abs/hep-th/9901001").?;
+    try std.testing.expectEqualStrings("hep-th/9901001", url.id);
+    try std.testing.expectEqual(null, parseIdentifier("not one"));
 }
 
 test "a year is read from a date as written" {

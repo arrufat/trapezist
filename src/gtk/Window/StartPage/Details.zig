@@ -15,6 +15,9 @@ const App = @import("../../App.zig");
 const library = @import("core").library;
 const writeback = @import("../../writeback.zig");
 const batch_edit = @import("../../batch_edit.zig");
+const lookup = @import("../../lookup.zig");
+const rows = @import("../../rows.zig");
+const settings = @import("../../settings.zig");
 const i18n = @import("../../i18n.zig");
 const tr = i18n.tr;
 const cast = ui.cast;
@@ -31,6 +34,7 @@ progress_label: *c.GtkLabel,
 props_box: *c.GtkBox,
 /// What the document says it is, each written into it as applied; for PDFs only
 edit_group: *c.GtkWidget,
+lookup_row: *c.AdwActionRow,
 edit_rows: [edited_fields.len]*c.AdwEntryRow,
 /// Of the document `edit_rows` show, and what they were filled with, owned
 edit_path: ?[:0]u8 = null,
@@ -112,6 +116,9 @@ pub fn create() Details {
         c.adw_entry_row_set_show_apply_button(row.*, 1);
         c.adw_preferences_group_add(cast(*c.AdwPreferencesGroup, edit_group), cast(*c.GtkWidget, row.*));
     }
+    // A paper's details from Crossref or arXiv, by its DOI or arXiv identifier
+    const lookup_row = rows.navigationRow(cast(*c.AdwPreferencesGroup, edit_group), tr("_Look Up Details…"), tr("From its DOI or arXiv identifier"));
+    c.adw_preferences_row_set_use_underline(cast(*c.AdwPreferencesRow, lookup_row), 1);
     c.gtk_widget_set_visible(edit_group, 0);
     c.gtk_box_append(cast(*c.GtkBox, box), edit_group);
 
@@ -222,6 +229,7 @@ pub fn create() Details {
         .progress_label = progress_label,
         .props_box = props_box,
         .edit_group = edit_group,
+        .lookup_row = lookup_row,
         .edit_rows = edit_rows,
         .open_btn = open_btn,
         .multi_title = multi_title,
@@ -238,6 +246,7 @@ pub fn connect(self: *Details) void {
     ui.connect(self.select_all_btn, "clicked", &onSelectAllClicked, self);
     ui.connect(self.clear_sel_btn, "clicked", &onClearSelClicked, self);
     for (self.edit_rows) |row| ui.connect(row, "apply", &onFieldApplied, self);
+    ui.connect(self.lookup_row, "activated", &onLookUp, self);
     ui.connect(self.batch_edit_row, "activated", &onBatchEdit, self);
 }
 
@@ -267,6 +276,7 @@ pub fn showEditable(self: *Details, path: []const u8, details: ?library.Details)
         return self.forgetEdited();
     }
     c.gtk_widget_set_visible(self.edit_group, 1);
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.lookup_row), @intFromBool(settings.current.lookup_online));
     self.edit_signed = d.signed;
     const same_path = if (self.edit_path) |p| std.mem.eql(u8, p, path) else false;
     var same = same_path;
@@ -287,6 +297,12 @@ pub fn showEditable(self: *Details, path: []const u8, details: ?library.Details)
 /// `path` asks to be read now to show its details, unless shown already
 pub fn showsEditable(self: *Details, path: []const u8) bool {
     return if (self.edit_path) |p| std.mem.eql(u8, p, path) else false;
+}
+
+fn onLookUp(_: *c.AdwActionRow, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *Details = cast(*Details, userdata orelse return);
+    const path = self.edit_path orelse return;
+    lookup.show(self.startPage().window(), path);
 }
 
 fn onBatchEdit(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {

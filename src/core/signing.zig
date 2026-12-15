@@ -4,6 +4,7 @@
 //! issuers out, which validators refuse.
 
 const std = @import("std");
+const http = @import("http.zig");
 const Allocator = std.mem.Allocator;
 const mc = @import("mupdf_c");
 const ssl = @import("openssl_c");
@@ -75,7 +76,7 @@ const spare_room: usize = 16 * 1024;
 pub const Online = struct {
     io: std.Io,
     /// GET `url`, or POST `post` to it, giving the 200 answer's body
-    fetch: *const fn (io: std.Io, allocator: Allocator, url: []const u8, post: ?Post) anyerror![]u8 = httpFetch,
+    fetch: *const fn (io: std.Io, allocator: Allocator, url: []const u8, post: ?Post) anyerror![]u8 = http.fetch,
 
     /// As `fetch`; null if the network or the server failed
     pub fn ask(online: Online, allocator: Allocator, url: []const u8, post: ?Post) error{OutOfMemory}!?[]u8 {
@@ -84,7 +85,7 @@ pub const Online = struct {
     }
 };
 
-pub const Post = struct { body: []const u8, content_type: []const u8 };
+pub const Post = http.Post;
 
 /// Stopping work on another thread: what it waits on from the network is canceled
 pub const Stop = struct {
@@ -161,70 +162,6 @@ pub const Stop = struct {
         }
     }
 };
-
-/// The most a server's answer may be: a timestamp token or an issuer's list is far smaller
-const max_http_bytes: usize = 16 * 1024 * 1024;
-
-/// Collects a response, failing once it passes `limit`
-const CappedWriter = struct {
-    allocator: Allocator,
-    list: std.ArrayList(u8) = .empty,
-    limit: usize,
-    interface: std.Io.Writer,
-
-    fn init(allocator: Allocator, limit: usize, buf: []u8) CappedWriter {
-        return .{
-            .allocator = allocator,
-            .limit = limit,
-            .interface = .{ .vtable = &.{ .drain = drain }, .buffer = buf },
-        };
-    }
-
-    fn deinit(self: *CappedWriter) void {
-        self.list.deinit(self.allocator);
-    }
-
-    fn drain(w: *std.Io.Writer, data: []const []const u8, splat: usize) std.Io.Writer.Error!usize {
-        const self: *CappedWriter = @fieldParentPtr("interface", w);
-        var total = w.end;
-        for (data[0 .. data.len - 1]) |s| total +|= s.len;
-        total +|= data[data.len - 1].len *| splat;
-        if (self.list.items.len +| total > self.limit) return error.WriteFailed;
-        self.list.ensureUnusedCapacity(self.allocator, total) catch return error.WriteFailed;
-        self.list.appendSliceAssumeCapacity(w.buffered());
-        w.end = 0;
-        var written: usize = 0;
-        for (data[0 .. data.len - 1]) |s| {
-            self.list.appendSliceAssumeCapacity(s);
-            written += s.len;
-        }
-        const last = data[data.len - 1];
-        for (0..splat) |_| {
-            self.list.appendSliceAssumeCapacity(last);
-            written += last.len;
-        }
-        return written;
-    }
-};
-
-fn httpFetch(io: std.Io, allocator: Allocator, url: []const u8, post: ?Post) anyerror![]u8 {
-    var client: std.http.Client = .{ .allocator = allocator, .io = io };
-    defer client.deinit();
-    var buf: [4096]u8 = undefined;
-    var out: CappedWriter = .init(allocator, max_http_bytes, &buf);
-    defer out.deinit();
-    const headers = [_]std.http.Header{.{ .name = "Content-Type", .value = if (post) |p| p.content_type else "" }};
-    const result = try client.fetch(.{
-        .location = .{ .url = url },
-        .method = if (post != null) .POST else .GET,
-        .payload = if (post) |p| p.body else null,
-        .extra_headers = if (post != null) &headers else &.{},
-        .response_writer = &out.interface,
-    });
-    if (result.status != .ok) return error.HttpFailed;
-    try out.interface.flush();
-    return out.list.toOwnedSlice(allocator);
-}
 
 /// What a signer asks the network for
 pub const SignerOptions = struct {
