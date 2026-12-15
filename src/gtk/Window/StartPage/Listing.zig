@@ -710,11 +710,15 @@ pub fn selectedFolder(self: *Listing) ?*const Folder {
     const bitset = c.gtk_selection_model_get_selection(cast(*c.GtkSelectionModel, self.selection)) orelse return null;
     defer c.gtk_bitset_unref(bitset);
     if (c.gtk_bitset_get_size(bitset) != 1) return null;
-    const pos = c.gtk_bitset_get_minimum(bitset);
-    if (pos >= self.folders.items.len) return null;
-    return &self.folders.items[pos];
+    return self.folderAtPos(c.gtk_bitset_get_minimum(bitset));
 }
 
+/// The folder listed at `pos`, if a folder is: they come first, in `folders`' order
+fn folderAtPos(self: *const Listing, pos: c.guint) ?*const Folder {
+    return if (pos < self.folders.items.len) &self.folders.items[pos] else null;
+}
+
+/// The folder listed with `path`, if any
 fn folderAt(self: *const Listing, path: []const u8) ?*const Folder {
     for (self.folders.items) |*f| if (std.mem.eql(u8, f.path, path)) return f;
     return null;
@@ -1068,7 +1072,7 @@ fn onCardBind(_: *c.GtkSignalListItemFactory, obj: *c.GObject, data: ?*anyopaque
 fn bindCard(self: *Listing, list_item: *c.GtkListItem, with_cover: bool) void {
     const card = cast(*c.GObject, c.gtk_list_item_get_child(list_item) orelse return);
     const bar = cast(*c.GtkWidget, c.g_object_get_data(card, PROGRESS_KEY));
-    if (self.folderOf(c.gtk_list_item_get_item(list_item))) |f| return bindFolder(card, bar, f);
+    if (self.folderOfItem(list_item)) |f| return bindFolder(card, bar, f);
     const row = self.rowOf(c.gtk_list_item_get_item(list_item)) orelse return;
     const size = settings.coverSize();
     // Rebound as the recent documents change, most cards keep their pictures
@@ -1126,9 +1130,8 @@ fn bindFolder(card: *c.GObject, bar: *c.GtkWidget, f: *const Folder) void {
     setCaption(cast(*c.GtkLabel, c.g_object_get_data(card, CAPTION_KEY)), "");
 }
 
-fn folderOf(self: *const Listing, obj: ?*anyopaque) ?*const Folder {
-    if (self.folders.items.len == 0) return null;
-    return self.folderAt(pathOf(obj) orelse return null);
+fn folderOfItem(self: *const Listing, list_item: *c.GtkListItem) ?*const Folder {
+    return self.folderAtPos(c.gtk_list_item_get_position(list_item));
 }
 
 /// `text` on `label`, which shows only with some
@@ -1263,7 +1266,7 @@ fn bindCellAs(self: *Listing, list_item: *c.GtkListItem, column: Column) void {
     const label = cast(*c.GtkLabel, c.g_object_get_data(child, LABEL_KEY) orelse @as(*anyopaque, @ptrCast(child)));
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, label), null);
-    const folder = self.folderOf(c.gtk_list_item_get_item(list_item));
+    const folder = self.folderOfItem(list_item);
     if (c.g_object_get_data(child, ICON_KEY)) |icon| {
         c.gtk_image_set_from_icon_name(cast(*c.GtkImage, icon), if (folder != null) "folder-symbolic" else "x-office-document-symbolic");
     }
@@ -1383,7 +1386,7 @@ fn menuAt(self: *Listing, view: *c.GtkWidget, x: f64, y: f64) void {
     if (pos == c.GTK_INVALID_LIST_POSITION) return;
     const model = cast(*c.GtkSelectionModel, self.selection);
     // A folder is always selected alone
-    const alone = c.gtk_selection_model_is_selected(model, pos) == 0 or pos < self.folders.items.len;
+    const alone = c.gtk_selection_model_is_selected(model, pos) == 0 or self.folderAtPos(pos) != null;
     if (alone) _ = c.gtk_selection_model_select_item(model, pos, 1);
     const child = c.gtk_list_item_get_child(list_item).?;
     _ = c.gtk_widget_grab_focus(child);
@@ -1438,9 +1441,8 @@ fn onKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.GdkM
 
 fn onActivate(_: ?*anyopaque, position: c.guint, data: ?*anyopaque) callconv(.c) void {
     const self: *Listing = cast(*Listing, data orelse return);
-    const path = self.pathAt(position) orelse return;
-    if (self.folderAt(path) != null) return self.goTo(path);
-    self.owner.openDocument(path);
+    if (self.folderAtPos(position)) |f| return self.goTo(f.path);
+    self.owner.openDocument(self.pathAt(position) orelse return);
 }
 
 fn onSelectionChanged(_: *c.GtkSelectionModel, _: c.guint, _: c.guint, data: ?*anyopaque) callconv(.c) void {
@@ -1459,13 +1461,13 @@ pub fn selectedPaths(self: *Listing, allocator: std.mem.Allocator, pdf_only: boo
     var pos: c.guint = 0;
     var more = c.gtk_bitset_iter_init_first(&iter, bitset, &pos) != 0;
     while (more) : (more = c.gtk_bitset_iter_next(&iter, &pos) != 0) {
-        // Kept by the store while listed
-        const path = self.pathAt(pos) orelse continue;
-        if (self.folderAt(path)) |f| {
+        if (self.folderAtPos(pos)) |f| {
             folders = true;
             self.appendInFolder(allocator, &out, f.path, pdf_only);
             continue;
         }
+        // Kept by the store while listed
+        const path = self.pathAt(pos) orelse continue;
         if (pdf_only) {
             const row = self.rowAt(path) orelse continue;
             if (!row.pdf) continue;
@@ -1536,7 +1538,7 @@ pub fn select(self: *Listing, path: []const u8) void {
 pub fn selectedRow(self: *Listing) ?Row {
     if (self.selectedCount() != 1) return null;
     const pos = self.firstSelected() orelse return null;
-    if (pos < self.folders.items.len) return null;
+    if (self.folderAtPos(pos) != null) return null;
     return self.rowAt(self.pathAt(pos) orelse return null);
 }
 
