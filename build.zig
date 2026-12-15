@@ -156,6 +156,7 @@ pub fn build(b: *std.Build) void {
             "data/icons/hicolor/symbolic/apps/io.arrufat.trapezist-symbolic.svg",
             "share/icons/hicolor/symbolic/apps/io.arrufat.trapezist-symbolic.svg",
         );
+        installDevel(b);
     }
 
     const run_step = b.step("run", "Run Trapezist (tpz)");
@@ -497,4 +498,17 @@ fn runGit(b: *std.Build, args: []const []const u8) ?[]const u8 {
     const full_args = std.mem.concat(b.allocator, []const u8, &.{ &.{ "git", "-C", dir }, args }) catch return null;
     defer b.allocator.free(full_args);
     return runCapture(b, full_args);
+}
+
+/// Debug builds run as io.arrufat.trapezist.Devel, which the desktop finds no icon for unless
+/// a desktop file of that name is installed: this puts one in ~/.local/share, running the
+/// build in zig-out
+fn installDevel(b: *std.Build) void {
+    const step = b.step("devel", "Give debug builds their own icon in the dock: install a desktop file and icon in ~/.local/share");
+    const run = b.addSystemCommand(&.{"sh"});
+    run.addFileArg(b.path("data/install-devel.sh"));
+    run.addFileArg(b.path("data/icons/hicolor/scalable/apps/io.arrufat.trapezist.Devel.svg"));
+    run.has_side_effects = true;
+    run.step.dependOn(b.getInstallStep());
+    step.dependOn(&run.step);
 }
