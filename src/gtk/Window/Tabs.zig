@@ -305,8 +305,8 @@ fn pageCount(self: *Tabs) c_int {
 pub fn newTab(self: *Tabs) void {
     const w = self.window();
     if (self.busy()) return;
-    // Shown already
-    if (w.doc == null and w.tab.isRecents() and w.tab.session.pending_pw_path == null) return;
+    // The start page is one too, as a browser's new tab is, the new one beside it
+    if (w.tab.page == null) self.addPage(w.tab);
     const tab = Tab.create(w) catch return;
     self.addPage(tab);
     c.adw_tab_view_set_selected_page(self.view, tab.page);
