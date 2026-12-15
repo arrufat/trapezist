@@ -1014,9 +1014,9 @@ const Fan = struct {
     }
 
     /// Tipped this far open on hover
-    const open_degrees = 58.0;
+    const open_degrees = 42.0;
     /// The viewer's distance from the folder, in its heights
-    const distance = 1.6;
+    const distance = 2.2;
 
     /// The front tipped open by `t` on its bottom edge, toward a viewer in front of the
     /// folder's middle: its top edge comes nearer, so lower and wider. A flat shape, drawn
