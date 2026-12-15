@@ -796,18 +796,24 @@ pub fn showSelected(self: *StartPage) void {
 /// As `showSelected`, of a list's: a recent document's details tell where reading stopped
 fn showSelectedIn(self: *StartPage, l: *Listing) void {
     const w = self.window();
-    const total = l.selectedCount();
+    const selected = l.selectedCount();
     const listed = c.g_list_model_get_n_items(cast(*c.GListModel, l.store)) > 0;
-    if (total == 0) {
+    if (selected == 0) {
         w.preview.want(null, 0);
-        if (l.selectedFolder()) |f| return self.details.showFolder(f);
         return self.details.showNone(listed);
     }
-    if (total > 1) {
+    // A folder, or several documents: the tools for them, a folder's for all it holds
+    if (l.selectedFolder()) |f| {
         w.preview.want(null, 0);
+        return self.details.showFolder(f);
+    }
+    if (selected > 1) {
+        w.preview.want(null, 0);
+        var all = l.selectedPaths(w.allocator, false);
+        defer all.deinit(w.allocator);
         var pdfs = l.selectedPaths(w.allocator, true);
         defer pdfs.deinit(w.allocator);
-        return self.details.showMulti(total, pdfs.items.len);
+        return self.details.showMulti(all.items.len, pdfs.items.len);
     }
     const row = l.selectedRow() orelse return self.details.showNone(listed);
     var entry: recents.Entry = self.recentEntry(row.path) orelse .{
@@ -888,32 +894,30 @@ fn openSelectedLocation(self: *StartPage) void {
 /// details, and forgetting them
 fn selectionMenu(self: *StartPage) ?*c.GMenu {
     const a = self.window().allocator;
-    const total = self.selectedCount();
-    if (total == 0) {
-        // A folder of the collection
-        if (self.shownListing().selectedFolder() == null) return null;
-        const root = c.g_menu_new().?;
-        menus.appendSection(root, &.{.{ i18n.mark("_Open"), "card.open" }});
-        menus.appendSection(root, &.{.{ i18n.mark("Open in File _Manager"), "card.show-folder" }});
-        return root;
-    }
+    if (self.selectedCount() == 0) return null;
+    // A folder stands for the documents in it, at any depth
+    const folder = self.shownListing().selectedFolder() != null;
+    const one = self.selectedCount() == 1 and !folder;
     var pdfs = self.selectedPaths(a, true);
     const pdf_count = pdfs.items.len;
     pdfs.deinit(a);
     var all = self.selectedPaths(a, false);
     var writable: usize = 0;
     for (all.items) |p| writable += @intFromBool(batch_edit.isWritable(p));
+    const total = all.items.len;
     all.deinit(a);
 
     const root = c.g_menu_new().?;
-    if (total == 1) menus.appendSection(root, &.{.{ i18n.mark("_Open"), "card.open" }});
+    if (one or folder) menus.appendSection(root, &.{.{ i18n.mark("_Open"), "card.open" }});
+    if (folder) menus.appendSection(root, &.{.{ i18n.mark("Open in File _Manager"), "card.show-folder" }});
+    if (total == 0) return root;
 
     menus.appendToolsSubmenu(root, .{ .files = .{ .total = total, .pdfs = pdf_count } });
 
     if (writable > 1) {
         menus.appendSection(root, &.{ .{ i18n.mark("_Edit Details…"), "card.edit-details" }, .{ i18n.mark("Re_name From Details…"), "card.rename" } });
     } else menus.appendSection(root, &.{.{ i18n.mark("Re_name From Details…"), "card.rename" }});
-    if (total == 1) menus.appendSection(root, &.{.{ i18n.mark("Open File _Location"), "card.open-location" }});
+    if (one) menus.appendSection(root, &.{.{ i18n.mark("Open File _Location"), "card.open-location" }});
     if (self.view == .recents) menus.appendSection(root, &.{.{ i18n.mark("_Remove From Recent"), "card.remove" }});
     return root;
 }

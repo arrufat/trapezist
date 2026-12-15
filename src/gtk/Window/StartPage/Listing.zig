@@ -1429,9 +1429,11 @@ fn onSelectionChanged(_: *c.GtkSelectionModel, _: c.guint, _: c.guint, data: ?*a
     if (self.owner.shownListing() == self) self.owner.showSelected();
 }
 
-/// Paths of the selected items, borrowed from the store
+/// Paths of the selected documents, and of those in the selected folders at any depth;
+/// borrowed from the store and the collection
 pub fn selectedPaths(self: *Listing, allocator: std.mem.Allocator, pdf_only: bool) std.ArrayList([:0]const u8) {
     var out: std.ArrayList([:0]const u8) = .empty;
+    var folders = false;
     const bitset = c.gtk_selection_model_get_selection(cast(*c.GtkSelectionModel, self.selection)) orelse return out;
     defer c.gtk_bitset_unref(bitset);
     var iter: c.GtkBitsetIter = undefined;
@@ -1442,25 +1444,51 @@ pub fn selectedPaths(self: *Listing, allocator: std.mem.Allocator, pdf_only: boo
         defer c.g_object_unref(obj);
         // Kept by the store while listed
         const path = std.mem.span(c.gtk_string_object_get_string(cast(*c.GtkStringObject, obj)) orelse continue);
-        if (self.folderAt(path) != null) continue;
+        if (self.folderAt(path)) |f| {
+            folders = true;
+            self.appendInFolder(allocator, &out, f.path, pdf_only);
+            continue;
+        }
         if (pdf_only) {
             const row = self.rowAt(path) orelse continue;
             if (!row.pdf) continue;
         }
         out.append(allocator, path) catch break;
     }
+    // In path order, folder by folder, each once
+    if (folders) {
+        std.mem.sort([:0]const u8, out.items, {}, struct {
+            fn lessThan(_: void, x: [:0]const u8, y: [:0]const u8) bool {
+                return std.mem.order(u8, x, y) == .lt;
+            }
+        }.lessThan);
+        var n: usize = 0;
+        for (out.items) |p| {
+            if (n > 0 and std.mem.eql(u8, out.items[n - 1], p)) continue;
+            out.items[n] = p;
+            n += 1;
+        }
+        out.shrinkRetainingCapacity(n);
+    }
     return out;
 }
 
-/// The documents selected, not the folders
+/// The documents in `dir`, at any depth, that the start page's filter shows, as its
+/// card counts them; borrowed from the collection
+fn appendInFolder(self: *Listing, allocator: std.mem.Allocator, out: *std.ArrayList([:0]const u8), dir: []const u8, pdf_only: bool) void {
+    for (collection.all()) |*item| {
+        if (!under(item.path, dir)) continue;
+        const row = self.rowAt(item.path) orelse continue;
+        if (!self.passes(row) or (pdf_only and !row.pdf)) continue;
+        out.append(allocator, item.path) catch return;
+    }
+}
+
+/// The documents and folders selected
 pub fn selectedCount(self: *Listing) usize {
     const bitset = c.gtk_selection_model_get_selection(cast(*c.GtkSelectionModel, self.selection)) orelse return 0;
     defer c.gtk_bitset_unref(bitset);
-    const all: usize = @intCast(c.gtk_bitset_get_size(bitset));
-    // Listed first
-    const n_folders = self.folders.items.len;
-    if (n_folders == 0) return all;
-    return all - @as(usize, @intCast(c.gtk_bitset_get_size_in_range(bitset, 0, @intCast(n_folders - 1))));
+    return @intCast(c.gtk_bitset_get_size(bitset));
 }
 
 pub fn selectAll(self: *Listing) void {
@@ -1493,11 +1521,9 @@ pub fn select(self: *Listing, path: []const u8) void {
 /// The selected document, if one alone is
 pub fn selectedRow(self: *Listing) ?Row {
     if (self.selectedCount() != 1) return null;
-    const a = self.owner.window().allocator;
-    var paths = self.selectedPaths(a, false);
-    defer paths.deinit(a);
-    if (paths.items.len != 1) return null;
-    return self.rowAt(paths.items[0]);
+    const pos = self.firstSelected() orelse return null;
+    if (pos < self.folders.items.len) return null;
+    return self.rowAt(self.pathAt(pos) orelse return null);
 }
 
 fn onResetFilters(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {

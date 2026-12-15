@@ -25,7 +25,7 @@ const cast = ui.cast;
 
 /// The start page sidebar's Details tab
 root: *c.GtkWidget,
-/// Switches between "details", "folder", "multi", "unselected" and "none"
+/// Switches between "details", "multi", "unselected" and "none"
 content: *c.GtkStack,
 details_scrolled: *c.GtkScrolledWindow,
 title: *c.GtkLabel,
@@ -53,6 +53,10 @@ folder_open_btn: *c.GtkWidget,
 folder_show_row: *c.AdwActionRow,
 folder_values: [folder_facts.len]*c.GtkLabel,
 // Multi-select batch actions page
+/// "selection", or "folder" for a folder selected, which the tools work on all of
+multi_head: *c.GtkStack,
+/// What the tools work on, for a folder
+tools_heading: *c.GtkLabel,
 multi_title: *c.GtkLabel,
 multi_subtitle: *c.GtkLabel,
 select_all_btn: *c.GtkWidget,
@@ -152,10 +156,6 @@ pub fn create() Details {
 
     // A folder: what it holds, to go into or open in the file manager
     const folder_box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 12);
-    c.gtk_widget_set_margin_top(folder_box, 18);
-    c.gtk_widget_set_margin_bottom(folder_box, 18);
-    c.gtk_widget_set_margin_start(folder_box, 12);
-    c.gtk_widget_set_margin_end(folder_box, 12);
     const folder_icon = c.gtk_image_new_from_icon_name("folder-symbolic");
     c.gtk_image_set_pixel_size(cast(*c.GtkImage, folder_icon), 64);
     c.gtk_widget_add_css_class(folder_icon, "dim-label");
@@ -197,9 +197,6 @@ pub fn create() Details {
     c.adw_action_row_add_suffix(folder_show_row, show_icon);
     c.adw_preferences_group_add(cast(*c.AdwPreferencesGroup, places), cast(*c.GtkWidget, folder_show_row));
     c.gtk_box_append(cast(*c.GtkBox, folder_box), places);
-    const folder_scrolled = c.gtk_scrolled_window_new();
-    c.gtk_scrolled_window_set_policy(cast(*c.GtkScrolledWindow, folder_scrolled), c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
-    c.gtk_scrolled_window_set_child(cast(*c.GtkScrolledWindow, folder_scrolled), folder_box);
 
     // Multi-select batch actions page
     const multi_box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 12);
@@ -208,15 +205,27 @@ pub fn create() Details {
     c.gtk_widget_set_margin_start(multi_box, 12);
     c.gtk_widget_set_margin_end(multi_box, 12);
 
+    // Atop the tools: how many are selected, or the folder selected
+    const head = cast(*c.GtkStack, c.gtk_stack_new());
+    c.gtk_stack_set_vhomogeneous(head, 0);
+    c.gtk_box_append(cast(*c.GtkBox, multi_box), cast(*c.GtkWidget, head));
+    const selection_box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 12);
+    _ = c.gtk_stack_add_named(head, selection_box, "selection");
+    _ = c.gtk_stack_add_named(head, folder_box, "folder");
+    const tools_heading: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(""));
+    c.gtk_widget_add_css_class(cast(*c.GtkWidget, tools_heading), "heading");
+    c.gtk_label_set_xalign(tools_heading, 0);
+    c.gtk_widget_set_margin_top(cast(*c.GtkWidget, tools_heading), 12);
+
     const multi_title: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(""));
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, multi_title), "title-3");
     wrapCentered(multi_title);
-    c.gtk_box_append(cast(*c.GtkBox, multi_box), cast(*c.GtkWidget, multi_title));
+    c.gtk_box_append(cast(*c.GtkBox, selection_box), cast(*c.GtkWidget, multi_title));
 
     const multi_subtitle: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(""));
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, multi_subtitle), "dim-label");
     wrapCentered(multi_subtitle);
-    c.gtk_box_append(cast(*c.GtkBox, multi_box), cast(*c.GtkWidget, multi_subtitle));
+    c.gtk_box_append(cast(*c.GtkBox, selection_box), cast(*c.GtkWidget, multi_subtitle));
 
     const sel_btns = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
     c.gtk_widget_set_halign(sel_btns, c.GTK_ALIGN_CENTER);
@@ -226,7 +235,8 @@ pub fn create() Details {
     c.gtk_widget_add_css_class(clear_sel_btn, "pill");
     c.gtk_box_append(cast(*c.GtkBox, sel_btns), select_all_btn);
     c.gtk_box_append(cast(*c.GtkBox, sel_btns), clear_sel_btn);
-    c.gtk_box_append(cast(*c.GtkBox, multi_box), sel_btns);
+    c.gtk_box_append(cast(*c.GtkBox, selection_box), sel_btns);
+    c.gtk_box_append(cast(*c.GtkBox, multi_box), cast(*c.GtkWidget, tools_heading));
 
     // What the selected documents say they are, given to them all
     const edit_list: *c.GtkListBox = cast(*c.GtkListBox, c.gtk_list_box_new());
@@ -281,7 +291,6 @@ pub fn create() Details {
     const content: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
     _ = c.gtk_stack_add_named(content, scrolled, "details");
     _ = c.gtk_stack_add_named(content, multi_scrolled, "multi");
-    _ = c.gtk_stack_add_named(content, folder_scrolled, "folder");
     _ = c.gtk_stack_add_named(content, cast(*c.GtkWidget, unselected), "unselected");
     _ = c.gtk_stack_add_named(content, cast(*c.GtkWidget, none), "none");
     c.gtk_stack_set_visible_child_name(content, "none");
@@ -305,6 +314,8 @@ pub fn create() Details {
         .folder_open_btn = folder_open_btn,
         .folder_show_row = folder_show_row,
         .folder_values = folder_values,
+        .multi_head = head,
+        .tools_heading = tools_heading,
         .multi_title = multi_title,
         .multi_subtitle = multi_subtitle,
         .select_all_btn = select_all_btn,
@@ -532,7 +543,14 @@ pub fn show(self: *Details, e: recents.Entry) void {
 pub fn showFolder(self: *Details, f: *const Listing.Folder) void {
     self.shown_path_len = 0;
     self.shown_stamp = 0;
-    c.gtk_stack_set_visible_child_name(self.content, "folder");
+    c.gtk_stack_set_visible_child_name(self.content, "multi");
+    c.gtk_stack_set_visible_child_name(self.multi_head, "folder");
+    // The tools are for all it holds, at any depth
+    var heading_buf: [128]u8 = undefined;
+    const heading = i18n.print(&heading_buf, i18n.trn("For Its %d Document", "For Its %d Documents", f.count), .{@as(c_int, @intCast(f.count))});
+    c.gtk_label_set_text(self.tools_heading, heading.ptr);
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.tools_heading), 1);
+    self.syncTools(f.count, f.pdfs);
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     const name = std.fmt.bufPrintSentinel(&buf, "{s}", .{std.fs.path.basename(f.path)}, 0) catch "";
     c.gtk_label_set_text(self.folder_title, name.ptr);
@@ -568,6 +586,8 @@ fn onShowFolder(_: *c.AdwActionRow, userdata: ?*anyopaque) callconv(.c) void {
 /// Batch actions for the `total` (two or more) documents selected
 pub fn showMulti(self: *Details, total: usize, pdf_count: usize) void {
     c.gtk_stack_set_visible_child_name(self.content, "multi");
+    c.gtk_stack_set_visible_child_name(self.multi_head, "selection");
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.tools_heading), 0);
 
     var title_buf: [128]u8 = undefined;
     const title_z = i18n.print(&title_buf, i18n.trn("%d Document Selected", "%d Documents Selected", total), .{@as(c_int, @intCast(total))});
@@ -583,7 +603,11 @@ pub fn showMulti(self: *Details, total: usize, pdf_count: usize) void {
         // Translators: how many of the documents selected are PDFs, then how many aren't
         i18n.print(&sub_buf, i18n.trn("%d PDF · %d other", "%d PDFs · %d other", pdf_count), .{ pdfs_c, @as(c_int, @intCast(total - pdf_count)) });
     c.gtk_label_set_text(self.multi_subtitle, sub_z.ptr);
+    self.syncTools(total, pdf_count);
+}
 
+/// The tools that suit `total` documents, `pdf_count` of them PDFs
+fn syncTools(self: *Details, total: usize, pdf_count: usize) void {
     var n: usize = 0;
     inline for (menus.tool_sections) |section| {
         inline for (section) |tool| if (tool.batch) {
