@@ -52,11 +52,37 @@ pub const Settings = struct {
     signature_ink: ?[3]u8 = null,
     /// What a window without a document lists
     start_view: StartView = .recents,
-    collection_layout: CollectionLayout = .covers,
+    start_layout: StartLayout = .covers,
+    /// Index into `cover_sizes`
+    cover_size: u8 = 2,
+    group_by_folder: bool = false,
 };
 
 pub const StartView = enum { recents, collection };
-pub const CollectionLayout = enum { covers, list };
+pub const StartLayout = enum { covers, list };
+
+/// The start page's cover boxes, in CSS px, smallest first
+pub const cover_sizes = [_]struct { w: c_int, h: c_int }{
+    .{ .w = 120, .h = 170 },
+    .{ .w = 150, .h = 212 },
+    .{ .w = 184, .h = 260 },
+    .{ .w = 230, .h = 325 },
+};
+
+pub fn coverSize() @TypeOf(cover_sizes[0]) {
+    return cover_sizes[@min(current.cover_size, cover_sizes.len - 1)];
+}
+
+pub fn setCoverSize(level: u8) void {
+    const l = @min(level, cover_sizes.len - 1);
+    if (l == current.cover_size) return;
+    current.cover_size = l;
+    write("cover-size", c.g_variant_new_int32(l));
+}
+
+pub fn setGroupByFolder(on: bool) void {
+    writeBool("group-by-folder", &current.group_by_folder, on);
+}
 
 pub fn setStartView(view: StartView) void {
     if (view == current.start_view) return;
@@ -64,10 +90,10 @@ pub fn setStartView(view: StartView) void {
     write("start-view", c.g_variant_new_string(@tagName(view)));
 }
 
-pub fn setCollectionLayout(layout: CollectionLayout) void {
-    if (layout == current.collection_layout) return;
-    current.collection_layout = layout;
-    write("collection-layout", c.g_variant_new_string(@tagName(layout)));
+pub fn setStartLayout(layout: StartLayout) void {
+    if (layout == current.start_layout) return;
+    current.start_layout = layout;
+    write("start-layout", c.g_variant_new_string(@tagName(layout)));
 }
 
 /// The folders the collection lists, owned, each as the user chose it; the Documents
@@ -361,7 +387,9 @@ const keys = [_][:0]const u8{
     "signature-ink",
     "library-folders",
     "start-view",
-    "collection-layout",
+    "start-layout",
+    "cover-size",
+    "group-by-folder",
 };
 
 fn read(s: *c.GSettings, key: [:0]const u8) void {
@@ -421,10 +449,14 @@ fn read(s: *c.GSettings, key: [:0]const u8) void {
         const name = c.g_settings_get_string(s, key.ptr);
         defer c.g_free(name);
         current.start_view = std.meta.stringToEnum(StartView, std.mem.span(name)) orelse .recents;
-    } else if (eql(u8, k, "collection-layout")) {
+    } else if (eql(u8, k, "start-layout")) {
         const name = c.g_settings_get_string(s, key.ptr);
         defer c.g_free(name);
-        current.collection_layout = std.meta.stringToEnum(CollectionLayout, std.mem.span(name)) orelse .covers;
+        current.start_layout = std.meta.stringToEnum(StartLayout, std.mem.span(name)) orelse .covers;
+    } else if (eql(u8, k, "cover-size")) {
+        current.cover_size = @intCast(std.math.clamp(c.g_settings_get_int(s, key.ptr), 0, cover_sizes.len - 1));
+    } else if (eql(u8, k, "group-by-folder")) {
+        current.group_by_folder = c.g_settings_get_boolean(s, key.ptr) != 0;
     }
 }
 

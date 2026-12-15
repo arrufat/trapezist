@@ -11,7 +11,7 @@ const covers = @import("../covers.zig");
 const Cover = @import("StartPage/Cover.zig");
 const Details = @import("StartPage/Details.zig");
 const FullText = @import("StartPage/FullText.zig");
-const Collection = @import("StartPage/Collection.zig");
+const Listing = @import("StartPage/Listing.zig");
 const settings = @import("../settings.zig");
 const library_index = @import("../collection.zig");
 const library = @import("core").library;
@@ -28,8 +28,6 @@ const COVER_KEY = "tpz-cover";
 /// and the labels for where reading stopped, if any, and for its full-text matches
 const PAGE_KEY = "tpz-page-label";
 const MATCHES_KEY = "tpz-matches-label";
-/// Cover box, in CSS px; covers fit in it, standing on its bottom edge
-const cover_size = .{ .w = 184, .h = 260 };
 const shown_max = 24;
 
 pub const Filter = enum {
@@ -50,16 +48,20 @@ pub const SearchMode = enum {
 pub const Sort = enum {
     recent,
     name,
+    name_desc,
     author,
     year,
     modified,
+    modified_oldest,
     size,
 };
 
 /// Switches between "none", "recents" and "collection"
 root: *c.GtkStack,
 /// Every document in the library folders
-collection: Collection,
+collection: Listing,
+/// The recent documents as a list, in the list layout
+recents_list: Listing,
 /// Recent documents or the collection
 view: settings.StartView = .recents,
 /// Switches between "grid" and "no-matches" inside "recents"
@@ -85,7 +87,11 @@ full_text: FullText = undefined,
 rebuilding: bool = false,
 /// Start page header controls (packed into the window's header bar)
 open_header_btn: *c.GtkWidget,
-filter_btn: *c.GtkMenuButton,
+/// Covers or list, and the menu of size, sort and filter
+view_btn: *c.AdwSplitButton,
+group_action: *c.GSimpleAction,
+size_down_btn: *c.GtkWidget,
+size_up_btn: *c.GtkWidget,
 reset_filter_btn: *c.GtkWidget,
 /// Nothing named so: look in the content instead
 search_content_btn: *c.GtkWidget,
@@ -214,7 +220,9 @@ pub fn create() StartPage {
     c.gtk_box_append(cast(*c.GtkBox, recents_box), cast(*c.GtkWidget, search_status));
     c.gtk_box_append(cast(*c.GtkBox, recents_box), cast(*c.GtkWidget, recents_stack));
     _ = c.gtk_stack_add_named(root, recents_box, "recents");
-    const collection_view = Collection.create();
+    const recents_list = Listing.create(.recents);
+    _ = c.gtk_stack_add_named(recents_stack, recents_list.root, "list");
+    const collection_view = Listing.create(.collection);
     _ = c.gtk_stack_add_named(root, collection_view.root, "collection");
 
     // Header bar controls for the start page
@@ -236,12 +244,22 @@ pub fn create() StartPage {
 
     const open_header_btn = ui.iconButton("document-open-symbolic", tr("Open Document…"), &.{});
 
-    const filter_menu = createFilterMenu();
-    defer c.g_object_unref(filter_menu);
-    const filter_btn: *c.GtkMenuButton = cast(*c.GtkMenuButton, c.gtk_menu_button_new());
-    c.gtk_menu_button_set_icon_name(filter_btn, "view-sort-descending-symbolic");
-    c.gtk_menu_button_set_menu_model(filter_btn, cast(*c.GMenuModel, filter_menu));
-    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, filter_btn), tr("Filter & Sort"));
+    // As Files has it: the layout toggled by the button, the rest in its menu
+    const view_menu = createViewMenu();
+    defer c.g_object_unref(view_menu);
+    const view_btn: *c.AdwSplitButton = cast(*c.AdwSplitButton, c.adw_split_button_new());
+    c.adw_split_button_set_dropdown_tooltip(view_btn, tr("View Options"));
+    const popover = c.gtk_popover_menu_new_from_model(cast(*c.GMenuModel, view_menu)).?;
+    c.adw_split_button_set_popover(view_btn, cast(*c.GtkPopover, popover));
+    // Icon Size: smaller and larger, as in Files
+    const size_box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
+    c.gtk_widget_add_css_class(size_box, "linked");
+    c.gtk_widget_set_halign(size_box, c.GTK_ALIGN_CENTER);
+    const size_down_btn = ui.iconButton("list-remove-symbolic", tr("Smaller Covers"), &.{});
+    const size_up_btn = ui.iconButton("list-add-symbolic", tr("Larger Covers"), &.{});
+    c.gtk_box_append(cast(*c.GtkBox, size_box), size_down_btn);
+    c.gtk_box_append(cast(*c.GtkBox, size_box), size_up_btn);
+    _ = c.gtk_popover_menu_add_child(cast(*c.GtkPopoverMenu, popover), size_box, "cover-size");
 
     const group = c.g_simple_action_group_new().?;
     defer c.g_object_unref(group);
@@ -249,16 +267,20 @@ pub fn create() StartPage {
     defer c.g_variant_type_free(str_type);
     const filter_action = c.g_simple_action_new_stateful("filter", str_type, c.g_variant_new_string("all")).?;
     const sort_action = c.g_simple_action_new_stateful("sort", str_type, c.g_variant_new_string("recent")).?;
+    const group_action = c.g_simple_action_new_stateful("group-by-folder", null, c.g_variant_new_boolean(@intFromBool(settings.current.group_by_folder))).?;
     c.g_action_map_add_action(cast(*c.GActionMap, group), cast(*c.GAction, filter_action));
     c.g_action_map_add_action(cast(*c.GActionMap, group), cast(*c.GAction, sort_action));
-    c.gtk_widget_insert_action_group(cast(*c.GtkWidget, filter_btn), "start", cast(*c.GActionGroup, group));
+    c.g_action_map_add_action(cast(*c.GActionMap, group), cast(*c.GAction, group_action));
+    c.gtk_widget_insert_action_group(cast(*c.GtkWidget, view_btn), "start", cast(*c.GActionGroup, group));
     c.g_object_unref(filter_action);
     c.g_object_unref(sort_action);
+    c.g_object_unref(group_action);
 
     c.gtk_stack_set_visible_child_name(root, "none");
     return .{
         .root = root,
         .collection = collection_view,
+        .recents_list = recents_list,
         .view = settings.current.start_view,
         .recents_stack = recents_stack,
         .search_status = search_status,
@@ -266,7 +288,10 @@ pub fn create() StartPage {
         .scope_names = cast(*c.GtkCheckButton, scope_names),
         .scope_content = cast(*c.GtkCheckButton, scope_content),
         .open_header_btn = open_header_btn,
-        .filter_btn = filter_btn,
+        .view_btn = view_btn,
+        .group_action = group_action,
+        .size_down_btn = size_down_btn,
+        .size_up_btn = size_up_btn,
         .reset_filter_btn = reset_filter_btn,
         .search_content_btn = search_content_btn,
         .filter_action = filter_action,
@@ -279,8 +304,30 @@ pub fn create() StartPage {
     };
 }
 
-fn createFilterMenu() *c.GMenu {
+fn createViewMenu() *c.GMenu {
     const root = c.g_menu_new().?;
+    const size_sec = c.g_menu_new().?;
+    defer c.g_object_unref(size_sec);
+    const size_item = c.g_menu_item_new(null, null).?;
+    defer c.g_object_unref(size_item);
+    c.g_menu_item_set_attribute_value(size_item, "custom", c.g_variant_new_string("cover-size"));
+    c.g_menu_append_item(size_sec, size_item);
+    c.g_menu_append_section(root, tr("Cover Size"), cast(*c.GMenuModel, size_sec));
+
+    const sort_sec = c.g_menu_new().?;
+    defer c.g_object_unref(sort_sec);
+    for ([_][2][*:0]const u8{
+        .{ tr("A–Z"), "start.sort::name" },
+        .{ tr("Z–A"), "start.sort::name_desc" },
+        .{ tr("Last Opened"), "start.sort::recent" },
+        .{ tr("Last Modified"), "start.sort::modified" },
+        .{ tr("First Modified"), "start.sort::modified_oldest" },
+        .{ tr("Size"), "start.sort::size" },
+        .{ tr("Author"), "start.sort::author" },
+        .{ tr("Year"), "start.sort::year" },
+    }) |item| c.g_menu_append(sort_sec, item[0], item[1]);
+    c.g_menu_append_section(root, tr("Sort"), cast(*c.GMenuModel, sort_sec));
+
     const filter_sec = c.g_menu_new().?;
     defer c.g_object_unref(filter_sec);
     for ([_][2][*:0]const u8{
@@ -290,19 +337,12 @@ fn createFilterMenu() *c.GMenu {
         .{ tr("Annotated"), "start.filter::annotated" },
         .{ tr("In Progress"), "start.filter::in_progress" },
     }) |item| c.g_menu_append(filter_sec, item[0], item[1]);
-    c.g_menu_append_section(root, tr("Filter"), cast(*c.GMenuModel, filter_sec));
+    c.g_menu_append_section(root, tr("Show"), cast(*c.GMenuModel, filter_sec));
 
-    const sort_sec = c.g_menu_new().?;
-    defer c.g_object_unref(sort_sec);
-    for ([_][2][*:0]const u8{
-        .{ tr("Last Opened"), "start.sort::recent" },
-        .{ tr("Name"), "start.sort::name" },
-        .{ tr("Author"), "start.sort::author" },
-        .{ tr("Year"), "start.sort::year" },
-        .{ tr("Last Modified"), "start.sort::modified" },
-        .{ tr("File Size"), "start.sort::size" },
-    }) |item| c.g_menu_append(sort_sec, item[0], item[1]);
-    c.g_menu_append_section(root, tr("Sort By"), cast(*c.GMenuModel, sort_sec));
+    const group_sec = c.g_menu_new().?;
+    defer c.g_object_unref(group_sec);
+    c.g_menu_append(group_sec, tr("_Group by Folder"), "start.group-by-folder");
+    c.g_menu_append_section(root, null, cast(*c.GMenuModel, group_sec));
     return root;
 }
 
@@ -344,8 +384,14 @@ pub fn connect(self: *StartPage) void {
     const keys = c.gtk_event_controller_key_new().?;
     ui.connect(keys, "key-pressed", &onGridKey, self);
     c.gtk_widget_add_controller(cast(*c.GtkWidget, self.grid), keys);
+    ui.connect(self.view_btn, "clicked", &onLayoutClicked, self);
+    ui.connect(self.group_action, "change-state", &onGroupChanged, self);
+    ui.connect(self.size_down_btn, "clicked", &onCoverSmaller, self);
+    ui.connect(self.size_up_btn, "clicked", &onCoverLarger, self);
     self.details.connect();
-    self.collection.connect();
+    self.collection.connect(self);
+    self.recents_list.connect(self);
+    self.syncViewButton();
 }
 
 fn onBandBegin(gesture: *c.GtkGestureDrag, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
@@ -440,18 +486,18 @@ fn onBandDraw(_: [*c]c.GtkDrawingArea, cr: ?*c.cairo_t, _: c_int, _: c_int, user
 }
 
 pub fn selectAll(self: *StartPage) void {
-    if (self.view == .collection) return self.collection.selectAll();
+    if (self.listingShown()) |l| return l.selectAll();
     c.gtk_flow_box_select_all(self.grid);
 }
 
 pub fn clearSelection(self: *StartPage) void {
-    if (self.view == .collection) return self.collection.clearSelection();
+    if (self.listingShown()) |l| return l.clearSelection();
     c.gtk_flow_box_unselect_all(self.grid);
 }
 
 /// Paths of the selected cards, borrowed from them; only PDFs if `pdf_only`
 pub fn selectedPaths(self: *StartPage, allocator: std.mem.Allocator, pdf_only: bool) std.ArrayList([:0]const u8) {
-    if (self.view == .collection) return self.collection.selectedPaths(allocator, pdf_only);
+    if (self.listingShown()) |l| return l.selectedPaths(allocator, pdf_only);
     var out: std.ArrayList([:0]const u8) = .empty;
     const list = self.listed orelse return out;
     const sel = c.gtk_flow_box_get_selected_children(self.grid) orelse return out;
@@ -473,8 +519,7 @@ pub fn showHeaderButtons(self: *StartPage, shown: bool) void {
     if (!shown) self.closeSearch();
     const visible = @intFromBool(shown and self.listing());
     c.gtk_widget_set_visible(self.open_header_btn, visible);
-    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.filter_btn), visible);
-    c.gtk_widget_set_visible(self.collection.layout_btn, @intFromBool(shown and self.view == .collection));
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.view_btn), visible);
 }
 
 /// Show recent documents or the collection, as the header's switch says
@@ -494,7 +539,86 @@ fn showView(self: *StartPage) void {
         .recents => c.gtk_stack_set_visible_child_name(self.root, if (self.has_listable) "recents" else "none"),
     }
     self.showHeaderButtons(true);
+    self.syncViewButton();
     self.showSelected();
+}
+
+/// The listing that shows, if a list view shows: the collection's, or the recent
+/// documents' in the list layout
+pub fn listingShown(self: *StartPage) ?*Listing {
+    return switch (self.view) {
+        .collection => &self.collection,
+        .recents => if (self.recentsAsList()) &self.recents_list else null,
+    };
+}
+
+/// The recent documents listed, not as covers; searching their text shows covers, with
+/// the matches on them
+fn recentsAsList(self: *StartPage) bool {
+    return settings.current.start_layout == .list and self.fullTextQuery() == null;
+}
+
+/// Sort the documents so, as the menu or a list's header asks
+pub fn setSort(self: *StartPage, sort: Sort) void {
+    c.g_action_change_state(cast(*c.GAction, self.sort_action), c.g_variant_new_string(@tagName(sort)));
+}
+
+fn syncViewButton(self: *StartPage) void {
+    const list = settings.current.start_layout == .list;
+    // What clicking it shows
+    c.adw_split_button_set_icon_name(self.view_btn, if (list) "view-grid-symbolic" else "view-list-symbolic");
+    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, self.view_btn), if (list) tr("Show Covers") else tr("Show List"));
+    const level = settings.current.cover_size;
+    // Covers in either layout's view
+    c.gtk_widget_set_sensitive(self.size_down_btn, @intFromBool(!list and level > 0));
+    c.gtk_widget_set_sensitive(self.size_up_btn, @intFromBool(!list and level + 1 < settings.cover_sizes.len));
+    if (self.filter != .all) {
+        c.gtk_widget_add_css_class(cast(*c.GtkWidget, self.view_btn), "accent");
+    } else {
+        c.gtk_widget_remove_css_class(cast(*c.GtkWidget, self.view_btn), "accent");
+    }
+}
+
+fn onLayoutClicked(_: *c.AdwSplitButton, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    settings.setStartLayout(if (settings.current.start_layout == .list) .covers else .list);
+    self.collection.applyLayout();
+    self.recents_list.applyLayout();
+    self.syncViewButton();
+    self.rebuildGrid();
+    self.showSelected();
+}
+
+fn onGroupChanged(action: *c.GSimpleAction, value: ?*c.GVariant, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    const v = value orelse return;
+    c.g_simple_action_set_state(action, v);
+    settings.setGroupByFolder(c.g_variant_get_boolean(v) != 0);
+    self.collection.applyGrouping();
+    self.recents_list.applyGrouping();
+}
+
+fn onCoverSmaller(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    if (settings.current.cover_size > 0) self.setCoverSize(settings.current.cover_size - 1);
+}
+
+fn onCoverLarger(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    self.setCoverSize(settings.current.cover_size + 1);
+}
+
+fn setCoverSize(self: *StartPage, level: u8) void {
+    settings.setCoverSize(level);
+    self.collection.applyCoverSize();
+    self.recents_list.applyCoverSize();
+    // The recent documents' cards are made again at the new size
+    for (&self.slots) |*slot| {
+        if (slot.card) |w| c.g_object_unref(w);
+        slot.card = null;
+    }
+    self.rebuildGrid();
+    self.syncViewButton();
 }
 
 /// The recent document at `path`, if it is one
@@ -707,11 +831,7 @@ fn onFilterChanged(action: *c.GSimpleAction, value: ?*c.GVariant, userdata: ?*an
     const name = std.mem.span(c.g_variant_get_string(v, null));
     self.filter = std.meta.stringToEnum(Filter, name) orelse .all;
     c.g_simple_action_set_state(action, v);
-    if (self.filter != .all) {
-        c.gtk_widget_add_css_class(cast(*c.GtkWidget, self.filter_btn), "accent");
-    } else {
-        c.gtk_widget_remove_css_class(cast(*c.GtkWidget, self.filter_btn), "accent");
-    }
+    self.syncViewButton();
     self.searchChanged();
 }
 
@@ -728,6 +848,7 @@ fn onSortChanged(action: *c.GSimpleAction, value: ?*c.GVariant, userdata: ?*anyo
 pub fn deinit(self: *StartPage) void {
     self.details.deinit();
     self.collection.deinit();
+    self.recents_list.deinit();
     self.full_text.deinit();
     for (&self.slots) |*slot| slot.deinit();
     if (self.listed) |*l| l.deinit();
@@ -776,7 +897,20 @@ pub fn refresh(self: *StartPage) void {
     for (&self.slots) |*slot| slot.deinit();
     self.slots = slots;
     self.listed = list;
+    self.listRecents();
     self.searchChanged();
+}
+
+/// The recent documents still on disk, to the list layout
+fn listRecents(self: *StartPage) void {
+    const list = self.listed orelse return;
+    const a = self.window().allocator;
+    var paths: std.ArrayList([:0]const u8) = .empty;
+    defer paths.deinit(a);
+    for (list.items.items, self.slots[0..list.items.items.len]) |e, slot| {
+        if (slot.present) paths.append(a, e.path) catch {};
+    }
+    self.recents_list.setPaths(paths.items);
 }
 
 fn rebuildGrid(self: *StartPage) void {
@@ -800,8 +934,6 @@ fn rebuildGrid(self: *StartPage) void {
     const Candidate = struct {
         index: usize,
         matches: ?usize = null,
-        size: u64 = 0,
-        modified: i64 = 0,
     };
     var candidates: [recents.max]Candidate = undefined;
     var count: usize = 0;
@@ -818,14 +950,6 @@ fn rebuildGrid(self: *StartPage) void {
             if (n == 0) continue;
             cand.matches = n;
         }
-        if (self.sort == .size) {
-            if (self.slots[i].size == null) self.slots[i].size = ui.fileSize(e.path) orelse 0;
-            cand.size = self.slots[i].size.?;
-        }
-        if (self.sort == .modified) {
-            if (self.slots[i].time == null) self.slots[i].time = ui.fileModified(e.path) orelse 0;
-            cand.modified = self.slots[i].time.?;
-        }
         candidates[count] = cand;
         count += 1;
         if (count == candidates.len) break;
@@ -833,32 +957,18 @@ fn rebuildGrid(self: *StartPage) void {
 
     self.has_listable = any_listable;
     const slice = candidates[0..count];
-    switch (self.sort) {
-        // Recent documents keep no year: as opened
-        .recent, .year => {},
-        .author => std.mem.sort(Candidate, slice, list.items.items, struct {
-            fn lessThan(items: []const recents.Entry, a: Candidate, b: Candidate) bool {
-                const x = items[a.index].author orelse return false;
-                const y = items[b.index].author orelse return true;
-                return std.ascii.orderIgnoreCase(x, y) == .lt;
-            }
-        }.lessThan),
-        .name => std.mem.sort(Candidate, slice, list.items.items, struct {
-            fn lessThan(items: []const recents.Entry, a: Candidate, b: Candidate) bool {
-                return std.ascii.orderIgnoreCase(basename(items[a.index].path), basename(items[b.index].path)) == .lt;
-            }
-        }.lessThan),
-        .modified => std.mem.sort(Candidate, slice, {}, struct {
-            fn lessThan(_: void, a: Candidate, b: Candidate) bool {
-                return a.modified > b.modified;
-            }
-        }.lessThan),
-        .size => std.mem.sort(Candidate, slice, {}, struct {
-            fn lessThan(_: void, a: Candidate, b: Candidate) bool {
-                return a.size > b.size;
-            }
-        }.lessThan),
-    }
+    // As the list sorts them
+    const Ctx = struct {
+        sort: Sort,
+        listing: *const Listing,
+        items: []const recents.Entry,
+        fn lessThan(ctx: @This(), x: Candidate, y: Candidate) bool {
+            const rx = ctx.listing.rowAt(ctx.items[x.index].path) orelse return false;
+            const ry = ctx.listing.rowAt(ctx.items[y.index].path) orelse return true;
+            return Listing.orderBy(ctx.sort, rx, ry) == .lt;
+        }
+    };
+    if (self.sort != .recent) std.mem.sort(Candidate, slice, Ctx{ .sort = self.sort, .listing = &self.recents_list, .items = list.items.items }, Ctx.lessThan);
 
     // The selection as it was, told once the grid is done
     self.rebuilding = true;
@@ -884,6 +994,10 @@ fn rebuildGrid(self: *StartPage) void {
     }
 
     if (self.view == .recents) c.gtk_stack_set_visible_child_name(self.root, if (any_listable) "recents" else "none");
+    self.recents_list.refilter();
+    // Still searching the text, more may come
+    const pending = full_text and self.full_text.running();
+    c.gtk_stack_set_visible_child_name(self.recents_stack, if (self.recentsAsList()) "list" else if (limit > 0 or pending) "grid" else "no-matches");
     if (self.view == .collection) {
         c.gtk_stack_set_visible_child_name(self.root, "collection");
         self.collection.shown();
@@ -894,9 +1008,6 @@ fn rebuildGrid(self: *StartPage) void {
         self.details.showNone(false);
         return;
     }
-    // Still searching the text, more may come
-    const pending = full_text and self.full_text.running();
-    c.gtk_stack_set_visible_child_name(self.recents_stack, if (limit > 0 or pending) "grid" else "no-matches");
     c.gtk_widget_set_visible(self.search_content_btn, @intFromBool(query.len > 0));
     if (reselected) return;
     const first = c.gtk_flow_box_get_child_at_index(self.grid, 0) orelse return;
@@ -986,7 +1097,7 @@ pub fn listing(self: *StartPage) bool {
 
 /// Select the card of `path`, if listed
 pub fn select(self: *StartPage, path: []const u8) void {
-    if (self.view == .collection) return self.collection.select(path);
+    if (self.listingShown()) |l| return l.select(path);
     const card = self.cardOf(path) orelse return;
     c.gtk_flow_box_select_child(self.grid, cast(*c.GtkFlowBoxChild, card));
 }
@@ -1004,7 +1115,7 @@ fn onSelectionChanged(_: *c.GtkFlowBox, userdata: ?*anyopaque) callconv(.c) void
 
 /// The selected card's details, or batch actions when multiple cards are selected
 pub fn showSelected(self: *StartPage) void {
-    if (self.view == .collection) return self.showSelectedInCollection();
+    if (self.listingShown()) |l| return self.showSelectedIn(l);
     var one: ?recents.Entry = null;
     defer if (one) |e| self.window().preview.want(e.path, e.position.page) else self.window().preview.want(null, 0);
     const list = self.listed orelse return self.details.showNone(false);
@@ -1043,37 +1154,35 @@ pub fn showSelected(self: *StartPage) void {
     self.details.showMulti(total, pdfs);
 }
 
-/// As `showSelected`, of the collection's: a recent document's details tell where reading
-/// stopped
-fn showSelectedInCollection(self: *StartPage) void {
+/// As `showSelected`, of a list's: a recent document's details tell where reading stopped
+fn showSelectedIn(self: *StartPage, l: *Listing) void {
     const w = self.window();
-    const total = self.collection.selectedCount();
+    const total = l.selectedCount();
+    const listed = c.g_list_model_get_n_items(cast(*c.GListModel, l.store)) > 0;
     if (total == 0) {
         w.preview.want(null, 0);
-        return self.details.showNone(true);
+        return self.details.showNone(listed);
     }
     if (total > 1) {
         w.preview.want(null, 0);
-        var pdfs = self.collection.selectedPaths(w.allocator, true);
+        var pdfs = l.selectedPaths(w.allocator, true);
         defer pdfs.deinit(w.allocator);
         return self.details.showMulti(total, pdfs.items.len);
     }
-    const item = self.collection.selectedItem() orelse return self.details.showNone(true);
-    var entry: recents.Entry = self.recentEntry(item.path) orelse .{
-        .path = @constCast(item.path),
-        .page_count = item.details.pages,
+    const row = l.selectedRow() orelse return self.details.showNone(listed);
+    var entry: recents.Entry = self.recentEntry(row.path) orelse .{
+        .path = @constCast(row.path),
+        .page_count = row.pages,
         .position = .{},
-        .locked = item.details.locked,
+        .locked = row.locked,
     };
     // What the file says, over what was kept when last opened
-    if (item.probed) {
-        entry.title = @constCast(item.details.title);
-        entry.author = @constCast(item.details.author);
-        entry.format = @constCast(item.details.format);
-    }
+    entry.title = @constCast(if (row.title.ptr == ui.basename(row.path).ptr) entry.title else row.title);
+    entry.author = @constCast(row.author);
+    entry.format = @constCast(row.format);
     self.details.show(entry);
-    self.details.showEditable(item.path, if (item.probed) item.details else null);
-    w.preview.want(item.path, entry.position.page);
+    self.showEditable(row.path);
+    w.preview.want(row.path, entry.position.page);
 }
 
 /// What `path` says of itself, to change in the sidebar: as the collection read it, else
@@ -1094,7 +1203,7 @@ fn showEditable(self: *StartPage, path: []const u8) void {
 }
 
 fn selectedCount(self: *StartPage) usize {
-    if (self.view == .collection) return self.collection.selectedCount();
+    if (self.listingShown()) |l| return l.selectedCount();
     const sel = c.gtk_flow_box_get_selected_children(self.grid) orelse return 0;
     defer c.g_list_free(sel);
     return @intCast(c.g_list_length(sel));
@@ -1217,9 +1326,9 @@ fn onGridKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.
 
 /// Open the selected card's document, as if activated
 pub fn openSelected(self: *StartPage) void {
-    if (self.view == .collection) {
-        const item = self.collection.selectedItem() orelse return;
-        return self.openPath(item.path);
+    if (self.listingShown()) |l| {
+        const row = l.selectedRow() orelse return;
+        return self.openPath(row.path);
     }
     const card = self.selectedCard() orelse return;
     self.openCard(card);
@@ -1229,6 +1338,13 @@ pub fn openSelected(self: *StartPage) void {
 pub fn removeSelected(self: *StartPage) void {
     if (self.view == .collection) return;
     const allocator = self.window().allocator;
+    if (self.listingShown() != null) {
+        var paths = self.selectedPaths(allocator, false);
+        defer paths.deinit(allocator);
+        recents.removeMany(allocator, @ptrCast(paths.items));
+        Window.refreshRecents();
+        return;
+    }
     if (self.selectedCount() > 1) {
         // Borrowed from the cards, which stay until the refresh
         var paths = self.selectedPaths(allocator, false);
@@ -1259,7 +1375,7 @@ fn newCard(self: *StartPage, e: recents.Entry) *c.GtkWidget {
 
     // Where the cover stands, opening on hover onto the page where reading stopped
     const cover_box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
-    c.gtk_widget_set_size_request(cover_box, cover_size.w, cover_size.h);
+    c.gtk_widget_set_size_request(cover_box, settings.coverSize().w, settings.coverSize().h);
     const cover = self.coverWidget(e);
     if (cover.cover) |opens| if (opens.page != null) {
         const motion = c.gtk_event_controller_motion_new().?;
@@ -1273,7 +1389,7 @@ fn newCard(self: *StartPage, e: recents.Entry) *c.GtkWidget {
     var cover_h: c_int = 0;
     c.gtk_widget_get_size_request(cover.widget, null, &cover_h);
     c.gtk_widget_set_valign(cover.widget, c.GTK_ALIGN_START);
-    c.gtk_widget_set_margin_top(cover.widget, @max(cover_size.h - cover_h, 0));
+    c.gtk_widget_set_margin_top(cover.widget, @max(settings.coverSize().h - cover_h, 0));
     c.gtk_overlay_add_overlay(cast(*c.GtkOverlay, card), cover.widget);
 
     // The reading progress, under the cover as wide as it; holding its place unknown, for
@@ -1385,7 +1501,7 @@ fn coverWidget(self: *StartPage, e: recents.Entry) struct { widget: *c.GtkWidget
     const page = if (e.position.page > 0) covers.load(e.path, .page) else null;
     defer if (page) |t| c.g_object_unref(t);
     if (texture) |t| {
-        const size = Cover.fit(t, cover_size.w, cover_size.h).size;
+        const size = Cover.fit(t, @floatFromInt(settings.coverSize().w), @floatFromInt(settings.coverSize().h)).size;
         const width: c_int = @intFromFloat(@round(size.width));
         const height: c_int = @intFromFloat(@round(size.height));
         if (Cover.create(self.window().allocator, t, page, width, height)) |cover| {
@@ -1396,10 +1512,10 @@ fn coverWidget(self: *StartPage, e: recents.Entry) struct { widget: *c.GtkWidget
     const icon = c.gtk_image_new_from_icon_name(if (e.locked) "document-locked-symbolic" else "x-office-document-symbolic");
     c.gtk_image_set_pixel_size(cast(*c.GtkImage, icon), 48);
     c.gtk_widget_add_css_class(icon, "dim-label");
-    c.gtk_widget_set_size_request(icon, cover_size.w, cover_size.h);
+    c.gtk_widget_set_size_request(icon, settings.coverSize().w, settings.coverSize().h);
     c.gtk_widget_add_css_class(icon, "tpz-cover");
     c.gtk_widget_set_halign(icon, c.GTK_ALIGN_CENTER);
-    return .{ .widget = icon, .width = cover_size.w, .cover = null };
+    return .{ .widget = icon, .width = settings.coverSize().w, .cover = null };
 }
 
 const basename = ui.basename;

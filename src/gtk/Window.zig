@@ -381,8 +381,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.adw_header_bar_pack_end(preview_sidebar.header, cast(*c.GtkWidget, start_menu_btn));
     // Start page header controls (shown only when listing recent documents)
     c.adw_header_bar_pack_start(header_bar, start_page.open_header_btn);
-    c.adw_header_bar_pack_end(header_bar, cast(*c.GtkWidget, start_page.filter_btn));
-    c.adw_header_bar_pack_end(header_bar, start_page.collection.layout_btn);
+    c.adw_header_bar_pack_end(header_bar, cast(*c.GtkWidget, start_page.view_btn));
 
     const cb: Canvas.Callbacks = .{
         .on_snapshot = onCanvasSnapshot,

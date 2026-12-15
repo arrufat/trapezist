@@ -85,12 +85,15 @@ var scanned = false;
 var progress_now: Progress = .{};
 /// Details being written into files, if any
 var writing_now: ?Progress = null;
+/// The library folders, as last scanned or read
+var roots: [][:0]u8 = &.{};
 
 /// Before any window; lists what was found last time
 pub fn init(allocator: Allocator, app_io: Io) void {
     gpa = allocator;
     io = app_io;
     started = true;
+    readRoots();
     loadCache();
 }
 
@@ -106,6 +109,8 @@ pub fn deinit() void {
     items.deinit(gpa);
     positions.deinit(gpa);
     listeners.deinit(gpa);
+    if (roots.len > 0) settings.freeFolders(gpa, roots);
+    roots = &.{};
     started = false;
 }
 
@@ -115,6 +120,20 @@ pub fn all() []const Item {
 
 pub fn find(path: []const u8) ?u32 {
     return positions.get(path);
+}
+
+fn readRoots() void {
+    if (roots.len > 0) settings.freeFolders(gpa, roots);
+    roots = settings.libraryFolders(gpa) catch &.{};
+}
+
+/// The library folder `dir` is in, or is
+pub fn rootOf(dir: []const u8) ?[]const u8 {
+    for (roots) |root| {
+        if (!std.mem.startsWith(u8, dir, root)) continue;
+        if (dir.len == root.len or std.fs.path.isSep(dir[root.len]) or (root.len > 0 and std.fs.path.isSep(root[root.len - 1]))) return root;
+    }
+    return null;
 }
 
 pub fn progress() Progress {
@@ -161,6 +180,7 @@ pub fn ensureScanned() void {
 pub fn rescan() void {
     if (!started) return;
     scanned = true;
+    readRoots();
     if (scan) |s| {
         rescan_pending = true;
         s.cancel.store(true, .release);

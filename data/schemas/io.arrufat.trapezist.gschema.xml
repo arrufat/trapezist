@@ -102,10 +102,21 @@
       <summary>Start view</summary>
       <description>What a window without a document lists: "recents" or "collection"</description>
     </key>
-    <key name="collection-layout" type="s">
+    <key name="start-layout" type="s">
       <default>"covers"</default>
-      <summary>Collection layout</summary>
-      <description>How the collection lists documents: "covers" or "list"</description>
+      <summary>Start page layout</summary>
+      <description>How the start page lists documents: "covers" or "list"</description>
+    </key>
+    <key name="cover-size" type="i">
+      <range min="0" max="3"/>
+      <default>2</default>
+      <summary>Cover size</summary>
+      <description>How large the start page draws covers, from 0, the smallest, to 3</description>
+    </key>
+    <key name="group-by-folder" type="b">
+      <default>false</default>
+      <summary>Group by folder</summary>
+      <description>List the collection's documents under their folders</description>
     </key>
   </schema>
 </schemalist>
