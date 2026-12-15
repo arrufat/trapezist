@@ -87,6 +87,8 @@ pub const Chosen = struct {
     cert: signing.Certificate,
     reason: [:0]u8,
     location: [:0]u8,
+    /// Skip a file the certificate signed already: one the dialog couldn't say so of
+    once: bool,
 
     /// The dialog's, the certificate taken from it
     fn take(state: *State, cert: signing.Certificate) error{OutOfMemory}!Chosen {
@@ -94,7 +96,7 @@ pub const Chosen = struct {
         errdefer gpa.free(reason);
         const location = try gpa.dupeSentinel(u8, trimmed(state.location), 0);
         state.cert = null;
-        return .{ .cert = cert, .reason = reason, .location = location };
+        return .{ .cert = cert, .reason = reason, .location = location, .once = state.openDocument() == null };
     }
 
     pub fn deinit(chosen: Chosen) void {
@@ -105,7 +107,7 @@ pub const Chosen = struct {
 
     /// Shown on no page, so only what the signature says of itself
     pub fn options(chosen: *const Chosen) Document.SignOptions {
-        return .{ .reason = chosen.reason, .location = chosen.location, .timestamp_url = settings.timestampServer() };
+        return .{ .reason = chosen.reason, .location = chosen.location, .timestamp_url = settings.timestampServer(), .once = chosen.once };
     }
 };
 
@@ -176,6 +178,15 @@ const State = struct {
         state.holder = null;
         c.adw_alert_dialog_set_response_enabled(state.alert, "sign", 0);
         state.showLock();
+    }
+
+    /// The document signed, if it's the one open: the Tools sign the window's own when
+    /// there is one
+    fn openDocument(state: *const State) ?*Document {
+        return switch (state.subject) {
+            .document => |d| d.doc,
+            .files => state.window.doc,
+        };
     }
 
     /// The password row while locked, a spinner in it while a card checks the PIN; the
@@ -491,10 +502,10 @@ fn describe(state: *State, info: signing.Info) bool {
 /// Say so if `cert` signed the document already, unless warned of something else: a
 /// second signature by it is made all the same
 fn noteSignedBefore(state: *State, cert: signing.Certificate, info: signing.Info) void {
-    if (state.subject != .document) return;
+    const doc = state.openDocument() orelse return;
     const row = ui.cast(*c.GtkWidget, state.status);
     if (c.gtk_widget_has_css_class(row, "warning") != 0) return;
-    const before = state.subject.document.doc.signedBy(cert) orelse return;
+    const before = doc.signedBy(cert) orelse return;
     var date_buf: [64]u8 = undefined;
     var buf: [256]u8 = undefined;
     const date = if (before.date) |d| ui.formatDateAs(d, "%x", &date_buf) else null;
