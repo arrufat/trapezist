@@ -857,7 +857,7 @@ fn onNavButton(gesture: *c.GtkGestureClick, _: c_int, _: f64, _: f64, data: ?*an
 
 /// A folder shape holding the covers of its first documents, or a folder icon
 fn folderPicture(f: *const Folder, w: c_int, h: c_int) *c.GtkWidget {
-    const tab_h = 8;
+    const tab_h = 12;
     const shape = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
     const tab = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
     c.gtk_widget_add_css_class(tab, "tpz-folder-tab");
@@ -874,24 +874,32 @@ fn folderPicture(f: *const Folder, w: c_int, h: c_int) *c.GtkWidget {
     c.gtk_widget_add_css_class(frame, "tpz-folder");
     c.gtk_widget_set_size_request(frame, w, h - tab_h);
     c.gtk_widget_set_overflow(frame, c.GTK_OVERFLOW_HIDDEN);
+    // Two by two however many, so that they look held by the folder, not shown as documents
+    var cells: [4]*c.GtkWidget = undefined;
     var any = false;
-    for (f.samples, 0..) |sample, i| {
-        const path = sample orelse break;
-        const texture = covers.load(path, .cover) orelse continue;
-        defer c.g_object_unref(texture);
-        const picture = c.gtk_picture_new_for_paintable(cast(*c.GdkPaintable, texture));
-        c.gtk_picture_set_content_fit(cast(*c.GtkPicture, picture), c.GTK_CONTENT_FIT_COVER);
-        c.gtk_widget_set_overflow(picture, c.GTK_OVERFLOW_HIDDEN);
-        c.gtk_widget_add_css_class(picture, "tpz-folder-cover");
-        c.gtk_grid_attach(grid, picture, @intCast(i % 2), @intCast(i / 2), 1, 1);
-        any = true;
+    for (f.samples, &cells) |sample, *cell| {
+        const texture = if (sample) |path| covers.load(path, .cover) else null;
+        defer if (texture) |t| c.g_object_unref(t);
+        if (texture) |t| {
+            cell.* = c.gtk_picture_new_for_paintable(cast(*c.GdkPaintable, t));
+            c.gtk_picture_set_content_fit(cast(*c.GtkPicture, cell.*), c.GTK_CONTENT_FIT_COVER);
+            c.gtk_widget_set_overflow(cell.*, c.GTK_OVERFLOW_HIDDEN);
+            c.gtk_widget_add_css_class(cell.*, "tpz-folder-cover");
+            any = true;
+        } else {
+            cell.* = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
+            c.gtk_widget_add_css_class(cell.*, "tpz-folder-slot");
+        }
     }
-    if (!any) {
+    if (any) {
+        for (cells, 0..) |cell, i| c.gtk_grid_attach(grid, cell, @intCast(i % 2), @intCast(i / 2), 1, 1);
+    } else {
+        for (cells) |cell| _ = c.g_object_ref_sink(cell);
+        for (cells) |cell| c.g_object_unref(cell);
         const icon = c.gtk_image_new_from_icon_name("folder-symbolic");
         c.gtk_image_set_pixel_size(cast(*c.GtkImage, icon), @divTrunc(w, 2));
         c.gtk_widget_set_hexpand(icon, 1);
         c.gtk_widget_set_vexpand(icon, 1);
-        c.gtk_widget_add_css_class(icon, "dim-label");
         c.gtk_grid_attach(grid, icon, 0, 0, 1, 1);
     }
     return shape;
@@ -1280,6 +1288,7 @@ fn bindCellAs(self: *Listing, list_item: *c.GtkListItem, column: Column) void {
     const folder = self.folderOfItem(list_item);
     if (c.g_object_get_data(child, ICON_KEY)) |icon| {
         c.gtk_image_set_from_icon_name(cast(*c.GtkImage, icon), if (folder != null) "folder-symbolic" else "x-office-document-symbolic");
+        if (folder != null) c.gtk_widget_add_css_class(cast(*c.GtkWidget, icon), "accent") else c.gtk_widget_remove_css_class(cast(*c.GtkWidget, icon), "accent");
     }
     if (folder) |f| {
         const text: [:0]const u8 = switch (column) {
