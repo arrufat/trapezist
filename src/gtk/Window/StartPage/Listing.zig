@@ -984,6 +984,8 @@ fn isCard(list_item: *c.GtkListItem) bool {
     return c.g_object_get_data(cast(*c.GObject, list_item), COLUMN_KEY) == null;
 }
 const COVER_BOX_KEY = "tpz-cover-box";
+/// Of what the card's picture shows, to draw it again only if that changed
+const COVER_STAMP_KEY = "tpz-cover-stamp";
 const PROGRESS_KEY = "tpz-progress";
 const TITLE_KEY = "tpz-title";
 const AUTHOR_KEY = "tpz-author";
@@ -1068,9 +1070,12 @@ fn bindCard(self: *Listing, list_item: *c.GtkListItem, with_cover: bool) void {
     const bar = cast(*c.GtkWidget, c.g_object_get_data(card, PROGRESS_KEY));
     if (self.folderOf(c.gtk_list_item_get_item(list_item))) |f| return bindFolder(card, bar, f);
     const row = self.rowOf(c.gtk_list_item_get_item(list_item)) orelse return;
-    if (with_cover) {
+    const size = settings.coverSize();
+    // Rebound as the recent documents change, most cards keep their pictures
+    const stamp = if (with_cover) coverStamp(row, size.w, size.h) else null;
+    if (with_cover and c.g_object_get_data(card, COVER_STAMP_KEY) != stamp) {
+        c.g_object_set_data(card, COVER_STAMP_KEY, stamp);
         const cover_box = cast(*c.GtkOverlay, c.g_object_get_data(card, COVER_BOX_KEY));
-        const size = settings.coverSize();
         const made = Cover.forDocument(self.owner.window().allocator, row.path, row.reading_on, row.locked, size.w, size.h);
         c.gtk_widget_set_valign(made.widget, c.GTK_ALIGN_END);
         // The one before goes with its widget
@@ -1094,8 +1099,20 @@ fn bindCard(self: *Listing, list_item: *c.GtkListItem, with_cover: bool) void {
     setCaption(cast(*c.GtkLabel, c.g_object_get_data(card, CAPTION_KEY)), caption);
 }
 
+/// Of all a card's picture shows of `row`, at `w` by `h`: never null
+fn coverStamp(row: Row, w: c_int, h: c_int) ?*anyopaque {
+    var hash: std.hash.Wyhash = .init(0);
+    hash.update(row.path);
+    hash.update(std.mem.asBytes(&[_]c_int{ w, h }));
+    hash.update(std.mem.asBytes(&[_]bool{ row.reading_on, row.locked }));
+    hash.update(std.mem.asBytes(&covers.version(row.path, .cover)));
+    if (row.reading_on) hash.update(std.mem.asBytes(&covers.version(row.path, .page)));
+    return @ptrFromInt(@as(usize, @truncate(hash.final())) | 1);
+}
+
 fn bindFolder(card: *c.GObject, bar: *c.GtkWidget, f: *const Folder) void {
     const size = settings.coverSize();
+    c.g_object_set_data(card, COVER_STAMP_KEY, null);
     const cover_box = cast(*c.GtkOverlay, c.g_object_get_data(card, COVER_BOX_KEY));
     c.gtk_overlay_set_child(cover_box, folderPicture(f, size.w, size.h));
     c.g_object_set_data(card, COVER_KEY, null);
