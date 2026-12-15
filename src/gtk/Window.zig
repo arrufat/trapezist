@@ -788,6 +788,8 @@ pub fn showToast(self: *Window, msg: [*:0]const u8) void {
 pub const Written = enum {
     /// A PDF, opened here
     document,
+    /// Another file, in its app
+    file,
     /// A folder, in the file manager
     folder,
 };
@@ -796,13 +798,13 @@ pub const Written = enum {
 pub fn showWrittenToast(self: *Window, msg: [*:0]const u8, path: [:0]const u8, what: Written) void {
     const toast = c.adw_toast_new(msg);
     c.adw_toast_set_button_label(toast, switch (what) {
-        .document => tr("_Open"),
+        .document, .file => tr("_Open"),
         .folder => tr("_Open Folder"),
     });
     c.g_object_set_data_full(ui.cast(*c.GObject, toast), "tpz-path", c.g_strdup(path.ptr), &c.g_free);
     connect(toast, "button-clicked", switch (what) {
         .document => &onOpenWritten,
-        .folder => &onOpenWrittenFolder,
+        .file, .folder => &onLaunchWritten,
     }, self);
     c.adw_toast_overlay_add_toast(self.toast_overlay, toast);
 }
@@ -816,7 +818,7 @@ fn onOpenWritten(toast: *c.AdwToast, data: ?*anyopaque) callconv(.c) void {
     self.session.open(std.mem.span(writtenPath(toast) orelse return));
 }
 
-fn onOpenWrittenFolder(toast: *c.AdwToast, data: ?*anyopaque) callconv(.c) void {
+fn onLaunchWritten(toast: *c.AdwToast, data: ?*anyopaque) callconv(.c) void {
     const self = ui.cast(*Window, data.?);
     ui.launchFile(ui.cast(*c.GtkWindow, self.window), writtenPath(toast) orelse return);
 }

@@ -989,10 +989,10 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
     const ok_c: c_int = @intCast(job.succeeded);
     switch (job.task) {
         .rewrite => |rw| {
-            if (n > 1) return w.showToast(if (job.failed > 0)
+            if (n > 1) return toastWritten(w, job, if (job.failed > 0)
                 i18n.print(&buf, rw.kind.texts().done_some.tr(n), .{ ok_c, n_c })
             else
-                i18n.print(&buf, rw.kind.texts().done_all.tr(job.succeeded), .{ ok_c, name }));
+                i18n.print(&buf, rw.kind.texts().done_all.tr(job.succeeded), .{ ok_c, name }), .folder);
             // Reopen with the new password, copied as opening may forget it, or the
             // file's (kept by the rewrite)
             if (same) switch (rw.kind) {
@@ -1004,14 +1004,16 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
                 .unprotect => session.openUnlocked(job.dest, null),
                 else => session.openCopy(job.dest),
             };
-            if (rw.kind == .compress) return showSizes(w, job.before, ui.fileSize(job.dest));
-            w.showToast(tr(rw.kind.texts().done));
+            // Reopened here, else a copy to open
+            const opened: ?Window.Written = if (same) null else .document;
+            if (rw.kind == .compress) return toastWritten(w, job, compressedSizes(&buf, job.before, ui.fileSize(job.dest)), opened);
+            toastWritten(w, job, tr(rw.kind.texts().done), opened);
         },
-        .merge => w.showToast(i18n.print(&buf, i18n.trn("Merged %d PDF into %s", "Merged %d PDFs into %s", job.succeeded), .{ ok_c, name })),
-        .split => |sp| w.showToast(if (sp.opts.mode == .range)
-            i18n.print(&buf, tr("Saved %s"), .{name})
+        .merge => toastWritten(w, job, i18n.print(&buf, i18n.trn("Merged %d PDF into %s", "Merged %d PDFs into %s", job.succeeded), .{ ok_c, name }), .document),
+        .split => |sp| if (sp.opts.mode == .range)
+            toastWritten(w, job, i18n.print(&buf, tr("Saved %s"), .{name}), .document)
         else
-            i18n.print(&buf, i18n.trn("Created %d PDF in %s", "Created %d PDFs in %s", job.succeeded), .{ ok_c, name })),
+            toastWritten(w, job, i18n.print(&buf, i18n.trn("Created %d PDF in %s", "Created %d PDFs in %s", job.succeeded), .{ ok_c, name }), .folder),
         .compare => {
             if (w.comparing.active()) return w.showToast(i18n.print(&buf, tr("Saved %s"), .{name}));
             if (job.compare_summary.identical()) {
@@ -1033,18 +1035,18 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
                 target.showToast(i18n.print(&buf, i18n.trn("Found %d change", "Found %d changes", total), .{@as(c_int, @intCast(total))}));
             }
         },
-        .recognize => w.showToast(if (job.failed > 0)
+        .recognize => toastWritten(w, job, if (job.failed > 0)
             i18n.print(&buf, i18n.trn("Recognized text in %d of %d PDF", "Recognized text in %d of %d PDFs", n), .{ ok_c, n_c })
         else if (n == 1)
             i18n.print(&buf, tr("Saved %s"), .{name})
         else
-            i18n.print(&buf, i18n.trn("Recognized text in %d PDF in %s", "Recognized text in %d PDFs in %s", job.succeeded), .{ ok_c, name })),
-        .remove_recognized => w.showToast(if (job.failed > 0)
+            i18n.print(&buf, i18n.trn("Recognized text in %d PDF in %s", "Recognized text in %d PDFs in %s", job.succeeded), .{ ok_c, name }), copies(n)),
+        .remove_recognized => toastWritten(w, job, if (job.failed > 0)
             i18n.print(&buf, i18n.trn("Removed recognized text from %d of %d PDF", "Removed recognized text from %d of %d PDFs", n), .{ ok_c, n_c })
         else if (n == 1)
             i18n.print(&buf, tr("Saved %s"), .{name})
         else
-            i18n.print(&buf, i18n.trn("Removed recognized text from %d PDF in %s", "Removed recognized text from %d PDFs in %s", job.succeeded), .{ ok_c, name })),
+            i18n.print(&buf, i18n.trn("Removed recognized text from %d PDF in %s", "Removed recognized text from %d PDFs in %s", job.succeeded), .{ ok_c, name }), copies(n)),
         .sign => {
             if (job.unstamped > 0) w.showToast(signature_status.unstamped());
             if (job.unrevoked > 0) w.showToast(signature_status.unrevoked());
@@ -1053,38 +1055,51 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
                 w.showToast(i18n.print(&buf, i18n.trn("Skipped %d PDF signed with this certificate already", "Skipped %d PDFs signed with this certificate already", job.skipped), .{skipped_c}));
             }
             if (job.failed > 0) return w.showToast(i18n.print(&buf, i18n.trn("Signed %d of %d PDF", "Signed %d of %d PDFs", n), .{ ok_c, n_c }));
-            if (n > 1) return if (job.succeeded > 0) w.showWrittenToast(i18n.print(&buf, i18n.trn("Signed %d PDF in %s", "Signed %d PDFs in %s", job.succeeded), .{ ok_c, name }), job.dest, .folder);
+            if (n > 1) return if (job.succeeded > 0) toastWritten(w, job, i18n.print(&buf, i18n.trn("Signed %d PDF in %s", "Signed %d PDFs in %s", job.succeeded), .{ ok_c, name }), .folder);
             // The copy's signed state, as signing in the document does
-            if (!same) return w.showWrittenToast(i18n.print(&buf, tr("Signed %s"), .{name}), job.dest, .document);
+            if (!same) return toastWritten(w, job, i18n.print(&buf, tr("Signed %s"), .{name}), .document);
             session.openCopy(job.dest);
             w.showToast(tr("Document signed"));
         },
-        .export_files => |ex| w.showToast(if (n == 1 and !ex.opts.format.perPage())
-            i18n.print(&buf, tr("Exported %s"), .{name})
-        else if (job.failed > 0)
-            i18n.print(&buf, i18n.trn("Exported %d of %d document", "Exported %d of %d documents", n), .{ ok_c, n_c })
-        else if (n == 1)
-            i18n.print(&buf, tr("Exported images to %s"), .{name})
+        .export_files => |ex| if (n == 1 and !ex.opts.format.perPage())
+            toastWritten(w, job, i18n.print(&buf, tr("Exported %s"), .{name}), .file)
         else
-            i18n.print(&buf, i18n.trn("Exported %d document to %s", "Exported %d documents to %s", job.succeeded), .{ ok_c, name })),
+            toastWritten(w, job, if (job.failed > 0)
+                i18n.print(&buf, i18n.trn("Exported %d of %d document", "Exported %d of %d documents", n), .{ ok_c, n_c })
+            else if (n == 1)
+                i18n.print(&buf, tr("Exported images to %s"), .{name})
+            else
+                i18n.print(&buf, i18n.trn("Exported %d document to %s", "Exported %d documents to %s", job.succeeded), .{ ok_c, name }), .folder),
     }
 }
 
-/// Toast how much compression shrank the file
-fn showSizes(w: *Window, before: ?u64, after_size: ?u64) void {
-    const after = after_size orelse return w.showToast(tr("Compressed PDF"));
+/// `msg`, with a button to open what `job` wrote as `what` says, if anything was, and
+/// unless null: already open
+fn toastWritten(w: *Window, job: *const Job, msg: [*:0]const u8, what: ?Window.Written) void {
+    const kind = what orelse return w.showToast(msg);
+    if (job.succeeded == 0) return w.showToast(msg);
+    w.showWrittenToast(msg, job.dest, kind);
+}
+
+/// A copy of one PDF is opened, of several their folder
+fn copies(n: usize) Window.Written {
+    return if (n > 1) .folder else .document;
+}
+
+/// How much compression shrank the file
+fn compressedSizes(buf: []u8, before: ?u64, after_size: ?u64) [*:0]const u8 {
+    const after = after_size orelse return tr("Compressed PDF");
     const after_text = c.g_format_size(after);
     defer c.g_free(after_text);
-    var msg_buf: [256]u8 = undefined;
     const b = before orelse 0;
     if (after < b) {
         const before_text = c.g_format_size(b);
         defer c.g_free(before_text);
         const pct: c_int = @intCast(100 - after * 100 / b);
         // Translators: the sizes before and after, then how much smaller in percent
-        w.showToast(i18n.print(&msg_buf, tr("Compressed from %s to %s, %d%% smaller"), .{ before_text, after_text, pct }));
+        return i18n.print(buf, tr("Compressed from %s to %s, %d%% smaller"), .{ before_text, after_text, pct }).ptr;
     } else if (b > 0)
-        w.showToast(tr("Couldn't make it smaller"))
+        return tr("Couldn't make it smaller")
     else
-        w.showToast(i18n.print(&msg_buf, tr("Compressed to %s"), .{after_text}));
+        return i18n.print(buf, tr("Compressed to %s"), .{after_text}).ptr;
 }
