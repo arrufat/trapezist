@@ -12,6 +12,7 @@ const Cover = @import("StartPage/Cover.zig");
 const Details = @import("StartPage/Details.zig");
 const FullText = @import("StartPage/FullText.zig");
 const Listing = @import("StartPage/Listing.zig");
+const batch_edit = @import("../batch_edit.zig");
 const settings = @import("../settings.zig");
 const library_index = @import("../collection.zig");
 const library = @import("core").library;
@@ -1219,6 +1220,7 @@ fn addCardActions(self: *StartPage) void {
         .{ "open", openSelected },
         .{ "open-location", openSelectedLocation },
         .{ "remove", removeSelected },
+        .{ "edit-details", editSelectedDetails },
     }) |a| {
         const Handler = struct {
             fn activate(_: *c.GSimpleAction, _: ?*c.GVariant, data: ?*anyopaque) callconv(.c) void {
@@ -1230,13 +1232,18 @@ fn addCardActions(self: *StartPage) void {
         ui.connect(act, "activate", &Handler.activate, self);
         c.g_action_map_add_action(cast(*c.GActionMap, group), cast(*c.GAction, act));
     }
-    // Where the menu pops up from
+    // Where the menus pop up from
     c.gtk_widget_insert_action_group(self.menuHost(), "card", cast(*c.GActionGroup, group));
+    c.gtk_widget_insert_action_group(self.collection.root, "card", cast(*c.GActionGroup, group));
+    c.gtk_widget_insert_action_group(self.recents_list.root, "card", cast(*c.GActionGroup, group));
 }
 
 fn openSelectedLocation(self: *StartPage) void {
-    const card = self.selectedCard() orelse return;
-    const path = childPath(card) orelse return;
+    const a = self.window().allocator;
+    var paths = self.selectedPaths(a, false);
+    defer paths.deinit(a);
+    if (paths.items.len != 1) return;
+    const path = paths.items[0];
     ui.showInFolder(cast(*c.GtkWindow, self.window().window), path.ptr);
 }
 
@@ -1255,20 +1262,7 @@ fn cardMenuAt(self: *StartPage, x: f64, y: f64) void {
 /// The menu for the selected cards, at `x`, `y` in the grid: opening, the tools that fit
 /// them, and forgetting them
 fn showCardMenu(self: *StartPage, card: *c.GtkWidget, x: f64, y: f64) void {
-    const a = self.window().allocator;
-    const total = self.selectedCount();
-    if (total == 0) return;
-    var pdfs = self.selectedPaths(a, true);
-    const pdf_count = pdfs.items.len;
-    pdfs.deinit(a);
-
-    const root = c.g_menu_new().?;
-    if (total == 1) menus.appendSection(root, &.{.{ i18n.mark("_Open"), "card.open" }});
-
-    menus.appendToolsSubmenu(root, .{ .files = .{ .total = total, .pdfs = pdf_count } });
-
-    if (total == 1) menus.appendSection(root, &.{.{ i18n.mark("Open File _Location"), "card.open-location" }});
-    menus.appendSection(root, &.{.{ i18n.mark("_Remove From Recent"), "card.remove" }});
+    const root = self.selectionMenu() orelse return;
     const host = self.menuHost();
     const src: c.graphene_point_t = .{ .x = @floatCast(x), .y = @floatCast(y) };
     var dst = src;
@@ -1281,6 +1275,43 @@ fn showCardMenu(self: *StartPage, card: *c.GtkWidget, x: f64, y: f64) void {
         // Kept, should the card go while the menu is up
         ui.connect(popover, "closed", &onCardMenuClosed, c.g_object_ref(card));
     }
+}
+
+/// The menu for the selected documents: opening, the tools that fit them, changing their
+/// details, and forgetting them
+fn selectionMenu(self: *StartPage) ?*c.GMenu {
+    const a = self.window().allocator;
+    const total = self.selectedCount();
+    if (total == 0) return null;
+    var pdfs = self.selectedPaths(a, true);
+    const pdf_count = pdfs.items.len;
+    pdfs.deinit(a);
+
+    const root = c.g_menu_new().?;
+    if (total == 1) menus.appendSection(root, &.{.{ i18n.mark("_Open"), "card.open" }});
+
+    menus.appendToolsSubmenu(root, .{ .files = .{ .total = total, .pdfs = pdf_count } });
+
+    if (pdf_count > 1) menus.appendSection(root, &.{.{ i18n.mark("_Edit Details…"), "card.edit-details" }});
+    if (total == 1) menus.appendSection(root, &.{.{ i18n.mark("Open File _Location"), "card.open-location" }});
+    if (self.view == .recents) menus.appendSection(root, &.{.{ i18n.mark("_Remove From Recent"), "card.remove" }});
+    return root;
+}
+
+/// The menu for the selected documents of list `l`, at `x`, `y` in `view`
+pub fn showListMenu(self: *StartPage, l: *Listing, view: *c.GtkWidget, x: f64, y: f64) void {
+    const root = self.selectionMenu() orelse return;
+    const src: c.graphene_point_t = .{ .x = @floatCast(x), .y = @floatCast(y) };
+    var dst = src;
+    _ = c.gtk_widget_compute_point(view, l.root, &src, &dst);
+    _ = menus.popupMenuAt(l.root, root, dst.x, dst.y);
+}
+
+fn editSelectedDetails(self: *StartPage) void {
+    const w = self.window();
+    var paths = self.selectedPaths(w.allocator, false);
+    defer paths.deinit(w.allocator);
+    batch_edit.show(w, @ptrCast(paths.items));
 }
 
 /// The cards' menu's parent: the overlay over the scrolled window, not the flow box, whose

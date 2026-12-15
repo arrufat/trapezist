@@ -499,6 +499,15 @@ pub fn showDialog(parent: *c.GtkWidget) void {
         ui.connect(deco_row, "notify::active", &onDecorationsChanged, null);
     }
 
+    const library = rows.group(page, tr("Collection"), tr("The documents in these folders and in their folders are listed in the collection"));
+    const add_folder = ui.iconButton("list-add-symbolic", tr("Add Folder…"), &.{"flat"});
+    c.adw_preferences_group_set_header_suffix(library, add_folder);
+    ui.connect(add_folder, "clicked", &onAddFolder, null);
+    library_group = library;
+    // Forgotten as the dialog goes
+    ui.connect(library, "destroy", &onLibraryGroupGone, null);
+    showFolders();
+
     const books = rows.group(page, tr("Books"), null);
     const size_row = rows.spinRow(books, tr("Font Size"), tr("For EPUB, MOBI and FB2 books"), ebook_font_sizes.min, ebook_font_sizes.max, @floatFromInt(current.ebook_font_size));
     rows.setUnit(size_row, "pt");
@@ -533,6 +542,94 @@ pub fn showDialog(parent: *c.GtkWidget) void {
     ui.connect(drag_row, "notify::active", switchSaves("drag_image_data", "drag-image-data"), null);
 
     c.adw_dialog_present(ui.pageDialog(tr("Preferences"), &.{c.adw_header_bar_new()}, page, 560), parent);
+}
+
+/// The Preferences' collection group, while it shows, and its folder rows
+var library_group: ?*c.AdwPreferencesGroup = null;
+var folder_rows: std.ArrayList(*c.GtkWidget) = .empty;
+
+/// A row per library folder, as they are now
+fn showFolders() void {
+    const group = library_group orelse return;
+    const a = std.heap.c_allocator;
+    for (folder_rows.items) |row| c.adw_preferences_group_remove(group, row);
+    folder_rows.clearRetainingCapacity();
+    const folders = libraryFolders(a) catch return;
+    defer freeFolders(a, folders);
+    for (folders) |folder| {
+        const row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
+        c.adw_preferences_row_set_use_markup(ui.cast(*c.AdwPreferencesRow, row), 0);
+        const name = std.Io.Dir.path.basename(folder);
+        var buf: [std.fs.max_path_bytes]u8 = undefined;
+        const title = std.fmt.bufPrintSentinel(&buf, "{s}", .{if (name.len > 0) name else folder}, 0) catch continue;
+        c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), title.ptr);
+        c.adw_action_row_set_subtitle(row, folder.ptr);
+        c.adw_action_row_add_prefix(row, c.gtk_image_new_from_icon_name("folder-symbolic"));
+        // The last one stays: without any, the Documents folder is listed
+        if (folders.len > 1) {
+            const remove = ui.iconButton("user-trash-symbolic", tr("Remove Folder"), &.{"flat"});
+            c.gtk_widget_set_valign(remove, c.GTK_ALIGN_CENTER);
+            c.adw_action_row_add_suffix(row, remove);
+            // Freed with the button
+            const path = c.g_strdup(folder.ptr);
+            c.g_object_set_data_full(ui.cast(*c.GObject, remove), "tpz-folder", path, &c.g_free);
+            ui.connect(remove, "clicked", &onRemoveFolder, null);
+        }
+        const widget = ui.cast(*c.GtkWidget, row);
+        c.adw_preferences_group_add(group, widget);
+        folder_rows.append(a, widget) catch {};
+    }
+}
+
+fn onLibraryGroupGone(_: *c.GtkWidget, _: ?*anyopaque) callconv(.c) void {
+    library_group = null;
+    folder_rows.clearAndFree(std.heap.c_allocator);
+}
+
+fn onAddFolder(button: *c.GtkButton, _: ?*anyopaque) callconv(.c) void {
+    const dialog = c.gtk_file_dialog_new().?;
+    defer c.g_object_unref(dialog);
+    c.gtk_file_dialog_set_title(dialog, tr("Add a Folder of Documents"));
+    const parent = ui.cast(*c.GtkWindow, c.gtk_widget_get_root(ui.cast(*c.GtkWidget, button)));
+    c.gtk_file_dialog_select_folder(dialog, parent, null, &onFolderAdded, null);
+}
+
+fn onFolderAdded(source: ?*c.GObject, result: ?*c.GAsyncResult, _: ?*anyopaque) callconv(.c) void {
+    const file = c.gtk_file_dialog_select_folder_finish(ui.cast(*c.GtkFileDialog, source), result, null) orelse return;
+    defer c.g_object_unref(file);
+    const path = c.g_file_get_path(file) orelse return;
+    defer c.g_free(path);
+    const added = std.mem.span(path);
+    const a = std.heap.c_allocator;
+    const folders = libraryFolders(a) catch return;
+    defer freeFolders(a, folders);
+    var list: std.ArrayList([]const u8) = .empty;
+    defer list.deinit(a);
+    for (folders) |f| {
+        if (std.mem.eql(u8, f, added)) return;
+        list.append(a, f) catch return;
+    }
+    list.append(a, added) catch return;
+    setLibraryFolders(list.items);
+    showFolders();
+}
+
+fn onRemoveFolder(button: *c.GtkButton, _: ?*anyopaque) callconv(.c) void {
+    const removed = std.mem.span(@as([*:0]const u8, @ptrCast(c.g_object_get_data(ui.cast(*c.GObject, button), "tpz-folder") orelse return)));
+    const a = std.heap.c_allocator;
+    const folders = libraryFolders(a) catch return;
+    defer freeFolders(a, folders);
+    var list: std.ArrayList([]const u8) = .empty;
+    defer list.deinit(a);
+    for (folders) |f| if (!std.mem.eql(u8, f, removed)) list.append(a, f) catch return;
+    setLibraryFolders(list.items);
+    // After the click is done with the button
+    _ = c.g_idle_add(&onShowFoldersIdle, null);
+}
+
+fn onShowFoldersIdle(_: ?*anyopaque) callconv(.c) c.gboolean {
+    showFolders();
+    return c.G_SOURCE_REMOVE;
 }
 
 fn onTimestampServerApplied(row: *c.AdwEntryRow, _: ?*anyopaque) callconv(.c) void {

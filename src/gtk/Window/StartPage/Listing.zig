@@ -180,6 +180,8 @@ pub fn connect(self: *Listing, owner: *StartPage) void {
     ui.connect(self.grid, "activate", &onActivate, self);
     ui.connect(self.columns, "activate", &onActivate, self);
     ui.connect(self.selection, "selection-changed", &onSelectionChanged, self);
+    ui.onContextMenu(cast(*c.GtkWidget, self.grid), Listing, self, .{ .show = menuInGrid });
+    ui.onContextMenu(cast(*c.GtkWidget, self.columns), Listing, self, .{ .show = menuInColumns });
     ui.connect(c.g_object_get_data(cast(*c.GObject, self.empty), "tpz-choose"), "clicked", &onChooseFolder, self);
 
     inline for (comptime std.enums.values(Column), 0..) |col, i| {
@@ -580,6 +582,7 @@ fn onCardBind(_: *c.GtkSignalListItemFactory, obj: *c.GObject, data: ?*anyopaque
     const self: *Listing = cast(*Listing, data orelse return);
     const list_item = cast(*c.GtkListItem, obj);
     self.bound.append(self.owner.window().allocator, list_item) catch {};
+    markItem(list_item);
     self.bindCard(list_item);
 }
 
@@ -687,6 +690,7 @@ fn Cell(comptime column: Column) type {
             const list_item = cast(*c.GtkListItem, obj);
             c.g_object_set_data(obj, COLUMN_KEY, @ptrFromInt(@as(usize, @backingInt(column)) + 1));
             self.bound.append(self.owner.window().allocator, list_item) catch {};
+            markItem(list_item);
             self.bindCellAs(list_item, column);
         }
     };
@@ -796,6 +800,37 @@ fn onHeaderBind(_: *c.GtkSignalListItemFactory, obj: *c.GObject, _: ?*anyopaque)
 }
 
 // ---- Selection ----
+
+/// Its child knows the list item, to find what was right-clicked
+const LIST_ITEM_KEY = "tpz-list-item";
+
+fn markItem(list_item: *c.GtkListItem) void {
+    const child = c.gtk_list_item_get_child(list_item) orelse return;
+    c.g_object_set_data(cast(*c.GObject, child), LIST_ITEM_KEY, list_item);
+}
+
+fn menuInGrid(self: *Listing, x: f64, y: f64) void {
+    self.menuAt(cast(*c.GtkWidget, self.grid), x, y);
+}
+
+fn menuInColumns(self: *Listing, x: f64, y: f64) void {
+    self.menuAt(cast(*c.GtkWidget, self.columns), x, y);
+}
+
+/// A document right-clicked joins the selection if it's in it, else is selected alone, as
+/// in Files
+fn menuAt(self: *Listing, view: *c.GtkWidget, x: f64, y: f64) void {
+    var hit = c.gtk_widget_pick(view, x, y, c.GTK_PICK_DEFAULT);
+    const list_item: *c.GtkListItem = while (hit) |w| : (hit = c.gtk_widget_get_parent(w)) {
+        if (w == view) return;
+        if (c.g_object_get_data(cast(*c.GObject, w), LIST_ITEM_KEY)) |li| break cast(*c.GtkListItem, li);
+    } else return;
+    const pos = c.gtk_list_item_get_position(list_item);
+    if (pos == c.GTK_INVALID_LIST_POSITION) return;
+    const model = cast(*c.GtkSelectionModel, self.selection);
+    if (c.gtk_selection_model_is_selected(model, pos) == 0) _ = c.gtk_selection_model_select_item(model, pos, 1);
+    self.owner.showListMenu(self, view, x, y);
+}
 
 fn onActivate(_: ?*anyopaque, position: c.guint, data: ?*anyopaque) callconv(.c) void {
     const self: *Listing = cast(*Listing, data orelse return);
