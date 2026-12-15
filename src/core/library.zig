@@ -9,6 +9,7 @@ const Io = std.Io;
 const Document = @import("Document.zig");
 const epub = @import("Document/epub.zig");
 const comic = @import("Document/comic.zig");
+const mupdf = @import("mupdf.zig");
 
 pub const lookup = @import("library/lookup.zig");
 
@@ -120,8 +121,10 @@ pub fn probe(allocator: Allocator, io: Io, path: [:0]const u8, cover: ?CoverSize
         defer book.deinit(allocator);
         details.title = try dupeZ(allocator, book.title);
         details.author = try dupeZ(allocator, book.author);
+        details.subject = try dupeZ(allocator, book.description);
         details.keywords = try dupeZ(allocator, book.subject);
         if (book.date) |d| details.year = parseYear(d);
+        details.writable = Archived.of(path) == .epub;
     } else if (std.ascii.startsWithIgnoreCase(format, "cbz") or std.ascii.startsWithIgnoreCase(format, "zip")) {
         const info = try comic.info(allocator, doc.root_ctx.fz, path);
         defer info.deinit(allocator);
@@ -135,6 +138,7 @@ pub fn probe(allocator: Allocator, io: Io, path: [:0]const u8, cover: ?CoverSize
         details.subject = try dupeZ(allocator, info.summary);
         details.keywords = try dupeZ(allocator, info.tags);
         details.year = info.year;
+        details.writable = Archived.of(path) == .cbz;
     } else {
         // MOBI, FB2, XPS: what MuPDF reads
         details.title = try dupeZ(allocator, doc.metadata("info:Title", &buf));
@@ -153,6 +157,22 @@ pub const Change = struct {
     /// Empty removes it, unless appending
     value: [:0]const u8,
     mode: Mode = .replace,
+
+    /// What the field becomes from `old`; null if that's what it is
+    fn resolve(change: Change, old: []const u8, buf: []u8) error{SaveFailed}!?[:0]const u8 {
+        const value = std.mem.trim(u8, change.value, " \t\r\n");
+        const new: [:0]const u8 = switch (change.mode) {
+            .replace => change.value,
+            .append => if (value.len == 0 or inList(old, value))
+                return null
+            else if (old.len == 0)
+                change.value
+            else
+                std.fmt.bufPrintSentinel(buf, "{s}, {s}", .{ old, value }, 0) catch return error.SaveFailed,
+        };
+        if (std.mem.eql(u8, std.mem.trim(u8, old, " \t\r\n"), std.mem.trim(u8, new, " \t\r\n"))) return null;
+        return new;
+    }
 
     pub const Mode = enum {
         replace,
@@ -176,6 +196,8 @@ pub const WriteError = error{
 /// Write `changes` into `path` itself. A PDF is saved incrementally where it can be, so
 /// signatures stay valid, only followed by the change.
 pub fn write(allocator: Allocator, io: Io, path: [:0]const u8, changes: []const Change) WriteError!void {
+    const kind = Archived.of(path);
+    if (kind != .none) return writeArchived(allocator, io, path, kind, changes);
     var err_buf: [256]u8 = undefined;
     const doc = Document.openWithLayout(allocator, io, path, null, .{}, probe_store, &err_buf) catch |e| return switch (e) {
         error.NeedsPassword => error.NeedsPassword,
@@ -188,6 +210,73 @@ pub fn write(allocator: Allocator, io: Io, path: [:0]const u8, changes: []const 
 
 /// As `write`, to a document already open, such as one in a tab: saved to `path` unless
 /// `path` is null, which leaves the changes unsaved in `doc`
+/// Whether a document so named is of a format whose details `write` changes: PDF, EPUB, CBZ.
+/// `probe` knows better, as a protected PDF isn't
+pub fn writableByName(path: []const u8) bool {
+    return std.ascii.endsWithIgnoreCase(path, ".pdf") or Archived.of(path) != .none;
+}
+
+/// The zip-based formats whose details are written into the archive: an EPUB's package,
+/// a comic's ComicInfo.xml. Known by name, as their write doesn't open the document
+const Archived = enum {
+    none,
+    epub,
+    cbz,
+
+    fn of(path: []const u8) Archived {
+        if (std.ascii.endsWithIgnoreCase(path, ".epub")) return .epub;
+        if (std.ascii.endsWithIgnoreCase(path, ".cbz")) return .cbz;
+        return .none;
+    }
+};
+
+/// `changes` into an EPUB or a CBZ, the archive written again beside it and moved over it
+fn writeArchived(allocator: Allocator, io: Io, path: [:0]const u8, kind: Archived, changes: []const Change) WriteError!void {
+    const current = probe(allocator, io, path, null) catch |e| return switch (e) {
+        error.OutOfMemory => error.OutOfMemory,
+        error.OpenFailed => error.OpenFailed,
+    };
+    defer current.deinit(allocator);
+    const d = current.details;
+    if (d.locked) return error.NeedsPassword;
+    if (!d.writable) return error.NotWritable;
+
+    // A buffer each, as the values are all kept until written
+    var bufs: [std.enums.values(Field).len][2048]u8 = undefined;
+    var values: std.EnumArray(Field, ?[]const u8) = .initFill(null);
+    var changed = false;
+    for (changes) |change| {
+        const old = d.get(change.field) orelse "";
+        values.set(change.field, try change.resolve(old, &bufs[@intFromEnum(change.field)]) orelse continue);
+        changed = true;
+    }
+    if (!changed) return;
+
+    const ctx = mupdf.Ctx.init(probe_store) orelse return error.OutOfMemory;
+    defer ctx.deinit();
+    const result = switch (kind) {
+        .epub => epub.write(allocator, io, ctx.fz, path, .{
+            .title = values.get(.title),
+            .author = values.get(.author),
+            .description = values.get(.subject),
+            .subjects = values.get(.keywords),
+        }),
+        .cbz => comic.write(allocator, io, ctx.fz, path, .{
+            .title = values.get(.title),
+            .writer = values.get(.author),
+            .summary = values.get(.subject),
+            .tags = values.get(.keywords),
+        }),
+        .none => unreachable,
+    };
+    result catch |e| return switch (e) {
+        error.OutOfMemory => error.OutOfMemory,
+        error.NotZip => error.NotWritable,
+        error.OpenFailed, error.NoContainer => error.OpenFailed,
+        error.SaveFailed => error.SaveFailed,
+    };
+}
+
 pub fn writeTo(doc: *Document, path: ?[:0]const u8, changes: []const Change) WriteError!void {
     if (!doc.isPdf()) return error.NotWritable;
     const incremental = doc.canSaveIncrementally();
@@ -197,17 +286,7 @@ pub fn writeTo(doc: *Document, path: ?[:0]const u8, changes: []const Change) Wri
     var changed = false;
     for (changes) |change| {
         const old = doc.metadata(change.field.pdfKey(), &buf) orelse "";
-        const value = std.mem.trim(u8, change.value, " \t\r\n");
-        const new: [:0]const u8 = switch (change.mode) {
-            .replace => change.value,
-            .append => if (value.len == 0 or inList(old, value))
-                continue
-            else if (old.len == 0)
-                change.value
-            else
-                std.fmt.bufPrintSentinel(&joined_buf, "{s}, {s}", .{ old, value }, 0) catch return error.SaveFailed,
-        };
-        if (std.mem.eql(u8, old, std.mem.trim(u8, new, " \t\r\n"))) continue;
+        const new = try change.resolve(old, &joined_buf) orelse continue;
         doc.setMetadata(change.field.pdfKey(), new) catch return error.SaveFailed;
         changed = true;
     }
@@ -479,6 +558,7 @@ const tests = @import("Document/tests.zig");
 
 test {
     _ = lookup;
+    _ = @import("Document/xml_edit.zig");
 }
 
 test "a DOI or arXiv identifier is found in text, less the punctuation after it" {
@@ -621,8 +701,79 @@ test "an EPUB's details come from its package, every author and subject" {
     try std.testing.expectEqualStrings("Anna Müller, Ben Ng", p.details.author.?);
     try std.testing.expectEqualStrings("Fiction, Paris", p.details.keywords.?);
     try std.testing.expectEqual(@as(?u16, 1999), p.details.year);
-    try std.testing.expect(!p.details.writable);
-    try std.testing.expectError(error.NotWritable, write(alloc, io, path, &.{.{ .field = .title, .value = "No" }}));
+    try std.testing.expect(p.details.writable);
+}
+
+test "an EPUB's details are written into its package, the rest of the book kept" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const path = tests.tmpPath("trapezist_library_epub_write_test.epub");
+    try tests.writeEpub(io, path,
+        \\<dc:title>Old</dc:title><dc:creator>A</dc:creator><dc:creator>B</dc:creator><dc:subject>Fiction</dc:subject><dc:date>1999</dc:date>
+    , "<p>Hi</p>");
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    try write(alloc, io, path, &.{
+        .{ .field = .title, .value = "Ça & co" },
+        .{ .field = .author, .value = "Zoë" },
+        .{ .field = .subject, .value = "About it" },
+        .{ .field = .keywords, .value = "Paris", .mode = .append },
+    });
+    const p = try probe(alloc, io, path, .{ .w = 10, .h = 10 });
+    defer p.deinit(alloc);
+    try std.testing.expectEqualStrings("Ça & co", p.details.title.?);
+    try std.testing.expectEqualStrings("Zoë", p.details.author.?);
+    try std.testing.expectEqualStrings("About it", p.details.subject.?);
+    try std.testing.expectEqualStrings("Fiction, Paris", p.details.keywords.?);
+    try std.testing.expectEqual(@as(?u16, 1999), p.details.year);
+    // Still a book MuPDF reads, its "mimetype" first and stored
+    try std.testing.expectEqual(@as(u32, 1), p.details.pages);
+    try std.testing.expect(p.cover != null);
+    var head: [38]u8 = undefined;
+    const file = try std.Io.Dir.openFileAbsolute(io, path, .{});
+    defer file.close(io);
+    _ = try file.readPositionalAll(io, &head, 0);
+    try std.testing.expectEqualStrings("mimetype", head[30..38]);
+    try std.testing.expectEqual(@as(u16, 0), std.mem.readInt(u16, head[8..10], .little));
+
+    // Removing a field takes its elements out
+    try write(alloc, io, path, &.{.{ .field = .keywords, .value = "" }});
+    const q = try probe(alloc, io, path, null);
+    defer q.deinit(alloc);
+    try std.testing.expect(q.details.keywords == null);
+    try std.testing.expectEqualStrings("Zoë", q.details.author.?);
+}
+
+test "a comic's details are written into its ComicInfo.xml, made if missing" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const path = tests.tmpPath("trapezist_library_comic_write_test.cbz");
+    const png = "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0aIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\x0d\x0a\x2d\xb4\x00\x00\x00\x00IEND\xaeB`\x82";
+    try tests.writeZip(io, path, &.{.{ "001.png", png }});
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const before = try probe(alloc, io, path, null);
+    defer before.deinit(alloc);
+    try std.testing.expect(before.details.writable);
+    try write(alloc, io, path, &.{
+        .{ .field = .title, .value = "Le Lotus bleu" },
+        .{ .field = .author, .value = "Hergé" },
+        .{ .field = .keywords, .value = "Adventure" },
+    });
+    const p = try probe(alloc, io, path, .{ .w = 10, .h = 10 });
+    defer p.deinit(alloc);
+    try std.testing.expectEqualStrings("Le Lotus bleu", p.details.title.?);
+    try std.testing.expectEqualStrings("Hergé", p.details.author.?);
+    try std.testing.expectEqualStrings("Adventure", p.details.keywords.?);
+    try std.testing.expectEqual(@as(u32, 1), p.details.pages);
+    try std.testing.expect(p.cover != null);
+
+    // An existing one keeps what isn't changed
+    try write(alloc, io, path, &.{.{ .field = .author, .value = "Georges Remi" }});
+    const q = try probe(alloc, io, path, null);
+    defer q.deinit(alloc);
+    try std.testing.expectEqualStrings("Le Lotus bleu", q.details.title.?);
+    try std.testing.expectEqualStrings("Georges Remi", q.details.author.?);
 }
 
 test "a comic's details come from its ComicInfo.xml" {

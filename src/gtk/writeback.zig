@@ -87,22 +87,22 @@ const Job = struct {
     }
 };
 
-/// Write `changes` into each of `paths`, borrowed. Those open in a tab take them at once;
-/// the rest are written on a thread
+/// Write `changes` into each of `paths`, borrowed. PDFs open in a tab take them at once, to
+/// be saved with the rest; the rest are written on a thread, EPUBs and CBZs open or not, as
+/// their tabs keep nothing of these details to save
 pub fn write(allocator: Allocator, io: Io, paths: []const []const u8, changes: []const library.Change) void {
     var on_disk: std.ArrayList([:0]u8) = .empty;
     defer on_disk.deinit(allocator);
     var failures: usize = 0;
     for (paths) |path| {
-        if (Tabs.find(path)) |tab| {
-            const doc = tab.document() orelse continue;
+        if (Tabs.find(path)) |tab| if (tab.document()) |doc| if (doc.isPdf()) {
             library.writeTo(doc, null, changes) catch {
                 failures += 1;
                 continue;
             };
             tab.window.updateWindowTitle();
             continue;
-        }
+        };
         on_disk.append(allocator, allocator.dupeSentinel(u8, path, 0) catch continue) catch {};
     }
     if (failures > 0) toast(tr("Details couldn't be changed in an open document"));
@@ -204,7 +204,7 @@ fn reportFailures(failures: []const Failure) void {
 
 fn reason(err: library.WriteError) [*:0]const u8 {
     return switch (err) {
-        error.NotWritable => tr("only a PDF's details can be changed"),
+        error.NotWritable => tr("its format's details can't be changed"),
         error.WouldBreakSignatures => tr("it is signed, and can't be changed without breaking its signatures"),
         error.NeedsPassword => tr("it is protected by a password"),
         error.OpenFailed => tr("it couldn't be opened"),

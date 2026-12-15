@@ -36,7 +36,8 @@ const State = struct {
     }
 };
 
-/// Ask what to give the PDFs among `paths`, borrowed, and write it into them
+/// Ask what to give the documents among `paths`, borrowed, whose details can be changed, and
+/// write it into them
 pub fn show(window: *Window, paths: []const []const u8) void {
     const a = window.allocator;
     var pdfs: std.ArrayList([:0]u8) = .empty;
@@ -48,7 +49,7 @@ pub fn show(window: *Window, paths: []const []const u8) void {
     }
     if (pdfs.items.len == 0) {
         pdfs.deinit(a);
-        window.showToast(tr("Only a PDF's details can be changed"));
+        window.showToast(tr("The details of these documents can't be changed"));
         return;
     }
     const state = a.create(State) catch return;
@@ -72,7 +73,7 @@ pub fn show(window: *Window, paths: []const []const u8) void {
     if (skipped > 0) {
         var buf: [160]u8 = undefined;
         body.appendSlice(a, " ") catch {};
-        body.appendSlice(a, i18n.print(&buf, i18n.trn("%d document that isn't a PDF is left as it is.", "%d documents that aren't PDFs are left as they are.", skipped), .{@as(c_int, @intCast(skipped))})) catch {};
+        body.appendSlice(a, i18n.print(&buf, i18n.trn("%d document whose details can't be changed is left as it is.", "%d documents whose details can't be changed are left as they are.", skipped), .{@as(c_int, @intCast(skipped))})) catch {};
     }
     if (signed > 0) {
         var buf: [160]u8 = undefined;
@@ -97,13 +98,13 @@ pub fn show(window: *Window, paths: []const []const u8) void {
     c.adw_dialog_present(@ptrCast(dialog), @ptrCast(window.window));
 }
 
-/// A PDF, as the collection read it or as named
-fn isWritable(path: []const u8) bool {
+/// One whose details can be changed, as the collection read it or as named
+pub fn isWritable(path: []const u8) bool {
     if (collection.find(path)) |pos| {
         const item = &collection.all()[pos];
         if (item.probed) return item.details.writable;
     }
-    return std.ascii.endsWithIgnoreCase(path, ".pdf");
+    return library.writableByName(path);
 }
 
 fn onResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) callconv(.c) void {

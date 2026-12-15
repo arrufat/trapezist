@@ -519,12 +519,17 @@ fn cachePath(buf: []u8) ?[:0]const u8 {
     return std.fmt.bufPrintSentinel(buf, "{s}/trapezist/collection.ini", .{std.mem.span(c.g_get_user_cache_dir())}, 0) catch null;
 }
 
+/// Raised when what a probe reads changes, so documents read before are read again: 2, as
+/// EPUBs' and CBZs' details became writable and an EPUB's description its subject
+const cache_version = 2;
+
 fn loadCache() void {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     const path = cachePath(&buf) orelse return;
     const kf = c.g_key_file_new().?;
     defer c.g_key_file_free(kf);
     if (c.g_key_file_load_from_file(kf, path.ptr, c.G_KEY_FILE_NONE, null) == 0) return;
+    if (c.g_key_file_get_integer(kf, "Collection", "version", null) != cache_version) return;
     var n_groups: usize = 0;
     const groups = c.g_key_file_get_groups(kf, &n_groups) orelse return;
     defer c.g_strfreev(groups);
@@ -574,6 +579,7 @@ fn saveCache() void {
     if (c.g_mkdir_with_parents(dir.ptr, 0o700) != 0) return;
     const kf = c.g_key_file_new().?;
     defer c.g_key_file_free(kf);
+    c.g_key_file_set_integer(kf, "Collection", "version", cache_version);
     var n: usize = 0;
     for (items.items) |item| {
         // Read again next time

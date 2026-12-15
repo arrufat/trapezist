@@ -1200,7 +1200,7 @@ fn showEditable(self: *StartPage, path: []const u8) void {
         const item = &library_index.all()[pos];
         if (item.probed) return self.details.showEditable(path, item.details);
     }
-    if (!std.ascii.endsWithIgnoreCase(path, ".pdf")) return self.details.showEditable(path, null);
+    if (!library.writableByName(path)) return self.details.showEditable(path, null);
     if (self.details.showsEditable(path)) return;
     const w = self.window();
     const path_z = w.allocator.dupeSentinel(u8, path, 0) catch return;
@@ -1294,13 +1294,17 @@ fn selectionMenu(self: *StartPage) ?*c.GMenu {
     var pdfs = self.selectedPaths(a, true);
     const pdf_count = pdfs.items.len;
     pdfs.deinit(a);
+    var all = self.selectedPaths(a, false);
+    var writable: usize = 0;
+    for (all.items) |p| writable += @intFromBool(batch_edit.isWritable(p));
+    all.deinit(a);
 
     const root = c.g_menu_new().?;
     if (total == 1) menus.appendSection(root, &.{.{ i18n.mark("_Open"), "card.open" }});
 
     menus.appendToolsSubmenu(root, .{ .files = .{ .total = total, .pdfs = pdf_count } });
 
-    if (pdf_count > 1) {
+    if (writable > 1) {
         menus.appendSection(root, &.{ .{ i18n.mark("_Edit Details…"), "card.edit-details" }, .{ i18n.mark("Re_name From Details…"), "card.rename" } });
     } else menus.appendSection(root, &.{.{ i18n.mark("Re_name From Details…"), "card.rename" }});
     if (total == 1) menus.appendSection(root, &.{.{ i18n.mark("Open File _Location"), "card.open-location" }});

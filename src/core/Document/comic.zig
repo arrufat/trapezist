@@ -7,9 +7,59 @@ const Allocator = std.mem.Allocator;
 const mc = @import("mupdf_c");
 const mupdf = @import("../mupdf.zig");
 const epub = @import("epub.zig");
+const archive = @import("archive.zig");
+const xml_edit = @import("xml_edit.zig");
 
 /// Where comic archives keep their details, as ComicRack started it
 pub const entry_name = "ComicInfo.xml";
+
+/// What to write into a comic's ComicInfo.xml, made if missing; null leaves an element as
+/// it is, empty removes it
+pub const Written = struct {
+    /// <Title>
+    title: ?[]const u8 = null,
+    /// <Writer>
+    writer: ?[]const u8 = null,
+    /// <Summary>
+    summary: ?[]const u8 = null,
+    /// <Tags>
+    tags: ?[]const u8 = null,
+};
+
+pub const WriteError = archive.Error || xml_edit.Error;
+
+/// As ComicRack writes one with nothing in it
+const empty_info =
+    \\<?xml version="1.0" encoding="utf-8"?>
+    \\<ComicInfo xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+    \\</ComicInfo>
+    \\
+;
+
+/// `values` into the comic at `path`, a CBZ, the rest of it kept as it was
+pub fn write(allocator: Allocator, io: std.Io, fz: *mupdf.Context, path: [:0]const u8, values: Written) WriteError!void {
+    var xml = read: {
+        const zip = mupdf.call(fz, .fz_open_archive, .{path.ptr}) catch return error.OpenFailed;
+        defer mc.fz_drop_archive(fz, zip);
+        break :read (try archive.read(allocator, fz, zip, entry_name)) orelse try allocator.dupe(u8, empty_info);
+    };
+    defer allocator.free(xml);
+    const fields = [_]struct { []const u8, ?[]const u8 }{
+        .{ "Title", values.title },
+        .{ "Writer", values.writer },
+        .{ "Summary", values.summary },
+        .{ "Tags", values.tags },
+    };
+    for (fields) |f| {
+        const value = f[1] orelse continue;
+        const trimmed = std.mem.trim(u8, value, " \t\r\n");
+        const one: []const []const u8 = if (trimmed.len > 0) &.{trimmed} else &.{};
+        const next = try xml_edit.setElements(allocator, xml, "ComicInfo", f[0], one);
+        allocator.free(xml);
+        xml = next;
+    }
+    try archive.rewrite(io, fz, path, &.{.{ .name = entry_name, .data = xml }});
+}
 
 /// What a library lists of a comic; each null if missing
 pub const Info = struct {

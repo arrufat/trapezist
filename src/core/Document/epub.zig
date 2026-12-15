@@ -6,6 +6,8 @@ const Allocator = std.mem.Allocator;
 
 const mc = @import("mupdf_c");
 const mupdf = @import("../mupdf.zig");
+const archive = @import("archive.zig");
+const xml_edit = @import("xml_edit.zig");
 
 /// <dc:title> from the package file named in META-INF/container.xml; null if missing
 pub fn title(allocator: Allocator, fz: *mupdf.Context, path: [:0]const u8) ?[:0]u8 {
@@ -23,9 +25,10 @@ pub const Info = struct {
     subject: ?[:0]u8 = null,
     /// <dc:date>, as written: "2019", "2019-05-04"…
     date: ?[:0]u8 = null,
+    description: ?[:0]u8 = null,
 
     pub fn deinit(self: Info, allocator: Allocator) void {
-        inline for (.{ self.title, self.author, self.subject, self.date }) |field| if (field) |f| allocator.free(f);
+        inline for (.{ self.title, self.author, self.subject, self.date, self.description }) |field| if (field) |f| allocator.free(f);
     }
 };
 
@@ -39,7 +42,81 @@ pub fn info(allocator: Allocator, fz: *mupdf.Context, path: [:0]const u8) Alloca
     result.author = try joined(allocator, meta, "creator", ", ");
     result.subject = try joined(allocator, meta, "subject", ", ");
     result.date = try joined(allocator, meta, "date", "");
+    result.description = try joined(allocator, meta, "description", "");
     return result;
+}
+
+/// What to write into a book's package; null leaves a field as it is, empty removes it
+pub const Written = struct {
+    /// <dc:title>
+    title: ?[]const u8 = null,
+    /// One <dc:creator>, in place of all
+    author: ?[]const u8 = null,
+    /// <dc:description>
+    description: ?[]const u8 = null,
+    /// A <dc:subject> each, comma- or semicolon-separated
+    subjects: ?[]const u8 = null,
+};
+
+const dc_namespace = "http://purl.org/dc/elements/1.1/";
+
+pub const WriteError = archive.Error || xml_edit.Error;
+
+/// `values` into the package of the book at `path`, the rest of it kept as it was
+pub fn write(allocator: Allocator, io: std.Io, fz: *mupdf.Context, path: [:0]const u8, values: Written) WriteError!void {
+    var entry_name: [std.fs.max_path_bytes]u8 = undefined;
+    var opf_name: [:0]const u8 = undefined;
+    // Read, and the archive closed before it's written again
+    var opf = read: {
+        const zip = mupdf.call(fz, .fz_open_archive, .{path.ptr}) catch return error.OpenFailed;
+        defer mc.fz_drop_archive(fz, zip);
+        const container = parse(fz, zip, "META-INF/container.xml") orelse return error.OpenFailed;
+        defer mc.fz_drop_xml(fz, container);
+        const rootfile = mc.fz_xml_find_dfs(mc.fz_xml_root(container), "rootfile", null, null);
+        const full_path = std.mem.span(mc.fz_xml_att(rootfile, "full-path") orelse return error.OpenFailed);
+        opf_name = std.fmt.bufPrintSentinel(&entry_name, "{s}", .{full_path}, 0) catch return error.OpenFailed;
+        break :read (try archive.read(allocator, fz, zip, opf_name.ptr)) orelse return error.OpenFailed;
+    };
+    defer allocator.free(opf);
+
+    var name_buf: [64]u8 = undefined;
+    // Copied, as each edit frees the text it was found in. Not declared, the elements would
+    // have to be written in a namespace of their own
+    var prefix_buf: [32]u8 = undefined;
+    const found = xml_edit.prefixFor(opf, dc_namespace) orelse return error.NoContainer;
+    if (found.len > prefix_buf.len) return error.NoContainer;
+    const prefix = prefix_buf[0..found.len];
+    @memcpy(prefix, found);
+    var subjects_buf: [64][]const u8 = undefined;
+    const fields = [_]struct { []const u8, ?[]const u8 }{
+        .{ "title", values.title },
+        .{ "creator", values.author },
+        .{ "description", values.description },
+    };
+    for (fields) |f| {
+        const value = f[1] orelse continue;
+        const name = std.fmt.bufPrint(&name_buf, "{s}:{s}", .{ prefix, f[0] }) catch return error.OpenFailed;
+        const trimmed = std.mem.trim(u8, value, " \t\r\n");
+        const one: []const []const u8 = if (trimmed.len > 0) &.{trimmed} else &.{};
+        const next = try xml_edit.setElements(allocator, opf, "metadata", name, one);
+        allocator.free(opf);
+        opf = next;
+    }
+    if (values.subjects) |list| {
+        var n: usize = 0;
+        var it = std.mem.tokenizeAny(u8, list, ",;");
+        while (it.next()) |s| {
+            const t = std.mem.trim(u8, s, " \t\r\n");
+            if (t.len == 0 or n == subjects_buf.len) continue;
+            subjects_buf[n] = t;
+            n += 1;
+        }
+        const name = std.fmt.bufPrint(&name_buf, "{s}:subject", .{prefix}) catch return error.OpenFailed;
+        const next = try xml_edit.setElements(allocator, opf, "metadata", name, subjects_buf[0..n]);
+        allocator.free(opf);
+        opf = next;
+    }
+    try archive.rewrite(io, fz, path, &.{.{ .name = opf_name, .data = opf }});
 }
 
 /// The package file, parsed
