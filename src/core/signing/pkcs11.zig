@@ -135,7 +135,7 @@ const Fn = enum(u8) {
 /// A loaded, initialized module, kept for the process: modules mind being unloaded
 pub const Module = struct {
     /// Null for `TestCard`'s
-    lib: ?std.DynLib,
+    lib: ?Lib,
     list: *FunctionList,
     path: [:0]u8,
 
@@ -145,6 +145,32 @@ pub const Module = struct {
         return @call(.auto, func, args);
     }
 };
+
+/// `std.DynLib`, which has no Windows loader
+const Lib = if (builtin.os.tag == .windows) struct {
+    handle: *anyopaque,
+
+    extern "kernel32" fn LoadLibraryW(name: [*:0]const u16) callconv(.winapi) ?*anyopaque;
+    extern "kernel32" fn GetProcAddress(module: *anyopaque, name: [*:0]const u8) callconv(.winapi) ?*anyopaque;
+    extern "kernel32" fn FreeLibrary(module: *anyopaque) callconv(.winapi) c_int;
+
+    fn open(path: []const u8) error{ NoModule, OutOfMemory }!@This() {
+        const wide = std.unicode.utf8ToUtf16LeAllocZ(std.heap.c_allocator, path) catch |e| switch (e) {
+            error.InvalidUtf8 => return error.NoModule,
+            error.OutOfMemory => return error.OutOfMemory,
+        };
+        defer std.heap.c_allocator.free(wide);
+        return .{ .handle = LoadLibraryW(wide) orelse return error.NoModule };
+    }
+
+    fn close(lib: *@This()) void {
+        _ = FreeLibrary(lib.handle);
+    }
+
+    fn lookup(lib: *@This(), comptime T: type, name: [:0]const u8) ?T {
+        return @ptrCast(GetProcAddress(lib.handle, name) orelse return null);
+    }
+} else std.DynLib;
 
 var modules_mutex: mupdf.Mutex = .{};
 var modules: [4]?*Module = @splat(null);
@@ -164,7 +190,7 @@ fn loadOne(path: []const u8) Error!*Module {
         if (slot.* == null) break slot;
     } else return error.NoModule;
 
-    var lib = std.DynLib.open(path) catch return error.NoModule;
+    var lib = Lib.open(path) catch return error.NoModule;
     errdefer lib.close();
     const get_list = lib.lookup(*const fn (*?*FunctionList) callconv(.c) Ulong, "C_GetFunctionList") orelse return error.NoModule;
     var list: ?*FunctionList = null;
