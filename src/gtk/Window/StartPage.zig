@@ -789,11 +789,12 @@ fn showSelectedIn(self: *StartPage, l: *Listing) void {
     }
     if (selected > 1) {
         w.preview.want(null, 0);
+        // Once, as selected folders walk the whole collection
         var all = l.selectedPaths(w.allocator, false);
         defer all.deinit(w.allocator);
-        var pdfs = l.selectedPaths(w.allocator, true);
-        defer pdfs.deinit(w.allocator);
-        return self.details.showMulti(all.items.len, pdfs.items.len);
+        var pdfs: usize = 0;
+        for (all.items) |p| pdfs += @intFromBool(if (l.rowAt(p)) |row| row.pdf else false);
+        return self.details.showMulti(all.items.len, pdfs);
     }
     const row = l.selectedRow() orelse return self.details.showNone(listed);
     var entry: recents.Entry = self.recentEntry(row.path) orelse .{
