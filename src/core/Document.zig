@@ -466,13 +466,13 @@ const PageTables = struct {
     annots: []?[]PageAnnot,
 
     /// Unless `strict`, unreadable sizes become `fallback_page_size` instead of an error
-    fn load(allocator: Allocator, r: Read, count_i: c_int, strict: bool) error{ OutOfMemory, PageSizeFailed }!PageTables {
+    fn load(allocator: Allocator, r: Read, count_i: c_int, strict: bool, measured: Measured) error{ OutOfMemory, PageSizeFailed }!PageTables {
         const count: usize = if (count_i > 0) @intCast(count_i) else 0;
         const sizes = try allocator.alloc(geometry.PageSizePt, count);
         errdefer allocator.free(sizes);
         @memset(sizes, fallback_page_size);
         if (count > 0) {
-            if (std.meta.isError(r.pageSizes(sizes))) {
+            if (std.meta.isError(r.pageSizes(if (measured == .all) sizes else sizes[0..1]))) {
                 if (strict) return error.PageSizeFailed;
                 @memset(sizes, fallback_page_size);
             }
@@ -603,6 +603,19 @@ pub fn openWithLayout(
     return openSource(allocator, io, .{ .path = path_z }, password_z, book, store, err_buf);
 }
 
+/// Which pages' sizes are read on opening
+const Measured = enum {
+    all,
+    /// The rest are given a common size: a comic's would each load an image
+    first,
+};
+
+/// As `openWithLayout`, without a password, but only the first page's size read: to read
+/// its details and draw its cover, not to show it
+pub fn openFirstPage(allocator: Allocator, io: Io, path_z: [:0]const u8, store: usize, err_buf: []u8) OpenError!*Document {
+    return openMeasured(allocator, io, .{ .path = path_z }, null, .{}, store, err_buf, .first);
+}
+
 /// From a file or from memory; see `Source.Memory` for who frees the bytes
 pub fn openSource(
     allocator: Allocator,
@@ -613,6 +626,19 @@ pub fn openSource(
     /// Bytes MuPDF may keep in its store; see `default_store`
     store: usize,
     err_buf: []u8,
+) OpenError!*Document {
+    return openMeasured(allocator, io, source, password_z, book, store, err_buf, .all);
+}
+
+fn openMeasured(
+    allocator: Allocator,
+    io: Io,
+    source: Source,
+    password_z: ?[:0]const u8,
+    book: BookLayout,
+    store: usize,
+    err_buf: []u8,
+    measured: Measured,
 ) OpenError!*Document {
     const root_ctx = mupdf.Ctx.init(store) orelse {
         if (source == .memory) std.c.free(source.memory.data);
@@ -628,7 +654,7 @@ pub fn openSource(
     errdefer mc.fz_drop_document(root_ctx.fz, info.doc);
     errdefer if (info.memory) |buf| mc.fz_drop_buffer(root_ctx.fz, buf);
 
-    const tables = PageTables.load(allocator, readerOf(root_ctx, info.doc), info.page_count, true) catch |err| {
+    const tables = PageTables.load(allocator, readerOf(root_ctx, info.doc), info.page_count, true, measured) catch |err| {
         if (err == error.PageSizeFailed and err_buf.len > 0) copyZ(err_buf, mupdf.caughtMessage(root_ctx));
         return err;
     };
@@ -2524,7 +2550,7 @@ fn refreshPages(self: *Document, map: ?[]?usize, turned: []const usize) Allocato
     const tables = blk: {
         self.doc.lock();
         defer self.doc.unlock();
-        break :blk PageTables.load(self.allocator, self.reader(self.root_ctx), count, false);
+        break :blk PageTables.load(self.allocator, self.reader(self.root_ctx), count, false, .all);
     } catch |err| switch (err) {
         error.OutOfMemory => {
             self.invalidateAllPages();

@@ -93,10 +93,11 @@ const probe_store = 32 * 1024 * 1024;
 
 pub const ProbeError = error{ OpenFailed, OutOfMemory };
 
-/// `path` opened to read or write its details, without a window
+/// `path` opened to read or write its details, without a window: only its first page is
+/// measured, for its cover and the identifier on it
 fn openDocument(allocator: Allocator, io: Io, path: [:0]const u8) error{ NeedsPassword, OpenFailed, OutOfMemory }!*Document {
     var err_buf: [256]u8 = undefined;
-    return Document.openWithLayout(allocator, io, path, null, .{}, probe_store, &err_buf) catch |e| switch (e) {
+    return Document.openFirstPage(allocator, io, path, probe_store, &err_buf) catch |e| switch (e) {
         error.NeedsPassword => error.NeedsPassword,
         error.OutOfMemory => error.OutOfMemory,
         else => error.OpenFailed,
