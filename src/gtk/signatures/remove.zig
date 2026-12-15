@@ -11,6 +11,9 @@ const status = @import("status.zig");
 const ui = @import("../ui.zig");
 const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
+const Secret = @import("../tools.zig").password.Secret;
+
+const gpa = std.heap.c_allocator;
 
 /// Ask to remove the signature whose widget is `widget`, the window's context signature,
 /// or say why it can't be
@@ -54,19 +57,72 @@ fn find(sigs: []const Document.Signature, widget: i32) ?Document.Signature {
     return null;
 }
 
-/// The file written without it, then opened again
+/// The file written without it off the main thread, as it's read whole and opened a few
+/// times, then opened again
 fn remove(w: *Window) void {
+    if (w.removing != null) return;
     const path = w.session.path orelse return;
+    const self = gpa.create(Removal) catch return;
+    self.* = .{ .window = w, .io = w.io, .path = gpa.dupeSentinel(u8, path, 0) catch return gpa.destroy(self) };
+    if (w.session.password) |p| self.password.set(p);
     // Writing its own file, it mustn't reload as if changed elsewhere
     w.session.watch(null);
-    Document.removeLatestSignatureFile(w.allocator, w.io, path, path, w.session.password) catch |err| {
+    const thread = std.Thread.spawn(.{}, Removal.run, .{self}) catch {
         w.session.watch(path);
-        return w.showDocError(switch (err) {
-            error.NotRemovable, error.NoVersionBefore => tr("The version before the signature can't be found in the file"),
-            error.NeedsPassword, error.OpenFailed, error.NotPdf => tr("The file can't be read"),
-            else => tr("Couldn't save the document"),
-        });
+        self.destroy();
+        return w.showDocError(tr("Couldn't save the document"));
     };
-    w.session.reload();
-    w.showToast(tr("Signature removed"));
+    thread.detach();
+    w.removing = self;
+    c.gtk_widget_set_sensitive(ui.cast(*c.GtkWidget, w.split_view), 0);
+    w.progress.show(self, tr("Removing Signature"), null);
 }
+
+/// The latest signature being removed from the window's file
+pub const Removal = struct {
+    /// Null once the document closed
+    window: ?*Window,
+    io: std.Io,
+    path: [:0]u8,
+    password: Secret = .{},
+    result: Document.RemoveSignatureError!void = {},
+
+    /// On its thread
+    fn run(self: *Removal) void {
+        self.result = Document.removeLatestSignatureFile(gpa, self.io, self.path, self.path, self.password.nonEmpty());
+        _ = c.g_idle_add_once(&done, self);
+    }
+
+    fn done(data: ?*anyopaque) callconv(.c) void {
+        const self: *Removal = @ptrCast(@alignCast(data.?));
+        defer self.destroy();
+        const w = self.window orelse return;
+        self.release(true);
+        self.result catch |err| {
+            w.session.watch(self.path);
+            return w.showDocError(switch (err) {
+                error.NotRemovable, error.NoVersionBefore => tr("The version before the signature can't be found in the file"),
+                error.NeedsPassword, error.OpenFailed, error.NotPdf => tr("The file can't be read"),
+                else => tr("Couldn't save the document"),
+            });
+        };
+        w.session.reload();
+        w.showToast(tr("Signature removed"));
+    }
+
+    /// Let go of the window: done, or the document closed
+    pub fn release(self: *Removal, update_ui: bool) void {
+        const w = self.window orelse return;
+        self.window = null;
+        w.removing = null;
+        if (!update_ui) return;
+        c.gtk_widget_set_sensitive(ui.cast(*c.GtkWidget, w.split_view), 1);
+        w.progress.hide(self);
+    }
+
+    fn destroy(self: *Removal) void {
+        self.password.clear();
+        gpa.free(self.path);
+        gpa.destroy(self);
+    }
+};

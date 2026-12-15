@@ -145,6 +145,8 @@ comparing: Comparing = .{},
 recognizing: Recognizing = .{},
 /// Signing with a certificate, its network steps on threads
 signing: ?*Signing = null,
+/// The latest signature being taken out of the file
+removing: ?*remove_signature.Removal = null,
 bookmarks: Bookmarks = .{},
 layout: Layout,
 cache: ui.TextureCache,
@@ -613,6 +615,7 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
     self.cropping.stop(false);
     self.recognizing.stop(false);
     if (self.signing) |s| s.release(update_ui);
+    if (self.removing) |r| r.release(update_ui);
     self.comparing.documentClosed();
     // The Properties dialog edits this document, so close it first
     if (self.properties_dialog) |dialog| {
