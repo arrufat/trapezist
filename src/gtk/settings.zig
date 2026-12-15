@@ -458,11 +458,15 @@ fn onChooseModule(button: *c.GtkButton, row: ?*anyopaque) callconv(.c) void {
         } else |_| {}
     }
     const parent = ui.cast(*c.GtkWindow, c.gtk_widget_get_root(ui.cast(*c.GtkWidget, button)));
-    dialogs.showOpenDialog(parent, dialog, c.AdwActionRow, ui.cast(*c.AdwActionRow, row.?), onModuleChosen);
+    const action_row = ui.cast(*c.AdwActionRow, row.?);
+    _ = c.g_object_ref(action_row);
+    dialogs.showOpenDialog(parent, dialog, c.AdwActionRow, action_row, onModuleChosen);
 }
 
-fn onModuleChosen(row: *c.AdwActionRow, path: [:0]const u8) void {
-    writeFixed("smart-card-module", &current.smart_card_module, path);
+fn onModuleChosen(row: *c.AdwActionRow, path: ?[:0]const u8) void {
+    defer c.g_object_unref(row);
+    const p = path orelse return;
+    writeFixed("smart-card-module", &current.smart_card_module, p);
     showModule(row);
 }
 

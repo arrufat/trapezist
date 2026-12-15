@@ -1,7 +1,6 @@
-//! An open document, in a tab of its window: its file, and while another tab is shown,
-//! the document itself and where reading was. The shown tab's document is the window's
-//! `doc`, with the view it is shown in. A tab with no file yet shows the recent documents,
-//! the next one opened opening in it
+//! An open document's tab. The shown tab's document is the window's `doc`; the others
+//! keep theirs, parked, with where reading was. A tab with no file shows the recent
+//! documents.
 const Tab = @This();
 
 const std = @import("std");
@@ -120,8 +119,7 @@ pub fn displayName(self: *const Tab) []const u8 {
     return std.Io.Dir.path.basename(self.session.path orelse return std.mem.span(tr("The document")));
 }
 
-/// Its title, else its file name; a leading dot marks unsaved changes, as in the
-/// window's title
+/// Its title, else its file name; a leading dot marks unsaved changes
 pub fn title(self: *const Tab, buf: []u8) [:0]const u8 {
     if (self.isRecents()) return std.mem.span(tr("Recent Documents"));
     var meta_buf: [256]u8 = undefined;
@@ -135,8 +133,7 @@ pub fn updatePage(self: *const Tab) void {
     const page = self.page orelse return;
     var title_buf: [256]u8 = undefined;
     c.adw_tab_page_set_title(page, self.title(&title_buf).ptr);
-    var tip_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
-    const tip = if (self.session.path) |p| std.fmt.bufPrintSentinel(&tip_buf, "{s}", .{p}, 0) catch "" else "";
+    const tip: []const u8 = self.session.path orelse "";
     // Markup, so a path with an ampersand would break it
     const escaped = c.g_markup_escape_text(tip.ptr, @intCast(tip.len));
     defer c.g_free(escaped);

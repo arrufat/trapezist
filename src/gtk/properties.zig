@@ -57,6 +57,8 @@ const State = struct {
     files_page: ?*c.AdwPreferencesPage = null,
     /// Rebuilt as attachments come and go
     files_group: ?*c.AdwPreferencesGroup = null,
+    /// The idle reading the attachments again, so changes in a row read them once
+    reread_idle: c.guint = 0,
     win: *c.GtkWindow = undefined,
     /// Nearly the document window's height
     max_height: c_int = 0,
@@ -455,7 +457,7 @@ fn onRemoveAttachment(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
         return;
     };
     // Buttons go with their rows: leave this handler first
-    _ = c.g_idle_add(&rereadAttachments, state);
+    scheduleRereadAttachments(state);
 }
 
 fn onAttachFile(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
@@ -469,7 +471,12 @@ fn onAttachChosen(state: *State, path: [:0]const u8) void {
     defer file.deinit();
     state.doc.addAttachment(file.name, file.mime, file.data) catch return attachmentError(state, tr("Couldn't attach the file"));
     // Once the dialog has given focus back
-    _ = c.g_idle_add(&rereadAttachments, state);
+    scheduleRereadAttachments(state);
+}
+
+/// Read the attachments again once idle, unless that's to happen already
+fn scheduleRereadAttachments(state: *State) void {
+    if (state.reread_idle == 0) state.reread_idle = c.g_idle_add(&rereadAttachments, state);
 }
 
 fn attachmentError(state: *State, msg: [*:0]const u8) void {
@@ -485,6 +492,7 @@ fn toast(state: *State, msg: [*:0]const u8) void {
 
 fn rereadAttachments(data: ?*anyopaque) callconv(.c) c.gboolean {
     const state = ui.cast(*State, data.?);
+    state.reread_idle = 0;
     Document.freeAttachments(state.allocator, state.attachments);
     state.attachments = state.doc.attachments(state.allocator) catch &.{};
     fillAttachments(state);
@@ -554,6 +562,7 @@ fn onCloseRequest(_: *c.GtkWindow, data: ?*anyopaque) callconv(.c) c.gboolean {
 
 fn onDestroy(_: *c.GtkWidget, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
+    if (state.reread_idle != 0) _ = c.g_source_remove(state.reread_idle);
     Document.freeAttachments(state.allocator, state.attachments);
     state.allocator.destroy(state);
 }
@@ -665,7 +674,8 @@ fn addRow(g: *c.AdwPreferencesGroup, title: [*:0]const u8, value: []const u8) *c
     // Metadata is free text, not markup
     c.adw_preferences_row_set_use_markup(pref, 0);
     var value_buf: [1024]u8 = undefined;
-    const value_z = std.fmt.bufPrintSentinel(&value_buf, "{s}", .{value}, 0) catch value_buf[0 .. value_buf.len - 1 :0];
+    const shown = value[0..@min(value.len, value_buf.len - 1)];
+    const value_z = std.fmt.bufPrintSentinel(&value_buf, "{s}", .{shown}, 0) catch unreachable;
     c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, row), value_z.ptr);
     c.adw_action_row_set_subtitle_selectable(ui.cast(*c.AdwActionRow, row), 1);
     c.gtk_widget_add_css_class(row, "property");
@@ -751,7 +761,7 @@ const DateRow = struct {
     fn setDateTime(self: *DateRow, dt: *c.GDateTime) void {
         self.updating = true;
         defer self.updating = false;
-        c.gtk_calendar_select_day(self.calendar, dt);
+        c.gtk_calendar_set_date(self.calendar, dt);
         c.gtk_spin_button_set_value(self.spins[0], @floatFromInt(c.g_date_time_get_hour(dt)));
         c.gtk_spin_button_set_value(self.spins[1], @floatFromInt(c.g_date_time_get_minute(dt)));
         c.gtk_spin_button_set_value(self.spins[2], @floatFromInt(c.g_date_time_get_second(dt)));

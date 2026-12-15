@@ -1,6 +1,5 @@
-//! Certificates and signing keys on smart cards and other tokens, through a PKCS#11
-//! module loaded at run time: OpenSC's for the DNIe and most cards, or p11-kit's proxy,
-//! which reaches every module the system registers. Only what signing needs.
+//! Certificates and signing keys on smart cards, through a PKCS#11 module loaded at run
+//! time: OpenSC's, or p11-kit's proxy for every module the system registers
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -199,8 +198,7 @@ pub const Found = struct {
     pin_locked: bool,
     /// For signing documents, as its key usage says; set by `signing.cardCertificates`
     for_documents: bool = false,
-    /// The authorities' certificates on the same card, DER-encoded; set by
-    /// `signing.cardCertificates`
+    /// The issuers' certificates on the card, DER; set by `signing.cardCertificates`
     issuers: []const []u8 = &.{},
 
     pub fn deinit(f: Found, allocator: Allocator) void {
@@ -243,34 +241,47 @@ pub fn certificates(allocator: Allocator, m: *Module) Error![]Found {
             .{ .type = cka_class, .value = &class, .len = @sizeOf(Ulong) },
             .{ .type = cka_certificate_type, .value = &kind, .len = @sizeOf(Ulong) },
         };
-        const handles = try findAll(allocator, m, session, &template);
+        const handles = findAll(allocator, m, session, &template) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => continue,
+        };
         defer allocator.free(handles);
         for (handles) |h| {
-            const der = (try attribute(allocator, m, session, h, cka_value)) orelse continue;
-            errdefer allocator.free(der);
-            const id = (try attribute(allocator, m, session, h, cka_id)) orelse try allocator.alloc(u8, 0);
-            errdefer allocator.free(id);
-            const label = try zeroEnded(allocator, (try attribute(allocator, m, session, h, cka_label)) orelse try allocator.alloc(u8, 0));
-            errdefer allocator.free(label);
-            const token = try allocator.dupeSentinel(u8, trimmed(&info.label), 0);
-            errdefer allocator.free(token);
-            const serial = try allocator.dupeSentinel(u8, trimmed(&info.serial), 0);
-            errdefer allocator.free(serial);
-            try out.append(allocator, .{
-                .module = m,
-                .slot = slot,
-                .token = token,
-                .serial = serial,
-                .label = label,
-                .id = id,
-                .der = der,
-                .login = info.flags & ckf_login_required != 0,
-                .pin_pad = info.flags & ckf_protected_authentication_path != 0,
-                .pin_locked = info.flags & ckf_user_pin_locked != 0,
-            });
+            const found = readCertificate(allocator, m, session, slot, &info, h) catch |e| switch (e) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => continue,
+            } orelse continue;
+            errdefer found.deinit(allocator);
+            try out.append(allocator, found);
         }
     }
     return out.toOwnedSlice(allocator);
+}
+
+/// The certificate `h` on the card in `slot`, with its id and label; null if it has no value
+fn readCertificate(allocator: Allocator, m: *Module, session: Ulong, slot: Ulong, info: *const TokenInfo, h: Ulong) Error!?Found {
+    const der = (try attribute(allocator, m, session, h, cka_value)) orelse return null;
+    errdefer allocator.free(der);
+    const id = (try attribute(allocator, m, session, h, cka_id)) orelse try allocator.alloc(u8, 0);
+    errdefer allocator.free(id);
+    const label = try zeroEnded(allocator, (try attribute(allocator, m, session, h, cka_label)) orelse try allocator.alloc(u8, 0));
+    errdefer allocator.free(label);
+    const token = try allocator.dupeSentinel(u8, trimmed(&info.label), 0);
+    errdefer allocator.free(token);
+    const serial = try allocator.dupeSentinel(u8, trimmed(&info.serial), 0);
+    errdefer allocator.free(serial);
+    return .{
+        .module = m,
+        .slot = slot,
+        .token = token,
+        .serial = serial,
+        .label = label,
+        .id = id,
+        .der = der,
+        .login = info.flags & ckf_login_required != 0,
+        .pin_pad = info.flags & ckf_protected_authentication_path != 0,
+        .pin_locked = info.flags & ckf_user_pin_locked != 0,
+    };
 }
 
 fn trimmed(field: []const u8) []const u8 {
@@ -285,14 +296,15 @@ fn zeroEnded(allocator: Allocator, bytes: []u8) error{OutOfMemory}![:0]u8 {
 fn findAll(allocator: Allocator, m: *const Module, session: Ulong, template: []Attribute) Error![]Ulong {
     var out: std.ArrayList(Ulong) = .empty;
     errdefer out.deinit(allocator);
-    if (m.call(.find_objects_init, .{ session, template.ptr, template.len }) != ok) return error.TokenFailed;
+    const tlen = std.math.cast(Ulong, template.len) orelse return error.TokenFailed;
+    if (m.call(.find_objects_init, .{ session, template.ptr, tlen }) != ok) return error.TokenFailed;
     defer _ = m.call(.find_objects_final, .{session});
     while (true) {
         var batch: [16]Ulong = undefined;
         var n: Ulong = 0;
-        if (m.call(.find_objects, .{ session, &batch, batch.len, &n }) != ok) return error.TokenFailed;
+        if (m.call(.find_objects, .{ session, &batch, @as(Ulong, batch.len), &n }) != ok) return error.TokenFailed;
         if (n == 0) break;
-        try out.appendSlice(allocator, batch[0..@min(n, batch.len)]);
+        try out.appendSlice(allocator, batch[0..@min(@as(usize, @intCast(n)), batch.len)]);
     }
     return out.toOwnedSlice(allocator);
 }
@@ -301,24 +313,28 @@ fn findAll(allocator: Allocator, m: *const Module, session: Ulong, template: []A
 fn attribute(allocator: Allocator, m: *const Module, session: Ulong, h: Ulong, @"type": Ulong) Error!?[]u8 {
     var a = [_]Attribute{.{ .type = @"type", .value = null, .len = 0 }};
     if (m.call(.get_attribute_value, .{ session, h, &a, 1 }) != ok or a[0].len == std.math.maxInt(Ulong)) return null;
-    const bytes = try allocator.alloc(u8, a[0].len);
+    if (a[0].len == 0) return try allocator.alloc(u8, 0);
+    const bytes = try allocator.alloc(u8, @intCast(a[0].len));
     errdefer allocator.free(bytes);
     a[0].value = bytes.ptr;
     if (m.call(.get_attribute_value, .{ session, h, &a, 1 }) != ok) return error.TokenFailed;
-    return bytes;
+    if (a[0].len > bytes.len) return error.TokenFailed;
+    const got: usize = @intCast(a[0].len);
+    if (got == bytes.len) return bytes;
+    return try allocator.realloc(bytes, got);
 }
 
 pub const Algorithm = enum { rsa, ecdsa };
 
-/// The private key of a certificate on a card, logged in to; signs on any thread, one at
-/// a time
+/// A card certificate's private key, logged in to; signs on any thread, one at a time
 pub const Key = struct {
     module: *Module,
     session: Ulong,
     handle: Ulong,
     algorithm: Algorithm,
-    /// For a key that asks for it before each signature, as signing keys of qualified
-    /// certificates may; zeroed when freed
+    /// Asks for the PIN before each signature, as qualified signing keys may
+    always_authenticate: bool,
+    /// Kept only for a key that asks for it before each signature; zeroed when freed
     pin: ?[]u8,
     mutex: mupdf.Mutex = .{},
     refs: std.atomic.Value(u32) = .init(1),
@@ -333,9 +349,10 @@ pub const Key = struct {
         if (found.login) try login(m, session, cku_user, pin);
 
         var class = cko_private_key;
+        const id_len = std.math.cast(Ulong, found.id.len) orelse return error.TokenFailed;
         var template = [_]Attribute{
             .{ .type = cka_class, .value = &class, .len = @sizeOf(Ulong) },
-            .{ .type = cka_id, .value = found.id.ptr, .len = found.id.len },
+            .{ .type = cka_id, .value = found.id.ptr, .len = id_len },
         };
         const gpa = std.heap.c_allocator;
         const handles = try findAll(gpa, m, session, &template);
@@ -353,6 +370,7 @@ pub const Key = struct {
             .session = session,
             .handle = handles[0],
             .algorithm = algorithm,
+            .always_authenticate = always,
             .pin = if (always and pin != null) try gpa.dupe(u8, pin.?) else null,
         };
         return key;
@@ -373,31 +391,43 @@ pub const Key = struct {
         std.heap.c_allocator.destroy(key);
     }
 
-    /// The card's signature of `input`: for RSA a DigestInfo, PKCS#1 v1.5 padded on the
-    /// card; for ECDSA a digest, signed as r and s; caller frees
+    /// The card's signature of `input`, an RSA DigestInfo or an ECDSA digest; caller frees
     pub fn sign(key: *Key, allocator: Allocator, input: []const u8) Error![]u8 {
         key.mutex.lock();
         defer key.mutex.unlock();
         const m = key.module;
+        const in_len = std.math.cast(Ulong, input.len) orelse return error.TokenFailed;
         var mech: Mechanism = .{ .mechanism = switch (key.algorithm) {
             .rsa => ckm_rsa_pkcs,
             .ecdsa => ckm_ecdsa,
         } };
         if (m.call(.sign_init, .{ key.session, &mech, key.handle }) != ok) return error.TokenFailed;
-        if (key.pin) |p| try login(m, key.session, cku_context_specific, p);
+        var active = true;
+        errdefer if (active) {
+            var dummy_in: [1]u8 = .{0};
+            var dummy_out: [1024]u8 = undefined;
+            var dummy_len: Ulong = dummy_out.len;
+            _ = m.call(.sign, .{ key.session, &dummy_in, 0, &dummy_out, &dummy_len });
+        };
+        if (key.always_authenticate) try login(m, key.session, cku_context_specific, key.pin);
         var len: Ulong = 0;
-        if (m.call(.sign, .{ key.session, input.ptr, input.len, null, &len }) != ok) return error.TokenFailed;
-        const out = try allocator.alloc(u8, len);
+        if (m.call(.sign, .{ key.session, input.ptr, in_len, null, &len }) != ok) return error.TokenFailed;
+        const out = try allocator.alloc(u8, @intCast(len));
         errdefer allocator.free(out);
-        if (m.call(.sign, .{ key.session, input.ptr, input.len, out.ptr, &len }) != ok) return error.TokenFailed;
-        if (len == out.len) return out;
-        defer allocator.free(out);
-        return allocator.dupe(u8, out[0..len]);
+        const rv = m.call(.sign, .{ key.session, input.ptr, in_len, out.ptr, &len });
+        active = false;
+        if (rv != ok or len > out.len) return error.TokenFailed;
+        const got: usize = @intCast(len);
+        if (got == out.len) return out;
+        return allocator.realloc(out, got);
     }
 };
 
 fn login(m: *const Module, session: Ulong, user: Ulong, pin: ?[]const u8) Error!void {
-    const rv = if (pin) |p| m.call(.login, .{ session, user, p.ptr, p.len }) else m.call(.login, .{ session, user, null, 0 });
+    const rv = if (pin) |p|
+        m.call(.login, .{ session, user, p.ptr, std.math.cast(Ulong, p.len) orelse return error.WrongPin })
+    else
+        m.call(.login, .{ session, user, null, 0 });
     return switch (rv) {
         ok, rv_user_already_logged_in => {},
         rv_pin_incorrect, rv_pin_invalid, rv_pin_len_range => error.WrongPin,
@@ -406,8 +436,7 @@ fn login(m: *const Module, session: Ulong, user: Ulong, pin: ?[]const u8) Error!
     };
 }
 
-/// A card in process, for tests, through a module's function list: one slot holding a
-/// certificate with its key, and its issuer's certificate; PIN "1234"
+/// An in-process card for tests: a certificate, its key and its issuer; PIN "1234"
 pub const TestCard = struct {
     const ssl = @import("openssl_c");
 
@@ -517,16 +546,16 @@ pub const TestCard = struct {
     }
 
     fn findObjects(_: Ulong, out: [*]Ulong, max: Ulong, n: *Ulong) callconv(.c) Ulong {
-        const count = @min(max, found - next);
+        const count = @min(@as(usize, @intCast(max)), found - next);
         @memcpy(out[0..count], results[next .. next + count]);
         next += count;
-        n.* = count;
+        n.* = @intCast(count);
         return ok;
     }
 
     fn getAttribute(_: Ulong, h: Ulong, attrs: [*]Attribute, n: Ulong) callconv(.c) Ulong {
         const always_byte: []const u8 = if (always) "\x01" else "\x00";
-        for (attrs[0..n]) |*a| {
+        for (attrs[0..@intCast(n)]) |*a| {
             const value: ?[]const u8 = switch (a.type) {
                 cka_value => if (h == h_leaf) leaf else if (h == h_issuer) issuer else null,
                 cka_id => if (h == h_issuer) id_issuer else id_leaf,
@@ -539,7 +568,7 @@ pub const TestCard = struct {
                 continue;
             };
             if (a.value) |dest| @memcpy(@as([*]u8, @ptrCast(dest))[0..v.len], v);
-            a.len = v.len;
+            a.len = @intCast(v.len);
         }
         return ok;
     }
@@ -555,7 +584,7 @@ pub const TestCard = struct {
         const ec = ssl.EVP_PKEY_get_base_id(k) == ssl.EVP_PKEY_EC;
         const size: usize = if (ec) 64 else @intCast(ssl.EVP_PKEY_get_size(k));
         const dest = out orelse {
-            out_len.* = size;
+            out_len.* = @intCast(size);
             return ok;
         };
         const ctx = ssl.EVP_PKEY_CTX_new(k, null) orelse return 0x6;
@@ -564,7 +593,7 @@ pub const TestCard = struct {
         if (!ec and ssl.EVP_PKEY_CTX_set_rsa_padding(ctx, ssl.RSA_PKCS1_PADDING) != 1) return 0x6;
         var buf: [512]u8 = undefined;
         var n: usize = buf.len;
-        if (ssl.EVP_PKEY_sign(ctx, &buf, &n, data, len) != 1) return 0x6;
+        if (ssl.EVP_PKEY_sign(ctx, &buf, &n, data, @intCast(len)) != 1) return 0x6;
         if (ec) {
             // As cards give it: r then s
             var p: [*c]const u8 = &buf;
@@ -572,7 +601,7 @@ pub const TestCard = struct {
             defer ssl.ECDSA_SIG_free(sig);
             if (ssl.BN_bn2binpad(ssl.ECDSA_SIG_get0_r(sig), dest, 32) != 32 or ssl.BN_bn2binpad(ssl.ECDSA_SIG_get0_s(sig), dest + 32, 32) != 32) return 0x6;
         } else @memcpy(dest[0..n], buf[0..n]);
-        out_len.* = size;
+        out_len.* = @intCast(size);
         signed += 1;
         return ok;
     }

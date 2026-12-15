@@ -1,7 +1,5 @@
-//! The window's open documents, a tab each: opening documents in tabs of their own,
-//! switching between them, moving them to other windows, and closing them and the window,
-//! asking first about unsaved changes. The view shows the selected tab's document; the
-//! others wait in their tabs, parked
+//! The window's tabs: opening, switching, moving to other windows and closing, asking
+//! about unsaved changes. Only the selected tab's document is in the view; the rest are parked.
 const Tabs = @This();
 
 const std = @import("std");
@@ -17,8 +15,7 @@ const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
 const cast = ui.cast;
 
-/// Holds a page per tab, for the bar and the overview; unseen, as the window's view shows
-/// the documents
+/// A page per tab, for the bar and the overview; unseen, as the window's view shows the document
 view: *c.AdwTabView,
 bar: *c.AdwTabBar,
 /// Every tab, pictured, over the window
@@ -31,14 +28,15 @@ list: std.ArrayList(*Tab) = .empty,
 pending: std.ArrayList(*Tab) = .empty,
 /// The page closing once its unsaved changes are settled
 closing_page: ?*c.AdwTabPage = null,
+/// The window is closing, asking first about unsaved changes
+closing_window: bool = false,
 /// The tabs asked about as the window closes, in the prompt's order
 unsaved: std.ArrayList(*Tab) = .empty,
 /// The user chose to close the window despite unsaved changes
 force_close: bool = false,
 /// Asks the session to hold off logging out while a tab has unsaved changes
 inhibit_cookie: c.guint = 0,
-/// The window's frame when the shown tab was shown: drawn in a later one, it can be
-/// pictured
+/// The window's frame when the shown tab was shown; it can be pictured once drawn after
 shown_frame: i64 = 0,
 /// The tab menu's actions, on the tab it was opened on
 menu_actions: ?*c.GActionMap = null,
@@ -51,8 +49,7 @@ fn window(self: *Tabs) *Window {
 /// The bar shows with two tabs or more
 pub fn create() Tabs {
     const view = cast(*c.AdwTabView, c.adw_tab_view_new());
-    // Mapped, for the overview to grow from the view's place, but not seen nor in the way;
-    // drawn while the overview is open, to picture the pages
+    // Mapped but unseen, for the overview to grow from it and picture the pages
     c.gtk_widget_set_opacity(cast(*c.GtkWidget, view), 0);
     c.gtk_widget_set_can_target(cast(*c.GtkWidget, view), 0);
     c.gtk_widget_set_focusable(cast(*c.GtkWidget, view), 0);
@@ -166,8 +163,7 @@ fn menuClose(self: *Tabs, page: *c.AdwTabPage) void {
     c.adw_tab_view_close_page(self.view, page);
 }
 
-/// The window closed: every tab goes, its document with it. The shown one's document is
-/// the window's to close first
+/// The window closed: every tab goes with its document; the shown one's is the window's to close
 pub fn deinit(self: *Tabs) void {
     const w = self.window();
     const allocator = w.allocator;
@@ -188,8 +184,7 @@ pub fn deinit(self: *Tabs) void {
     self.inhibit_cookie = 0;
 }
 
-/// Work goes on, as the header's progress button shows; the document it works on stays
-/// shown till it ends
+/// Work goes on, as the progress button shows; its document stays shown till it ends
 pub fn busy(self: *Tabs) bool {
     return c.gtk_widget_get_visible(self.window().progress.widget()) != 0;
 }
@@ -202,8 +197,7 @@ fn onBusyChanged(_: *c.GtkWidget, _: ?*c.GParamSpec, userdata: ?*anyopaque) call
 
 // ---------------- Opening ----------------
 
-/// Open `path` in a tab of its own, or show the tab it is open in, in any window; then
-/// run `then` on it
+/// Open `path` in a new tab, or show the one it's open in, in any window; then run `then`
 pub fn open(self: *Tabs, path: [:0]const u8, then: keymap.Action) void {
     if (find(path)) |tab| {
         const tw = tab.window;
@@ -253,37 +247,47 @@ pub fn onFileDrop(target: *c.GtkDropTarget, value: *const c.GValue, _: f64, _: f
 }
 
 /// The tab `path` is open in, in any window
-fn find(path: []const u8) ?*Tab {
-    const list = c.gtk_window_list_toplevels();
-    defer c.g_list_free(list);
-    var node: ?*c.GList = list;
-    while (node) |n| : (node = n.next) {
-        const w = Window.of(cast(*c.GtkWindow, n.data)) orelse continue;
-        for (w.tabs.list.items) |t| {
-            const p = t.session.path orelse continue;
-            if (std.mem.eql(u8, p, path)) return t;
-        }
-    }
-    return null;
+pub fn findOpen(_: *const Tabs, path: []const u8) ?*Tab {
+    return find(path);
 }
 
-/// `tab`'s document opened, which is about to be shown or, while work goes on in the shown
-/// tab, kept in it: it gets a page in the view. Returns whether it is to be shown
+/// The tab `path` is open in, in any window
+fn find(path: []const u8) ?*Tab {
+    var found: ?*Tab = null;
+    Window.forEachWindowCtx(&found, struct {
+        fn check(out: *?*Tab, w: *Window, p: []const u8) void {
+            if (out.* != null) return;
+            for (w.tabs.list.items) |t| {
+                const tp = t.session.path orelse continue;
+                if (std.mem.eql(u8, tp, p)) {
+                    out.* = t;
+                    return;
+                }
+            }
+        }
+    }.check, path);
+    return found;
+}
+
+/// `tab`'s document opened: it gets a page in the view, and is shown unless work goes on;
+/// whether it is
 pub fn attach(self: *Tabs, tab: *Tab) bool {
     const w = self.window();
     if (std.mem.findScalar(*Tab, self.pending.items, tab)) |i| _ = self.pending.swapRemove(i);
     const show = tab == w.tab or !self.busy();
-    if (show and tab != w.tab) self.switchTo(tab);
+    // Shown once it has its page
+    if (show and tab != w.tab) self.switchTo(tab, false);
     // A new tab's has its page already
     if (tab.page == null) self.addPage(tab);
-    if (show) c.adw_tab_view_set_selected_page(self.view, tab.page);
+    if (show and tab.page != null) c.adw_tab_view_set_selected_page(self.view, tab.page);
     return show;
 }
 
 /// `tab` in the view, after the shown tab, as browsers open links
 fn addPage(self: *Tabs, tab: *Tab) void {
     const w = self.window();
-    self.list.append(w.allocator, tab) catch {};
+    self.list.ensureUnusedCapacity(w.allocator, 1) catch return;
+    self.list.appendAssumeCapacity(tab);
     const child = c.adw_bin_new();
     c.g_object_set_data(cast(*c.GObject, child), Tab.KEY, tab);
     const picture = c.gtk_picture_new();
@@ -317,8 +321,7 @@ pub fn showOverview(self: *Tabs) void {
     if (self.busy() or self.pageCount() == 0) return;
     self.capture(self.window().tab);
     for (self.list.items) |t| pictureKept(t);
-    // GTK draws nothing at no opacity, so the pages wouldn't be pictured; the shown one's,
-    // over the window's view, is what it shows
+    // GTK draws nothing at no opacity, so the pages wouldn't be pictured
     c.gtk_widget_set_opacity(cast(*c.GtkWidget, self.view), 1);
     c.adw_tab_view_invalidate_thumbnails(self.view);
     c.adw_tab_overview_set_open(self.overview, 1);
@@ -342,8 +345,7 @@ fn frame(self: *Tabs) i64 {
     return c.gdk_frame_clock_get_frame_counter(clock);
 }
 
-/// A tab not shown since its document opened shows the start page's picture of where
-/// reading stopped, else of its cover
+/// A tab not shown yet shows the start page's picture of where reading stopped, else its cover
 fn pictureKept(tab: *Tab) void {
     const pic = cast(*c.GtkPicture, tab.picture orelse return);
     if (c.gtk_picture_get_paintable(pic) != null) return;
@@ -353,8 +355,7 @@ fn pictureKept(tab: *Tab) void {
     c.gtk_picture_set_paintable(pic, cast(*c.GdkPaintable, texture));
 }
 
-/// What the window shows of the shown tab, `tab`, as it shows it, for its page in the
-/// overview
+/// What the window shows of the shown tab, `tab`, for the overview
 fn capture(self: *Tabs, tab: *Tab) void {
     const w = self.window();
     const pic = tab.picture orelse return;
@@ -402,8 +403,8 @@ pub fn select(self: *Tabs, tab: *Tab) void {
     if (tab.page) |p| c.adw_tab_view_set_selected_page(self.view, p);
 }
 
-/// Show `tab`'s document in place of the shown one, which stays in its tab
-fn switchTo(self: *Tabs, tab: *Tab) void {
+/// Show `tab` in place of the shown one, which stays in its tab; `do_unpark` if `tab` is parked
+fn switchTo(self: *Tabs, tab: *Tab, do_unpark: bool) void {
     const w = self.window();
     const old = w.tab;
     if (old == tab) return;
@@ -418,7 +419,7 @@ fn switchTo(self: *Tabs, tab: *Tab) void {
         else
             old.destroy();
     }
-    self.unpark();
+    if (do_unpark) self.unpark();
 }
 
 /// Keep the shown document in its tab, with where reading is, out of the view
@@ -478,7 +479,7 @@ fn onSelectedPage(view: *c.AdwTabView, _: ?*c.GParamSpec, userdata: ?*anyopaque)
         return;
     }
     self.adopt(tab, page);
-    self.switchTo(tab);
+    self.switchTo(tab, true);
 }
 
 /// Back to the start page, the shown document kept in its tab, which went elsewhere
@@ -496,9 +497,10 @@ fn toStart(self: *Tabs) void {
 fn adopt(self: *Tabs, tab: *Tab, page: *c.AdwTabPage) void {
     const w = self.window();
     if (tab.window == w) return;
+    self.list.ensureUnusedCapacity(w.allocator, 1) catch return;
     tab.window = w;
     tab.page = page;
-    self.list.append(w.allocator, tab) catch {};
+    self.list.appendAssumeCapacity(tab);
     self.syncInhibit();
 }
 
@@ -513,10 +515,10 @@ fn syncActions(self: *Tabs) void {
     ui.setActionEnabled(cast(*c.GActionMap, self.window().window), "tab-overview", self.pageCount() > 0);
 }
 
-/// Closed, or dragged to another window: its document parked by then, as another tab
-/// was selected first
+/// Closed or dragged to another window, its document parked by then
 fn onPageDetached(_: *c.AdwTabView, page: *c.AdwTabPage, _: c_int, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Tabs = cast(*Tabs, userdata orelse return);
+    if (self.menu_page == page) self.menu_page = null;
     const tab = Tab.of(page);
     if (std.mem.findScalar(*Tab, self.list.items, tab)) |i| _ = self.list.orderedRemove(i);
     self.syncActions();
@@ -524,7 +526,7 @@ fn onPageDetached(_: *c.AdwTabView, page: *c.AdwTabPage, _: c_int, userdata: ?*a
     // Should the view not have selected another first
     if (tab == self.window().tab) {
         const next = if (c.adw_tab_view_get_selected_page(self.view)) |p| Tab.of(p) else tab;
-        if (next != tab) self.switchTo(next) else self.toStart();
+        if (next != tab) self.switchTo(next, true) else self.toStart();
     }
     self.syncInhibit();
 }
@@ -568,7 +570,7 @@ fn onClosePage(view: *c.AdwTabView, page: *c.AdwTabPage, userdata: ?*anyopaque) 
     const self: *Tabs = cast(*Tabs, userdata orelse return 0);
     const w = self.window();
     // One at a time
-    if (self.closing_page != null) {
+    if (self.closing_page != null or self.closing_window) {
         c.adw_tab_view_close_page_finish(view, page, 0);
         return 1;
     }
@@ -603,6 +605,7 @@ fn onCloseChoice(self: *Tabs, choice: dialogs.UnsavedChoice, saving: []const boo
 /// `page` goes with its document; the last one's goes back to the start page
 fn finishClose(self: *Tabs, page: *c.AdwTabPage) void {
     const w = self.window();
+    if (self.menu_page == page) self.menu_page = null;
     const tab = Tab.of(page);
     tab.closing = true;
     if (c.adw_tab_view_get_n_pages(self.view) == 1) {
@@ -631,6 +634,7 @@ pub fn onCloseRequest(_: *c.GtkWindow, userdata: ?*anyopaque) callconv(.c) c.gbo
     // While the window is whole: its teardown loses the scroll position
     defer w.savePosition();
     if (self.force_close) return self.letGo();
+    if (self.closing_window or self.closing_page != null) return 1;
     w.annotator.finishInlineText();
     self.unsaved.clearRetainingCapacity();
     var docs: std.ArrayList(dialogs.UnsavedDocument) = .empty;
@@ -643,11 +647,13 @@ pub fn onCloseRequest(_: *c.GtkWindow, userdata: ?*anyopaque) callconv(.c) c.gbo
         docs.append(w.allocator, .{ .name = tab.displayName(), .path = tab.session.path }) catch return 0;
     }
     if (docs.items.len == 0) return self.letGo();
+    self.closing_window = true;
     dialogs.promptUnsavedChanges(cast(*c.GtkWidget, w.window), docs.items, Tabs, self, onWindowCloseChoice);
     return 1;
 }
 
 fn onWindowCloseChoice(self: *Tabs, choice: dialogs.UnsavedChoice, saving: []const bool) void {
+    self.closing_window = false;
     const w = self.window();
     switch (choice) {
         .cancel => return,
@@ -663,8 +669,8 @@ fn onWindowCloseChoice(self: *Tabs, choice: dialogs.UnsavedChoice, saving: []con
     c.gtk_window_close(cast(*c.GtkWindow, w.window));
 }
 
-/// The window closes: its teardown takes the pages out of the view, before its destroy
-/// handler runs, which isn't a tab closing or leaving. Returns false, to let it close
+/// The window closes, before its teardown takes the pages out of the view, which isn't a
+/// tab closing or leaving. False, to let it close
 fn letGo(self: *Tabs) c.gboolean {
     self.disconnect();
     return 0;
@@ -673,11 +679,11 @@ fn letGo(self: *Tabs) c.gboolean {
 /// Out of the tab view's and the progress button's signals
 pub fn disconnect(self: *Tabs) void {
     _ = c.g_signal_handlers_disconnect_matched(self.view, c.G_SIGNAL_MATCH_DATA, 0, 0, null, null, self);
+    _ = c.g_signal_handlers_disconnect_matched(self.overview, c.G_SIGNAL_MATCH_DATA, 0, 0, null, null, self);
     _ = c.g_signal_handlers_disconnect_matched(self.window().progress.widget(), c.G_SIGNAL_MATCH_DATA, 0, 0, null, null, self);
 }
 
-/// Logging out, the desktop names the window with unsaved changes and offers to go back
-/// to it; closing the window still asks about them
+/// Logging out, the desktop names the window with unsaved changes; closing it still asks
 pub fn syncInhibit(self: *Tabs) void {
     const w = self.window();
     const app = cast(*c.GtkApplication, c.g_application_get_default() orelse return);

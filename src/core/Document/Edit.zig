@@ -466,6 +466,7 @@ pub fn signField(self: Edit, page_index: usize, target: SignTarget, signer: *mc.
     // the signature's own. Document clears this after saving. Drop it, but for the dates,
     // once MuPDF lets the signer set the /SubFilter.
     self.pdf.disallow_new_increments = 1;
+    errdefer self.pdf.disallow_new_increments = 0;
 
     const v = try mupdf.get(self.fz, obj, "V") orelse return self.fail("The signature has no value");
     // MuPDF writes every signature as adbe.pkcs7.detached; ours are PAdES. Drop this once

@@ -93,6 +93,13 @@ fn onOpen(
         std.log.err("Failed to create viewer window: {}", .{err});
         return;
     };
-    for (0..count) |i| _ = win.tabs.openGFile(files[i]);
-    if (active) |a| c.gtk_window_present(a);
+    var opened_here = count == 0;
+    for (0..count) |i| {
+        const path_ptr = c.g_file_get_path(files[i]) orelse continue;
+        defer c.g_free(path_ptr);
+        const path = std.mem.span(path_ptr);
+        if (win.tabs.findOpen(path) == null) opened_here = true;
+        win.tabs.open(path, .none);
+    }
+    if (opened_here) if (active) |a| c.gtk_window_present(a);
 }

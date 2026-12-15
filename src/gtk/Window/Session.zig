@@ -86,8 +86,7 @@ pub fn openUnlocked(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const
     self.load(path_z, password_z, false);
 }
 
-/// Open `path_z`, a copy of the open file written elsewhere, with its password; copied,
-/// as opening forgets it
+/// Open `path_z`, a copy of the open file, with its password
 pub fn openCopy(self: *Session, path_z: [:0]const u8) void {
     var same: Secret = .{};
     defer same.clear();
@@ -106,8 +105,7 @@ pub fn reload(self: *Session) void {
     self.load(copy, pw_copy, true);
 }
 
-/// Open `path_z`, asking for a password if needed. Reloading keeps the view and stays
-/// quiet if the file can't be read
+/// Open `path_z`, asking for a password if needed; reloading keeps the view and errors quiet
 fn load(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8, reloading: bool) void {
     const w = self.window();
     const t = self.tab();
@@ -126,7 +124,7 @@ fn load(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8, reloadi
                 tr("Incorrect password. Try again.")
             else
                 tr("Enter the password to open this document.");
-            dialogs.promptPassword(cast(*c.GtkWidget, w.window), body, Session, self, onPasswordSubmitted);
+            dialogs.promptPasswordCancelable(cast(*c.GtkWidget, w.window), body, Session, self, onPasswordSubmitted, onPasswordCancelled);
             return;
         }
         const reason = std.mem.sliceTo(&err_buf, 0);
@@ -223,8 +221,7 @@ fn onCardIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
     return c.G_SOURCE_REMOVE;
 }
 
-/// What the start page's card shows of the document as saved: its cover and how many
-/// annotations it has
+/// The start page card's cover and annotation count, as saved
 fn updateCard(self: *Session) void {
     self.drawPicture(.cover, 0);
     const w = self.window();
@@ -251,6 +248,17 @@ fn onPasswordSubmitted(self: *Session, pw: [:0]const u8) void {
     self.load(path, pw, false);
 }
 
+/// The password prompt dismissed: the document doesn't open, nor does its tab
+fn onPasswordCancelled(self: *Session) void {
+    const w = self.window();
+    if (self.pending_pw_path) |old| {
+        w.allocator.free(old);
+        self.pending_pw_path = null;
+    }
+    self.then = .none;
+    w.tabs.dropPending(self.tab());
+}
+
 /// Watch `path` for external changes to auto-reload, replacing any previous watch
 pub fn watch(self: *Session, path: ?[:0]const u8) void {
     if (self.monitor) |fm| fm.destroy();
@@ -266,8 +274,7 @@ fn onChangedOnDisk(userdata: ?*anyopaque) void {
     self.reload();
 }
 
-/// Reopen a book with the settings' text size and typeface, keeping the words at the
-/// top of the view; page numbers change on reflow
+/// Reopen a book with the settings' text size and typeface, keeping the words in view
 pub fn reflow(self: *Session) void {
     const w = self.window();
     if (!self.shown()) {
@@ -339,7 +346,7 @@ pub fn save(self: *Session) void {
 
     if (doc.canSaveIncrementally()) {
         doc.save(path, true) catch {
-            w.showDocError(tr("Couldn't save the PDF"));
+            w.showDocErrorFor(doc, tr("Couldn't save the PDF"));
             return;
         };
         self.setDirty(false);
@@ -353,11 +360,11 @@ pub fn save(self: *Session) void {
 
     // Else written whole, moved over the file, which the document can't read on from
     doc.save(path, false) catch {
-        w.showDocError(tr("Couldn't save the PDF"));
+        w.showDocErrorFor(doc, tr("Couldn't save the PDF"));
         return;
     };
 
-    resume_monitor = false;
+    if (self.shown()) resume_monitor = false;
     self.setDirty(false);
     self.reload();
     self.updateCardSoon();
@@ -376,13 +383,13 @@ pub fn saveAs(self: *Session) void {
 
 fn onSaveAsChosen(self: *Session, dest: [:0]const u8) void {
     const w = self.window();
-    const doc = w.doc orelse return;
+    const doc = self.document() orelse return;
     if (dest.len == 0) return;
 
     self.watch(null);
     doc.save(dest, false) catch {
         self.watch(self.path);
-        w.showDocError(tr("Couldn't save the PDF"));
+        w.showDocErrorFor(doc, tr("Couldn't save the PDF"));
         return;
     };
 

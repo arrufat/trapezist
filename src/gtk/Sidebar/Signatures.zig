@@ -1,6 +1,5 @@
-//! The sidebar's Signatures tab: each certificate signature, whether it holds and how
-//! far it is trusted, as Properties says it. Only shown for signed documents; clicking
-//! one shows its field.
+//! The sidebar's Signatures tab, for signed documents: each signature and whether it
+//! holds; clicking one shows its field
 const Signatures = @This();
 
 const std = @import("std");
@@ -81,9 +80,8 @@ pub fn load(self: *Signatures, doc: ?*Document) void {
     self.show(sigs);
 }
 
-/// Check the signatures listed against the file at `path`, opened with `password`, and
-/// show them checked, telling the window if `opened`; the file is read on a thread of its
-/// own, as checking reads all of it
+/// Check the signatures listed against the file at `path` on another thread, as it's read
+/// whole, telling the window if `opened`
 pub fn check(self: *Signatures, io: std.Io, path: [:0]const u8, password: ?[:0]const u8, opened: bool) void {
     self.dropChecking();
     if (self.targets.items.len == 0) return;
@@ -118,8 +116,7 @@ fn show(self: *Signatures, sigs: []const Document.Signature) void {
     c.gtk_stack_page_set_visible(self.page, @intFromBool(sigs.len > 0));
 }
 
-/// The signatures of a file, checked on a thread of its own, shown back on the main one
-/// unless no longer wanted
+/// A file's signatures checked on another thread, shown on the main one if still wanted
 const Checking = struct {
     /// Main thread only; null once not wanted
     owner: ?*Signatures,

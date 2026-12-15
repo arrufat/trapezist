@@ -902,8 +902,13 @@ fn showUndoToast(self: *Window, msg: [*:0]const u8) void {
 /// Toast `msg` for a failed document change; MuPDF's reason goes to the log, as it is
 /// technical and in English only
 pub fn showDocError(self: *Window, msg: [*:0]const u8) void {
+    self.showDocErrorFor(self.doc, msg);
+}
+
+/// `showDocError` for `doc_opt`, which may be another tab's
+pub fn showDocErrorFor(self: *Window, doc_opt: ?*Document, msg: [*:0]const u8) void {
     self.showToast(msg);
-    const doc = self.doc orelse return;
+    const doc = doc_opt orelse return;
     const reason = doc.lastError();
     if (reason.len > 0) std.log.warn("{s}: {s}", .{ msg, reason });
     doc.clearError();
@@ -912,15 +917,21 @@ pub fn showDocError(self: *Window, msg: [*:0]const u8) void {
 /// Title is the PDF's title (else the file name), subtitle the file name or current
 /// chapter; a leading dot marks unsaved changes
 pub fn updateWindowTitle(self: *Window) void {
+    if (self.tab.session.path == null) return;
+    var title_buf: [256]u8 = undefined;
+    const title_z = self.tab.title(&title_buf);
+    c.adw_window_title_set_title(self.window_title, title_z.ptr);
+    c.gtk_window_set_title(cast(*c.GtkWindow, self.window), title_z.ptr);
+    self.updateWindowSubtitle();
+    self.tab.updatePage();
+}
+
+/// The chapter read under the title, else the file name when the title is the PDF's own
+fn updateWindowSubtitle(self: *Window) void {
     const path = self.tab.session.path orelse return;
     const basename = std.Io.Dir.path.basename(path);
     var meta_buf: [256]u8 = undefined;
     const doc_title = if (self.doc) |d| d.title(&meta_buf) else null;
-    var title_buf: [256]u8 = undefined;
-    const dot = if (self.tab.session.dirty) "• " else "";
-    const title_z = std.mem.printSentinel(&title_buf, "{s}{s}", .{ dot, doc_title orelse basename }, 0) catch "Trapezist";
-    c.adw_window_title_set_title(self.window_title, title_z.ptr);
-    c.gtk_window_set_title(cast(*c.GtkWindow, self.window), title_z.ptr);
     var sub_buf: [256]u8 = undefined;
     const outline = if (self.doc) |d| d.getOutline() else &.{};
     const chapter: ?[:0]const u8 = if (self.chapter) |i| if (i < outline.len) outline[i].title else null else null;
@@ -931,7 +942,6 @@ pub fn updateWindowTitle(self: *Window) void {
     else
         "";
     c.adw_window_title_set_subtitle(self.window_title, sub_z.ptr);
-    self.tab.updatePage();
 }
 
 /// Show or hide the header bar, the annotation tools and the floating buttons
@@ -1028,7 +1038,7 @@ fn updateChapter(self: *Window, scroll_y: f64) void {
     const found: ?usize = if (above == 0) null else marks[above - 1].outline_index;
     if (found == self.chapter) return;
     self.chapter = found;
-    self.updateWindowTitle();
+    self.updateWindowSubtitle();
     self.sidebar.followChapter(found);
 }
 
@@ -1130,13 +1140,23 @@ fn jumpToLocation(self: *Window, page_index: usize, y_pt: f32, record_history: b
     self.scrollToView(scroll.x, y, page_index);
 }
 
+/// `f` on every window
 fn forEachWindow(comptime f: fn (*Window) void) void {
+    forEachWindowCtx({}, struct {
+        fn call(_: void, w: *Window, _: void) void {
+            f(w);
+        }
+    }.call, {});
+}
+
+/// `f(ctx, w, arg)` on every window `w`
+pub fn forEachWindowCtx(ctx: anytype, comptime f: anytype, arg: anytype) void {
     const list = c.gtk_window_list_toplevels();
     defer c.g_list_free(list);
     var node: ?*c.GList = list;
     while (node) |n| : (node = n.next) {
-        const data = c.g_object_get_data(cast(*c.GObject, n.data), WINDOW_KEY) orelse continue;
-        f(cast(*Window, data));
+        const w = Window.of(cast(*c.GtkWindow, n.data)) orelse continue;
+        f(ctx, w, arg);
     }
 }
 

@@ -1,9 +1,6 @@
-//! Signing the window's document with a certificate, the card and the network kept off
-//! the main thread: a thread asks the issuers, the main thread saves the copy beside its
-//! place with a placeholder, a thread has the card sign it and the server timestamp it,
-//! then moves it into place. The window is insensitive meanwhile, its banner able to stop
-//! a reader or a server that hangs; stopped, or the document closed, the threads finish
-//! on their own, and a stopped one leaves no file.
+//! Signing the window's document with a certificate, the card and the network off the
+//! main thread: ask the issuers, save a copy with a placeholder, sign and timestamp it,
+//! move it into place. Stopped, the threads finish on their own and leave no file.
 const Signing = @This();
 
 const std = @import("std");
@@ -37,8 +34,7 @@ pending: ?Document.PendingSignature = null,
 saved: bool = false,
 /// Why signing the saved copy failed, if it did
 failure: ?SignError = null,
-/// Set by Stop: what the threads wait on from the network is canceled, and the copy
-/// isn't moved into place
+/// Set by Stop: network waits are canceled and the copy isn't moved into place
 stop: signing.Stop,
 
 const SignError = Document.SignError;
@@ -46,6 +42,10 @@ const SignError = Document.SignError;
 /// Sign `job` into `dest`; the job is now ours
 pub fn start(job: *SignWithCertificate.Job, dest: [:0]const u8) void {
     const w = job.window;
+    if (w.signing != null) {
+        job.deinit();
+        return;
+    }
     begin(job, dest) catch {
         job.deinit();
         w.showToast(tr("Couldn't sign the document"));
@@ -147,6 +147,7 @@ fn onStop(owner: *anyopaque) void {
 
 /// The document as before signing: without the placeholder, watched again
 fn restore(self: *Signing, w: *Window) void {
+    if (w.doc != self.job.doc) return;
     if (self.saved) w.tab.session.reload() else if (self.own_file) w.tab.session.watch(w.tab.session.path);
 }
 
@@ -176,13 +177,15 @@ fn finish(self: *Signing) void {
     if (r.revocation_failed) w.showToast(status.unrevoked());
 }
 
-/// Done with the window, which may be closing with the document unless `update_ui`: the
-/// threads finish alone
+/// Done with the window, which is closing unless `update_ui`; the threads finish alone
 pub fn release(self: *Signing, update_ui: bool) void {
     const w = self.window orelse return;
     self.window = null;
     w.signing = null;
-    if (!update_ui) return;
+    if (!update_ui) {
+        if (self.pending == null) _ = self.stop.set();
+        return;
+    }
     c.gtk_widget_set_sensitive(ui.cast(*c.GtkWidget, w.split_view), 1);
     w.progress.hide(self);
 }

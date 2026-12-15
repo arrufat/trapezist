@@ -76,7 +76,6 @@ extern "C" {
     DO(pdf_annot_line, (fz_context *fz, pdf_annot *annot, fz_point *a, fz_point *b), (fz, annot, a, b)) \
     DO(pdf_update_annot, (fz_context *fz, pdf_annot *annot), (fz, annot)) \
     DO(pdf_toggle_widget, (fz_context *fz, pdf_annot *annot), (fz, annot)) \
-    DO(pdf_create_field_name, (fz_context *fz, pdf_document *doc, const char *prefix, char *buf, size_t len), (fz, doc, prefix, buf, len)) \
     DO(pdf_apply_redaction, (fz_context *fz, pdf_annot *annot, pdf_redact_options *opts), (fz, annot, opts)) \
     DO(pdf_delete_annot, (fz_context *fz, pdf_page *page, pdf_annot *annot), (fz, page, annot)) \
     DO(pdf_update_page, (fz_context *fz, pdf_page *page), (fz, page)) \
@@ -96,7 +95,6 @@ extern "C" {
     DO(pdf_dict_put_date, (fz_context *fz, pdf_obj *obj, pdf_obj *key, int64_t t), (fz, obj, key, t)) \
     DO(pdf_update_stream, (fz_context *fz, pdf_document *doc, pdf_obj *ref, fz_buffer *buf, int compressed), (fz, doc, ref, buf, compressed)) \
     DO(fz_fill_text, (fz_context *fz, fz_device *dev, const fz_text *text, fz_matrix ctm, fz_colorspace *cs, const float *color, float alpha, fz_color_params params), (fz, dev, text, ctm, cs, color, alpha, params)) \
-    DO(pdf_dict_put_matrix, (fz_context *fz, pdf_obj *obj, pdf_obj *key, fz_matrix m), (fz, obj, key, m)) \
     DO(pdf_dict_puts, (fz_context *fz, pdf_obj *obj, const char *key, pdf_obj *val), (fz, obj, key, val)) \
     GET(fz_device *, pdf_page_write, (fz_context *fz, pdf_document *doc, fz_rect mediabox, pdf_obj **res, fz_buffer **contents), (fz, doc, mediabox, res, contents)) \
     GET(fz_text *, fz_new_text, (fz_context *fz), (fz)) \
@@ -194,7 +192,6 @@ extern "C" {
     GET(int, pdf_find_version_for_obj, (fz_context *fz, pdf_document *doc, pdf_obj *obj), (fz, doc, obj)) \
     GET(int, pdf_count_versions, (fz_context *fz, pdf_document *doc), (fz, doc)) \
     GET(int, pdf_count_unsaved_versions, (fz_context *fz, pdf_document *doc), (fz, doc)) \
-    GET(int, pdf_signature_byte_range, (fz_context *fz, pdf_document *doc, pdf_obj *signature, fz_range *byte_range), (fz, doc, signature, byte_range)) \
     GET(size_t, pdf_signature_contents, (fz_context *fz, pdf_document *doc, pdf_obj *field, char **contents), (fz, doc, field, contents)) \
     GET(fz_stream *, pdf_signature_hash_bytes, (fz_context *fz, pdf_document *doc, pdf_obj *field), (fz, doc, field)) \
     GET(int, pdf_signature_incremental_change_since_signing, (fz_context *fz, pdf_document *doc, pdf_obj *signature), (fz, doc, signature)) \

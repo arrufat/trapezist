@@ -1192,22 +1192,42 @@ pub const RemoveSignatureError = error{
     OutOfMemory,
 } || OpenError;
 
+/// `pdf` unlocked with `password_z` if it needs it, to read without loading its pages
+fn authPdf(fz: *mc.fz_context, pdf: *mc.pdf_document, password_z: ?[:0]const u8) OpenError!Read {
+    if ((mupdf.call(fz, .pdf_needs_password, .{pdf}) catch return error.OpenFailed) != 0) {
+        const ok = if (Files.cPassword(password_z)) |p|
+            (mupdf.call(fz, .pdf_authenticate_password, .{ pdf, p }) catch return error.OpenFailed) != 0
+        else
+            false;
+        if (!ok) return error.NeedsPassword;
+    }
+    return .{ .fz = fz, .doc = &pdf.super, .pdf = pdf };
+}
+
 /// The PDF `src_path_z` without its latest signature, as `Signature.removable` says,
 /// written to `dest_path_z`, which may be the same: the file as it was before it was
 /// signed, byte for byte, so the other signatures hold as they did. Paths are absolute.
 pub fn removeLatestSignatureFile(allocator: Allocator, io: Io, src_path_z: [:0]const u8, dest_path_z: [:0]const u8, password_z: ?[:0]const u8) RemoveSignatureError!void {
-    var err_buf: [256]u8 = @splat(0);
-    const doc = try open(allocator, io, src_path_z, password_z, &err_buf);
-    defer doc.deinit();
-    if (!doc.isPdf()) return error.NotPdf;
-    const latest = (doc.read(doc.root_ctx, Read.removableSignature, .{}) catch return error.NotRemovable) orelse return error.NotRemovable;
-
     const bytes = Io.Dir.cwd().readFileAlloc(io, src_path_z, allocator, .unlimited) catch |e| return switch (e) {
         error.OutOfMemory => error.OutOfMemory,
-        else => error.SaveFailed,
+        else => error.OpenFailed,
     };
     defer allocator.free(bytes);
-    const end = try versionBefore(allocator, io, bytes[0..@min(latest.start, bytes.len)], password_z, latest.signed - 1) orelse return error.NoVersionBefore;
+
+    const ctx = mupdf.Ctx.init(0) orelse return error.ContextInitFailed;
+    defer ctx.deinit();
+    const fz = mupdf.context(ctx);
+
+    const latest = blk: {
+        const stm = (mupdf.call(fz, .fz_open_memory, .{ bytes.ptr, bytes.len }) catch return error.OpenFailed) orelse return error.OpenFailed;
+        defer mc.fz_drop_stream(fz, stm);
+        const pdf = (mupdf.call(fz, .pdf_open_document_with_stream, .{stm}) catch return error.OpenFailed) orelse return error.OpenFailed;
+        defer mc.pdf_drop_document(fz, pdf);
+        const r = try authPdf(fz, pdf, password_z);
+        break :blk (r.removableSignature() catch return error.NotRemovable) orelse return error.NotRemovable;
+    };
+
+    const end = versionBefore(fz, bytes[0..@min(latest.start, bytes.len)], password_z, latest.prior) orelse return error.NoVersionBefore;
 
     const work = Files.Beside.init(io, dest_path_z) catch return error.SaveFailed;
     errdefer work.abandon(io);
@@ -1218,7 +1238,7 @@ pub fn removeLatestSignatureFile(allocator: Allocator, io: Io, src_path_z: [:0]c
 /// Where the version of the file before `head`, all of it up to a signature's value,
 /// ends: after the last end-of-file marker in it that ends a file MuPDF opens whole with
 /// `signed` signatures. A marker may be in a stream's bytes, so a few are tried.
-fn versionBefore(allocator: Allocator, io: Io, head: []const u8, password_z: ?[:0]const u8, signed: usize) error{OutOfMemory}!?usize {
+fn versionBefore(fz: *mc.fz_context, head: []const u8, password_z: ?[:0]const u8, signed: usize) ?usize {
     const marker = "%%EOF";
     var tries: usize = 0;
     var before = head.len;
@@ -1229,24 +1249,20 @@ fn versionBefore(allocator: Allocator, io: Io, head: []const u8, password_z: ?[:
         // Its line's end is the version's
         if (end < head.len and head[end] == '\r') end += 1;
         if (end < head.len and head[end] == '\n') end += 1;
-        if (try opensWith(allocator, io, head[0..end], password_z, signed)) return end;
+        if (opensWith(fz, head[0..end], password_z, signed)) return end;
     }
     return null;
 }
 
 /// Whether `bytes` open as a PDF without repair, with `signed` signatures
-fn opensWith(allocator: Allocator, io: Io, bytes: []const u8, password_z: ?[:0]const u8, signed: usize) error{OutOfMemory}!bool {
-    const copy: [*]u8 = @ptrCast(std.c.malloc(bytes.len) orelse return error.OutOfMemory);
-    @memcpy(copy[0..bytes.len], bytes);
-    var err_buf: [256]u8 = @splat(0);
-    const doc = openSource(allocator, io, .{ .memory = .{ .data = copy, .len = bytes.len, .magic = "doc.pdf" } }, password_z, .{}, default_store, &err_buf) catch |e| return switch (e) {
-        error.OutOfMemory => error.OutOfMemory,
-        else => false,
-    };
-    defer doc.deinit();
-    if (!doc.isPdf()) return false;
-    const count = doc.read(doc.root_ctx, Read.signedCount, .{}) catch return false;
-    return count == signed and !doc.read(doc.root_ctx, Read.wasRepaired, .{});
+fn opensWith(fz: *mc.fz_context, bytes: []const u8, password_z: ?[:0]const u8, signed: usize) bool {
+    const stm = (mupdf.call(fz, .fz_open_memory, .{ bytes.ptr, bytes.len }) catch return false) orelse return false;
+    defer mc.fz_drop_stream(fz, stm);
+    const pdf = (mupdf.call(fz, .pdf_open_document_with_stream, .{stm}) catch return false) orelse return false;
+    defer mc.pdf_drop_document(fz, pdf);
+    const r = authPdf(fz, pdf, password_z) catch return false;
+    const count = r.signedCount() catch return false;
+    return count == signed and !r.wasRepaired();
 }
 
 pub const RecognizeFileOptions = struct {
@@ -1431,10 +1447,15 @@ pub fn signedBy(self: *Document, cert: signing.Certificate) ?SignedBefore {
 
 /// `signedBy` of the document at `path_z`, not open
 pub fn signedByFile(allocator: Allocator, io: Io, path_z: [:0]const u8, password_z: ?[:0]const u8, cert: signing.Certificate) OpenError!?SignedBefore {
-    var err_buf: [256]u8 = @splat(0);
-    const doc = try open(allocator, io, path_z, password_z, &err_buf);
-    defer doc.deinit();
-    return doc.signedBy(cert);
+    _ = allocator;
+    _ = io;
+    const ctx = mupdf.Ctx.init(0) orelse return error.ContextInitFailed;
+    defer ctx.deinit();
+    const fz = mupdf.context(ctx);
+    const pdf = (mupdf.call(fz, .pdf_open_document, .{path_z.ptr}) catch return error.OpenFailed) orelse return error.OpenFailed;
+    defer mc.pdf_drop_document(fz, pdf);
+    const r = try authPdf(fz, pdf, password_z);
+    return r.signedBy(cert) catch null;
 }
 
 pub fn freeSignatures(allocator: Allocator, items: []const Signature) void {
@@ -3719,7 +3740,6 @@ pub fn signWithCertificate(self: *Document, page_index: usize, target: SignTarge
 /// As `signWithCertificate`, with `signer` from `prepareSigner`, as for signing many
 /// documents having asked the issuers once
 pub fn signWithSigner(self: *Document, page_index: usize, target: SignTarget, cert: signing.Certificate, signer: signing.Prepared, opts: SignOptions, dest_path_z: [:0]const u8) SignError!SignResult {
-    if (opts.once and self.signedBy(cert) != null) return error.SignedAlready;
     var pending: PendingSignature = try .save(self, page_index, target, cert, signer, opts, dest_path_z);
     pending.complete(self.allocator, .{ .io = self.io }, signer, opts.timestamp_url) catch |e| {
         pending.abandon(self.io);
@@ -3779,6 +3799,7 @@ fn signerError(e: signing.SignerError) SignError {
 
 /// As `signWithCertificate`, signing with `signer`, from `cert`
 pub fn signPrepared(self: *Document, page_index: usize, target: SignTarget, cert: signing.Certificate, signer: signing.Prepared, opts: SignOptions, dest_path_z: [:0]const u8) SignError!SignResult {
+    if (opts.once and self.signedBy(cert) != null) return error.SignedAlready;
     const incremental = self.canSaveIncrementally();
     if (!incremental and (self.read(self.root_ctx, Read.isSigned, .{}) catch return error.SignFailed)) return error.WouldBreakSignatures;
     const info = cert.info(self.allocator) catch |e| return keepOom(e, error.SignFailed);

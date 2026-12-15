@@ -979,6 +979,12 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
         if (job.reason()) |r| std.log.warn("task failed: {s}", .{r});
         if (job.task == .compare) {
             if (job.compare_err) |err| if (compareErrorMessage(err)) |msg| return w.showToast(msg);
+        } else if (job.task == .sign) {
+            if (job.sign_err) |err| switch (err) {
+                error.Revoked => return w.showToast(tr("The certificate was revoked by its issuer, so it can't sign")),
+                error.WouldBreakSignatures => return w.showToast(tr("This document can only be saved whole, which would break its signatures")),
+                else => {},
+            };
         }
         return w.showToast(tr("Couldn't write the file"));
     }

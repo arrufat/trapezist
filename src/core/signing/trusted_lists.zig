@@ -1,7 +1,6 @@
-//! The EU Trusted Lists' qualified certificate authorities, mostly missing from systems'
-//! roots: a country's fetched when a signature's chain names it, and kept in a cache.
-//! The lists' XML signatures aren't checked: they come over HTTPS from the hosts the
-//! EU's list of lists names.
+//! The EU Trusted Lists' qualified authorities, which system roots mostly lack: a
+//! country's fetched when a chain names it, and cached. Their XML signatures aren't
+//! checked; they come over HTTPS from the hosts the EU's list of lists names.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -26,12 +25,16 @@ const territories = [_]*const [2]u8{
 /// The territory of `country`, a certificate name's C, if it has a list
 pub fn territoryOf(country: []const u8) ?usize {
     // ISO 3166's GR is EL in the EU's lists
-    const code = if (std.mem.eql(u8, country, "GR")) "EL" else country;
-    for (territories, 0..) |t, i| if (std.mem.eql(u8, t, code)) return i;
+    const code = if (std.ascii.eqlIgnoreCase(country, "GR")) "EL" else country;
+    for (territories, 0..) |t, i| if (std.ascii.eqlIgnoreCase(t, code)) return i;
     return null;
 }
 
 var lock: mupdf.Mutex = .{};
+/// Held while the list of lists is fetched, so it is fetched once
+var lotl_lock: mupdf.Mutex = .{};
+/// Held while a territory loads, so another thread asking for it waits
+var territory_locks: [territories.len]mupdf.Mutex = @splat(.{});
 /// Territories loaded, or tried, this process
 var tried: std.StaticBitSet(territories.len) = .empty;
 /// Where each territory's list is, from the list of lists once it was read this process
@@ -48,23 +51,56 @@ pub fn setCacheDir(dir: []const u8) void {
     dir_len = dir.len;
 }
 
-/// `territory`'s authorities, PEM-encoded: kept if fresh, else fetched and kept, else as
-/// kept before. Null if none, or once a process already; waits while another thread
-/// loads. Caller frees.
-pub fn load(allocator: Allocator, fz: *mc.fz_context, online: Online, territory: usize) error{OutOfMemory}!?[]u8 {
-    lock.lock();
-    defer lock.unlock();
-    if (tried.isSet(territory)) return null;
-    tried.set(territory);
+/// `territory`'s authorities, PEM, to `on_pem`: cached if fresh, else fetched, else
+/// cached stale. Once a process; waits while another thread loads it.
+pub fn load(allocator: Allocator, fz: *mc.fz_context, online: Online, territory: usize, on_pem: anytype) @typeInfo(@TypeOf(on_pem)).@"fn".return_type.? {
+    territory_locks[territory].lock();
+    defer territory_locks[territory].unlock();
+
+    var local_dir: [dir_buf.len]u8 = undefined;
+    var local_len: usize = 0;
+    {
+        lock.lock();
+        defer lock.unlock();
+        if (tried.isSet(territory)) return;
+        local_len = dir_len;
+        @memcpy(local_dir[0..local_len], dir_buf[0..local_len]);
+    }
+
     const io = online.io;
     var path_buf: [dir_buf.len + 16]u8 = undefined;
-    const path = if (dir_len > 0) std.fmt.bufPrint(&path_buf, "{s}/eu-{s}.pem", .{ dir_buf[0..dir_len], territories[territory] }) catch unreachable else null;
-    if (path) |p| if (fresh(io, p)) if (read(io, allocator, p)) |pem| return pem;
+    const path = if (local_len > 0) std.fmt.bufPrint(&path_buf, "{s}/eu-{s}.pem", .{ local_dir[0..local_len], territories[territory] }) catch unreachable else null;
+    if (path) |p| if (fresh(io, p)) if (read(io, allocator, p)) |pem| {
+        defer allocator.free(pem);
+        try on_pem(pem);
+        markTried(territory);
+        return;
+    };
     if (fetch(allocator, fz, online, territory)) |got| {
-        if (got) |pem| if (path) |p| keep(io, p, pem);
-        return got;
-    } else |e| if (e == error.OutOfMemory) return error.OutOfMemory;
-    return if (path) |p| read(io, allocator, p) else null;
+        if (got) |pem| {
+            defer allocator.free(pem);
+            if (path) |p| keep(io, p, pem);
+            try on_pem(pem);
+        }
+        markTried(territory);
+        return;
+    } else |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Canceled => return,
+        else => {},
+    }
+    if (path) |p| if (read(io, allocator, p)) |pem| {
+        defer allocator.free(pem);
+        try on_pem(pem);
+    };
+    markTried(territory);
+}
+
+/// `territory` loaded, or tried: not again this process
+fn markTried(territory: usize) void {
+    lock.lock();
+    defer lock.unlock();
+    tried.set(territory);
 }
 
 fn fresh(io: std.Io, path: []const u8) bool {
@@ -84,12 +120,16 @@ fn keep(io: std.Io, path: []const u8, pem: []const u8) void {
 }
 
 fn fetch(allocator: Allocator, fz: *mc.fz_context, online: Online, territory: usize) !?[]u8 {
-    if (list_urls == null) {
-        const lotl = try online.fetch(online.io, allocator, lotl_url, null);
-        defer allocator.free(lotl);
-        list_urls = try listUrls(std.heap.c_allocator, fz, lotl);
-    }
-    const url = list_urls.?[territory] orelse return null;
+    const url = blk: {
+        lotl_lock.lock();
+        defer lotl_lock.unlock();
+        if (list_urls == null) {
+            const lotl = try online.fetch(online.io, allocator, lotl_url, null);
+            defer allocator.free(lotl);
+            list_urls = try listUrls(std.heap.c_allocator, fz, lotl);
+        }
+        break :blk list_urls.?[territory] orelse return null;
+    };
     const list = try online.fetch(online.io, allocator, url, null);
     defer allocator.free(list);
     return authorities(allocator, fz, list);
@@ -104,17 +144,14 @@ fn listUrls(allocator: Allocator, fz: *mc.fz_context, lotl: []const u8) ![territ
     var it = mc.fz_xml_find_dfs(mc.fz_xml_root(xml), "OtherTSLPointer", null, null);
     while (it) |p| : (it = mc.fz_xml_find_next_dfs(p, "OtherTSLPointer", null, null)) {
         if (!std.mem.eql(u8, textIn(p, "MimeType"), tsl_mime)) continue;
-        const t = for (territories, 0..) |code, i| {
-            if (std.mem.eql(u8, textIn(p, "SchemeTerritory"), code)) break i;
-        } else continue;
+        const t = territoryOf(textIn(p, "SchemeTerritory")) orelse continue;
         const url = textIn(p, "TSLLocation");
         if (urls[t] == null and url.len > 0) urls[t] = try allocator.dupe(u8, url);
     }
     return urls;
 }
 
-/// The certificates of the qualified authorities `list` grants, PEM-encoded; null if
-/// none. Caller frees.
+/// The authorities `list` grants, PEM; null if none. Caller frees.
 fn authorities(allocator: Allocator, fz: *mc.fz_context, list: []const u8) !?[]u8 {
     const xml = try mupdf.parseXml(fz, list, false);
     defer mc.fz_drop_xml(fz, xml);
@@ -127,7 +164,9 @@ fn authorities(allocator: Allocator, fz: *mc.fz_context, list: []const u8) !?[]u
         const identity = mc.fz_xml_find_down(info, "ServiceDigitalIdentity") orelse continue;
         var cert = mc.fz_xml_find_dfs_top(identity, "X509Certificate", null, null, identity);
         while (cert) |x| : (cert = mc.fz_xml_find_next_dfs_top(x, "X509Certificate", null, null, identity)) {
-            try writePem(&out.writer, text(x));
+            const b64 = text(x);
+            if (b64.len == 0) continue;
+            try writePem(&out.writer, b64);
         }
     }
     if (out.written().len == 0) return null;
@@ -162,8 +201,7 @@ fn text(element: ?*mc.fz_xml) []const u8 {
     return std.mem.trim(u8, std.mem.span(t), &std.ascii.whitespace);
 }
 
-/// A list of lists naming `url` for LI, and LI's list granting `der`'s authority, for
-/// tests; caller frees
+/// For tests: a list of lists naming `url` for LI, and LI's list granting `der`; caller frees
 pub fn testLists(allocator: Allocator, url: []const u8, b64: []const u8) !struct { lotl: []u8, list: []u8 } {
     const lotl = try std.fmt.allocPrint(allocator,
         \\<?xml version="1.0" encoding="UTF-8"?>

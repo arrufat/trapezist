@@ -1,5 +1,4 @@
-//! A tool writing new files from files on disk, on its own thread with its own MuPDF
-//! context, as the document may close meanwhile
+//! A tool writing new files from files on disk, on its own thread and MuPDF context
 const Job = @This();
 
 const std = @import("std");
@@ -22,11 +21,9 @@ pub const Task = union(enum) {
     split: struct { opts: tools.split.Options, page_count: usize },
     /// The old and new versions compared in a report at `dest`
     compare: Document.Files.CompareLabels,
-    /// Each source in another format: `dest` for one, else into the folder `dest`; images
-    /// always into the folder
+    /// Each source in another format, likewise; images always into the folder
     export_files: struct { opts: tools.convert.Options, page_count: usize },
-    /// Each source with its text read and laid over it: `dest` for one, else into the
-    /// folder `dest`
+    /// Each source with its text read and laid over it, likewise
     recognize: recognize.Options,
     /// Each source without the text Recognize Text laid over it, likewise
     remove_recognized,
@@ -75,6 +72,8 @@ unstamped: usize = 0,
 unrevoked: usize = 0,
 compare_summary: Document.Files.CompareSummary = .{},
 compare_err: ?Document.Files.CompareError = null,
+/// Sign with Certificate: the first error with a message of its own
+sign_err: ?(Document.SignError || Document.OpenError) = null,
 message: [256]u8 = @splat(0),
 /// Recognize Text: sources done
 done: std.atomic.Value(usize) = .init(0),
@@ -199,6 +198,7 @@ fn runSign(job: *Job, batch: *const SignWithCertificate.Chosen) void {
     // The issuers asked once, for all
     const signer = job.stop.run(Document.prepareSigner, .{ job.io, batch.cert }) catch |err| {
         std.log.warn("couldn't sign: {s}", .{@errorName(err)});
+        job.sign_err = err;
         job.failed = job.sources.len;
         return;
     };
@@ -213,8 +213,11 @@ fn runSign(job: *Job, batch: *const SignWithCertificate.Chosen) void {
             opts.once = j.sources.len > 1;
             // A server that failed once isn't asked again for each of the rest
             if (j.unstamped > 0) opts.timestamp_url = null;
-            const signed = j.stop.run(Document.signFile, .{ std.heap.c_allocator, j.io, src, dest, pw, b.chosen.cert, b.signer, opts }) catch |err|
-                return if (err == error.SignedAlready) error.Skipped else err;
+            const signed = j.stop.run(Document.signFile, .{ std.heap.c_allocator, j.io, src, dest, pw, b.chosen.cert, b.signer, opts }) catch |err| {
+                if (err == error.SignedAlready) return error.Skipped;
+                if (j.sign_err == null) j.sign_err = err;
+                return err;
+            };
             if (signed.timestamp_failed) j.unstamped += 1;
             if (signed.revocation_failed) j.unrevoked += 1;
         }

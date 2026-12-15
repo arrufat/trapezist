@@ -674,23 +674,30 @@ pub fn signatures(self: Read, allocator: Allocator, checking: ?signing.CheckOpti
         opts: ?signing.CheckOptions,
         list: std.ArrayList(Document.Signature) = .empty,
         versions: std.ArrayList(c_int) = .empty,
+        fields: std.ArrayList(*mupdf.Obj) = .empty,
 
         fn visit(c: *@This(), p: *mc.pdf_document, field: *mupdf.Obj) Error!bool {
+            try c.list.ensureUnusedCapacity(c.allocator, 1);
             try c.versions.ensureUnusedCapacity(c.allocator, 1);
-            try c.list.append(c.allocator, try c.read.signature(c.allocator, p, field, c.opts));
+            try c.fields.ensureUnusedCapacity(c.allocator, 1);
+            const sig = try c.read.signature(c.allocator, p, field, c.opts);
+            c.list.appendAssumeCapacity(sig);
             c.versions.appendAssumeCapacity(try c.read.versionOf(p, field));
+            c.fields.appendAssumeCapacity(field);
             return false;
         }
     };
     var collect: Collect = .{ .read = self, .allocator = allocator, .opts = opts };
     defer collect.versions.deinit(allocator);
+    defer collect.fields.deinit(allocator);
     errdefer {
         for (collect.list.items) |s| s.deinit(allocator);
         collect.list.deinit(allocator);
     }
     _ = try self.eachSigned(pdf, &collect, Collect.visit);
     if (latestOf(collect.versions.items)) |i| {
-        collect.list.items[i].removable = collect.versions.items[i] < try self.oldestVersion(pdf);
+        collect.list.items[i].removable = collect.versions.items[i] < try self.oldestVersion(pdf) and
+            (try self.slotOf(collect.fields.items[i])) != null;
     }
     return collect.list.toOwnedSlice(allocator);
 }
@@ -718,8 +725,8 @@ fn oldestVersion(self: Read, pdf: *mc.pdf_document) Error!c_int {
 
 /// The latest signature, if it can be removed by going back to the version before it
 /// (see `Document.Signature.removable`): where its signed value starts, and how many
-/// signatures there are
-pub const Removable = struct { start: u64, signed: usize };
+/// signatures belong to strictly older revisions
+pub const Removable = struct { start: u64, prior: usize };
 
 pub fn removableSignature(self: Read) Error!?Removable {
     const pdf = self.pdf orelse return null;
@@ -727,14 +734,24 @@ pub fn removableSignature(self: Read) Error!?Removable {
         read: Read,
         field: ?*mupdf.Obj = null,
         version: c_int = -1,
-        signed: usize = 0,
+        prior: usize = 0,
+        at_latest: usize = 0,
 
         fn visit(l: *@This(), p: *mc.pdf_document, field: *mupdf.Obj) Error!bool {
-            l.signed += 1;
             const v = try l.read.versionOf(p, field);
-            if (v >= 0 and (l.field == null or v < l.version)) {
+            if (v < 0) {
+                l.prior += 1;
+                return false;
+            }
+            if (l.field == null or v < l.version) {
+                l.prior += l.at_latest;
                 l.field = field;
                 l.version = v;
+                l.at_latest = 1;
+            } else if (v == l.version) {
+                l.at_latest += 1;
+            } else {
+                l.prior += 1;
             }
             return false;
         }
@@ -744,7 +761,7 @@ pub fn removableSignature(self: Read) Error!?Removable {
     const field = latest.field orelse return null;
     if (latest.version >= try self.oldestVersion(pdf)) return null;
     const slot = try self.slotOf(field) orelse return null;
-    return .{ .start = slot.start, .signed = latest.signed };
+    return .{ .start = slot.start, .prior = latest.prior };
 }
 
 /// How many signature fields are signed
@@ -783,10 +800,16 @@ pub fn signedBy(self: Read, cert: signing.Certificate) Error!?Document.SignedBef
         found: ?Document.SignedBefore = null,
 
         fn visit(f: *@This(), p: *mc.pdf_document, field: *mupdf.Obj) Error!bool {
-            const der = try f.read.signatureContents(p, field) orelse return false;
+            const der = (f.read.signatureContents(p, field) catch |e| switch (e) {
+                error.OutOfMemory => return error.OutOfMemory,
+                error.MuPdf => return false,
+            }) orelse return false;
             defer mc.fz_free(f.read.fz, der.ptr);
             if (!signing.signedBy(der, f.cert)) return false;
-            const date = try f.read.signedDate(try mupdf.get(f.read.fz, field, "V"));
+            const date = blk: {
+                const v = mupdf.get(f.read.fz, field, "V") catch break :blk null;
+                break :blk f.read.signedDate(v) catch null;
+            };
             if (f.found == null or (date orelse 0) > (f.found.?.date orelse 0)) f.found = .{ .date = date };
             return false;
         }
@@ -827,9 +850,9 @@ fn loadDss(self: Read, allocator: Allocator, pdf: *mc.pdf_document, dss: *signin
     inline for (.{ .{ "Certs", .cert }, .{ "OCSPs", .ocsp }, .{ "CRLs", .crl } }) |entry| {
         const list = try mupdf.getPath(fz, store, entry[0]);
         for (0..try mupdf.arrayLen(fz, list)) |i| {
-            const obj = try mupdf.arrayGet(fz, list, i) orelse continue;
-            if (try self.call(.pdf_is_stream, .{obj}) == 0) continue;
-            const buf = try self.call(.pdf_load_stream, .{obj}) orelse continue;
+            const obj = (mupdf.arrayGet(fz, list, i) catch continue) orelse continue;
+            if ((self.call(.pdf_is_stream, .{obj}) catch continue) == 0) continue;
+            const buf = (self.call(.pdf_load_stream, .{obj}) catch continue) orelse continue;
             defer mc.fz_drop_buffer(fz, buf);
             var data: [*c]u8 = null;
             const len = mc.fz_buffer_storage(fz, buf, &data);

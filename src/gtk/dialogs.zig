@@ -75,6 +75,7 @@ pub fn showMessage(parent: *c.GtkWidget, heading: [*:0]const u8, body: [*:0]cons
     present(alert, parent);
 }
 
+/// Ask for a document's password, saying why in `body`
 pub fn promptPassword(
     parent: *c.GtkWidget,
     body: [*:0]const u8,
@@ -82,7 +83,19 @@ pub fn promptPassword(
     target: *T,
     comptime onSubmit: fn (*T, [:0]const u8) void,
 ) void {
-    prompt(parent, .{ .heading = tr("Password Required"), .body = body, .accept = tr("_Unlock"), .password = true }, T, target, onSubmit);
+    prompt(parent, .{ .heading = tr("Password Required"), .body = body, .accept = tr("_Unlock"), .password = true }, T, target, onSubmit, null);
+}
+
+/// As `promptPassword`, `onCancel` running if it's dismissed with no password given
+pub fn promptPasswordCancelable(
+    parent: *c.GtkWidget,
+    body: [*:0]const u8,
+    comptime T: type,
+    target: *T,
+    comptime onSubmit: fn (*T, [:0]const u8) void,
+    comptime onCancel: fn (*T) void,
+) void {
+    prompt(parent, .{ .heading = tr("Password Required"), .body = body, .accept = tr("_Unlock"), .password = true }, T, target, onSubmit, onCancel);
 }
 
 /// `onSubmit` runs after the dialog closes, so focus changes it makes stick; never with
@@ -96,7 +109,7 @@ pub fn promptText(
     target: *T,
     comptime onSubmit: fn (*T, [:0]const u8) void,
 ) void {
-    prompt(parent, .{ .heading = heading, .accept = accept, .text = text }, T, target, onSubmit);
+    prompt(parent, .{ .heading = heading, .accept = accept, .text = text }, T, target, onSubmit, null);
 }
 
 /// As `promptText`, with `body` under the heading
@@ -109,7 +122,7 @@ pub fn promptTextAbout(
     target: *T,
     comptime onSubmit: fn (*T, [:0]const u8) void,
 ) void {
-    prompt(parent, .{ .heading = heading, .body = body, .accept = accept }, T, target, onSubmit);
+    prompt(parent, .{ .heading = heading, .body = body, .accept = accept }, T, target, onSubmit, null);
 }
 
 const Prompt = struct {
@@ -126,37 +139,48 @@ fn prompt(
     comptime T: type,
     target: *T,
     comptime onSubmit: fn (*T, [:0]const u8) void,
+    comptime onCancel: ?fn (*T) void,
 ) void {
     const State = struct {
         entry: *c.GtkWidget,
         target: *T,
         /// Owned
         accepted: ?[:0]u8 = null,
+        responded: bool = false,
         /// Without animations, "closed" comes before "response"
         is_closed: bool = false,
+        settled: bool = false,
 
         fn response(_: *c.AdwAlertDialog, name: [*:0]const u8, data: ?*anyopaque) callconv(.c) void {
             const self = ui.cast(*@This(), data.?);
-            if (self.accepted != null or std.mem.orderZ(u8, name, "accept") != .eq) return;
-            const value = std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, self.entry)));
-            if (value.len > 0) self.accepted = gpa.dupeSentinel(u8, value, 0) catch null;
-            if (self.is_closed) self.submit();
+            if (self.responded) return;
+            self.responded = true;
+            if (std.mem.orderZ(u8, name, "accept") == .eq) {
+                const value = std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, self.entry)));
+                if (value.len > 0) self.accepted = gpa.dupeSentinel(u8, value, 0) catch null;
+            }
+            if (self.is_closed) self.settle();
         }
 
         fn closed(_: *c.AdwDialog, data: ?*anyopaque) callconv(.c) void {
             const self = ui.cast(*@This(), data.?);
             self.is_closed = true;
-            self.submit();
+            if (self.responded) self.settle();
         }
 
-        fn submit(self: *@This()) void {
-            const value = self.accepted orelse return;
-            self.accepted = null;
-            defer {
-                std.crypto.secureZero(u8, value);
-                gpa.free(value);
+        fn settle(self: *@This()) void {
+            if (self.settled) return;
+            self.settled = true;
+            if (self.accepted) |value| {
+                self.accepted = null;
+                defer {
+                    std.crypto.secureZero(u8, value);
+                    gpa.free(value);
+                }
+                onSubmit(self.target, value);
+            } else if (onCancel) |cancel| {
+                cancel(self.target);
             }
-            onSubmit(self.target, value);
         }
 
         /// With the dialog, as either signal may come last

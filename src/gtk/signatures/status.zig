@@ -1,5 +1,4 @@
-//! How a certificate signature reads, as Properties and the sidebar show it: who signed,
-//! whether it holds and how far it is trusted, and an icon for that
+//! A certificate signature's text and icon, for Properties and the sidebar
 const std = @import("std");
 const Document = @import("core").Document;
 const signing = @import("core").signing;
@@ -7,8 +6,7 @@ const i18n = @import("../i18n.zig");
 const ui = @import("../ui.zig");
 const tr = i18n.tr;
 
-/// The certificate's name, which the signature proves, over the one it gives, then its
-/// field's
+/// The certificate's name, else the one the signature gives, else its field's
 pub fn signer(sig: Document.Signature) [*:0]const u8 {
     if (sig.check) |ch| if (ch.signer) |s| if (s.display_name.len > 0) return s.display_name.ptr;
     if (sig.signer) |s| return s.ptr;
@@ -49,8 +47,8 @@ pub fn line(buf: []u8, ch: signing.Check) [:0]const u8 {
     };
 }
 
-/// Each line saying more of `sig`, to `emit(ctx, line, more)`: whether it holds, then, `more`,
-/// when, why, with `where` where, and whether the file changed since
+/// The lines describing `sig`, to `emit(ctx, line, more)`: whether it holds, when, why,
+/// where, and whether the file changed since
 pub fn eachLine(sig: Document.Signature, where: bool, ctx: anytype, comptime emit: fn (@TypeOf(ctx), [:0]const u8, bool) void) void {
     var buf: [256]u8 = undefined;
     if (sig.check) |ch| emit(ctx, line(&buf, ch), false);
@@ -113,8 +111,8 @@ pub fn changedLine(sig: Document.Signature) ?[:0]const u8 {
         tr("The document is unchanged since this signature"));
 }
 
-/// An error for a broken signature, a warning for one not fully trusted or changed
-/// since, a check mark for the rest; none if it wasn't checked and isn't changed
+/// Error if broken, warning if not fully trusted or changed since, else a check mark;
+/// none if unchecked and unchanged
 pub fn icon(sig: Document.Signature) ?[*:0]const u8 {
     const changed = sig.changed orelse false;
     const ch = sig.check orelse return if (changed) "dialog-warning-symbolic" else null;

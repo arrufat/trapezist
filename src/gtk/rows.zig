@@ -199,6 +199,7 @@ pub fn buttonRow(parent: anytype, title: [*:0]const u8, label: [*:0]const u8) st
 /// clears the file; show the file with `setFile`
 pub fn fileRow(parent: anytype, title: [*:0]const u8, clear_tip: [*:0]const u8) struct { row: *c.AdwActionRow, choose: *c.GtkWidget, clear: *c.GtkWidget } {
     const row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
+    c.adw_preferences_row_set_use_markup(ui.cast(*c.AdwPreferencesRow, row), 0);
     const clear = ui.iconButton("edit-clear-symbolic", clear_tip, &.{"flat"});
     c.gtk_widget_set_valign(clear, c.GTK_ALIGN_CENTER);
     c.adw_action_row_add_suffix(row, clear);

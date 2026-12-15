@@ -1,6 +1,5 @@
-//! Removing a document's latest signature: the file goes back to the version saved
-//! before it was signed, byte for byte, so the signatures before it hold as they did.
-//! Only the latest can go: the ones after an earlier one cover it.
+//! Removing the latest signature: the file goes back, byte for byte, to the version
+//! before it, so earlier signatures still hold. Later ones cover earlier ones.
 
 const std = @import("std");
 const c = @import("c");
@@ -15,8 +14,7 @@ const Secret = @import("../tools.zig").password.Secret;
 
 const gpa = std.heap.c_allocator;
 
-/// Ask to remove the signature whose widget is `widget`, the window's context signature,
-/// or say why it can't be
+/// Ask to remove signature `widget`, the window's context one, or say why it can't be
 pub fn ask(w: *Window, widget: i32) void {
     const doc = w.doc orelse return;
     const sigs = doc.listSignatures(w.allocator) catch {
@@ -57,8 +55,7 @@ fn find(sigs: []const Document.Signature, widget: i32) ?Document.Signature {
     return null;
 }
 
-/// The file written without it off the main thread, as it's read whole and opened a few
-/// times, then opened again
+/// Write the file without it on another thread, as it's read whole, then open it again
 fn remove(w: *Window) void {
     if (w.removing != null) return;
     const path = w.tab.session.path orelse return;
@@ -98,15 +95,16 @@ pub const Removal = struct {
         defer self.destroy();
         const w = self.window orelse return;
         self.release(true);
+        const same = if (w.tab.session.path) |p| std.mem.eql(u8, p, self.path) else false;
         self.result catch |err| {
-            w.tab.session.watch(self.path);
+            if (same) w.tab.session.watch(self.path);
             return w.showDocError(switch (err) {
                 error.NotRemovable, error.NoVersionBefore => tr("The version before the signature can't be found in the file"),
                 error.NeedsPassword, error.OpenFailed, error.NotPdf => tr("The file can't be read"),
                 else => tr("Couldn't save the document"),
             });
         };
-        w.tab.session.reload();
+        if (same) w.tab.session.reload();
         w.showToast(tr("Signature removed"));
     }
 
