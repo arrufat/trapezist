@@ -118,6 +118,8 @@ pub const Action = enum {
     attach_file,
     manage_signatures,
     sign_with_certificate,
+    /// The menu's signature, if the latest (menu only)
+    remove_signature,
     sign_document,
     reply_annot,
     edit_annot,
@@ -294,6 +296,7 @@ pub const Action = enum {
             .attach_file => .{ .name = "attach-file", .pdf = true },
             .manage_signatures => .{ .name = "manage-signatures" },
             .sign_with_certificate => .{ .name = "sign-with-certificate", .pdf = true, .needs = .signing },
+            .remove_signature => .{ .name = "remove-signature", .pdf = true },
             .sign_document => .{ .name = "sign-document", .pdf = true, .files = true, .needs = .signing },
             .reply_annot => .{ .name = "reply-annot", .pdf = true },
             .edit_annot => .{ .name = "edit-annot", .pdf = true },

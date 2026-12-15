@@ -49,6 +49,7 @@ const properties = @import("properties.zig");
 const settings = @import("settings.zig");
 const signatures = @import("signatures.zig");
 const SignWithCertificate = @import("signatures/SignWithCertificate.zig");
+const remove_signature = @import("signatures/remove.zig");
 const Signing = @import("signatures/Signing.zig");
 const signature_status = @import("signatures/status.zig");
 const decorations = @import("decorations.zig");
@@ -165,6 +166,8 @@ press_x: f64 = 0.0,
 press_y: f64 = 0.0,
 context_link_uri: ?[:0]u8 = null,
 context_annot: ?Document.AnnotRef = null,
+/// The signature a menu is for, by its field's widget
+context_signature: ?i32 = null,
 /// Page point the context menu opened at, for a new note
 context_point: ?struct { page: usize, at: PointPt } = null,
 /// Where the page menu opened on a PDF, for a new bookmark
@@ -1647,6 +1650,7 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
         .rename_bookmark, .move_bookmark_up, .move_bookmark_down, .indent_bookmark, .outdent_bookmark, .delete_bookmark => self.bookmarks.run(action),
         .manage_signatures => _ = signatures.showManager(self.allocator, cast(*c.GtkWidget, self.window)),
         .sign_with_certificate => if (self.context_point) |p| SignWithCertificate.show(self, p.page, p.at),
+        .remove_signature => if (self.context_signature) |obj| remove_signature.ask(self, obj),
         .sign_document => self.tools.sign(),
         .reply_annot => if (self.context_annot) |ref| self.annotator.showComments(ref, false, true),
         .change_image => if (self.context_annot) |ref| self.annotator.changeImage(ref),
@@ -2232,6 +2236,10 @@ fn onSidebarEvent(userdata: ?*anyopaque, event: Sidebar.Event) void {
             });
         },
         .bookmark_menu => |e| self.bookmarks.showMenu(e.index, e.widget, e.x, e.y),
+        .signature_menu => |e| {
+            self.context_signature = e.obj_num;
+            menus.showSignatureContextMenu(e.widget, self.sidebar.root, e.x, e.y);
+        },
         .bookmark_key => |e| switch (e.key) {
             .rename => self.bookmarks.rename(e.index),
             .delete => self.bookmarks.edit(e.index, .remove),
@@ -2525,11 +2533,13 @@ fn showContextMenu(self: *Window, x: f64, y: f64) void {
     };
 
     self.context_annot = null;
+    self.context_signature = null;
     var annot_kind: ?Document.AnnotType.Kind = null;
     // A form field's entries change the form, so they come from a menu chosen on purpose
     if (self.annotator.annotAtViewport(x, y, false) orelse self.annotator.annotAtViewport(x, y, true)) |hit| {
         self.context_annot = hit.ref();
         annot_kind = hit.annot.annot_type.kind();
+        if (hit.annot.widget_type == .signed) self.context_signature = hit.annot.obj_num;
     }
     const pdf = self.hasPdf();
     self.context_point = null;
@@ -2563,6 +2573,7 @@ fn showContextMenu(self: *Window, x: f64, y: f64) void {
         .markup_picker = if (pdf and !self.selection.isEmpty()) Annotator.MarkupPicker.create(&self.annotator) else null,
         .has_external_link = self.context_link_uri != null,
         .annot = annot_kind,
+        .signed_field = self.context_signature != null,
         .can_add_note = self.context_point != null,
         .can_add_bookmark = self.bookmark_point != null,
         .signature_picker = if (self.context_point != null) Annotator.SignaturePicker.create(self.allocator, &self.annotator) else null,

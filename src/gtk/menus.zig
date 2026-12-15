@@ -387,6 +387,8 @@ pub const ContextMenu = struct {
     has_external_link: bool,
     /// Under the pointer
     annot: ?Document.AnnotType.Kind = null,
+    /// It's a signed signature field
+    signed_field: bool = false,
     /// Also allows a signature
     can_add_note: bool = false,
     signature_picker: ?*c.GtkWidget = null,
@@ -435,7 +437,7 @@ pub fn showContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x:
         .{ i18n.mark("Copy _Image"), "win.copy-image" },
         .{ i18n.mark("_Save Image As…"), "win.save-image" },
     });
-    if (m.annot) |kind| appendAnnotSection(root, kind);
+    if (m.signed_field) appendSignedFieldSection(root) else if (m.annot) |kind| appendAnnotSection(root, kind);
     if (m.can_paste or m.can_add_note) {
         const section = c.g_menu_new().?;
         defer c.g_object_unref(section);
@@ -592,6 +594,21 @@ pub fn showBookmarkContextMenu(window: *c.AdwApplicationWindow, list: *c.GtkWidg
     });
     appendSection(root, &.{.{ i18n.mark("_Add Bookmark…"), "win.add-bookmark" }});
     appendSection(root, &.{.{ i18n.mark("_Delete"), "win.delete-bookmark" }});
+    popupMenuFrom(list, anchor, root, x, y);
+}
+
+/// A signed field is neither cut nor deleted: that would break its signature
+fn appendSignedFieldSection(root: *c.GMenu) void {
+    appendSection(root, &.{
+        .{ i18n.mark("Field _Properties…"), "win.edit-annot" },
+        .{ i18n.mark("_Remove Signature…"), "win.remove-signature" },
+    });
+}
+
+/// A signature in the sidebar's list
+pub fn showSignatureContextMenu(list: *c.GtkWidget, anchor: *c.GtkWidget, x: f64, y: f64) void {
+    const root = c.g_menu_new().?;
+    appendSection(root, &.{.{ i18n.mark("_Remove Signature…"), "win.remove-signature" }});
     popupMenuFrom(list, anchor, root, x, y);
 }
 

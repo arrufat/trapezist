@@ -46,6 +46,21 @@ pub fn create(allocator: std.mem.Allocator, stack: *c.GtkStack) Signatures {
 /// Clicks on its rows; once the tab is in place in the sidebar
 pub fn connect(self: *Signatures) void {
     ui.connect(self.list, "row-activated", &onRowActivated, self);
+    ui.onContextMenu(cast(*c.GtkWidget, self.list), Signatures, self, .{ .show = menuAt, .keyboardPoint = menuPoint });
+}
+
+fn menuPoint(self: *Signatures) ?[2]f64 {
+    return Sidebar.selectedRowCenter(self.list);
+}
+
+fn menuAt(self: *Signatures, x: f64, y: f64) void {
+    const r = c.gtk_list_box_get_row_at_y(self.list, @intFromFloat(y)) orelse return;
+    const index: usize = @intCast(@max(0, c.gtk_list_box_row_get_index(r)));
+    if (index >= self.targets.items.len) return;
+    const obj_num = self.targets.items[index].widget orelse return;
+    c.gtk_list_box_select_row(self.list, r);
+    const sidebar: *Sidebar = @fieldParentPtr("signatures", self);
+    sidebar.emit(.{ .signature_menu = .{ .obj_num = obj_num, .widget = cast(*c.GtkWidget, self.list), .x = x, .y = y } });
 }
 
 pub fn deinit(self: *Signatures) void {

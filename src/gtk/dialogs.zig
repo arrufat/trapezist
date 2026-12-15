@@ -247,18 +247,37 @@ pub fn confirmRedaction(
     target: *T,
     comptime onConfirm: fn (*T) void,
 ) void {
-    const Handler = struct {
-        fn response(_: *c.AdwAlertDialog, name: [*:0]const u8, data: ?*anyopaque) callconv(.c) void {
-            if (std.mem.eql(u8, std.mem.span(name), "apply")) onConfirm(ui.cast(*T, data.?));
-        }
-    };
-    const alert = alertDialog(
+    confirmDestructive(
+        parent,
         tr("Apply Redactions?"),
         tr("Everything under the marks is removed. Once saved, it can't be recovered."),
+        tr("_Apply"),
+        T,
+        target,
+        onConfirm,
     );
+}
+
+/// Ask before `onConfirm(target)` does what can't be undone, named by `action`; Cancel is
+/// the default
+pub fn confirmDestructive(
+    parent: *c.GtkWidget,
+    heading: [*:0]const u8,
+    body: [*:0]const u8,
+    action: [*:0]const u8,
+    comptime T: type,
+    target: *T,
+    comptime onConfirm: fn (*T) void,
+) void {
+    const Handler = struct {
+        fn response(_: *c.AdwAlertDialog, name: [*:0]const u8, data: ?*anyopaque) callconv(.c) void {
+            if (std.mem.eql(u8, std.mem.span(name), "confirm")) onConfirm(ui.cast(*T, data.?));
+        }
+    };
+    const alert = alertDialog(heading, body);
     c.adw_alert_dialog_add_response(alert, "cancel", tr("_Cancel"));
-    c.adw_alert_dialog_add_response(alert, "apply", tr("_Apply"));
-    c.adw_alert_dialog_set_response_appearance(alert, "apply", c.ADW_RESPONSE_DESTRUCTIVE);
+    c.adw_alert_dialog_add_response(alert, "confirm", action);
+    c.adw_alert_dialog_set_response_appearance(alert, "confirm", c.ADW_RESPONSE_DESTRUCTIVE);
     c.adw_alert_dialog_set_default_response(alert, "cancel");
     c.adw_alert_dialog_set_close_response(alert, "cancel");
     ui.connect(alert, "response", &Handler.response, target);

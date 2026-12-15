@@ -53,6 +53,8 @@ pub const Event = union(enum) {
     /// A thumbnail was right-clicked
     page_menu: struct { page: usize, widget: *c.GtkWidget, x: f64, y: f64 },
     bookmark_menu: struct { index: usize, widget: *c.GtkWidget, x: f64, y: f64 },
+    /// A signature, by its field's widget, was right-clicked
+    signature_menu: struct { obj_num: i32, widget: *c.GtkWidget, x: f64, y: f64 },
     bookmark_key: struct { index: usize, key: OutlineKey },
     /// Search result `index` was chosen
     search_result: usize,
@@ -145,7 +147,7 @@ const AnnotTarget = struct {
     annot_type: Document.AnnotType,
 };
 
-fn emit(self: *Sidebar, event: Event) void {
+pub fn emit(self: *Sidebar, event: Event) void {
     self.on_event(self.userdata, event);
 }
 
@@ -1176,7 +1178,7 @@ fn onOutlineRowActivated(_: *c.GtkListBox, row: *c.GtkListBoxRow, userdata: ?*an
 }
 
 /// The selected row's middle, for the Menu key
-fn selectedRowCenter(list: *c.GtkListBox) ?[2]f64 {
+pub fn selectedRowCenter(list: *c.GtkListBox) ?[2]f64 {
     const row = c.gtk_list_box_get_selected_row(list) orelse return null;
     return ui.centerIn(cast(*c.GtkWidget, row), cast(*c.GtkWidget, list));
 }
