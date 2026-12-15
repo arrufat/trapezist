@@ -220,19 +220,39 @@ pub const UnsavedDocument = struct {
 };
 
 /// Asks, as GNOME Text Editor does, whether to save the documents listed, each with a
-/// check box; Save is off with none checked. Worded for one document: with tabs, the
-/// choice would also need to say which were checked
+/// check box; Save is off with none checked. `onChoice` gets, for `.save`, whether each
+/// document in `docs` was left checked, in their order; the slice lasts the call
 pub fn promptUnsavedChanges(
     parent: *c.GtkWidget,
     docs: []const UnsavedDocument,
     comptime T: type,
     target: *T,
-    comptime onChoice: fn (*T, UnsavedChoice) void,
+    comptime onChoice: fn (*T, UnsavedChoice, []const bool) void,
 ) void {
     const Handler = struct {
-        fn response(_: *c.AdwAlertDialog, name: [*:0]const u8, data: ?*anyopaque) callconv(.c) void {
+        fn response(alert: *c.AdwAlertDialog, name: [*:0]const u8, data: ?*anyopaque) callconv(.c) void {
             const choice = std.meta.stringToEnum(UnsavedChoice, std.mem.span(name)) orelse .cancel;
-            onChoice(ui.cast(*T, data.?), choice);
+            const list = ui.cast(*c.GtkWidget, c.adw_alert_dialog_get_extra_child(alert));
+            var count: usize = 0;
+            var row = c.gtk_widget_get_first_child(list);
+            while (row) |r| : (row = c.gtk_widget_get_next_sibling(r)) count += 1;
+            const checked = std.heap.c_allocator.alloc(bool, count) catch {
+                onChoice(ui.cast(*T, data.?), .cancel, &.{});
+                return;
+            };
+            defer std.heap.c_allocator.free(checked);
+            var i: usize = 0;
+            row = c.gtk_widget_get_first_child(list);
+            while (row) |r| : (row = c.gtk_widget_get_next_sibling(r)) {
+                checked[i] = rowChecked(r);
+                i += 1;
+            }
+            onChoice(ui.cast(*T, data.?), choice, checked);
+        }
+
+        fn rowChecked(row: *c.GtkWidget) bool {
+            const check = c.g_object_get_data(ui.cast(*c.GObject, row), "tpz-check") orelse return false;
+            return c.gtk_check_button_get_active(ui.cast(*c.GtkCheckButton, check)) != 0;
         }
 
         fn toggled(_: *c.GtkCheckButton, data: ?*anyopaque) callconv(.c) void {
@@ -240,19 +260,17 @@ pub fn promptUnsavedChanges(
             const list = ui.cast(*c.GtkWidget, c.adw_alert_dialog_get_extra_child(alert));
             var any = false;
             var row = c.gtk_widget_get_first_child(list);
-            while (row) |r| : (row = c.gtk_widget_get_next_sibling(r)) {
-                const check = c.g_object_get_data(ui.cast(*c.GObject, r), "tpz-check") orelse continue;
-                any = any or c.gtk_check_button_get_active(ui.cast(*c.GtkCheckButton, check)) != 0;
-            }
+            while (row) |r| : (row = c.gtk_widget_get_next_sibling(r)) any = any or rowChecked(r);
             c.adw_alert_dialog_set_response_enabled(alert, "save", @intFromBool(any));
         }
     };
-    const alert = alertDialog(
-        tr("Save Changes?"),
-        tr("The document has unsaved changes. Changes which are not saved will be permanently lost."),
-    );
+    const several = docs.len > 1;
+    const alert = alertDialog(tr("Save Changes?"), if (several)
+        tr("Open documents contain unsaved changes. Changes which are not saved will be permanently lost.")
+    else
+        tr("The document has unsaved changes. Changes which are not saved will be permanently lost."));
     c.adw_alert_dialog_add_response(alert, "cancel", tr("_Cancel"));
-    c.adw_alert_dialog_add_response(alert, "discard", tr("_Discard"));
+    c.adw_alert_dialog_add_response(alert, "discard", if (several) tr("_Discard All") else tr("_Discard"));
     c.adw_alert_dialog_add_response(alert, "save", tr("_Save"));
     c.adw_alert_dialog_set_response_appearance(alert, "discard", c.ADW_RESPONSE_DESTRUCTIVE);
     c.adw_alert_dialog_set_response_appearance(alert, "save", c.ADW_RESPONSE_SUGGESTED);

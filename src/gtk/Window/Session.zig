@@ -426,12 +426,12 @@ pub fn closeDocument(self: *Session) void {
     w.backToStart();
 }
 
-fn onUnsavedCloseChoice(self: *Session, choice: dialogs.UnsavedChoice) void {
+fn onUnsavedCloseChoice(self: *Session, choice: dialogs.UnsavedChoice, saving: []const bool) void {
     switch (choice) {
         .cancel => return,
         .discard => {},
         // Close only if the save succeeded
-        .save => {
+        .save => if (saving.len > 0 and saving[0]) {
             self.save();
             if (self.dirty) return;
         },
