@@ -42,6 +42,8 @@ const Job = struct {
     paths: [][:0]u8,
     /// Values owned
     changes: []library.Change,
+    /// Per path, what the collection read of it, owned: kept for what writing doesn't change
+    before: []?library.Details,
     mutex: Io.Mutex = .init,
     /// Handed over on the main thread; guarded by `mutex`
     written: std.ArrayList(Written) = .empty,
@@ -67,19 +69,18 @@ const Job = struct {
     }
 
     fn run(self: *Job) void {
-        for (self.paths) |path| {
-            library.write(self.allocator, self.io, path, self.changes) catch |e| {
+        for (self.paths, self.before) |path, before| {
+            const details = library.writeRead(self.allocator, self.io, path, self.changes, before) catch |e| {
                 log.info("can't write {s}: {s}", .{ path, @errorName(e) });
                 const copy = self.allocator.dupeSentinel(u8, path, 0) catch continue;
                 self.post(null, .{ .path = copy, .err = e }, false);
                 continue;
             };
-            const probe = library.probe(self.allocator, self.io, path, null) catch continue;
             const copy = self.allocator.dupeSentinel(u8, path, 0) catch {
-                probe.deinit(self.allocator);
+                details.deinit(self.allocator);
                 continue;
             };
-            self.post(.{ .path = copy, .details = probe.details }, null, false);
+            self.post(.{ .path = copy, .details = details }, null, false);
         }
         self.post(null, null, true);
     }
@@ -87,6 +88,8 @@ const Job = struct {
     fn deinit(self: *Job) void {
         for (self.paths) |p| self.allocator.free(p);
         self.allocator.free(self.paths);
+        for (self.before) |b| if (b) |d| d.deinit(self.allocator);
+        self.allocator.free(self.before);
         for (self.changes) |ch| self.allocator.free(ch.value);
         self.allocator.free(self.changes);
         self.written.deinit(self.allocator);
@@ -130,7 +133,21 @@ pub fn write(allocator: Allocator, io: Io, paths: []const []const u8, changes: [
         out.* = ch;
         out.value = allocator.dupeSentinel(u8, ch.value, 0) catch "";
     }
-    job.* = .{ .allocator = allocator, .io = io, .paths = owned_paths, .changes = owned_changes };
+    const before = allocator.alloc(?library.Details, owned_paths.len) catch {
+        for (owned_changes) |ch| allocator.free(ch.value);
+        allocator.free(owned_changes);
+        allocator.destroy(job);
+        freePaths(allocator, owned_paths);
+        return allocator.free(owned_paths);
+    };
+    for (before, owned_paths) |*b, path| {
+        const item = collection.get(path) orelse {
+            b.* = null;
+            continue;
+        };
+        b.* = if (item.probed) item.details.clone(allocator) catch null else null;
+    }
+    job.* = .{ .allocator = allocator, .io = io, .paths = owned_paths, .changes = owned_changes, .before = before };
     collection.setWriting(.{ .done = 0, .total = @intCast(owned_paths.len) });
     job.thread = std.Thread.spawn(.{}, Job.run, .{job}) catch {
         collection.setWriting(null);

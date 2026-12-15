@@ -117,7 +117,15 @@ pub fn probe(allocator: Allocator, io: Io, path: [:0]const u8, cover: ?CoverSize
         else => |other| other,
     };
     defer doc.deinit();
+    var result: Probe = .{ .details = try detailsOf(allocator, doc, path) };
+    if (cover) |size| if (doc.pageCount() > 0) {
+        result.cover = doc.renderPageTransient(doc.root_ctx, 0, size.w, size.h, false);
+    };
+    return result;
+}
 
+/// What `doc`, opened from `path`, says of itself
+fn detailsOf(allocator: Allocator, doc: *Document, path: [:0]const u8) Allocator.Error!Details {
     var details: Details = .{ .pages = std.math.cast(u32, doc.pageCount()) orelse std.math.maxInt(u32) };
     errdefer details.deinit(allocator);
     var buf: [1024]u8 = undefined;
@@ -147,12 +155,7 @@ pub fn probe(allocator: Allocator, io: Io, path: [:0]const u8, cover: ?CoverSize
         details.title = try dupeZ(allocator, doc.metadata("info:Title", &buf));
         details.author = try dupeZ(allocator, doc.metadata("info:Author", &buf));
     }
-
-    var result: Probe = .{ .details = details };
-    if (cover) |size| if (doc.pageCount() > 0) {
-        result.cover = doc.renderPageTransient(doc.root_ctx, 0, size.w, size.h, false);
-    };
-    return result;
+    return details;
 }
 
 pub const Change = struct {
@@ -204,6 +207,39 @@ pub fn write(allocator: Allocator, io: Io, path: [:0]const u8, changes: []const 
     const doc = try openDocument(allocator, io, path);
     defer doc.deinit();
     try writeTo(doc, path, changes);
+}
+
+/// As `write`, then what `path` says once written, as `probe` reads it. `before` is what it
+/// said before, if known: an EPUB's or comic's format and pages are kept from it, so that the
+/// book isn't opened and laid out again
+pub fn writeRead(allocator: Allocator, io: Io, path: [:0]const u8, changes: []const Change, before: ?Details) WriteError!Details {
+    const kind = Archived.of(path);
+    if (kind == .none) {
+        const doc = try openDocument(allocator, io, path);
+        defer doc.deinit();
+        try writeTo(doc, path, changes);
+        return detailsOf(allocator, doc, path);
+    }
+    try writeArchived(allocator, io, path, kind, changes);
+    const known = before orelse {
+        const after = probe(allocator, io, path, null) catch |e| return switch (e) {
+            error.OutOfMemory => error.OutOfMemory,
+            error.OpenFailed => error.OpenFailed,
+        };
+        return after.details;
+    };
+    var after = try known.clone(allocator);
+    errdefer after.deinit(allocator);
+    // What the archive says now, in place of what it said
+    inline for (.{ "title", "author", "subject", "keywords" }) |name| {
+        if (@field(after, name)) |t| allocator.free(t);
+        @field(after, name) = null;
+    }
+    after.year = null;
+    const ctx = mupdf.Ctx.init(probe_store) orelse return error.OutOfMemory;
+    defer ctx.deinit();
+    try readArchived(allocator, ctx.fz, path, kind, &after);
+    return after;
 }
 
 /// Whether a document so named is of a format whose details `write` changes: PDF, EPUB, CBZ.
@@ -760,6 +796,36 @@ test "an EPUB's details are written into its package, the rest of the book kept"
     const r = try probe(alloc, io, path, null);
     defer r.deinit(alloc);
     try std.testing.expectEqualStrings("Zoë, Ann Lee", r.details.author.?);
+}
+
+test "what a write returns is what probing the file says after it" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const path = tests.tmpPath("trapezist_library_write_read_test.epub");
+    try tests.writeEpub(io, path,
+        \\<dc:title>Old</dc:title><dc:creator>A</dc:creator><dc:date>1999</dc:date>
+    , "<p>Hi</p>");
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const before = try probe(alloc, io, path, null);
+    defer before.deinit(alloc);
+    const changes: []const Change = &.{
+        .{ .field = .title, .value = "New" },
+        .{ .field = .keywords, .value = "Paris", .mode = .append },
+    };
+    const known = try writeRead(alloc, io, path, changes, before.details);
+    defer known.deinit(alloc);
+    const after = try probe(alloc, io, path, null);
+    defer after.deinit(alloc);
+    for ([_]Details{ known, try writeRead(alloc, io, path, changes, null) }, 0..) |d, i| {
+        defer if (i == 1) d.deinit(alloc);
+        inline for (.{ "format", "title", "author", "subject", "keywords" }) |name| {
+            try std.testing.expectEqualDeep(@field(after.details, name), @field(d, name));
+        }
+        try std.testing.expectEqual(after.details.year, d.year);
+        try std.testing.expectEqual(after.details.pages, d.pages);
+        try std.testing.expectEqual(after.details.writable, d.writable);
+    }
 }
 
 test "a comic's details are written into its ComicInfo.xml, made if missing" {
