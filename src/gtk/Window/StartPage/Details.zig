@@ -11,6 +11,7 @@ const properties = @import("../../properties.zig");
 const menus = @import("../../menus.zig");
 const keymap = @import("../../keymap.zig");
 const ui = @import("../../ui.zig");
+const App = @import("../../App.zig");
 const i18n = @import("../../i18n.zig");
 const tr = i18n.tr;
 const cast = ui.cast;
@@ -146,13 +147,13 @@ pub fn create() Details {
 
     // Nothing listed
     const none: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
-    c.adw_status_page_set_icon_name(none, "io.arrufat.trapezist");
+    c.adw_status_page_set_icon_name(none, App.app_id);
     c.adw_status_page_set_title(none, tr("No Recent Documents"));
     c.adw_status_page_set_description(none, tr("Documents you open show here"));
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, none), "compact");
     // Recent documents exist, none selected
     const unselected: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
-    c.adw_status_page_set_icon_name(unselected, "io.arrufat.trapezist");
+    c.adw_status_page_set_icon_name(unselected, App.app_id);
     c.adw_status_page_set_title(unselected, tr("No Document Selected"));
     c.adw_status_page_set_description(unselected, tr("Select one to preview it, or several to work on them all"));
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, unselected), "compact");

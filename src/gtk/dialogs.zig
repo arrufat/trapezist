@@ -367,7 +367,7 @@ const app_version = @import("build_options").version;
 pub fn showAbout(parent: *c.GtkWidget) void {
     const about = ui.cast(*c.AdwAboutDialog, c.adw_about_dialog_new());
     c.adw_about_dialog_set_application_name(about, "Trapezist");
-    c.adw_about_dialog_set_application_icon(about, "io.arrufat.trapezist");
+    c.adw_about_dialog_set_application_icon(about, @import("App.zig").app_id);
     c.adw_about_dialog_set_developer_name(about, "Adrià Arrufat");
     const mupdf_version = @import("core").mupdf.version;
     var version_buf: [64]u8 = undefined;

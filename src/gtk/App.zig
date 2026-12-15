@@ -15,8 +15,8 @@ const signing = @import("core").signing;
 const App = @This();
 
 /// Debug builds are an app of their own, for one to run beside the installed app rather than
-/// hand it their files
-const app_id = if (builtin.mode == .debug) "io.arrufat.trapezist.Devel" else "io.arrufat.trapezist";
+/// hand it their files; its icon too, striped
+pub const app_id = if (builtin.mode == .debug) "io.arrufat.trapezist.Devel" else "io.arrufat.trapezist";
 
 allocator: Allocator,
 io: Io,
@@ -61,7 +61,7 @@ fn onStartup(gapp: *c.GApplication, userdata: ?*anyopaque) callconv(.c) void {
         c.gtk_icon_theme_add_search_path(theme, "data/icons");
         c.gtk_icon_theme_add_search_path(theme, "zig-out/share/icons");
     }
-    c.gtk_window_set_default_icon_name("io.arrufat.trapezist");
+    c.gtk_window_set_default_icon_name(app_id);
     settings.load(self.io);
     recognize.probe(self.io);
     var lists_buf: [1024]u8 = undefined;
