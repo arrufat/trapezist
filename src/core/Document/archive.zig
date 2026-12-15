@@ -158,7 +158,7 @@ const Writer = struct {
         @memcpy(local[0..4], &zip.local_file_header_sig);
         put16(&local, 4, 20);
         put16(&local, 6, flags);
-        put16(&local, 8, @intFromEnum(method));
+        put16(&local, 8, @backingInt(method));
         put16(&local, 10, self.now.time);
         put16(&local, 12, self.now.date);
         put32(&local, 14, crc);

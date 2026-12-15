@@ -247,7 +247,7 @@ fn writeArchived(allocator: Allocator, io: Io, path: [:0]const u8, kind: Archive
     var changed = false;
     for (changes) |change| {
         const old = d.get(change.field) orelse "";
-        values.set(change.field, try change.resolve(old, &bufs[@intFromEnum(change.field)]) orelse continue);
+        values.set(change.field, try change.resolve(old, &bufs[@backingInt(change.field)]) orelse continue);
         changed = true;
     }
     if (!changed) return;

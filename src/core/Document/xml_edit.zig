@@ -159,10 +159,12 @@ pub fn setElements(allocator: Allocator, xml: []const u8, container: []const u8,
             try out.appendSlice(allocator, before);
             for (values, source, same, 0..) |v, src, eq, n| {
                 if (n > 0) try out.appendSlice(allocator, ind);
-                const old = found.items[src orelse {
-                    try appendElement(allocator, &out, "", name, v);
-                    continue;
-                }];
+                const old = found.items[
+                    src orelse {
+                        try appendElement(allocator, &out, "", name, v);
+                        continue;
+                    }
+                ];
                 if (eq) {
                     try out.appendSlice(allocator, xml[old.open.start..old.end()]);
                     continue;
