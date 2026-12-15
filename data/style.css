@@ -43,8 +43,6 @@ window.tpz-ssd { border-radius: 0; box-shadow: none; outline: none; }
 image.tpz-cover { background-color: alpha(currentColor, 0.08); box-shadow: none; }
 textview.tpz-inline-text, textview.tpz-inline-text > text { background: none; }
 textview.tpz-inline-text { outline: 1px dashed alpha(@accent_color, 0.8); outline-offset: 3px; }
-.tpz-recents > flowboxchild { border-radius: 12px; padding: 6px; }
-.tpz-recents > flowboxchild:selected { background-color: alpha(@accent_bg_color, 0.28); }
 .tpz-recent progressbar > trough { min-width: 0; }
 /* The old version left of the new while comparing */
 .tpz-compare-old { border-right: 1px solid @borders; }

@@ -1,6 +1,6 @@
 //! Documents listed as covers or as a list of their details, filtered, searched and sorted
 //! with the start page's controls: every document in the library folders, the collection,
-//! or the recent documents, whose covers are the start page's own. Thousands may be listed,
+//! or the recent documents. Thousands may be listed,
 //! so only those in view have widgets, as GtkGridView and GtkColumnView make them.
 const Listing = @This();
 
@@ -61,6 +61,10 @@ stack: *c.GtkStack,
 layouts: *c.GtkStack,
 banner: *c.AdwBanner,
 empty: *c.AdwStatusPage,
+/// On the page saying nothing matches
+reset_btn: *c.GtkWidget,
+/// Nothing named so: look in the content instead; the recent documents' only
+search_content_btn: *c.GtkWidget,
 /// Paths, in the source's order
 store: *c.GtkStringList,
 filter: *c.GtkCustomFilter,
@@ -115,6 +119,17 @@ pub fn create(source: Source) Listing {
     c.adw_status_page_set_icon_name(cast(*c.AdwStatusPage, no_matches), "edit-find-symbolic");
     c.adw_status_page_set_title(cast(*c.AdwStatusPage, no_matches), tr("No Matching Documents"));
     c.adw_status_page_set_description(cast(*c.AdwStatusPage, no_matches), tr("Try a different search or filter"));
+    const reset_btn = c.gtk_button_new_with_mnemonic(tr("_Reset Filters"));
+    c.gtk_widget_add_css_class(reset_btn, "pill");
+    const search_content_btn = c.gtk_button_new_with_mnemonic(tr("Search _Content"));
+    c.gtk_widget_add_css_class(search_content_btn, "pill");
+    c.gtk_widget_add_css_class(search_content_btn, "suggested-action");
+    c.gtk_widget_set_visible(search_content_btn, 0);
+    const no_matches_btns = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 12);
+    c.gtk_widget_set_halign(no_matches_btns, c.GTK_ALIGN_CENTER);
+    c.gtk_box_append(cast(*c.GtkBox, no_matches_btns), search_content_btn);
+    c.gtk_box_append(cast(*c.GtkBox, no_matches_btns), reset_btn);
+    c.adw_status_page_set_child(cast(*c.AdwStatusPage, no_matches), no_matches_btns);
 
     const layouts = cast(*c.GtkStack, c.gtk_stack_new());
     c.gtk_widget_set_vexpand(cast(*c.GtkWidget, layouts), 1);
@@ -148,6 +163,8 @@ pub fn create(source: Source) Listing {
         .layouts = layouts,
         .banner = cast(*c.AdwBanner, banner),
         .empty = empty,
+        .reset_btn = reset_btn,
+        .search_content_btn = search_content_btn,
         .store = store,
         .filter = filter,
         .filtered = filtered,
@@ -185,6 +202,13 @@ pub fn connect(self: *Listing, owner: *StartPage) void {
     ui.onContextMenu(cast(*c.GtkWidget, self.grid), Listing, self, .{ .show = menuInGrid });
     ui.onContextMenu(cast(*c.GtkWidget, self.columns), Listing, self, .{ .show = menuInColumns });
     ui.connect(c.g_object_get_data(cast(*c.GObject, self.empty), "tpz-choose"), "clicked", &onChooseFolder, self);
+    ui.connect(self.reset_btn, "clicked", &onResetFilters, self);
+    ui.connect(self.search_content_btn, "clicked", &onSearchContent, self);
+    for ([_]*c.GtkWidget{ cast(*c.GtkWidget, self.grid), cast(*c.GtkWidget, self.columns) }) |view| {
+        const keys = c.gtk_event_controller_key_new().?;
+        ui.connect(keys, "key-pressed", &onKey, self);
+        c.gtk_widget_add_controller(view, keys);
+    }
 
     inline for (comptime std.enums.values(Column), 0..) |col, i| {
         const factory = c.gtk_signal_list_item_factory_new().?;
@@ -262,9 +286,56 @@ pub fn setPaths(self: *Listing, paths: []const [:0]const u8) void {
     defer a.free(strv);
     for (paths, 0..) |p, i| strv[i] = p.ptr;
     strv[paths.len] = null;
+    // Selected as they were, else what takes the first's place, as one is forgotten
+    var was = self.selectedPaths(a, false);
+    defer was.deinit(a);
+    const first = self.firstSelected();
+    // Borrowed from the store, which lets them go
+    for (was.items) |*p| p.* = a.dupeSentinel(u8, p.*, 0) catch "";
+    defer for (was.items) |p| if (p.len > 0) a.free(p);
     c.gtk_string_list_splice(self.store, 0, c.g_list_model_get_n_items(cast(*c.GListModel, self.store)), @ptrCast(strv.ptr));
     self.rebindAll();
     self.syncState();
+    self.reselect(was.items, first);
+}
+
+/// Select those of `paths` listed, else the one at `fallback`, or the last
+fn reselect(self: *Listing, paths: []const [:0]const u8, fallback: ?c.guint) void {
+    const model = cast(*c.GtkSelectionModel, self.selection);
+    const n = c.g_list_model_get_n_items(cast(*c.GListModel, model));
+    var any = false;
+    var i: c.guint = 0;
+    while (i < n and paths.len > 0) : (i += 1) {
+        const p = self.pathAt(i) orelse continue;
+        for (paths) |q| if (std.mem.eql(u8, p, q)) {
+            _ = c.gtk_selection_model_select_item(model, i, 0);
+            any = true;
+            break;
+        };
+    }
+    if (!any and n > 0) _ = c.gtk_selection_model_select_item(model, @min(fallback orelse 0, n - 1), 1);
+}
+
+/// Something selected while some are listed: the first, unless one is
+fn ensureSelected(self: *Listing) void {
+    if (self.selectedCount() > 0) return;
+    if (c.g_list_model_get_n_items(cast(*c.GListModel, self.selection)) == 0) return;
+    _ = c.gtk_selection_model_select_item(cast(*c.GtkSelectionModel, self.selection), 0, 1);
+}
+
+/// The path listed at `pos`, kept by the store
+fn pathAt(self: *Listing, pos: c.guint) ?[:0]const u8 {
+    const obj = c.g_list_model_get_item(cast(*c.GListModel, self.selection), pos) orelse return null;
+    defer c.g_object_unref(obj);
+    return std.mem.span(c.gtk_string_object_get_string(cast(*c.GtkStringObject, obj)) orelse return null);
+}
+
+/// Where the first selected is listed, if any is
+fn firstSelected(self: *Listing) ?c.guint {
+    const bitset = c.gtk_selection_model_get_selection(cast(*c.GtkSelectionModel, self.selection)) orelse return null;
+    defer c.gtk_bitset_unref(bitset);
+    if (c.gtk_bitset_is_empty(bitset) != 0) return null;
+    return c.gtk_bitset_get_minimum(bitset);
 }
 
 /// Every item of the collection listed again, as after the index was read
@@ -297,7 +368,7 @@ fn onEvent(data: ?*anyopaque, event: collection.Event) void {
             self.rebind(path);
             self.refilterSoon();
             // Its details in the sidebar, if selected
-            if (self.owner.listingShown() == self) if (self.selectedRow()) |sel| if (std.mem.eql(u8, sel.path, path)) self.owner.showSelected();
+            if (self.owner.shownListing() == self) if (self.selectedRow()) |sel| if (std.mem.eql(u8, sel.path, path)) self.owner.showSelected();
         },
         .progress => self.syncState(),
     }
@@ -388,11 +459,20 @@ fn syncState(self: *Listing) void {
 fn syncMatches(self: *Listing) void {
     const n = c.g_list_model_get_n_items(cast(*c.GListModel, self.sorted));
     const listed = c.g_list_model_get_n_items(cast(*c.GListModel, self.store)) > 0;
-    const name: [*:0]const u8 = if (n == 0 and listed) "no-matches" else switch (settings.current.start_layout) {
+    // Searching the text, more may come
+    const pending = self.source == .recents and self.owner.searchingText() and self.owner.full_text.running();
+    const name: [*:0]const u8 = if (n == 0 and listed and !pending) "no-matches" else switch (self.layout()) {
         .covers => "covers",
         .list => "list",
     };
     c.gtk_stack_set_visible_child_name(self.layouts, name);
+}
+
+/// The start page's layout; but covers while searching the recent documents' text, for
+/// the matches on them
+fn layout(self: *const Listing) settings.StartLayout {
+    if (self.source == .recents and self.owner.searchingText()) return .covers;
+    return settings.current.start_layout;
 }
 
 /// Covers or list, as the start page's layout says
@@ -413,13 +493,13 @@ pub fn applyCoverSize(self: *Listing) void {
         if (c.g_object_get_data(cast(*c.GObject, list_item), COLUMN_KEY) != null) continue;
         const card = c.gtk_list_item_get_child(list_item) orelse continue;
         sizeCard(card, size);
-        self.bindCard(list_item);
+        self.bindCard(list_item, true);
     }
 }
 
 /// The cover of `path` on a card in view, if any
 pub fn coverOf(self: *Listing, path: []const u8) ?*Cover {
-    if (settings.current.start_layout != .covers) return null;
+    if (self.layout() != .covers) return null;
     for (self.bound.items) |list_item| {
         if (c.g_object_get_data(cast(*c.GObject, list_item), COLUMN_KEY) != null) continue;
         const obj = c.gtk_list_item_get_item(list_item) orelse continue;
@@ -453,8 +533,9 @@ pub fn refilter(self: *Listing) void {
     c.gtk_sorter_changed(cast(*c.GtkSorter, self.sorter), c.GTK_SORTER_CHANGE_DIFFERENT);
     self.syncMatches();
     self.syncColumnSort();
+    self.ensureSelected();
     // What's selected may be filtered out
-    if (self.owner.listingShown() == self) self.owner.showSelected();
+    if (self.owner.shownListing() == self) self.owner.showSelected();
 }
 
 fn refilterSoon(self: *Listing) void {
@@ -483,6 +564,8 @@ fn matchItem(obj: ?*anyopaque, data: ?*anyopaque) callconv(.c) c.gboolean {
         .in_progress => if (row.progress) |p| p.page > 1 and p.page < row.pages else false,
     };
     if (!pass) return 0;
+    // Searching their text, those holding it
+    if (self.source == .recents) if (sp.textMatches(row.path)) |n| if (n == 0) return 0;
     const query = sp.nameQuery();
     if (query.len == 0) return 1;
     return @intFromBool(matchesQuery(row, query));
@@ -551,16 +634,19 @@ fn toInt(order: std.math.Order) c_int {
 /// The card's `Cover`, if its document has a picture
 const COVER_KEY = "tpz-cover";
 const COVER_BOX_KEY = "tpz-cover-box";
+const PROGRESS_KEY = "tpz-progress";
 const TITLE_KEY = "tpz-title";
 const AUTHOR_KEY = "tpz-author";
+/// Where reading stopped, or the full-text matches while searching
+const CAPTION_KEY = "tpz-caption";
 
 fn onCardSetup(_: *c.GtkSignalListItemFactory, obj: *c.GObject, _: ?*anyopaque) callconv(.c) void {
     const list_item = cast(*c.GtkListItem, obj);
     const card = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 6);
     c.gtk_widget_add_css_class(card, "tpz-recent");
 
-    // The cover stands on the bottom of its box, as the recent documents' do, and opens
-    // as theirs onto the page where reading stopped; made as bound
+    // The cover stands on the bottom of its box, opening on hover onto the page where
+    // reading stopped; made as bound
     const cover_box = c.gtk_overlay_new();
     c.gtk_box_append(cast(*c.GtkBox, card), cover_box);
     const motion = c.gtk_event_controller_motion_new().?;
@@ -569,8 +655,16 @@ fn onCardSetup(_: *c.GtkSignalListItemFactory, obj: *c.GObject, _: ?*anyopaque) 
     ui.connect(motion, "leave", &onCardLeave, null);
     c.gtk_widget_add_controller(card, motion);
 
+    // The reading progress, under the cover as wide as it; holding its place unknown, for
+    // the titles to line up
+    const bar = c.gtk_progress_bar_new();
+    c.gtk_widget_set_halign(bar, c.GTK_ALIGN_CENTER);
+    c.gtk_widget_set_can_target(bar, 0);
+    c.gtk_box_append(cast(*c.GtkBox, card), bar);
+
     const title = c.gtk_label_new("");
     const title_label = cast(*c.GtkLabel, title);
+    // Two lines, then cut short
     c.gtk_label_set_wrap(title_label, 1);
     c.gtk_label_set_wrap_mode(title_label, c.PANGO_WRAP_WORD_CHAR);
     c.gtk_label_set_lines(title_label, 2);
@@ -580,19 +674,28 @@ fn onCardSetup(_: *c.GtkSignalListItemFactory, obj: *c.GObject, _: ?*anyopaque) 
     c.gtk_widget_set_hexpand(title, 1);
     c.gtk_box_append(cast(*c.GtkBox, card), title);
 
-    const author = c.gtk_label_new("");
-    c.gtk_label_set_ellipsize(cast(*c.GtkLabel, author), c.PANGO_ELLIPSIZE_END);
-    c.gtk_label_set_max_width_chars(cast(*c.GtkLabel, author), 1);
-    c.gtk_widget_add_css_class(author, "caption");
-    c.gtk_widget_add_css_class(author, "dim-label");
+    const author = captionLabel();
     c.gtk_box_append(cast(*c.GtkBox, card), author);
+    const caption = captionLabel();
+    c.gtk_box_append(cast(*c.GtkBox, card), caption);
 
     const card_obj = cast(*c.GObject, card);
     c.g_object_set_data(card_obj, COVER_BOX_KEY, cover_box);
+    c.g_object_set_data(card_obj, PROGRESS_KEY, bar);
     c.g_object_set_data(card_obj, TITLE_KEY, title);
     c.g_object_set_data(card_obj, AUTHOR_KEY, author);
+    c.g_object_set_data(card_obj, CAPTION_KEY, caption);
     sizeCard(card, settings.coverSize());
     c.gtk_list_item_set_child(list_item, card);
+}
+
+fn captionLabel() *c.GtkWidget {
+    const label = c.gtk_label_new("");
+    c.gtk_label_set_ellipsize(cast(*c.GtkLabel, label), c.PANGO_ELLIPSIZE_END);
+    c.gtk_label_set_max_width_chars(cast(*c.GtkLabel, label), 1);
+    c.gtk_widget_add_css_class(label, "caption");
+    c.gtk_widget_add_css_class(label, "dim-label");
+    return label;
 }
 
 fn sizeCard(card: *c.GtkWidget, size: @TypeOf(settings.cover_sizes[0])) void {
@@ -606,23 +709,44 @@ fn onCardBind(_: *c.GtkSignalListItemFactory, obj: *c.GObject, data: ?*anyopaque
     const list_item = cast(*c.GtkListItem, obj);
     self.bound.append(self.owner.window().allocator, list_item) catch {};
     markItem(list_item);
-    self.bindCard(list_item);
+    self.bindCard(list_item, true);
 }
 
-fn bindCard(self: *Listing, list_item: *c.GtkListItem) void {
+/// What the card of `list_item` shows of its document; its cover drawn again if `with_cover`
+fn bindCard(self: *Listing, list_item: *c.GtkListItem, with_cover: bool) void {
     const card = cast(*c.GObject, c.gtk_list_item_get_child(list_item) orelse return);
     const row = self.rowOf(c.gtk_list_item_get_item(list_item)) orelse return;
-    const cover_box = cast(*c.GtkOverlay, c.g_object_get_data(card, COVER_BOX_KEY));
-    const size = settings.coverSize();
-    const made = Cover.forDocument(self.owner.window().allocator, row.path, row.reading_on, row.locked, size.w, size.h);
-    c.gtk_widget_set_valign(made.widget, c.GTK_ALIGN_END);
-    // The one before goes with its widget
-    c.gtk_overlay_set_child(cover_box, made.widget);
-    c.g_object_set_data(card, COVER_KEY, made.cover);
+    const bar = cast(*c.GtkWidget, c.g_object_get_data(card, PROGRESS_KEY));
+    if (with_cover) {
+        const cover_box = cast(*c.GtkOverlay, c.g_object_get_data(card, COVER_BOX_KEY));
+        const size = settings.coverSize();
+        const made = Cover.forDocument(self.owner.window().allocator, row.path, row.reading_on, row.locked, size.w, size.h);
+        c.gtk_widget_set_valign(made.widget, c.GTK_ALIGN_END);
+        // The one before goes with its widget
+        c.gtk_overlay_set_child(cover_box, made.widget);
+        c.g_object_set_data(card, COVER_KEY, made.cover);
+        c.gtk_widget_set_size_request(bar, made.width, -1);
+    }
+    c.gtk_progress_bar_set_fraction(cast(*c.GtkProgressBar, bar), if (row.progress) |p| p.fraction else 0);
+    c.gtk_widget_set_opacity(bar, if (row.progress != null) 1 else 0);
+
     c.gtk_label_set_text(cast(*c.GtkLabel, c.g_object_get_data(card, TITLE_KEY)), row.title.ptr);
-    const author = cast(*c.GtkLabel, c.g_object_get_data(card, AUTHOR_KEY));
-    c.gtk_label_set_text(author, if (row.author) |a| a.ptr else "");
-    c.gtk_widget_set_visible(cast(*c.GtkWidget, author), @intFromBool(row.author != null));
+    setCaption(cast(*c.GtkLabel, c.g_object_get_data(card, AUTHOR_KEY)), row.author orelse "");
+    var buf: [96]u8 = undefined;
+    const caption: [:0]const u8 = if (self.source == .recents and self.owner.textMatches(row.path) != null) blk: {
+        const n = self.owner.textMatches(row.path).?;
+        break :blk i18n.print(&buf, i18n.trn("%d match", "%d matches", n), .{@as(c_int, @intCast(n))});
+    } else if (row.progress) |p|
+        i18n.print(&buf, tr("Page %d of %d"), .{ @as(c_int, @intCast(p.page)), @as(c_int, @intCast(row.pages)) })
+    else
+        "";
+    setCaption(cast(*c.GtkLabel, c.g_object_get_data(card, CAPTION_KEY)), caption);
+}
+
+/// `text` on `label`, which shows only with some
+fn setCaption(label: *c.GtkLabel, text: [:0]const u8) void {
+    c.gtk_label_set_text(label, text.ptr);
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, label), @intFromBool(text.len > 0));
 }
 
 fn onUnbind(_: *c.GtkSignalListItemFactory, obj: *c.GObject, data: ?*anyopaque) callconv(.c) void {
@@ -649,10 +773,18 @@ pub fn rebindAll(self: *Listing) void {
     for (self.bound.items) |list_item| self.bindAgain(list_item);
 }
 
+/// The cards' captions again, their covers left as they are: the full-text matches
+/// as the search goes on
+pub fn recaption(self: *Listing) void {
+    for (self.bound.items) |list_item| {
+        if (c.g_object_get_data(cast(*c.GObject, list_item), COLUMN_KEY) == null) self.bindCard(list_item, false);
+    }
+}
+
 fn bindAgain(self: *Listing, list_item: *c.GtkListItem) void {
     if (c.g_object_get_data(cast(*c.GObject, list_item), COLUMN_KEY)) |k| {
         self.bindCellAs(list_item, @fromBackingInt(@intCast(@intFromPtr(k) - 1)));
-    } else self.bindCard(list_item);
+    } else self.bindCard(list_item, true);
 }
 
 // ---- List ----
@@ -852,7 +984,51 @@ fn menuAt(self: *Listing, view: *c.GtkWidget, x: f64, y: f64) void {
     if (pos == c.GTK_INVALID_LIST_POSITION) return;
     const model = cast(*c.GtkSelectionModel, self.selection);
     if (c.gtk_selection_model_is_selected(model, pos) == 0) _ = c.gtk_selection_model_select_item(model, pos, 1);
-    self.owner.showListMenu(self, view, x, y);
+    const child = c.gtk_list_item_get_child(list_item).?;
+    _ = c.gtk_widget_grab_focus(child);
+    const cover: ?*Cover = if (c.g_object_get_data(cast(*c.GObject, child), COVER_KEY)) |cv| cast(*Cover, cv) else null;
+    self.owner.showListMenu(self, view, x, y, if (cover != null) child else null);
+}
+
+/// The menu from the keyboard, under the first selected document in view
+fn menuForKeyboard(self: *Listing) void {
+    const view: *c.GtkWidget = switch (self.layout()) {
+        .covers => cast(*c.GtkWidget, self.grid),
+        .list => cast(*c.GtkWidget, self.columns),
+    };
+    for (self.bound.items) |list_item| {
+        if (c.gtk_list_item_get_selected(list_item) == 0) continue;
+        const child = c.gtk_list_item_get_child(list_item) orelse continue;
+        if (c.gtk_widget_is_ancestor(child, view) == 0) continue;
+        var bounds: c.graphene_rect_t = undefined;
+        if (c.gtk_widget_compute_bounds(child, view, &bounds) == 0) continue;
+        return self.menuAt(view, bounds.origin.x + bounds.size.width / 2, bounds.origin.y + bounds.size.height / 2);
+    }
+}
+
+fn onKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.GdkModifierType, data: ?*anyopaque) callconv(.c) c.gboolean {
+    const self: *Listing = cast(*Listing, data orelse return 0);
+    // The context menu's keys
+    if (keyval == c.GDK_KEY_Menu or (keyval == c.GDK_KEY_F10 and (state & c.GDK_SHIFT_MASK) != 0)) {
+        self.menuForKeyboard();
+        return 1;
+    }
+    if (state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK | c.GDK_SHIFT_MASK) != 0) return 0;
+    switch (keyval) {
+        // Of several selected, the first alone
+        c.GDK_KEY_Escape => {
+            if (self.selectedCount() < 2) return 0;
+            const first = self.firstSelected() orelse return 0;
+            _ = c.gtk_selection_model_select_item(cast(*c.GtkSelectionModel, self.selection), first, 1);
+            return 1;
+        },
+        c.GDK_KEY_Delete, c.GDK_KEY_KP_Delete => {
+            if (self.source != .recents) return 0;
+            self.owner.removeSelected();
+            return 1;
+        },
+        else => return 0,
+    }
 }
 
 fn onActivate(_: ?*anyopaque, position: c.guint, data: ?*anyopaque) callconv(.c) void {
@@ -860,12 +1036,12 @@ fn onActivate(_: ?*anyopaque, position: c.guint, data: ?*anyopaque) callconv(.c)
     const obj = c.g_list_model_get_item(cast(*c.GListModel, self.selection), position) orelse return;
     defer c.g_object_unref(obj);
     const path = std.mem.span(c.gtk_string_object_get_string(cast(*c.GtkStringObject, obj)) orelse return);
-    self.owner.openPath(path);
+    self.owner.openDocument(path);
 }
 
 fn onSelectionChanged(_: *c.GtkSelectionModel, _: c.guint, _: c.guint, data: ?*anyopaque) callconv(.c) void {
     const self: *Listing = cast(*Listing, data orelse return);
-    if (self.owner.listingShown() == self) self.owner.showSelected();
+    if (self.owner.shownListing() == self) self.owner.showSelected();
 }
 
 /// Paths of the selected items, borrowed from the store
@@ -915,7 +1091,7 @@ pub fn select(self: *Listing, path: []const u8) void {
         const p = std.mem.span(c.gtk_string_object_get_string(cast(*c.GtkStringObject, obj)) orelse continue);
         if (!std.mem.eql(u8, p, path)) continue;
         // In view, selected alone
-        switch (settings.current.start_layout) {
+        switch (self.layout()) {
             .covers => c.gtk_grid_view_scroll_to(self.grid, i, c.GTK_LIST_SCROLL_SELECT, null),
             .list => c.gtk_column_view_scroll_to(self.columns, i, null, c.GTK_LIST_SCROLL_SELECT, null),
         }
@@ -931,6 +1107,14 @@ pub fn selectedRow(self: *Listing) ?Row {
     defer paths.deinit(a);
     if (paths.items.len != 1) return null;
     return self.rowAt(paths.items[0]);
+}
+
+fn onResetFilters(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
+    cast(*Listing, data orelse return).owner.resetFilters();
+}
+
+fn onSearchContent(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
+    cast(*Listing, data orelse return).owner.openSearch(.text);
 }
 
 // ---- Folders ----
