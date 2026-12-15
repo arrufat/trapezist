@@ -3525,17 +3525,19 @@ pub fn setAnnotStyle(
     });
 }
 
-/// Also deletes replies, recursively
+/// Also deletes replies, recursively. A signed field stays: its signature, which covers
+/// it, goes only by `removeLatestSignatureFile`.
 pub fn deleteAnnot(
     self: *Document,
     page_index: usize,
     obj_num: i32,
     merge: bool,
 ) !void {
+    const annots = self.getPageAnnots(page_index);
+    for (annots) |a| if (a.obj_num == obj_num and a.widget_type == .signed) return error.SignedField;
     var gone: std.ArrayList(i32) = .empty;
     defer gone.deinit(self.allocator);
     try gone.append(self.allocator, obj_num);
-    const annots = self.getPageAnnots(page_index);
     var i: usize = 0;
     while (i < gone.items.len) : (i += 1) for (annots) |a| {
         if (a.in_reply_to == gone.items[i] and std.mem.findScalar(i32, gone.items, a.obj_num) == null) {

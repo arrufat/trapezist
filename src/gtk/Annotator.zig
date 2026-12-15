@@ -667,10 +667,15 @@ pub fn delete(self: *Annotator, ref: AnnotRef) void {
         self.field_editor.cancel(w.allocator, true);
     } else self.finishField();
     const doc = w.doc orelse return;
-    doc.deleteAnnot(ref.page_index, ref.obj_num, false) catch {
-        w.showDocError(tr("Couldn't delete the annotation"));
+    doc.deleteAnnot(ref.page_index, ref.obj_num, false) catch |e| {
+        w.showDocError(if (e == error.SignedField) signedFieldStays() else tr("Couldn't delete the annotation"));
         return;
     };
+}
+
+/// Why a signed field can't be cut or deleted
+fn signedFieldStays() [*:0]const u8 {
+    return tr("A signed field can't be deleted: remove its signature instead");
 }
 
 /// Keys for the drawing or polygon in progress, or the selection; returns whether handled
@@ -956,6 +961,7 @@ pub fn copy(self: *Annotator, ref: AnnotRef) bool {
 }
 
 pub fn cut(self: *Annotator, ref: AnnotRef) void {
+    if (self.findAnnot(ref)) |hit| if (hit.annot.widget_type == .signed) return self.window().showDocError(signedFieldStays());
     if (!self.copy(ref)) return;
     if (self.selected) |s| if (s.eql(ref)) {
         self.selected = null;

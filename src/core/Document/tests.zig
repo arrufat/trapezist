@@ -5421,6 +5421,28 @@ test "a signature in the file as first saved isn't removable" {
     try std.testing.expectError(error.NotRemovable, Document.removeLatestSignatureFile(alloc, io, whole, whole, null));
 }
 
+test "a signed field isn't deleted, as its signature covers it" {
+    if (comptime !signing.available) return error.SkipZigTest;
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+    const path = tmpPath("trapezist_signed_field_delete_test.pdf");
+    const signed = tmpPath("trapezist_signed_field_delete_test-signed.pdf");
+    defer for ([_][:0]const u8{ path, signed }) |p| std.Io.Dir.deleteFileAbsolute(io, p) catch {};
+    try writeBlankPdf(io, path, 1);
+    const cert = try testCertificate();
+    defer cert.deinit();
+    const signer = try Document.prepareSigner(io, cert);
+    defer signing.releaseSigner(signer);
+    _ = try Document.signFile(alloc, io, path, signed, null, cert, signer, .{});
+    const doc = try Document.open(alloc, io, signed, null, &err_buf);
+    defer doc.deinit();
+    const sigs = try doc.listSignatures(alloc);
+    defer Document.freeSignatures(alloc, sigs);
+    try std.testing.expectError(error.SignedField, doc.deleteAnnot(sigs[0].page orelse 0, sigs[0].widget.?, false));
+    try std.testing.expect(!doc.hasUnsavedChanges());
+}
+
 test "signing fills a signature field the document has, once" {
     if (comptime !signing.available) return error.SkipZigTest;
     const alloc = std.testing.allocator;
