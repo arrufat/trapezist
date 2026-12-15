@@ -132,27 +132,15 @@ pub fn probe(allocator: Allocator, io: Io, path: [:0]const u8, cover: ?CoverSize
         details.signed = doc.isSigned();
         details.writable = true;
     } else if (std.mem.startsWith(u8, format, "EPUB")) {
-        const book = try epub.info(allocator, doc.root_ctx.fz, path);
-        defer book.deinit(allocator);
-        details.title = try dupeZ(allocator, book.title);
-        details.author = try dupeZ(allocator, book.author);
-        details.subject = try dupeZ(allocator, book.description);
-        details.keywords = try dupeZ(allocator, book.subject);
-        if (book.date) |d| details.year = parseYear(d);
+        try readArchived(allocator, doc.root_ctx.fz, path, .epub, &details);
         details.writable = Archived.of(path) == .epub;
     } else if (std.ascii.startsWithIgnoreCase(format, "cbz") or std.ascii.startsWithIgnoreCase(format, "zip")) {
-        const info = try comic.info(allocator, doc.root_ctx.fz, path);
-        defer info.deinit(allocator);
         // MuPDF says the archive's format; a comic book is what it holds
         if (std.ascii.endsWithIgnoreCase(path, ".cbz")) {
             allocator.free(details.format.?);
             details.format = try allocator.dupeSentinel(u8, "CBZ", 0);
         }
-        details.title = try info.displayTitle(allocator);
-        details.author = try dupeZ(allocator, info.writer);
-        details.subject = try dupeZ(allocator, info.summary);
-        details.keywords = try dupeZ(allocator, info.tags);
-        details.year = info.year;
+        try readArchived(allocator, doc.root_ctx.fz, path, .cbz, &details);
         details.writable = Archived.of(path) == .cbz;
     } else {
         // MOBI, FB2, XPS: what MuPDF reads
@@ -238,16 +226,39 @@ const Archived = enum {
     }
 };
 
+/// What an EPUB's package or a comic's ComicInfo.xml says, as a library's fields, into
+/// `details`; read from the archive alone, the book not laid out
+fn readArchived(allocator: Allocator, fz: *mupdf.Context, path: [:0]const u8, kind: Archived, details: *Details) Allocator.Error!void {
+    switch (kind) {
+        .epub => {
+            const book = try epub.info(allocator, fz, path);
+            defer book.deinit(allocator);
+            details.title = try dupeZ(allocator, book.title);
+            details.author = try dupeZ(allocator, book.author);
+            details.subject = try dupeZ(allocator, book.description);
+            details.keywords = try dupeZ(allocator, book.subject);
+            if (book.date) |d| details.year = parseYear(d);
+        },
+        .cbz => {
+            const info = try comic.info(allocator, fz, path);
+            defer info.deinit(allocator);
+            details.title = try info.displayTitle(allocator);
+            details.author = try dupeZ(allocator, info.writer);
+            details.subject = try dupeZ(allocator, info.summary);
+            details.keywords = try dupeZ(allocator, info.tags);
+            details.year = info.year;
+        },
+        .none => {},
+    }
+}
+
 /// `changes` into an EPUB or a CBZ, the archive written again beside it and moved over it
 fn writeArchived(allocator: Allocator, io: Io, path: [:0]const u8, kind: Archived, changes: []const Change) WriteError!void {
-    const current = probe(allocator, io, path, null) catch |e| return switch (e) {
-        error.OutOfMemory => error.OutOfMemory,
-        error.OpenFailed => error.OpenFailed,
-    };
-    defer current.deinit(allocator);
-    const d = current.details;
-    if (d.locked) return error.NeedsPassword;
-    if (!d.writable) return error.NotWritable;
+    const ctx = mupdf.Ctx.init(probe_store) orelse return error.OutOfMemory;
+    defer ctx.deinit();
+    var d: Details = .{};
+    defer d.deinit(allocator);
+    try readArchived(allocator, ctx.fz, path, kind, &d);
 
     // A buffer each, as the values are all kept until written
     var bufs: [std.enums.values(Field).len][2048]u8 = undefined;
@@ -260,8 +271,6 @@ fn writeArchived(allocator: Allocator, io: Io, path: [:0]const u8, kind: Archive
     }
     if (!changed) return;
 
-    const ctx = mupdf.Ctx.init(probe_store) orelse return error.OutOfMemory;
-    defer ctx.deinit();
     const result = switch (kind) {
         .epub => epub.write(allocator, io, ctx.fz, path, .{
             .title = values.get(.title),
