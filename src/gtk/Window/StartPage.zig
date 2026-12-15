@@ -800,6 +800,7 @@ fn showSelectedIn(self: *StartPage, l: *Listing) void {
     const listed = c.g_list_model_get_n_items(cast(*c.GListModel, l.store)) > 0;
     if (total == 0) {
         w.preview.want(null, 0);
+        if (l.selectedFolder()) |f| return self.details.showFolder(f);
         return self.details.showNone(listed);
     }
     if (total > 1) {
@@ -857,6 +858,7 @@ fn addCardActions(self: *StartPage) void {
         .{ "remove", removeSelected },
         .{ "edit-details", editSelectedDetails },
         .{ "rename", renameSelected },
+        .{ "show-folder", showSelectedFolder },
     }) |a| {
         const Handler = struct {
             fn activate(_: *c.GSimpleAction, _: ?*c.GVariant, data: ?*anyopaque) callconv(.c) void {
@@ -887,7 +889,14 @@ fn openSelectedLocation(self: *StartPage) void {
 fn selectionMenu(self: *StartPage) ?*c.GMenu {
     const a = self.window().allocator;
     const total = self.selectedCount();
-    if (total == 0) return null;
+    if (total == 0) {
+        // A folder of the collection
+        if (self.shownListing().selectedFolder() == null) return null;
+        const root = c.g_menu_new().?;
+        menus.appendSection(root, &.{.{ i18n.mark("_Open"), "card.open" }});
+        menus.appendSection(root, &.{.{ i18n.mark("Open in File _Manager"), "card.show-folder" }});
+        return root;
+    }
     var pdfs = self.selectedPaths(a, true);
     const pdf_count = pdfs.items.len;
     pdfs.deinit(a);
@@ -942,8 +951,16 @@ fn editSelectedDetails(self: *StartPage) void {
 
 /// Open the selected card's document, as if activated
 pub fn openSelected(self: *StartPage) void {
-    const row = self.shownListing().selectedRow() orelse return;
+    const l = self.shownListing();
+    if (l.selectedFolder()) |f| return l.goTo(f.path);
+    const row = l.selectedRow() orelse return;
     self.openDocument(row.path);
+}
+
+/// The folder selected, in the file manager
+pub fn showSelectedFolder(self: *StartPage) void {
+    const f = self.shownListing().selectedFolder() orelse return;
+    ui.launchFile(cast(*c.GtkWindow, self.window().window), f.path.ptr);
 }
 
 /// Forget the selected documents; the one after them takes their place

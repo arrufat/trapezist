@@ -6,6 +6,7 @@ const std = @import("std");
 const c = @import("c");
 
 const StartPage = @import("../StartPage.zig");
+const Listing = @import("Listing.zig");
 const recents = @import("../../recents.zig");
 const properties = @import("../../properties.zig");
 const menus = @import("../../menus.zig");
@@ -24,7 +25,7 @@ const cast = ui.cast;
 
 /// The start page sidebar's Details tab
 root: *c.GtkWidget,
-/// Switches between "details", "multi", and "none"
+/// Switches between "details", "folder", "multi", "unselected" and "none"
 content: *c.GtkStack,
 details_scrolled: *c.GtkScrolledWindow,
 title: *c.GtkLabel,
@@ -45,6 +46,12 @@ shown_path: [std.fs.max_path_bytes]u8 = undefined,
 shown_path_len: usize = 0,
 shown_stamp: u64 = 0,
 open_btn: *c.GtkWidget,
+// A folder of the collection, selected
+folder_title: *c.GtkLabel,
+folder_location: *c.GtkLabel,
+folder_open_btn: *c.GtkWidget,
+folder_show_row: *c.AdwActionRow,
+folder_values: [folder_facts.len]*c.GtkLabel,
 // Multi-select batch actions page
 multi_title: *c.GtkLabel,
 multi_subtitle: *c.GtkLabel,
@@ -60,6 +67,15 @@ const edited_fields = [_]struct { library.Field, [*:0]const u8 }{
     .{ .author, i18n.mark("Author") },
     .{ .subject, i18n.mark("Subject") },
     .{ .keywords, i18n.mark("Keywords") },
+};
+
+/// What the folder page tells of a folder, marked for translation
+const folder_facts = [_][*:0]const u8{
+    i18n.mark("Documents"),
+    i18n.mark("PDFs"),
+    i18n.mark("Books & Comics"),
+    i18n.mark("In Progress"),
+    i18n.mark("Size"),
 };
 
 const batch_count = blk: {
@@ -133,6 +149,57 @@ pub fn create() Details {
         c.gtk_viewport_set_scroll_to_focus(cast(*c.GtkViewport, vp), 0);
     }
     c.gtk_widget_set_vexpand(scrolled, 1);
+
+    // A folder: what it holds, to go into or open in the file manager
+    const folder_box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 12);
+    c.gtk_widget_set_margin_top(folder_box, 18);
+    c.gtk_widget_set_margin_bottom(folder_box, 18);
+    c.gtk_widget_set_margin_start(folder_box, 12);
+    c.gtk_widget_set_margin_end(folder_box, 12);
+    const folder_icon = c.gtk_image_new_from_icon_name("folder-symbolic");
+    c.gtk_image_set_pixel_size(cast(*c.GtkImage, folder_icon), 64);
+    c.gtk_widget_add_css_class(folder_icon, "dim-label");
+    c.gtk_box_append(cast(*c.GtkBox, folder_box), folder_icon);
+    const folder_title: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(""));
+    c.gtk_widget_add_css_class(cast(*c.GtkWidget, folder_title), "title-3");
+    wrapCentered(folder_title);
+    c.gtk_box_append(cast(*c.GtkBox, folder_box), cast(*c.GtkWidget, folder_title));
+    const folder_location: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(""));
+    c.gtk_widget_add_css_class(cast(*c.GtkWidget, folder_location), "dim-label");
+    wrapCentered(folder_location);
+    c.gtk_box_append(cast(*c.GtkBox, folder_box), cast(*c.GtkWidget, folder_location));
+    const folder_open_btn = c.gtk_button_new_with_mnemonic(tr("_Open"));
+    c.gtk_widget_add_css_class(folder_open_btn, "pill");
+    c.gtk_widget_add_css_class(folder_open_btn, "suggested-action");
+    c.gtk_widget_set_halign(folder_open_btn, c.GTK_ALIGN_CENTER);
+    c.gtk_box_append(cast(*c.GtkBox, folder_box), folder_open_btn);
+    const facts = c.adw_preferences_group_new();
+    c.adw_preferences_group_set_title(cast(*c.AdwPreferencesGroup, facts), tr("Contents"));
+    c.gtk_widget_set_margin_top(facts, 6);
+    var folder_values: [folder_facts.len]*c.GtkLabel = undefined;
+    for (folder_facts, &folder_values) |fact, *value| {
+        const row = c.adw_action_row_new();
+        // Not markup, for the "&"
+        c.adw_preferences_row_set_use_markup(cast(*c.AdwPreferencesRow, row), 0);
+        c.adw_preferences_row_set_title(cast(*c.AdwPreferencesRow, row), tr(fact));
+        value.* = cast(*c.GtkLabel, c.gtk_label_new(""));
+        c.gtk_widget_add_css_class(cast(*c.GtkWidget, value.*), "dim-label");
+        c.adw_action_row_add_suffix(cast(*c.AdwActionRow, row), cast(*c.GtkWidget, value.*));
+        c.adw_preferences_group_add(cast(*c.AdwPreferencesGroup, facts), row);
+    }
+    c.gtk_box_append(cast(*c.GtkBox, folder_box), facts);
+    const places = c.adw_preferences_group_new();
+    const folder_show_row = cast(*c.AdwActionRow, c.adw_action_row_new());
+    c.adw_preferences_row_set_title(cast(*c.AdwPreferencesRow, folder_show_row), tr("Open in File _Manager"));
+    c.adw_preferences_row_set_use_underline(cast(*c.AdwPreferencesRow, folder_show_row), 1);
+    c.gtk_list_box_row_set_activatable(cast(*c.GtkListBoxRow, folder_show_row), 1);
+    const show_icon = c.gtk_image_new_from_icon_name("adw-external-link-symbolic");
+    c.adw_action_row_add_suffix(folder_show_row, show_icon);
+    c.adw_preferences_group_add(cast(*c.AdwPreferencesGroup, places), cast(*c.GtkWidget, folder_show_row));
+    c.gtk_box_append(cast(*c.GtkBox, folder_box), places);
+    const folder_scrolled = c.gtk_scrolled_window_new();
+    c.gtk_scrolled_window_set_policy(cast(*c.GtkScrolledWindow, folder_scrolled), c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
+    c.gtk_scrolled_window_set_child(cast(*c.GtkScrolledWindow, folder_scrolled), folder_box);
 
     // Multi-select batch actions page
     const multi_box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 12);
@@ -214,6 +281,7 @@ pub fn create() Details {
     const content: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
     _ = c.gtk_stack_add_named(content, scrolled, "details");
     _ = c.gtk_stack_add_named(content, multi_scrolled, "multi");
+    _ = c.gtk_stack_add_named(content, folder_scrolled, "folder");
     _ = c.gtk_stack_add_named(content, cast(*c.GtkWidget, unselected), "unselected");
     _ = c.gtk_stack_add_named(content, cast(*c.GtkWidget, none), "none");
     c.gtk_stack_set_visible_child_name(content, "none");
@@ -232,6 +300,11 @@ pub fn create() Details {
         .lookup_row = lookup_row,
         .edit_rows = edit_rows,
         .open_btn = open_btn,
+        .folder_title = folder_title,
+        .folder_location = folder_location,
+        .folder_open_btn = folder_open_btn,
+        .folder_show_row = folder_show_row,
+        .folder_values = folder_values,
         .multi_title = multi_title,
         .multi_subtitle = multi_subtitle,
         .select_all_btn = select_all_btn,
@@ -243,6 +316,8 @@ pub fn create() Details {
 
 pub fn connect(self: *Details) void {
     ui.connect(self.open_btn, "clicked", &onOpenClicked, self);
+    ui.connect(self.folder_open_btn, "clicked", &onOpenClicked, self);
+    ui.connect(self.folder_show_row, "activated", &onShowFolder, self);
     ui.connect(self.select_all_btn, "clicked", &onSelectAllClicked, self);
     ui.connect(self.clear_sel_btn, "clicked", &onClearSelClicked, self);
     for (self.edit_rows) |row| ui.connect(row, "apply", &onFieldApplied, self);
@@ -451,6 +526,43 @@ pub fn show(self: *Details, e: recents.Entry) void {
             .annotations = e.annotations,
         },
     );
+}
+
+/// What folder `f` holds, the start page's filter showing
+pub fn showFolder(self: *Details, f: *const Listing.Folder) void {
+    self.shown_path_len = 0;
+    self.shown_stamp = 0;
+    c.gtk_stack_set_visible_child_name(self.content, "folder");
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const name = std.fmt.bufPrintSentinel(&buf, "{s}", .{std.fs.path.basename(f.path)}, 0) catch "";
+    c.gtk_label_set_text(self.folder_title, name.ptr);
+    // Where it is, from the home folder as "~/…"
+    const dir = std.fs.path.dirname(f.path) orelse "";
+    const home = std.mem.span(c.g_get_home_dir());
+    const location = if (home.len > 0 and std.mem.startsWith(u8, dir, home))
+        std.fmt.bufPrintSentinel(&buf, "~{s}", .{dir[home.len..]}, 0) catch ""
+    else
+        std.fmt.bufPrintSentinel(&buf, "{s}", .{dir}, 0) catch "";
+    c.gtk_label_set_text(self.folder_location, location.ptr);
+    for (self.folder_values, 0..) |label, i| {
+        var value_buf: [64]u8 = undefined;
+        const value: [:0]const u8 = switch (i) {
+            0 => std.fmt.bufPrintSentinel(&value_buf, "{d}", .{f.count}, 0) catch "",
+            1 => std.fmt.bufPrintSentinel(&value_buf, "{d}", .{f.pdfs}, 0) catch "",
+            2 => std.fmt.bufPrintSentinel(&value_buf, "{d}", .{f.count - f.pdfs}, 0) catch "",
+            3 => std.fmt.bufPrintSentinel(&value_buf, "{d}", .{f.in_progress}, 0) catch "",
+            else => blk: {
+                const size = c.g_format_size(f.size) orelse break :blk "";
+                defer c.g_free(size);
+                break :blk std.fmt.bufPrintSentinel(&value_buf, "{s}", .{std.mem.span(size)}, 0) catch "";
+            },
+        };
+        c.gtk_label_set_text(label, value.ptr);
+    }
+}
+
+fn onShowFolder(_: *c.AdwActionRow, userdata: ?*anyopaque) callconv(.c) void {
+    cast(*Details, userdata orelse return).startPage().showSelectedFolder();
 }
 
 /// Batch actions for the `total` (two or more) documents selected

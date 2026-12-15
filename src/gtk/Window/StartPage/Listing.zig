@@ -105,10 +105,14 @@ forward: std.ArrayList([:0]u8) = .empty,
 going_to: ?[:0]u8 = null,
 
 /// A folder holding some of the documents shown, at any depth
-const Folder = struct {
+pub const Folder = struct {
     path: [:0]u8,
     /// Its documents shown
     count: usize = 0,
+    /// Of those, the PDFs, those read partway, and the bytes of their files
+    pdfs: usize = 0,
+    in_progress: usize = 0,
+    size: u64 = 0,
     /// The first of them, for their covers on its card
     samples: [4]?[:0]u8 = @splat(null),
 
@@ -252,7 +256,7 @@ pub fn connect(self: *Listing, owner: *StartPage) void {
 
     inline for (comptime std.enums.values(Column), 0..) |col, i| {
         const factory = c.gtk_signal_list_item_factory_new().?;
-        ui.connect(factory, "setup", &onCellSetup, self);
+        ui.connect(factory, "setup", if (col == .title) &onTitleCellSetup else &onCellSetup, self);
         ui.connect(factory, "bind", &Cell(col).bind, self);
         ui.connect(factory, "unbind", &onUnbind, self);
         const column = c.gtk_column_view_column_new(tr(col.heading()), factory).?;
@@ -658,6 +662,9 @@ fn listFolders(self: *Listing) void {
             };
             if (folder.count < folder.samples.len) folder.samples[folder.count] = a.dupeSentinel(u8, item.path, 0) catch null;
             folder.count += 1;
+            folder.pdfs += @intFromBool(row.pdf);
+            folder.in_progress += @intFromBool(if (row.progress) |pr| pr.page > 1 and pr.page < row.pages else false);
+            folder.size += row.size;
         }
         std.mem.sort(Folder, self.folders.items, {}, struct {
             fn lessThan(_: void, x: Folder, y: Folder) bool {
@@ -676,6 +683,17 @@ fn freeFolders(self: *Listing) void {
     const a = self.owner.window().allocator;
     for (self.folders.items) |f| f.deinit(a);
     self.folders.clearRetainingCapacity();
+}
+
+/// The folder selected, if one alone is
+pub fn selectedFolder(self: *Listing) ?*const Folder {
+    if (self.folders.items.len == 0) return null;
+    const bitset = c.gtk_selection_model_get_selection(cast(*c.GtkSelectionModel, self.selection)) orelse return null;
+    defer c.gtk_bitset_unref(bitset);
+    if (c.gtk_bitset_get_size(bitset) != 1) return null;
+    const pos = c.gtk_bitset_get_minimum(bitset);
+    if (pos >= self.folders.items.len) return null;
+    return &self.folders.items[pos];
 }
 
 /// The folder listed as `path`, if one is
@@ -820,16 +838,25 @@ fn onNavButton(gesture: *c.GtkGestureClick, _: c_int, _: f64, _: f64, data: ?*an
     _ = c.gtk_gesture_set_state(cast(*c.GtkGesture, gesture), c.GTK_EVENT_SEQUENCE_CLAIMED);
 }
 
-/// A folder's card: the covers of its first documents, or a folder icon
+/// A folder's card: drawn as a folder, its tab atop, holding the covers of its first
+/// documents, or a folder icon
 fn folderPicture(f: *const Folder, w: c_int, h: c_int) *c.GtkWidget {
+    const tab_h = 8;
+    const shape = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
+    const tab = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
+    c.gtk_widget_add_css_class(tab, "tpz-folder-tab");
+    c.gtk_widget_set_halign(tab, c.GTK_ALIGN_START);
+    c.gtk_widget_set_size_request(tab, @divTrunc(w * 2, 5), tab_h);
+    c.gtk_box_append(cast(*c.GtkBox, shape), tab);
     const frame = c.gtk_grid_new();
+    c.gtk_box_append(cast(*c.GtkBox, shape), frame);
     const grid = cast(*c.GtkGrid, frame);
     c.gtk_grid_set_row_homogeneous(grid, 1);
     c.gtk_grid_set_column_homogeneous(grid, 1);
     c.gtk_grid_set_row_spacing(grid, 4);
     c.gtk_grid_set_column_spacing(grid, 4);
     c.gtk_widget_add_css_class(frame, "tpz-folder");
-    c.gtk_widget_set_size_request(frame, w, h);
+    c.gtk_widget_set_size_request(frame, w, h - tab_h);
     c.gtk_widget_set_overflow(frame, c.GTK_OVERFLOW_HIDDEN);
     var any = false;
     for (f.samples, 0..) |sample, i| {
@@ -851,7 +878,7 @@ fn folderPicture(f: *const Folder, w: c_int, h: c_int) *c.GtkWidget {
         c.gtk_widget_add_css_class(icon, "dim-label");
         c.gtk_grid_attach(grid, icon, 0, 0, 1, 1);
     }
-    return frame;
+    return shape;
 }
 
 // ---- Filter and sort ----
@@ -1166,10 +1193,30 @@ const Direction = enum { ascending, descending };
 const COLUMN_KEY = "tpz-column";
 
 fn onCellSetup(_: *c.GtkSignalListItemFactory, obj: *c.GObject, _: ?*anyopaque) callconv(.c) void {
+    c.gtk_list_item_set_child(cast(*c.GtkListItem, obj), cellLabel());
+}
+
+fn cellLabel() *c.GtkWidget {
     const label = c.gtk_label_new("");
     c.gtk_label_set_xalign(cast(*c.GtkLabel, label), 0);
     c.gtk_label_set_ellipsize(cast(*c.GtkLabel, label), c.PANGO_ELLIPSIZE_END);
-    c.gtk_list_item_set_child(cast(*c.GtkListItem, obj), label);
+    c.gtk_widget_set_hexpand(label, 1);
+    return label;
+}
+
+/// Its label under this key, after an icon saying whether it's a folder or a document
+const LABEL_KEY = "tpz-label";
+const ICON_KEY = "tpz-icon";
+
+fn onTitleCellSetup(_: *c.GtkSignalListItemFactory, obj: *c.GObject, _: ?*anyopaque) callconv(.c) void {
+    const box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
+    const icon = c.gtk_image_new();
+    c.gtk_box_append(cast(*c.GtkBox, box), icon);
+    const label = cellLabel();
+    c.gtk_box_append(cast(*c.GtkBox, box), label);
+    c.g_object_set_data(cast(*c.GObject, box), LABEL_KEY, label);
+    c.g_object_set_data(cast(*c.GObject, box), ICON_KEY, icon);
+    c.gtk_list_item_set_child(cast(*c.GtkListItem, obj), box);
 }
 
 fn Cell(comptime column: Column) type {
@@ -1186,10 +1233,15 @@ fn Cell(comptime column: Column) type {
 }
 
 fn bindCellAs(self: *Listing, list_item: *c.GtkListItem, column: Column) void {
-    const label = cast(*c.GtkLabel, c.gtk_list_item_get_child(list_item) orelse return);
+    const child = cast(*c.GObject, c.gtk_list_item_get_child(list_item) orelse return);
+    const label = cast(*c.GtkLabel, c.g_object_get_data(child, LABEL_KEY) orelse @as(*anyopaque, @ptrCast(child)));
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, label), null);
-    if (self.folderOf(c.gtk_list_item_get_item(list_item))) |f| {
+    const folder = self.folderOf(c.gtk_list_item_get_item(list_item));
+    if (c.g_object_get_data(child, ICON_KEY)) |icon| {
+        c.gtk_image_set_from_icon_name(cast(*c.GtkImage, icon), if (folder != null) "folder-symbolic" else "x-office-document-symbolic");
+    }
+    if (folder) |f| {
         const text: [:0]const u8 = switch (column) {
             .title => std.fmt.bufPrintSentinel(&buf, "{s}", .{std.fs.path.basename(f.path)}, 0) catch "",
             .format => std.mem.span(tr("Folder")),
@@ -1308,7 +1360,9 @@ fn menuAt(self: *Listing, view: *c.GtkWidget, x: f64, y: f64) void {
     const pos = c.gtk_list_item_get_position(list_item);
     if (pos == c.GTK_INVALID_LIST_POSITION) return;
     const model = cast(*c.GtkSelectionModel, self.selection);
-    if (c.gtk_selection_model_is_selected(model, pos) == 0) _ = c.gtk_selection_model_select_item(model, pos, 1);
+    // A folder alone, its menu its own
+    const alone = c.gtk_selection_model_is_selected(model, pos) == 0 or pos < self.folders.items.len;
+    if (alone) _ = c.gtk_selection_model_select_item(model, pos, 1);
     const child = c.gtk_list_item_get_child(list_item).?;
     _ = c.gtk_widget_grab_focus(child);
     const cover: ?*Cover = if (c.g_object_get_data(cast(*c.GObject, child), COVER_KEY)) |cv| cast(*Cover, cv) else null;
