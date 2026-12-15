@@ -56,6 +56,8 @@ const State = struct {
     dialog: *c.AdwAlertDialog,
     pattern: *c.AdwEntryRow,
     preview: *c.GtkListBox,
+    /// A row per document of `docs`, in `preview`
+    rows: []*c.AdwActionRow = &.{},
     /// Of the unread documents, their details as read in the background, owned; null
     /// once taken
     read: ?[]?library.Details = null,
@@ -73,6 +75,7 @@ const State = struct {
             if (d.details) |*det| det.deinit(a);
             if (d.name) |n| a.free(n);
         }
+        a.free(self.rows);
         a.free(self.docs);
         a.destroy(self);
     }
@@ -137,6 +140,16 @@ pub fn show(window: *Window, paths: []const []const u8) void {
         .pattern = pattern,
         .preview = preview,
     };
+    state.rows = a.alloc(*c.AdwActionRow, state.docs.len) catch {
+        _ = c.g_object_ref_sink(dialog);
+        c.g_object_unref(dialog);
+        return state.deinit();
+    };
+    for (state.rows) |*row| {
+        row.* = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
+        c.adw_preferences_row_set_use_markup(ui.cast(*c.AdwPreferencesRow, row.*), 0);
+        c.gtk_list_box_append(preview, ui.cast(*c.GtkWidget, row.*));
+    }
     const unread = for (state.docs) |d| {
         if (d.unread) break true;
     } else false;
@@ -186,7 +199,12 @@ fn onPatternChanged(_: *c.GtkEditable, data: ?*anyopaque) callconv(.c) void {
 fn update(self: *State) void {
     const a = self.window.allocator;
     const pattern = std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, self.pattern)));
-    for (self.docs, 0..) |*d, i| {
+    // The new paths taken so far, lower-cased, as a name differing only in case is the
+    // same file on some file systems
+    var arena: std.heap.ArenaAllocator = .init(a);
+    defer arena.deinit();
+    var claimed: std.StringHashMapUnmanaged(void) = .empty;
+    for (self.docs) |*d| {
         if (d.name) |n| a.free(n);
         d.name = null;
         d.skip = null;
@@ -204,36 +222,28 @@ fn update(self: *State) void {
             d.skip = .same;
         } else if (Tabs.find(d.path) != null) {
             d.skip = .open;
-        } else if (taken(self, i, name)) {
+        } else if (taken(d.path, name, &claimed, arena.allocator())) {
             d.skip = .taken;
         }
     }
     showPreview(self);
 }
 
-/// Whether `name`, for the document at `index`, is another file's in its folder, or
-/// another one renamed's before it
-fn taken(self: *State, index: usize, name: []const u8) bool {
-    const d = self.docs[index];
-    const dir = std.fs.path.dirname(d.path) orelse "";
+/// Whether `name`, for the document at `path`, is another file's in its folder, or one
+/// renamed before it takes it; if not, it is now
+fn taken(path: []const u8, name: []const u8, claimed: *std.StringHashMapUnmanaged(void), arena: std.mem.Allocator) bool {
+    const dir = std.fs.path.dirname(path) orelse "";
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     const target = std.fmt.bufPrintSentinel(&buf, "{s}{c}{s}", .{ dir, std.fs.path.sep, name }, 0) catch return true;
-    // A name differing only in case is the same file on some file systems
-    if (c.g_file_test(target.ptr, c.G_FILE_TEST_EXISTS) != 0 and !std.ascii.eqlIgnoreCase(target, d.path)) return true;
-    for (self.docs[0..index]) |other| {
-        if (other.skip != null) continue;
-        const other_name = other.name orelse continue;
-        if (std.mem.eql(u8, std.fs.path.dirname(other.path) orelse "", dir) and std.ascii.eqlIgnoreCase(other_name, name)) return true;
-    }
-    return false;
+    if (c.g_file_test(target.ptr, c.G_FILE_TEST_EXISTS) != 0 and !std.ascii.eqlIgnoreCase(target, path)) return true;
+    const key = std.ascii.allocLowerString(arena, target) catch return true;
+    const entry = claimed.getOrPut(arena, key) catch return true;
+    return entry.found_existing;
 }
 
 fn showPreview(self: *State) void {
-    while (c.gtk_widget_get_first_child(ui.cast(*c.GtkWidget, self.preview))) |child| c.gtk_list_box_remove(self.preview, child);
     var renamed: usize = 0;
-    for (self.docs) |d| {
-        const row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
-        c.adw_preferences_row_set_use_markup(ui.cast(*c.AdwPreferencesRow, row), 0);
+    for (self.docs, self.rows) |d, row| {
         const old = std.fs.path.basename(d.path);
         var buf: [std.fs.max_path_bytes]u8 = undefined;
         var old_buf: [std.fs.max_path_bytes]u8 = undefined;
@@ -244,12 +254,12 @@ fn showPreview(self: *State) void {
             c.gtk_widget_add_css_class(ui.cast(*c.GtkWidget, row), "dim-label");
         } else {
             renamed += 1;
+            c.gtk_widget_remove_css_class(ui.cast(*c.GtkWidget, row), "dim-label");
             c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), d.name.?.ptr);
             // Translators: a file's name before renaming
             const was = i18n.print(&buf, tr("Was %s"), .{old_z.ptr});
             c.adw_action_row_set_subtitle(row, was.ptr);
         }
-        c.gtk_list_box_append(self.preview, ui.cast(*c.GtkWidget, row));
     }
     // All at once, not some before the rest are read
     c.adw_alert_dialog_set_response_enabled(self.dialog, "rename", @intFromBool(renamed > 0 and self.read == null));
