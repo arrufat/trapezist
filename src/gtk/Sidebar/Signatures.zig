@@ -55,8 +55,7 @@ fn menuPoint(self: *Signatures) ?[2]f64 {
 
 fn menuAt(self: *Signatures, x: f64, y: f64) void {
     const r = c.gtk_list_box_get_row_at_y(self.list, @intFromFloat(y)) orelse return;
-    const index: usize = @intCast(@max(0, c.gtk_list_box_row_get_index(r)));
-    if (index >= self.targets.items.len) return;
+    const index = Sidebar.rowIndex(r, self.targets.items.len) orelse return;
     const obj_num = self.targets.items[index].widget orelse return;
     c.gtk_list_box_select_row(self.list, r);
     const sidebar: *Sidebar = @fieldParentPtr("signatures", self);
@@ -227,8 +226,7 @@ fn appendLabel(box: *c.GtkWidget, text: [:0]const u8, dim: bool) void {
 
 fn onRowActivated(_: *c.GtkListBox, r: *c.GtkListBoxRow, data: ?*anyopaque) callconv(.c) void {
     const self = cast(*Signatures, data.?);
-    const index: usize = @intCast(@max(0, c.gtk_list_box_row_get_index(r)));
-    if (index >= self.targets.items.len) return;
+    const index = Sidebar.rowIndex(r, self.targets.items.len) orelse return;
     const target = self.targets.items[index];
     const page = target.page orelse return;
     const sidebar: *Sidebar = @fieldParentPtr("signatures", self);

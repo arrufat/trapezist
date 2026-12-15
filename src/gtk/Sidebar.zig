@@ -938,7 +938,7 @@ pub fn appendPageLabel(row_box: *c.GtkBox, doc: ?*Document, page_idx: usize) voi
     c.gtk_box_append(row_box, cast(*c.GtkWidget, page_lbl));
 }
 
-fn rowIndex(row: *c.GtkListBoxRow, len: usize) ?usize {
+pub fn rowIndex(row: *c.GtkListBoxRow, len: usize) ?usize {
     const idx_i = c.gtk_list_box_row_get_index(row);
     if (idx_i < 0) return null;
     const idx: usize = @intCast(idx_i);

@@ -204,6 +204,8 @@ fn runSign(job: *Job, batch: *const SignWithCertificate.Chosen) void {
             var opts = b.chosen.options();
             // Stopped, the copy being signed isn't written either
             opts.stop = &j.stop;
+            // A batch signs each once; a single one again, as the dialog said
+            opts.once = j.sources.len > 1;
             // A server that failed once isn't asked again for each of the rest
             if (j.unstamped > 0) opts.timestamp_url = null;
             const signed = j.stop.run(Document.signFile, .{ std.heap.c_allocator, j.io, src, dest, pw, b.chosen.cert, b.signer, opts }) catch |err| {

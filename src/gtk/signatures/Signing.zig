@@ -157,8 +157,8 @@ fn fail(self: *Signing, err: SignError) void {
         error.WouldBreakSignatures => tr("This document can only be saved whole, which would break its signatures"),
         error.SaveFailed => tr("Couldn't save the signed copy"),
         error.Revoked => tr("The certificate was revoked by its issuer, so it can't sign"),
-        error.SignedAlready => tr("This document is signed with this certificate already"),
-        error.SignFailed, error.NotPdf, error.OutOfMemory => tr("Couldn't sign the document"),
+        // Not asked to sign once
+        error.SignedAlready, error.SignFailed, error.NotPdf, error.OutOfMemory => tr("Couldn't sign the document"),
     });
     self.destroy();
 }

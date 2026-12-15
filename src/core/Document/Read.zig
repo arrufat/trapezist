@@ -716,16 +716,21 @@ fn oldestVersion(self: Read, pdf: *mc.pdf_document) Error!c_int {
     return try self.call(.pdf_count_versions, .{pdf}) + try self.call(.pdf_count_unsaved_versions, .{pdf}) - 1;
 }
 
-/// Where the latest signature's signed value starts, if it can be removed by going back
-/// to the version before it: see `Document.Signature.removable`
-pub fn removableSignatureStart(self: Read) Error!?u64 {
+/// The latest signature, if it can be removed by going back to the version before it
+/// (see `Document.Signature.removable`): where its signed value starts, and how many
+/// signatures there are
+pub const Removable = struct { start: u64, signed: usize };
+
+pub fn removableSignature(self: Read) Error!?Removable {
     const pdf = self.pdf orelse return null;
     const Latest = struct {
         read: Read,
         field: ?*mupdf.Obj = null,
         version: c_int = -1,
+        signed: usize = 0,
 
         fn visit(l: *@This(), p: *mc.pdf_document, field: *mupdf.Obj) Error!bool {
+            l.signed += 1;
             const v = try l.read.versionOf(p, field);
             if (v >= 0 and (l.field == null or v < l.version)) {
                 l.field = field;
@@ -739,7 +744,33 @@ pub fn removableSignatureStart(self: Read) Error!?u64 {
     const field = latest.field orelse return null;
     if (latest.version >= try self.oldestVersion(pdf)) return null;
     const slot = try self.slotOf(field) orelse return null;
-    return slot.start;
+    return .{ .start = slot.start, .signed = latest.signed };
+}
+
+/// How many signature fields are signed
+pub fn signedCount(self: Read) Error!usize {
+    const pdf = self.pdf orelse return 0;
+    var n: usize = 0;
+    _ = try self.eachSigned(pdf, &n, struct {
+        fn visit(count: *usize, _: *mc.pdf_document, _: *mupdf.Obj) Error!bool {
+            count.* += 1;
+            return false;
+        }
+    }.visit);
+    return n;
+}
+
+/// The signature's value in signature field `field`, its CMS: free with `mc.fz_free`
+fn signatureContents(self: Read, pdf: *mc.pdf_document, field: *mupdf.Obj) Error!?[]u8 {
+    var contents: [*c]u8 = null;
+    const len = try self.call(.pdf_signature_contents, .{ pdf, field, &contents });
+    const p = contents orelse return null;
+    return @as([*]u8, @ptrCast(p))[0..len];
+}
+
+/// When the signature value `v` says it was signed
+fn signedDate(self: Read, v: ?*mupdf.Obj) Error!?i64 {
+    return mupdf.parseDate(self.fz, try self.call(.pdf_dict_get_text_string, .{ v, mupdf.pdfName("M") }));
 }
 
 /// When `cert` signed the document, the latest if more than once, as the signature says;
@@ -752,11 +783,10 @@ pub fn signedBy(self: Read, cert: signing.Certificate) Error!?Document.SignedBef
         found: ?Document.SignedBefore = null,
 
         fn visit(f: *@This(), p: *mc.pdf_document, field: *mupdf.Obj) Error!bool {
-            var contents: [*c]u8 = null;
-            const len = try f.read.call(.pdf_signature_contents, .{ p, field, &contents });
-            defer mc.fz_free(f.read.fz, contents);
-            if (contents == null or !signing.signedBy(@as([*]const u8, @ptrCast(contents))[0..len], f.cert)) return false;
-            const date = mupdf.parseDate(f.read.fz, try f.read.call(.pdf_dict_get_text_string, .{ try mupdf.get(f.read.fz, field, "V"), mupdf.pdfName("M") }));
+            const der = try f.read.signatureContents(p, field) orelse return false;
+            defer mc.fz_free(f.read.fz, der.ptr);
+            if (!signing.signedBy(der, f.cert)) return false;
+            const date = try f.read.signedDate(try mupdf.get(f.read.fz, field, "V"));
             if (f.found == null or (date orelse 0) > (f.found.?.date orelse 0)) f.found = .{ .date = date };
             return false;
         }
@@ -838,7 +868,7 @@ fn signature(self: Read, allocator: Allocator, pdf: *mc.pdf_document, field: *mu
     sig.signer = try dupeNonEmpty(allocator, try self.call(.pdf_dict_get_text_string, .{ v, mupdf.pdfName("Name") }));
     sig.reason = try dupeNonEmpty(allocator, try self.call(.pdf_dict_get_text_string, .{ v, mupdf.pdfName("Reason") }));
     sig.location = try dupeNonEmpty(allocator, try self.call(.pdf_dict_get_text_string, .{ v, mupdf.pdfName("Location") }));
-    sig.date = mupdf.parseDate(fz, try self.call(.pdf_dict_get_text_string, .{ v, mupdf.pdfName("M") }));
+    sig.date = try self.signedDate(v);
     // The field is its own widget, as most are, or its first kid is
     const widget = if (try mupdf.get(fz, field, "Rect") != null) field else try mupdf.arrayGet(fz, kids, 0);
     if (widget) |w| {
@@ -889,13 +919,11 @@ fn slotOf(self: Read, field: *mupdf.Obj) Error!?Document.SignatureSlot {
 
 fn checkSignature(self: Read, allocator: Allocator, pdf: *mc.pdf_document, field: *mupdf.Obj, opts: signing.CheckOptions) (Error || signing.Error)!?signing.Check {
     if (comptime !signing.available) return null;
-    var contents: [*c]u8 = null;
-    const len = try self.call(.pdf_signature_contents, .{ pdf, field, &contents });
-    defer mc.fz_free(self.fz, contents);
-    if (contents == null) return null;
+    const der = try self.signatureContents(pdf, field) orelse return null;
+    defer mc.fz_free(self.fz, der.ptr);
     const in = (try self.call(.pdf_signature_hash_bytes, .{ pdf, field })) orelse return null;
     defer mc.fz_drop_stream(self.fz, in);
-    return try signing.check(allocator, self.fz, @as([*]const u8, @ptrCast(contents))[0..len], in, opts);
+    return try signing.check(allocator, self.fz, der, in, opts);
 }
 
 /// Checks document scripts, the open action, and field and annotation actions

@@ -1200,17 +1200,14 @@ pub fn removeLatestSignatureFile(allocator: Allocator, io: Io, src_path_z: [:0]c
     const doc = try open(allocator, io, src_path_z, password_z, &err_buf);
     defer doc.deinit();
     if (!doc.isPdf()) return error.NotPdf;
-    const start = (doc.read(doc.root_ctx, Read.removableSignatureStart, .{}) catch return error.NotRemovable) orelse return error.NotRemovable;
-    const sigs = doc.listSignatures(allocator) catch return error.NotRemovable;
-    const kept_count = sigs.len - 1;
-    freeSignatures(allocator, sigs);
+    const latest = (doc.read(doc.root_ctx, Read.removableSignature, .{}) catch return error.NotRemovable) orelse return error.NotRemovable;
 
     const bytes = Io.Dir.cwd().readFileAlloc(io, src_path_z, allocator, .unlimited) catch |e| return switch (e) {
         error.OutOfMemory => error.OutOfMemory,
         else => error.SaveFailed,
     };
     defer allocator.free(bytes);
-    const end = try versionBefore(allocator, io, bytes[0..@min(start, bytes.len)], password_z, kept_count) orelse return error.NoVersionBefore;
+    const end = try versionBefore(allocator, io, bytes[0..@min(latest.start, bytes.len)], password_z, latest.signed - 1) orelse return error.NoVersionBefore;
 
     const work = Files.Beside.init(io, dest_path_z) catch return error.SaveFailed;
     errdefer work.abandon(io);
@@ -1248,9 +1245,8 @@ fn opensWith(allocator: Allocator, io: Io, bytes: []const u8, password_z: ?[:0]c
     };
     defer doc.deinit();
     if (!doc.isPdf()) return false;
-    const sigs = doc.listSignatures(allocator) catch return false;
-    defer freeSignatures(allocator, sigs);
-    return sigs.len == signed and !doc.read(doc.root_ctx, Read.wasRepaired, .{});
+    const count = doc.read(doc.root_ctx, Read.signedCount, .{}) catch return false;
+    return count == signed and !doc.read(doc.root_ctx, Read.wasRepaired, .{});
 }
 
 pub const RecognizeFileOptions = struct {

@@ -19,6 +19,7 @@ const Signing = @import("Signing.zig");
 const draw = @import("../draw.zig");
 const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
+const Secret = @import("../tools/password.zig").Secret;
 
 const gpa = std.heap.c_allocator;
 
@@ -87,9 +88,6 @@ pub const Chosen = struct {
     cert: signing.Certificate,
     reason: [:0]u8,
     location: [:0]u8,
-    /// Skip a file the certificate signed already, as a batch signs each once; a single
-    /// one is signed again, as the dialog said
-    once: bool,
 
     /// The dialog's, the certificate taken from it
     fn take(state: *State, cert: signing.Certificate) error{OutOfMemory}!Chosen {
@@ -97,7 +95,7 @@ pub const Chosen = struct {
         errdefer gpa.free(reason);
         const location = try gpa.dupeSentinel(u8, trimmed(state.location), 0);
         state.cert = null;
-        return .{ .cert = cert, .reason = reason, .location = location, .once = state.subject == .files and state.subject.files > 1 };
+        return .{ .cert = cert, .reason = reason, .location = location };
     }
 
     pub fn deinit(chosen: Chosen) void {
@@ -108,7 +106,7 @@ pub const Chosen = struct {
 
     /// Shown on no page, so only what the signature says of itself
     pub fn options(chosen: *const Chosen) Document.SignOptions {
-        return .{ .reason = chosen.reason, .location = chosen.location, .timestamp_url = settings.timestampServer(), .once = chosen.once };
+        return .{ .reason = chosen.reason, .location = chosen.location, .timestamp_url = settings.timestampServer() };
     }
 };
 
@@ -189,7 +187,7 @@ const State = struct {
     fn openDocument(state: *const State) ?*Document {
         return switch (state.subject) {
             .document => |d| d.doc,
-            .files => state.window.doc,
+            .files => if (state.window.tools.from_doc) state.window.doc else null,
         };
     }
 
@@ -510,15 +508,11 @@ fn noteSignedBefore(state: *State, cert: signing.Certificate) void {
     const tools = &state.window.tools;
     const n = tools.sources.items.len;
     if (n == 0) return;
-    var check: SignedCheck = .{ .io = state.window.io, .cert = cert.share() catch return, .count = state.cert_count, .of = n };
+    var check: SignedCheck = .{ .io = state.window.io, .cert = cert.share() catch return, .count = state.cert_count };
     check.files.ensureTotalCapacity(gpa, n) catch return check.deinit();
     for (tools.sources.items, tools.passwords.items) |path, pw| {
         const copy = gpa.dupeSentinel(u8, path, 0) catch return check.deinit();
-        const pw_copy = if (pw.nonEmpty()) |p| gpa.dupeSentinel(u8, p, 0) catch {
-            gpa.free(copy);
-            return check.deinit();
-        } else null;
-        check.files.appendAssumeCapacity(.{ .path = copy, .password = pw_copy });
+        check.files.appendAssumeCapacity(.{ .path = copy, .password = pw });
     }
     _ = inBackground(state, check);
 }
@@ -530,15 +524,14 @@ const SignedCheck = struct {
     cert: signing.Certificate,
     /// The dialog's `cert_count` then
     count: u32,
-    of: usize,
-    files: std.ArrayList(struct { path: [:0]u8, password: ?[:0]u8 }) = .empty,
+    files: std.ArrayList(struct { path: [:0]u8, password: Secret }) = .empty,
     found: usize = 0,
     /// When it last signed the one found last
     before: Document.SignedBefore = .{ .date = null },
 
     fn run(check: *SignedCheck) void {
-        for (check.files.items) |f| {
-            const before = Document.signedByFile(gpa, check.io, f.path, f.password, check.cert) catch null orelse continue;
+        for (check.files.items) |*f| {
+            const before = Document.signedByFile(gpa, check.io, f.path, f.password.nonEmpty(), check.cert) catch null orelse continue;
             check.found += 1;
             check.before = before;
         }
@@ -547,19 +540,14 @@ const SignedCheck = struct {
     fn done(check: *SignedCheck, state: *State) void {
         // Another certificate taken meanwhile, or none
         if (state.cert_count != check.count or state.cert == null or check.found == 0) return;
-        showSignedBefore(state, check.found, check.of, check.before);
+        showSignedBefore(state, check.found, check.files.items.len, check.before);
     }
-
-    fn drop(_: *SignedCheck) void {}
 
     fn deinit(check: *SignedCheck) void {
         check.cert.deinit();
-        for (check.files.items) |f| {
+        for (check.files.items) |*f| {
             gpa.free(f.path);
-            if (f.password) |p| {
-                std.crypto.secureZero(u8, p);
-                gpa.free(p);
-            }
+            f.password.clear();
         }
         check.files.deinit(gpa);
     }
@@ -593,11 +581,9 @@ fn cardForDocuments(state: *State) bool {
 
 const card_scheme = "pkcs11:";
 
-/// Lists the certificates on the cards present, off the main thread: reading a card
-/// takes a while
 /// `job` run on a thread of its own, as a card may take long: `job.run()` there, then
 /// on the main thread `job.done(state)` while the dialog's state is there, else
-/// `job.drop()`; `job.deinit()` after either. The dialog, and its state, is kept till
+/// `job.drop()` if it has one; `job.deinit()` after either. The dialog, and its state, is kept till
 /// then. Whether it started; `job.deinit()` is called if not.
 fn inBackground(state: *State, job: anytype) bool {
     const Work = @TypeOf(job);
@@ -617,7 +603,10 @@ fn inBackground(state: *State, job: anytype) bool {
                 c.g_object_unref(task.alert);
                 gpa.destroy(task);
             }
-            const st = c.g_object_get_data(ui.cast(*c.GObject, task.alert), "tpz-state") orelse return task.job.drop();
+            const st = c.g_object_get_data(ui.cast(*c.GObject, task.alert), "tpz-state") orelse {
+                if (@hasDecl(Work, "drop")) task.job.drop();
+                return;
+            };
             task.job.done(ui.cast(*State, st));
         }
     };

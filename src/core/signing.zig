@@ -278,6 +278,12 @@ fn parseX509(der: []const u8) ?*X509 {
     return ssl.d2i_X509(null, &p, std.math.cast(c_long, der.len) orelse return null);
 }
 
+/// A CMS signature, read up to its own length: the rest may be padding
+fn parseCms(der: []const u8) ?*ssl.CMS_ContentInfo {
+    var p: [*c]const u8 = der.ptr;
+    return ssl.d2i_CMS_ContentInfo(null, &p, std.math.cast(c_long, der.len) orelse return null);
+}
+
 /// A private key, its certificate and the issuers' certificates that came with it
 /// Where a certificate's private key is
 const PrivateKey = union(enum) {
@@ -457,8 +463,7 @@ pub const Info = struct {
 pub fn verifyDetached(der: []const u8, data: []const u8) Error!bool {
     if (comptime !available) return error.Unavailable;
     defer ssl.ERR_clear_error();
-    var p: [*c]const u8 = der.ptr;
-    const cms = ssl.d2i_CMS_ContentInfo(null, &p, std.math.cast(c_long, der.len) orelse return false) orelse return false;
+    const cms = parseCms(der) orelse return false;
     defer ssl.CMS_ContentInfo_free(cms);
     const bio = ssl.BIO_new_mem_buf(data.ptr, std.math.cast(c_int, data.len) orelse return error.OutOfMemory) orelse return error.OutOfMemory;
     defer _ = ssl.BIO_free(bio);
@@ -470,8 +475,7 @@ pub fn verifyDetached(der: []const u8, data: []const u8) Error!bool {
 pub fn signedBy(der: []const u8, cert: Certificate) bool {
     if (comptime !available) return false;
     defer ssl.ERR_clear_error();
-    var p: [*c]const u8 = der.ptr;
-    const cms = ssl.d2i_CMS_ContentInfo(null, &p, std.math.cast(c_long, der.len) orelse return false) orelse return false;
+    const cms = parseCms(der) orelse return false;
     defer ssl.CMS_ContentInfo_free(cms);
     const si = firstSignerInfo(cms) orelse return false;
     return ssl.CMS_SignerInfo_cert_cmp(si, cert.leaf) == 0;
@@ -608,8 +612,7 @@ pub fn check(allocator: Allocator, fz: *mc.fz_context, der: []const u8, in: *mc.
     if (comptime !available) return error.Unavailable;
     defer ssl.ERR_clear_error();
     // Read up to its own length: the rest of the field is padding
-    var p: [*c]const u8 = der.ptr;
-    const cms = ssl.d2i_CMS_ContentInfo(null, &p, std.math.cast(c_long, der.len) orelse return error.NotSignature) orelse return error.NotSignature;
+    const cms = parseCms(der) orelse return error.NotSignature;
     defer ssl.CMS_ContentInfo_free(cms);
 
     var reader: StreamBio = .{ .fz = fz, .in = in };
@@ -855,20 +858,22 @@ fn revocationOf(allocator: Allocator, si: *ssl.CMS_SignerInfo, leaf: *X509, untr
     var result: Revocation = .{ .status = .good, .stored = true };
     const said = try allocator.alloc(?Said, pairs.len);
     defer allocator.free(said);
+    // Those said nothing of, and where they are in `pairs`
     var missing: std.ArrayList(usize) = .empty;
     defer missing.deinit(allocator);
+    var unsure: std.ArrayList(Pair) = .empty;
+    defer unsure.deinit(allocator);
     for (pairs, said, 0..) |pair, *s, i| {
         s.* = kept.about(pair.cert, pair.issuer) orelse if (opts.stored) |st| st.about(pair.cert, pair.issuer) else null;
-        if (s.* == null) try missing.append(allocator, i);
+        if (s.* != null) continue;
+        try missing.append(allocator, i);
+        try unsure.append(allocator, pair);
     }
     if (missing.items.len > 0) result.stored = false;
     if (opts.online) |online| if (missing.items.len > 0) {
-        const unsure = try allocator.alloc(Pair, missing.items.len);
-        defer allocator.free(unsure);
-        for (missing.items, unsure) |i, *p| p.* = pairs[i];
-        const asked = try allocator.alloc(Error!Asked, unsure.len);
+        const asked = try allocator.alloc(Error!Asked, unsure.items.len);
         defer allocator.free(asked);
-        askAll(allocator, online, unsure, asked);
+        askAll(allocator, online, unsure.items, asked);
         var failure: ?Error = null;
         for (missing.items, asked) |i, a| switch (a catch |e| {
             failure = e;
@@ -995,13 +1000,21 @@ fn askIssuer(allocator: Allocator, online: Online, c: *X509, issuer: *X509) Erro
 
 fn askOcsp(allocator: Allocator, online: Online, url: []const u8, c: *X509, issuer: *X509) Error!?Asked {
     const k = answer_cache.key(url, c);
-    if (try answer_cache.get(allocator, online.io, k)) |der| {
-        if (ocspBasic(der)) |basic| {
-            defer ssl.OCSP_BASICRESP_free(basic);
-            if (ocspSays(basic, c, issuer)) |s| return .{ .said = .{ .said = s, .der = der, .kind = .ocsp } };
+    const cached = try answer_cache.get(allocator, online.io, k);
+    const der = cached orelse try fetchOcsp(allocator, online, url, c, issuer) orelse return null;
+    if (ocspBasic(der)) |basic| {
+        defer ssl.OCSP_BASICRESP_free(basic);
+        if (ocspSays(basic, c, issuer)) |s| {
+            if (cached == null) answer_cache.put(online.io, k, der);
+            return .{ .said = .{ .said = s, .der = der, .kind = .ocsp } };
         }
-        allocator.free(der);
     }
+    allocator.free(der);
+    return null;
+}
+
+/// Ask the OCSP responder at `url` of `c`, issued by `issuer`: its response, owned
+fn fetchOcsp(allocator: Allocator, online: Online, url: []const u8, c: *X509, issuer: *X509) Error!?[]u8 {
     const req = ssl.OCSP_REQUEST_new() orelse return error.OutOfMemory;
     defer ssl.OCSP_REQUEST_free(req);
     const id = ssl.OCSP_cert_to_id(null, c, issuer) orelse return error.OutOfMemory;
@@ -1013,16 +1026,7 @@ fn askOcsp(allocator: Allocator, online: Online, url: []const u8, c: *X509, issu
     const len = ssl.i2d_OCSP_REQUEST(req, &out);
     const body = ownDer(allocator, out, len, error.OutOfMemory) catch return error.OutOfMemory;
     defer allocator.free(body);
-    const der = try online.ask(allocator, url, .{ .body = body, .content_type = "application/ocsp-request" }) orelse return null;
-    if (ocspBasic(der)) |basic| {
-        defer ssl.OCSP_BASICRESP_free(basic);
-        if (ocspSays(basic, c, issuer)) |s| {
-            answer_cache.put(online.io, k, der);
-            return .{ .said = .{ .said = s, .der = der, .kind = .ocsp } };
-        }
-    }
-    allocator.free(der);
-    return null;
+    return online.ask(allocator, url, .{ .body = body, .content_type = "application/ocsp-request" });
 }
 
 /// The answer in OCSP response `der`, if it's a successful one; free with
