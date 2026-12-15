@@ -141,6 +141,17 @@ pub fn updatePage(self: *const Tab) void {
     const escaped = c.g_markup_escape_text(tip.ptr, @intCast(tip.len));
     defer c.g_free(escaped);
     c.adw_tab_page_set_tooltip(page, escaped);
+    // Found by them too in the tab overview's search, as by its title and file
+    var author_buf: [256]u8 = undefined;
+    var subject_buf: [256]u8 = undefined;
+    var keywords_buf: [256]u8 = undefined;
+    const d = self.document();
+    const author = if (d) |doc| doc.metadata("info:Author", &author_buf) orelse "" else "";
+    const subject = if (d) |doc| doc.metadata("info:Subject", &subject_buf) orelse "" else "";
+    const keywords = if (d) |doc| doc.metadata("info:Keywords", &keywords_buf) orelse "" else "";
+    var keyword_buf: [780]u8 = undefined;
+    const keyword = std.fmt.bufPrintSentinel(&keyword_buf, "{s} {s} {s}", .{ author, subject, keywords }, 0) catch "";
+    c.adw_tab_page_set_keyword(page, keyword.ptr);
 }
 
 /// The Tab of `page`, in a window's tab view
