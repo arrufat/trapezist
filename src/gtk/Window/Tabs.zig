@@ -147,11 +147,16 @@ fn menuClose(self: *Tabs, page: *c.AdwTabPage) void {
 pub fn deinit(self: *Tabs) void {
     const w = self.window();
     const allocator = w.allocator;
-    for (self.list.items) |t| if (t != w.tab) t.destroy();
-    for (self.pending.items) |t| if (t != w.tab) t.destroy();
+    // Out of the lists first, as a tab going looks at the others for unsaved changes
+    var list = self.list;
+    self.list = .empty;
+    defer list.deinit(allocator);
+    var pending = self.pending;
+    self.pending = .empty;
+    defer pending.deinit(allocator);
+    for (list.items) |t| if (t != w.tab) t.destroy();
+    for (pending.items) |t| if (t != w.tab) t.destroy();
     w.tab.destroy();
-    self.list.deinit(allocator);
-    self.pending.deinit(allocator);
     self.unsaved.deinit(allocator);
     if (self.inhibit_cookie != 0) if (c.g_application_get_default()) |app| {
         c.gtk_application_uninhibit(cast(*c.GtkApplication, app), self.inhibit_cookie);
