@@ -47,7 +47,6 @@ textview.tpz-inline-text { outline: 1px dashed alpha(@accent_color, 0.8); outlin
 /* The old version left of the new while comparing */
 .tpz-compare-old { border-right: 1px solid @borders; }
 .tpz-compare-label { padding: 4px 10px; border-radius: 999px; font-weight: bold; font-size: smaller; }
-/* A folder in the collection: its first documents' covers */
 .tpz-folder { padding: 6px; border-radius: 0 6px 6px 6px; background-color: alpha(currentColor, 0.12); }
 .tpz-folder-tab { border-radius: 6px 6px 0 0; background-color: alpha(currentColor, 0.12); }
 .tpz-folder-cover { border-radius: 3px; }

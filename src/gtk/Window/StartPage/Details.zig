@@ -46,16 +46,14 @@ shown_path: [std.fs.max_path_bytes]u8 = undefined,
 shown_path_len: usize = 0,
 shown_stamp: u64 = 0,
 open_btn: *c.GtkWidget,
-// A folder of the collection, selected
 folder_title: *c.GtkLabel,
 folder_location: *c.GtkLabel,
 folder_open_btn: *c.GtkWidget,
 folder_show_row: *c.AdwActionRow,
 folder_values: [folder_facts.len]*c.GtkLabel,
 // Multi-select batch actions page
-/// "selection", or "folder" for a folder selected, which the tools work on all of
+/// "selection" or "folder"
 multi_head: *c.GtkStack,
-/// What the tools work on, for a folder
 tools_heading: *c.GtkLabel,
 multi_title: *c.GtkLabel,
 multi_subtitle: *c.GtkLabel,
@@ -73,7 +71,6 @@ const edited_fields = [_]struct { library.Field, [*:0]const u8 }{
     .{ .keywords, i18n.mark("Keywords") },
 };
 
-/// What the folder page tells of a folder, marked for translation
 const folder_facts = [_][*:0]const u8{
     i18n.mark("Documents"),
     i18n.mark("PDFs"),
@@ -154,7 +151,6 @@ pub fn create() Details {
     }
     c.gtk_widget_set_vexpand(scrolled, 1);
 
-    // A folder: what it holds, to go into or open in the file manager
     const folder_box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 12);
     const folder_icon = c.gtk_image_new_from_icon_name("folder-symbolic");
     c.gtk_image_set_pixel_size(cast(*c.GtkImage, folder_icon), 64);
@@ -205,7 +201,6 @@ pub fn create() Details {
     c.gtk_widget_set_margin_start(multi_box, 12);
     c.gtk_widget_set_margin_end(multi_box, 12);
 
-    // Atop the tools: how many are selected, or the folder selected
     const head = cast(*c.GtkStack, c.gtk_stack_new());
     c.gtk_stack_set_vhomogeneous(head, 0);
     c.gtk_box_append(cast(*c.GtkBox, multi_box), cast(*c.GtkWidget, head));
@@ -539,13 +534,11 @@ pub fn show(self: *Details, e: recents.Entry) void {
     );
 }
 
-/// What folder `f` holds, the start page's filter showing
 pub fn showFolder(self: *Details, f: *const Listing.Folder) void {
     self.shown_path_len = 0;
     self.shown_stamp = 0;
     c.gtk_stack_set_visible_child_name(self.content, "multi");
     c.gtk_stack_set_visible_child_name(self.multi_head, "folder");
-    // The tools are for all it holds, at any depth
     var heading_buf: [128]u8 = undefined;
     const heading = i18n.print(&heading_buf, i18n.trn("For Its %d Document", "For Its %d Documents", f.count), .{@as(c_int, @intCast(f.count))});
     c.gtk_label_set_text(self.tools_heading, heading.ptr);
@@ -554,7 +547,6 @@ pub fn showFolder(self: *Details, f: *const Listing.Folder) void {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     const name = std.fmt.bufPrintSentinel(&buf, "{s}", .{std.fs.path.basename(f.path)}, 0) catch "";
     c.gtk_label_set_text(self.folder_title, name.ptr);
-    // Where it is, from the home folder as "~/…"
     const dir = std.fs.path.dirname(f.path) orelse "";
     const home = std.mem.span(c.g_get_home_dir());
     const location = if (home.len > 0 and std.mem.startsWith(u8, dir, home))
@@ -606,7 +598,6 @@ pub fn showMulti(self: *Details, total: usize, pdf_count: usize) void {
     self.syncTools(total, pdf_count);
 }
 
-/// The tools that suit `total` documents, `pdf_count` of them PDFs
 fn syncTools(self: *Details, total: usize, pdf_count: usize) void {
     var n: usize = 0;
     inline for (menus.tool_sections) |section| {

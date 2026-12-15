@@ -58,7 +58,6 @@ pub const Settings = struct {
     start_layout: StartLayout = .covers,
     /// Index into `cover_sizes`
     cover_size: u8 = 2,
-    show_folders: bool = true,
 };
 
 pub const StartView = enum { recents, collection };
@@ -96,10 +95,6 @@ pub fn setRenamePattern(pattern: []const u8) void {
     var buf: [512]u8 = undefined;
     const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{pattern}, 0) catch return;
     write("rename-pattern", c.g_variant_new_string(z.ptr));
-}
-
-pub fn setShowFolders(on: bool) void {
-    writeBool("show-folders", &current.show_folders, on);
 }
 
 pub fn setStartView(view: StartView) void {
@@ -408,7 +403,6 @@ const keys = [_][:0]const u8{
     "start-view",
     "start-layout",
     "cover-size",
-    "show-folders",
 };
 
 fn read(s: *c.GSettings, key: [:0]const u8) void {
@@ -476,8 +470,6 @@ fn read(s: *c.GSettings, key: [:0]const u8) void {
         current.start_layout = std.meta.stringToEnum(StartLayout, std.mem.span(name)) orelse .covers;
     } else if (eql(u8, k, "cover-size")) {
         current.cover_size = @intCast(std.math.clamp(c.g_settings_get_int(s, key.ptr), 0, cover_sizes.len - 1));
-    } else if (eql(u8, k, "show-folders")) {
-        current.show_folders = c.g_settings_get_boolean(s, key.ptr) != 0;
     }
 }
 

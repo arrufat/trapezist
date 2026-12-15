@@ -81,8 +81,6 @@ full_text: FullText = undefined,
 open_header_btn: *c.GtkWidget,
 /// Covers or list, and the menu of size, sort and filter
 view_btn: *c.AdwSplitButton,
-/// Browsing the collection by folder, or all its documents together
-folders_action: *c.GSimpleAction,
 size_down_btn: *c.GtkWidget,
 size_up_btn: *c.GtkWidget,
 filter_action: *c.GSimpleAction,
@@ -181,14 +179,11 @@ pub fn create() StartPage {
     defer c.g_variant_type_free(str_type);
     const filter_action = c.g_simple_action_new_stateful("filter", str_type, c.g_variant_new_string("all")).?;
     const sort_action = c.g_simple_action_new_stateful("sort", str_type, c.g_variant_new_string("recent")).?;
-    const folders_action = c.g_simple_action_new_stateful("show-folders", null, c.g_variant_new_boolean(@intFromBool(settings.current.show_folders))).?;
     c.g_action_map_add_action(cast(*c.GActionMap, group), cast(*c.GAction, filter_action));
     c.g_action_map_add_action(cast(*c.GActionMap, group), cast(*c.GAction, sort_action));
-    c.g_action_map_add_action(cast(*c.GActionMap, group), cast(*c.GAction, folders_action));
     c.gtk_widget_insert_action_group(cast(*c.GtkWidget, view_btn), "start", cast(*c.GActionGroup, group));
     c.g_object_unref(filter_action);
     c.g_object_unref(sort_action);
-    c.g_object_unref(folders_action);
 
     c.gtk_stack_set_visible_child_name(root, "none");
     return .{
@@ -202,7 +197,6 @@ pub fn create() StartPage {
         .scope_content = cast(*c.GtkCheckButton, scope_content),
         .open_header_btn = open_header_btn,
         .view_btn = view_btn,
-        .folders_action = folders_action,
         .size_down_btn = size_down_btn,
         .size_up_btn = size_up_btn,
         .filter_action = filter_action,
@@ -246,11 +240,6 @@ fn createViewMenu() *c.GMenu {
         .{ tr("In Progress"), "start.filter::in_progress" },
     }) |item| c.g_menu_append(filter_sec, item[0], item[1]);
     c.g_menu_append_section(root, tr("Show"), cast(*c.GMenuModel, filter_sec));
-
-    const group_sec = c.g_menu_new().?;
-    defer c.g_object_unref(group_sec);
-    c.g_menu_append(group_sec, tr("Show _Folders"), "start.show-folders");
-    c.g_menu_append_section(root, null, cast(*c.GMenuModel, group_sec));
     return root;
 }
 
@@ -280,7 +269,6 @@ pub fn connect(self: *StartPage) void {
     ui.connect(self.sort_action, "change-state", &onSortChanged, self);
     self.addCardActions();
     ui.connect(self.view_btn, "clicked", &onLayoutClicked, self);
-    ui.connect(self.folders_action, "change-state", &onShowFoldersChanged, self);
     ui.connect(self.size_down_btn, "clicked", &onCoverSmaller, self);
     ui.connect(self.size_up_btn, "clicked", &onCoverLarger, self);
     self.details.connect();
@@ -357,8 +345,6 @@ pub fn setSort(self: *StartPage, sort: Sort) void {
 
 fn syncViewButton(self: *StartPage) void {
     const list = settings.current.start_layout == .list;
-    // The recent documents have no folders to browse
-    c.g_simple_action_set_enabled(self.folders_action, @intFromBool(self.view == .collection));
     // What clicking it shows
     c.adw_split_button_set_icon_name(self.view_btn, if (list) "view-grid-symbolic" else "view-list-symbolic");
     c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, self.view_btn), if (list) tr("Show Covers") else tr("Show List"));
@@ -382,14 +368,6 @@ fn onLayoutClicked(_: *c.AdwSplitButton, userdata: ?*anyopaque) callconv(.c) voi
     self.showSelected();
 }
 
-fn onShowFoldersChanged(action: *c.GSimpleAction, value: ?*c.GVariant, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *StartPage = cast(*StartPage, userdata orelse return);
-    const v = value orelse return;
-    c.g_simple_action_set_state(action, v);
-    settings.setShowFolders(c.g_variant_get_boolean(v) != 0);
-    self.collection.applyFolders();
-}
-
 fn onCoverSmaller(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
     const self: *StartPage = cast(*StartPage, userdata orelse return);
     if (settings.current.cover_size > 0) self.setCoverSize(settings.current.cover_size - 1);
@@ -407,7 +385,6 @@ fn setCoverSize(self: *StartPage, level: u8) void {
     self.syncViewButton();
 }
 
-/// Through the collection's folders, if browsing them
 pub fn browse(self: *StartPage, to: enum { back, forward, up }) void {
     if (self.view != .collection) return;
     switch (to) {
@@ -802,7 +779,6 @@ fn showSelectedIn(self: *StartPage, l: *Listing) void {
         w.preview.want(null, 0);
         return self.details.showNone(listed);
     }
-    // A folder, or several documents: the tools for them, a folder's for all it holds
     if (l.selectedFolder()) |f| {
         w.preview.want(null, 0);
         return self.details.showFolder(f);
@@ -961,7 +937,6 @@ pub fn openSelected(self: *StartPage) void {
     self.openDocument(row.path);
 }
 
-/// The folder selected, in the file manager
 pub fn showSelectedFolder(self: *StartPage) void {
     const f = self.shownListing().selectedFolder() orelse return;
     ui.launchFile(cast(*c.GtkWindow, self.window().window), f.path.ptr);
