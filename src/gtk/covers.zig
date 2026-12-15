@@ -76,6 +76,17 @@ pub fn save(path: []const u8, picture: Picture, texture: *c.GdkTexture) void {
     if (c.gdk_texture_save_to_png(texture, tmp.ptr) == 0 or c.g_rename(tmp.ptr, file.ptr) != 0) _ = c.g_remove(tmp.ptr);
 }
 
+/// The pictures of `old` kept for `new`, as the file was renamed
+pub fn moved(old: []const u8, new: []const u8) void {
+    for ([_]Picture{ .cover, .page }) |picture| {
+        var from_buf: [std.fs.max_path_bytes]u8 = undefined;
+        var to_buf: [std.fs.max_path_bytes]u8 = undefined;
+        const from = filePath(&from_buf, old, picture) orelse continue;
+        const to = filePath(&to_buf, new, picture) orelse continue;
+        _ = c.g_rename(from.ptr, to.ptr);
+    }
+}
+
 pub fn delete(path: []const u8, picture: Picture) void {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     const file = filePath(&buf, path, picture) orelse return;

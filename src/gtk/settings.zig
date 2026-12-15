@@ -13,6 +13,7 @@ const signatures = @import("signatures.zig");
 const decorations = @import("decorations.zig");
 const Window = @import("Window.zig");
 const Document = @import("core").Document;
+const library = @import("core").library;
 const collection = @import("collection.zig");
 
 pub const Settings = struct {
@@ -78,6 +79,21 @@ pub fn setCoverSize(level: u8) void {
     if (l == current.cover_size) return;
     current.cover_size = l;
     write("cover-size", c.g_variant_new_int32(l));
+}
+
+/// How documents renamed from their details are named, owned
+pub fn renamePattern(allocator: std.mem.Allocator) std.mem.Allocator.Error![:0]u8 {
+    const s = gsettings orelse return allocator.dupeSentinel(u8, library.default_name_pattern, 0);
+    const value = c.g_settings_get_string(s, "rename-pattern");
+    defer c.g_free(value);
+    const span = std.mem.span(value);
+    return allocator.dupeSentinel(u8, if (std.mem.trim(u8, span, " ").len > 0) span else library.default_name_pattern, 0);
+}
+
+pub fn setRenamePattern(pattern: []const u8) void {
+    var buf: [512]u8 = undefined;
+    const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{pattern}, 0) catch return;
+    write("rename-pattern", c.g_variant_new_string(z.ptr));
 }
 
 pub fn setGroupByFolder(on: bool) void {
@@ -499,13 +515,13 @@ pub fn showDialog(parent: *c.GtkWidget) void {
         ui.connect(deco_row, "notify::active", &onDecorationsChanged, null);
     }
 
-    const library = rows.group(page, tr("Collection"), tr("The documents in these folders and in their folders are listed in the collection"));
+    const folders_group = rows.group(page, tr("Collection"), tr("The documents in these folders and in their folders are listed in the collection"));
     const add_folder = ui.iconButton("list-add-symbolic", tr("Add Folder…"), &.{"flat"});
-    c.adw_preferences_group_set_header_suffix(library, add_folder);
+    c.adw_preferences_group_set_header_suffix(folders_group, add_folder);
     ui.connect(add_folder, "clicked", &onAddFolder, null);
-    library_group = library;
+    library_group = folders_group;
     // Forgotten as the dialog goes
-    ui.connect(library, "destroy", &onLibraryGroupGone, null);
+    ui.connect(folders_group, "destroy", &onLibraryGroupGone, null);
     showFolders();
 
     const books = rows.group(page, tr("Books"), null);

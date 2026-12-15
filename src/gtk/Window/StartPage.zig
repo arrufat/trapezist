@@ -13,6 +13,7 @@ const Details = @import("StartPage/Details.zig");
 const FullText = @import("StartPage/FullText.zig");
 const Listing = @import("StartPage/Listing.zig");
 const batch_edit = @import("../batch_edit.zig");
+const rename = @import("../rename.zig");
 const settings = @import("../settings.zig");
 const library_index = @import("../collection.zig");
 const library = @import("core").library;
@@ -1221,6 +1222,7 @@ fn addCardActions(self: *StartPage) void {
         .{ "open-location", openSelectedLocation },
         .{ "remove", removeSelected },
         .{ "edit-details", editSelectedDetails },
+        .{ "rename", renameSelected },
     }) |a| {
         const Handler = struct {
             fn activate(_: *c.GSimpleAction, _: ?*c.GVariant, data: ?*anyopaque) callconv(.c) void {
@@ -1292,7 +1294,9 @@ fn selectionMenu(self: *StartPage) ?*c.GMenu {
 
     menus.appendToolsSubmenu(root, .{ .files = .{ .total = total, .pdfs = pdf_count } });
 
-    if (pdf_count > 1) menus.appendSection(root, &.{.{ i18n.mark("_Edit Details…"), "card.edit-details" }});
+    if (pdf_count > 1) {
+        menus.appendSection(root, &.{ .{ i18n.mark("_Edit Details…"), "card.edit-details" }, .{ i18n.mark("Re_name From Details…"), "card.rename" } });
+    } else menus.appendSection(root, &.{.{ i18n.mark("Re_name From Details…"), "card.rename" }});
     if (total == 1) menus.appendSection(root, &.{.{ i18n.mark("Open File _Location"), "card.open-location" }});
     if (self.view == .recents) menus.appendSection(root, &.{.{ i18n.mark("_Remove From Recent"), "card.remove" }});
     return root;
@@ -1305,6 +1309,13 @@ pub fn showListMenu(self: *StartPage, l: *Listing, view: *c.GtkWidget, x: f64, y
     var dst = src;
     _ = c.gtk_widget_compute_point(view, l.root, &src, &dst);
     _ = menus.popupMenuAt(l.root, root, dst.x, dst.y);
+}
+
+fn renameSelected(self: *StartPage) void {
+    const w = self.window();
+    var paths = self.selectedPaths(w.allocator, false);
+    defer paths.deinit(w.allocator);
+    rename.show(w, @ptrCast(paths.items));
 }
 
 fn editSelectedDetails(self: *StartPage) void {

@@ -218,7 +218,8 @@ pub fn renamed(old: []const u8, new: []const u8) void {
     gpa.free(item.path);
     item.path = path;
     positions.put(gpa, item.path, pos) catch {};
-    tell(.{ .changed = pos });
+    // Listed again under its new path
+    tell(.{ .splice = .{ .pos = pos, .removed = 1, .added = 1 } });
     saveCache();
 }
 

@@ -284,6 +284,18 @@ pub fn needsPassword(allocator: Allocator, path: []const u8) bool {
     return true;
 }
 
+/// `old`, if listed, was renamed to `new`, keeping where reading stopped
+pub fn renamed(allocator: Allocator, old: []const u8, new: []const u8) void {
+    var list = load(allocator);
+    defer list.deinit();
+    const i = list.find(old) orelse return;
+    const e = &list.items.items[i];
+    const path = allocator.dupeSentinel(u8, new, 0) catch return;
+    allocator.free(e.path);
+    e.path = path;
+    save(&list);
+}
+
 pub fn remove(allocator: Allocator, path: []const u8) void {
     removeMany(allocator, &.{path});
 }

@@ -1,0 +1,250 @@
+//! Documents renamed from their details, as "Author - Year - Title.pdf": the names are
+//! shown as they will be, from a pattern that can be changed, before any file moves
+
+const std = @import("std");
+const c = @import("c");
+
+const library = @import("core").library;
+const collection = @import("collection.zig");
+const covers = @import("covers.zig");
+const recents = @import("recents.zig");
+const settings = @import("settings.zig");
+const Window = @import("Window.zig");
+const Tabs = @import("Window/Tabs.zig");
+const rows = @import("rows.zig");
+const ui = @import("ui.zig");
+const i18n = @import("i18n.zig");
+const tr = i18n.tr;
+
+/// A document to rename, and what it says of itself
+const Doc = struct {
+    /// Owned
+    path: [:0]u8,
+    /// Owned, null if not read
+    details: ?library.Details,
+    /// The name it would take, owned; null if it can't
+    name: ?[:0]u8 = null,
+    /// Why it isn't renamed, if it isn't
+    skip: ?Skip = null,
+};
+
+const Skip = enum {
+    no_title,
+    same,
+    taken,
+    open,
+
+    fn text(self: Skip) [*:0]const u8 {
+        return switch (self) {
+            .no_title => tr("Kept: it doesn't give a title"),
+            .same => tr("Kept: already named so"),
+            .taken => tr("Kept: another file has this name"),
+            .open => tr("Kept: open in a tab"),
+        };
+    }
+};
+
+/// Freed as the dialog goes
+const State = struct {
+    window: *Window,
+    docs: []Doc,
+    dialog: *c.AdwAlertDialog,
+    pattern: *c.AdwEntryRow,
+    preview: *c.GtkListBox,
+
+    fn deinit(self: *State) void {
+        const a = self.window.allocator;
+        for (self.docs) |*d| {
+            a.free(d.path);
+            if (d.details) |*det| det.deinit(a);
+            if (d.name) |n| a.free(n);
+        }
+        a.free(self.docs);
+        a.destroy(self);
+    }
+};
+
+/// Ask how to name `paths`, borrowed, from their details, and rename them
+pub fn show(window: *Window, paths: []const []const u8) void {
+    const a = window.allocator;
+    const state = a.create(State) catch return;
+    var docs: std.ArrayList(Doc) = .empty;
+    for (paths) |path| {
+        const owned = a.dupeSentinel(u8, path, 0) catch continue;
+        docs.append(a, .{ .path = owned, .details = detailsOf(window, owned) }) catch a.free(owned);
+    }
+    if (docs.items.len == 0) {
+        docs.deinit(a);
+        a.destroy(state);
+        return;
+    }
+
+    var heading_buf: [128]u8 = undefined;
+    const n = docs.items.len;
+    const heading = i18n.print(&heading_buf, i18n.trn("Rename %d Document", "Rename %d Documents", n), .{@as(c_int, @intCast(n))});
+    const dialog: *c.AdwAlertDialog = @ptrCast(c.adw_alert_dialog_new(heading.ptr, tr("Names are made from each document's details: {title}, {author}, {year} and {subject} stand for them.")));
+
+    const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 12);
+    const group = ui.cast(*c.AdwPreferencesGroup, c.adw_preferences_group_new());
+    const pattern_text = settings.renamePattern(a) catch null;
+    defer if (pattern_text) |p| a.free(p);
+    const pattern = rows.entryRow(group, tr("Pattern"), if (pattern_text) |p| p.ptr else library.default_name_pattern);
+    c.gtk_box_append(ui.cast(*c.GtkBox, box), ui.cast(*c.GtkWidget, group));
+
+    const preview = ui.cast(*c.GtkListBox, c.gtk_list_box_new());
+    c.gtk_list_box_set_selection_mode(preview, c.GTK_SELECTION_NONE);
+    c.gtk_widget_add_css_class(ui.cast(*c.GtkWidget, preview), "boxed-list");
+    const scrolled = c.gtk_scrolled_window_new();
+    c.gtk_scrolled_window_set_policy(ui.cast(*c.GtkScrolledWindow, scrolled), c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
+    c.gtk_scrolled_window_set_propagate_natural_height(ui.cast(*c.GtkScrolledWindow, scrolled), 1);
+    c.gtk_scrolled_window_set_max_content_height(ui.cast(*c.GtkScrolledWindow, scrolled), 320);
+    c.gtk_scrolled_window_set_child(ui.cast(*c.GtkScrolledWindow, scrolled), ui.cast(*c.GtkWidget, preview));
+    c.gtk_box_append(ui.cast(*c.GtkBox, box), scrolled);
+    c.adw_alert_dialog_set_extra_child(dialog, box);
+
+    c.adw_alert_dialog_add_response(dialog, "cancel", tr("_Cancel"));
+    c.adw_alert_dialog_add_response(dialog, "rename", tr("_Rename"));
+    c.adw_alert_dialog_set_response_appearance(dialog, "rename", c.ADW_RESPONSE_SUGGESTED);
+    c.adw_alert_dialog_set_default_response(dialog, "rename");
+    c.adw_alert_dialog_set_close_response(dialog, "cancel");
+
+    state.* = .{
+        .window = window,
+        .docs = docs.toOwnedSlice(a) catch {
+            docs.deinit(a);
+            a.destroy(state);
+            return;
+        },
+        .dialog = dialog,
+        .pattern = pattern,
+        .preview = preview,
+    };
+    update(state);
+    ui.connect(pattern, "changed", &onPatternChanged, state);
+    ui.connect(dialog, "response", &onResponse, state);
+    c.adw_dialog_present(@ptrCast(dialog), @ptrCast(window.window));
+}
+
+/// As the collection read it, else read now; owned
+fn detailsOf(window: *Window, path: [:0]const u8) ?library.Details {
+    const a = window.allocator;
+    if (collection.find(path)) |pos| {
+        const item = &collection.all()[pos];
+        if (item.probed) return item.details.clone(a) catch null;
+    }
+    const probe = library.probe(a, window.io, path, null) catch return null;
+    return probe.details;
+}
+
+fn onPatternChanged(_: *c.GtkEditable, data: ?*anyopaque) callconv(.c) void {
+    const state: *State = @ptrCast(@alignCast(data orelse return));
+    update(state);
+}
+
+/// Each name made again from the pattern, and shown
+fn update(self: *State) void {
+    const a = self.window.allocator;
+    const pattern = std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, self.pattern)));
+    for (self.docs, 0..) |*d, i| {
+        if (d.name) |n| a.free(n);
+        d.name = null;
+        d.skip = null;
+        const ext = std.fs.path.extension(d.path);
+        d.name = if (d.details) |det| library.fileName(a, pattern, det, ext) catch null else null;
+        const name = d.name orelse {
+            d.skip = .no_title;
+            continue;
+        };
+        if (std.mem.eql(u8, name, std.fs.path.basename(d.path))) {
+            d.skip = .same;
+        } else if (Tabs.find(d.path) != null) {
+            d.skip = .open;
+        } else if (taken(self, i, name)) {
+            d.skip = .taken;
+        }
+    }
+    showPreview(self);
+}
+
+/// Whether `name`, for the document at `index`, is another file's in its folder, or
+/// another one renamed's before it
+fn taken(self: *State, index: usize, name: []const u8) bool {
+    const d = self.docs[index];
+    const dir = std.fs.path.dirname(d.path) orelse "";
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const target = std.fmt.bufPrintSentinel(&buf, "{s}{c}{s}", .{ dir, std.fs.path.sep, name }, 0) catch return true;
+    // A name differing only in case is the same file on some file systems
+    if (c.g_file_test(target.ptr, c.G_FILE_TEST_EXISTS) != 0 and !std.ascii.eqlIgnoreCase(target, d.path)) return true;
+    for (self.docs[0..index]) |other| {
+        if (other.skip != null) continue;
+        const other_name = other.name orelse continue;
+        if (std.mem.eql(u8, std.fs.path.dirname(other.path) orelse "", dir) and std.ascii.eqlIgnoreCase(other_name, name)) return true;
+    }
+    return false;
+}
+
+fn showPreview(self: *State) void {
+    while (c.gtk_widget_get_first_child(ui.cast(*c.GtkWidget, self.preview))) |child| c.gtk_list_box_remove(self.preview, child);
+    var renamed: usize = 0;
+    for (self.docs) |d| {
+        const row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
+        c.adw_preferences_row_set_use_markup(ui.cast(*c.AdwPreferencesRow, row), 0);
+        const old = std.fs.path.basename(d.path);
+        var buf: [std.fs.max_path_bytes]u8 = undefined;
+        var old_buf: [std.fs.max_path_bytes]u8 = undefined;
+        const old_z = std.fmt.bufPrintSentinel(&old_buf, "{s}", .{old}, 0) catch "";
+        if (d.skip) |skip| {
+            c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), old_z.ptr);
+            c.adw_action_row_set_subtitle(row, skip.text());
+            c.gtk_widget_add_css_class(ui.cast(*c.GtkWidget, row), "dim-label");
+        } else {
+            renamed += 1;
+            c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), d.name.?.ptr);
+            // Translators: a file's name before renaming
+            const was = i18n.print(&buf, tr("Was %s"), .{old_z.ptr});
+            c.adw_action_row_set_subtitle(row, was.ptr);
+        }
+        c.gtk_list_box_append(self.preview, ui.cast(*c.GtkWidget, row));
+    }
+    c.adw_alert_dialog_set_response_enabled(self.dialog, "rename", @intFromBool(renamed > 0));
+}
+
+fn onResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) callconv(.c) void {
+    const state: *State = @ptrCast(@alignCast(data orelse return));
+    defer state.deinit();
+    if (!std.mem.eql(u8, std.mem.span(response), "rename")) return;
+    settings.setRenamePattern(std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, state.pattern))));
+    const a = state.window.allocator;
+    var failed: usize = 0;
+    for (state.docs) |d| {
+        if (d.skip != null) continue;
+        const name = d.name orelse continue;
+        const dir = std.fs.path.dirname(d.path) orelse continue;
+        const target = std.fmt.allocPrintSentinel(a, "{s}{c}{s}", .{ dir, std.fs.path.sep, name }, 0) catch continue;
+        defer a.free(target);
+        if (!move(d.path, target)) {
+            failed += 1;
+            continue;
+        }
+        covers.moved(d.path, target);
+        recents.renamed(a, d.path, target);
+        collection.renamed(d.path, target);
+    }
+    Window.refreshRecents();
+    if (failed > 0) {
+        var buf: [160]u8 = undefined;
+        const text = i18n.print(&buf, i18n.trn("%d document couldn't be renamed: it may be read-only, or its folder.", "%d documents couldn't be renamed: they may be read-only, or their folders.", failed), .{@as(c_int, @intCast(failed))});
+        const alert = c.adw_alert_dialog_new(i18n.trn("A Document Couldn't Be Renamed", "Some Documents Couldn't Be Renamed", failed), text.ptr);
+        c.adw_alert_dialog_add_response(@ptrCast(alert), "close", tr("_Close"));
+        c.adw_dialog_present(@ptrCast(alert), @ptrCast(state.window.window));
+    }
+}
+
+/// Never over another file
+fn move(from: [:0]const u8, to: [:0]const u8) bool {
+    const src = c.g_file_new_for_path(from.ptr);
+    defer c.g_object_unref(src);
+    const dst = c.g_file_new_for_path(to.ptr);
+    defer c.g_object_unref(dst);
+    return c.g_file_move(src, dst, c.G_FILE_COPY_NOFOLLOW_SYMLINKS, null, null, null, null) != 0;
+}

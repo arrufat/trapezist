@@ -49,6 +49,21 @@ pub const Details = struct {
         inline for (.{ self.format, self.title, self.author, self.subject, self.keywords }) |field| if (field) |f| allocator.free(f);
     }
 
+    /// A copy, owning its own text
+    pub fn clone(self: Details, allocator: Allocator) Allocator.Error!Details {
+        var out = self;
+        out.format = null;
+        out.title = null;
+        out.author = null;
+        out.subject = null;
+        out.keywords = null;
+        errdefer out.deinit(allocator);
+        inline for (.{ "format", "title", "author", "subject", "keywords" }) |name| {
+            if (@field(self, name)) |text| @field(out, name) = try allocator.dupeSentinel(u8, text, 0);
+        }
+        return out;
+    }
+
     pub fn get(self: Details, field: Field) ?[:0]const u8 {
         return switch (field) {
             inline else => |f| @field(self, @tagName(f)),
@@ -323,6 +338,115 @@ fn dupeZ(allocator: Allocator, text: ?[]const u8) Allocator.Error!?[:0]u8 {
     return try allocator.dupeSentinel(u8, t, 0);
 }
 
+// ---- File names from details ----
+
+/// The pattern file names are made from by default
+pub const default_name_pattern = "{author} - {year} - {title}";
+
+/// The longest name made, in bytes, less its extension: within every file system's 255
+pub const name_max = 200;
+
+/// A file name for a document saying `details`, from `pattern`, where "{title}",
+/// "{author}", "{year}" and "{subject}" stand for its details; `ext` follows, as ".pdf".
+/// What stands between two fields is left out with a field the document doesn't give,
+/// so "{author} - {year} - {title}" gives "Author - Title" without a year. Characters no
+/// file system takes are replaced. Null without a title, which every name needs.
+pub fn fileName(allocator: Allocator, pattern: []const u8, details: Details, ext: []const u8) Allocator.Error!?[:0]u8 {
+    const title = details.title orelse return null;
+    if (std.mem.trim(u8, title, " \t").len == 0) return null;
+    var year_buf: [8]u8 = undefined;
+    const year: ?[]const u8 = if (details.year) |y| std.fmt.bufPrint(&year_buf, "{d}", .{y}) catch null else null;
+
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(allocator);
+    // The pattern is text, a field, text, a field… text: text before the first field goes
+    // with it, text after the last with it, and text between two given fields, after the
+    // first of them, joins them
+    var before: []const u8 = "";
+    var after_last: []const u8 = "";
+    var any = false;
+    var first = true;
+    var rest = pattern;
+    while (true) {
+        const open = std.mem.findScalar(u8, rest, '{');
+        const close = if (open) |o| std.mem.findScalarPos(u8, rest, o, '}') else null;
+        if (open == null or close == null) {
+            if (any) after_last = rest;
+            break;
+        }
+        const literal = rest[0..open.?];
+        const name = rest[open.? + 1 .. close.?];
+        rest = rest[close.? + 1 ..];
+        // Text before the pattern's first field leads the name only with that field
+        if (!any) before = if (first) literal else "";
+        first = false;
+        const value: ?[]const u8 = if (std.mem.eql(u8, name, "title"))
+            title
+        else if (std.mem.eql(u8, name, "author"))
+            details.author
+        else if (std.mem.eql(u8, name, "subject"))
+            details.subject
+        else if (std.mem.eql(u8, name, "year"))
+            year
+        else
+            null;
+        const text = std.mem.trim(u8, value orelse "", " \t\r\n");
+        if (text.len == 0) continue;
+        try appendSanitized(allocator, &out, before);
+        try appendSanitized(allocator, &out, text);
+        any = true;
+        // What follows this field, up to the next, joins it to the next given one
+        const next = std.mem.findScalar(u8, rest, '{') orelse rest.len;
+        before = rest[0..next];
+        after_last = before;
+    }
+    if (!any) return null;
+    try appendSanitized(allocator, &out, after_last);
+
+    var name = std.mem.trim(u8, out.items, " .");
+    name = name[0..utf8Prefix(name, name_max)];
+    name = std.mem.trimEnd(u8, name, " .");
+    if (name.len == 0) return null;
+    const reserved = isReservedName(name);
+    return try std.fmt.allocPrintSentinel(allocator, "{s}{s}{s}", .{ name, if (reserved) "_" else "", ext }, 0);
+}
+
+/// `text` as a file name takes it: no separators, nothing Windows refuses, no runs of spaces
+fn appendSanitized(allocator: Allocator, out: *std.ArrayList(u8), text: []const u8) Allocator.Error!void {
+    for (text) |ch| {
+        const mapped: []const u8 = switch (ch) {
+            '/', '\\', '|' => "-",
+            // "Title: Subtitle" as "Title - Subtitle"
+            ':' => " -",
+            '*', '?', '"', '<', '>' => "",
+            0...31, 127 => " ",
+            else => &.{ch},
+        };
+        for (mapped) |m| {
+            if (m == ' ' and (out.items.len == 0 or out.items[out.items.len - 1] == ' ')) continue;
+            try out.append(allocator, m);
+        }
+    }
+}
+
+/// The longest start of `text` of at most `max` bytes that doesn't split a character
+fn utf8Prefix(text: []const u8, max: usize) usize {
+    if (text.len <= max) return text.len;
+    var end = max;
+    while (end > 0 and (text[end] & 0xC0) == 0x80) end -= 1;
+    return end;
+}
+
+/// Names Windows keeps for devices, whatever their extension
+fn isReservedName(name: []const u8) bool {
+    const stem = name[0 .. std.mem.findScalar(u8, name, '.') orelse name.len];
+    inline for (.{ "CON", "PRN", "AUX", "NUL" }) |r| if (std.ascii.eqlIgnoreCase(stem, r)) return true;
+    if (stem.len == 4 and std.ascii.isDigit(stem[3]) and stem[3] != '0') {
+        if (std.ascii.startsWithIgnoreCase(stem, "COM") or std.ascii.startsWithIgnoreCase(stem, "LPT")) return true;
+    }
+    return false;
+}
+
 const tests = @import("Document/tests.zig");
 
 test "a DOI or arXiv identifier is found in text, less the punctuation after it" {
@@ -478,4 +602,35 @@ test "a comic's details come from its ComicInfo.xml" {
     try std.testing.expectEqual(@as(u32, 1), p.details.pages);
     try std.testing.expectEqualStrings("CBZ", p.details.format.?);
     try std.testing.expect(p.cover != null);
+}
+
+test "a file name is made from a document's details, leaving out what it doesn't give" {
+    const a = std.testing.allocator;
+    var d: Details = .{ .title = @constCast("CRC: a Guide"), .author = @constCast("Kadatch, Jenkins"), .year = 2010 };
+    const full = (try fileName(a, default_name_pattern, d, ".pdf")).?;
+    defer a.free(full);
+    try std.testing.expectEqualStrings("Kadatch, Jenkins - 2010 - CRC - a Guide.pdf", full);
+
+    d.year = null;
+    const no_year = (try fileName(a, default_name_pattern, d, ".pdf")).?;
+    defer a.free(no_year);
+    try std.testing.expectEqualStrings("Kadatch, Jenkins - CRC - a Guide.pdf", no_year);
+
+    d.author = null;
+    const title_only = (try fileName(a, default_name_pattern, d, ".pdf")).?;
+    defer a.free(title_only);
+    try std.testing.expectEqualStrings("CRC - a Guide.pdf", title_only);
+
+    d.title = @constCast("con");
+    const reserved = (try fileName(a, "{title}", d, ".pdf")).?;
+    defer a.free(reserved);
+    try std.testing.expectEqualStrings("con_.pdf", reserved);
+
+    d.title = @constCast("What? <Really> \"so\" / or\tnot.");
+    const odd = (try fileName(a, "[{year}] {title}", d, ".epub")).?;
+    defer a.free(odd);
+    try std.testing.expectEqualStrings("What Really so - or not.epub", odd);
+
+    d.title = null;
+    try std.testing.expectEqual(null, try fileName(a, default_name_pattern, d, ".pdf"));
 }
