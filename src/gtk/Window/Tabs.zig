@@ -10,15 +10,19 @@ const c = @import("c");
 const Window = @import("../Window.zig");
 const Tab = @import("Tab.zig");
 const keymap = @import("../keymap.zig");
+const recents = @import("../recents.zig");
 const dialogs = @import("../dialogs.zig");
 const ui = @import("../ui.zig");
 const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
 const cast = ui.cast;
 
-/// Holds a page per tab, for the bar; hidden, as the window's view shows the documents
+/// Holds a page per tab, for the bar and the overview; unseen, as the window's view shows
+/// the documents
 view: *c.AdwTabView,
 bar: *c.AdwTabBar,
+/// Every tab, pictured, over the window
+overview: *c.AdwTabOverview,
 /// The tabs in the view, owned
 list: std.ArrayList(*Tab) = .empty,
 /// Tabs whose documents are opening, maybe asking for a password first, owned
@@ -31,6 +35,9 @@ unsaved: std.ArrayList(*Tab) = .empty,
 force_close: bool = false,
 /// Asks the session to hold off logging out while a tab has unsaved changes
 inhibit_cookie: c.guint = 0,
+/// The window's frame when the shown tab was shown: drawn in a later one, it can be
+/// pictured
+shown_frame: i64 = 0,
 /// The tab menu's actions, on the tab it was opened on
 menu_actions: ?*c.GActionMap = null,
 menu_page: ?*c.AdwTabPage = null,
@@ -42,8 +49,12 @@ fn window(self: *Tabs) *Window {
 /// The bar shows with two tabs or more
 pub fn create() Tabs {
     const view = cast(*c.AdwTabView, c.adw_tab_view_new());
-    c.gtk_widget_set_visible(cast(*c.GtkWidget, view), 0);
-    // Not while hidden: the keymap's instead
+    // Mapped, for the overview to grow from the view's place, but not seen nor in the way;
+    // drawn while the overview is open, to picture the pages
+    c.gtk_widget_set_opacity(cast(*c.GtkWidget, view), 0);
+    c.gtk_widget_set_can_target(cast(*c.GtkWidget, view), 0);
+    c.gtk_widget_set_focusable(cast(*c.GtkWidget, view), 0);
+    // The keymap's, as the keys go to the window's view
     c.adw_tab_view_set_shortcuts(view, c.ADW_TAB_VIEW_SHORTCUT_NONE);
     const bar = cast(*c.AdwTabBar, c.adw_tab_bar_new());
     c.adw_tab_bar_set_view(bar, view);
@@ -53,7 +64,10 @@ pub fn create() Tabs {
     c.gtk_actionable_set_action_name(cast(*c.GtkActionable, new_tab), "win.new-tab");
     c.gtk_widget_add_css_class(new_tab, "flat");
     c.adw_tab_bar_set_end_action_widget(bar, new_tab);
-    return .{ .view = view, .bar = bar };
+    const overview = cast(*c.AdwTabOverview, c.adw_tab_overview_new());
+    c.adw_tab_overview_set_view(overview, view);
+    c.adw_tab_overview_set_enable_new_tab(overview, 1);
+    return .{ .view = view, .bar = bar, .overview = overview };
 }
 
 /// Once `self` is where it stays
@@ -65,7 +79,10 @@ pub fn connect(self: *Tabs) void {
     ui.connect(self.view, "page-detached", &onPageDetached, self);
     ui.connect(self.view, "create-window", &onCreateWindow, self);
     ui.connect(w.progress.widget(), "notify::visible", &onBusyChanged, self);
+    ui.connect(self.overview, "create-tab", &onOverviewCreateTab, self);
+    ui.connect(self.overview, "notify::open", &onOverviewOpen, self);
     self.setUpMenu();
+    self.syncActions();
 }
 
 /// The menu each tab has on right click
@@ -262,6 +279,12 @@ fn addPage(self: *Tabs, tab: *Tab) void {
     self.list.append(w.allocator, tab) catch {};
     const child = c.adw_bin_new();
     c.g_object_set_data(cast(*c.GObject, child), Tab.KEY, tab);
+    const picture = c.gtk_picture_new();
+    // Whole: the start page's picture of a page, for a tab not shown yet, is narrower
+    c.gtk_picture_set_content_fit(cast(*c.GtkPicture, picture), c.GTK_CONTENT_FIT_CONTAIN);
+    c.gtk_picture_set_can_shrink(cast(*c.GtkPicture, picture), 1);
+    c.adw_bin_set_child(cast(*c.AdwBin, child), picture);
+    tab.picture = picture;
     const at = if (w.tab.page) |p| c.adw_tab_view_get_page_position(self.view, p) + 1 else self.pageCount();
     tab.page = c.adw_tab_view_insert(self.view, child, at);
     tab.updatePage();
@@ -280,6 +303,61 @@ pub fn newTab(self: *Tabs) void {
     const tab = Tab.create(w) catch return;
     self.addPage(tab);
     c.adw_tab_view_set_selected_page(self.view, tab.page);
+}
+
+/// Every tab, pictured, to pick one or close some
+pub fn showOverview(self: *Tabs) void {
+    if (self.busy() or self.pageCount() == 0) return;
+    self.capture(self.window().tab);
+    for (self.list.items) |t| pictureKept(t);
+    // GTK draws nothing at no opacity, so the pages wouldn't be pictured; the shown one's,
+    // over the window's view, is what it shows
+    c.gtk_widget_set_opacity(cast(*c.GtkWidget, self.view), 1);
+    c.adw_tab_view_invalidate_thumbnails(self.view);
+    c.adw_tab_overview_set_open(self.overview, 1);
+}
+
+/// Closing, the pictures are taken: the window's view shows the tab picked
+fn onOverviewOpen(overview: *c.AdwTabOverview, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *Tabs = cast(*Tabs, userdata orelse return);
+    if (c.adw_tab_overview_get_open(overview) == 0) c.gtk_widget_set_opacity(cast(*c.GtkWidget, self.view), 0);
+}
+
+fn onOverviewCreateTab(_: *c.AdwTabOverview, userdata: ?*anyopaque) callconv(.c) ?*c.AdwTabPage {
+    const self: *Tabs = cast(*Tabs, userdata orelse return null);
+    self.newTab();
+    return self.window().tab.page orelse c.adw_tab_view_get_selected_page(self.view);
+}
+
+/// The window's frame count, 0 till it draws
+fn frame(self: *Tabs) i64 {
+    const clock = c.gtk_widget_get_frame_clock(cast(*c.GtkWidget, self.window().stack)) orelse return 0;
+    return c.gdk_frame_clock_get_frame_counter(clock);
+}
+
+/// A tab not shown since its document opened shows the start page's picture of where
+/// reading stopped, else of its cover
+fn pictureKept(tab: *Tab) void {
+    const pic = cast(*c.GtkPicture, tab.picture orelse return);
+    if (c.gtk_picture_get_paintable(pic) != null) return;
+    const path = tab.session.path orelse return;
+    const texture = recents.loadPicture(path, .page) orelse recents.loadPicture(path, .cover) orelse return;
+    defer c.g_object_unref(texture);
+    c.gtk_picture_set_paintable(pic, cast(*c.GdkPaintable, texture));
+}
+
+/// What the window shows of the shown tab, `tab`, as it shows it, for its page in the
+/// overview
+fn capture(self: *Tabs, tab: *Tab) void {
+    const w = self.window();
+    const pic = tab.picture orelse return;
+    // Not drawn yet, as tabs opening with the window: it would be pictured blank
+    if (self.frame() <= self.shown_frame) return;
+    const live = c.gtk_widget_paintable_new(cast(*c.GtkWidget, w.stack));
+    defer c.g_object_unref(live);
+    const image = c.gdk_paintable_get_current_image(live);
+    defer c.g_object_unref(image);
+    c.gtk_picture_set_paintable(cast(*c.GtkPicture, pic), image);
 }
 
 /// `tab` won't open after all
@@ -322,6 +400,8 @@ fn switchTo(self: *Tabs, tab: *Tab) void {
     const w = self.window();
     const old = w.tab;
     if (old == tab) return;
+    self.capture(old);
+    self.shown_frame = self.frame();
     self.park();
     w.tab = tab;
     // The start page's, which never opened anything
@@ -418,6 +498,12 @@ fn adopt(self: *Tabs, tab: *Tab, page: *c.AdwTabPage) void {
 fn onPageAttached(_: *c.AdwTabView, page: *c.AdwTabPage, _: c_int, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Tabs = cast(*Tabs, userdata orelse return);
     self.adopt(Tab.of(page), page);
+    self.syncActions();
+}
+
+/// All the tabs are shown with some
+fn syncActions(self: *Tabs) void {
+    ui.setActionEnabled(cast(*c.GActionMap, self.window().window), "tab-overview", self.pageCount() > 0);
 }
 
 /// Closed, or dragged to another window: its document parked by then, as another tab
@@ -426,6 +512,7 @@ fn onPageDetached(_: *c.AdwTabView, page: *c.AdwTabPage, _: c_int, userdata: ?*a
     const self: *Tabs = cast(*Tabs, userdata orelse return);
     const tab = Tab.of(page);
     if (std.mem.findScalar(*Tab, self.list.items, tab)) |i| _ = self.list.orderedRemove(i);
+    self.syncActions();
     if (tab.closing) return;
     // Should the view not have selected another first
     if (tab == self.window().tab) {
@@ -446,6 +533,12 @@ fn newWindow(self: *Tabs) ?*Window {
     const w = self.window();
     const app = c.gtk_window_get_application(cast(*c.GtkWindow, w.window));
     return Window.create(w.allocator, w.io, cast(*c.AdwApplication, app)) catch null;
+}
+
+/// A window of its own, for the recent documents
+pub fn openWindow(self: *Tabs) void {
+    const new = self.newWindow() orelse return;
+    c.gtk_window_present(cast(*c.GtkWindow, new.window));
 }
 
 /// A tab dropped outside the windows opens in a window of its own

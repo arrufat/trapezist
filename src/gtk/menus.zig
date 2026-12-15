@@ -127,6 +127,11 @@ pub fn primaryMenuButton(
     const root = c.g_menu_new().?;
     defer c.g_object_unref(root);
     // What is about the app; the tools are the document's, or the selected documents'
+    appendSection(root, &.{
+        .{ i18n.mark("New _Window"), "win.new-window" },
+        .{ i18n.mark("New _Tab"), "win.new-tab" },
+        .{ i18n.mark("Show _All Tabs"), "win.tab-overview" },
+    });
     appendSection(root, &.{.{ i18n.mark("_Open…"), "win.open" }});
     appendSection(root, &.{
         .{ i18n.mark("_Preferences"), "win.preferences" },

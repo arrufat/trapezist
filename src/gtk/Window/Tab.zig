@@ -22,6 +22,8 @@ pub const KEY = "tpz-tab";
 window: *Window,
 /// In the window's tab view once its document opened, or opened as a new tab
 page: ?*c.AdwTabPage = null,
+/// Its page's child: what the tab showed last, for the tab overview
+picture: ?*c.GtkWidget = null,
 /// The document while another tab is shown
 doc: ?*Document = null,
 session: Session = .{},

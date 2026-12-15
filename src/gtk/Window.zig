@@ -403,11 +403,14 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     const stack_overlay = c.gtk_overlay_new();
     c.gtk_overlay_set_child(cast(*c.GtkOverlay, stack_overlay), cast(*c.GtkWidget, stack));
     c.gtk_overlay_add_overlay(cast(*c.GtkOverlay, stack_overlay), page_zoom.widget);
-    // Hidden: the tab bar's, as the view shows the shown tab's document
+    // Unseen over the pages, as the window's view shows the shown tab's document: there for
+    // the tab bar, and for the tab overview to picture the tabs
     c.gtk_overlay_add_overlay(cast(*c.GtkOverlay, stack_overlay), cast(*c.GtkWidget, tabs.view));
     c.adw_toolbar_view_set_content(toolbar_view, stack_overlay);
     c.adw_overlay_split_view_set_content(split_view, cast(*c.GtkWidget, toolbar_view));
-    c.adw_toast_overlay_set_child(toast_overlay, cast(*c.GtkWidget, split_view));
+    // All the tabs, over the whole window
+    c.adw_tab_overview_set_child(tabs.overview, cast(*c.GtkWidget, split_view));
+    c.adw_toast_overlay_set_child(toast_overlay, cast(*c.GtkWidget, tabs.overview));
     c.adw_application_window_set_content(win, cast(*c.GtkWidget, toast_overlay));
     decorations.setup(cast(*c.GtkWindow, win));
     c.g_object_set_data(cast(*c.GObject, win), WINDOW_KEY, self);
@@ -1752,12 +1755,19 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
             if (dest) |d| self.scrollToView(d.x, d.y, null);
         },
         .close_document => self.tabs.closeShown(),
+        .new_window => self.tabs.openWindow(),
         .new_tab => self.tabs.newTab(),
+        .tab_overview => self.tabs.showOverview(),
         .next_tab => self.tabs.step(.next),
         .prev_tab => self.tabs.step(.prev),
         .move_tab_left => self.tabs.move(.prev),
         .move_tab_right => self.tabs.move(.next),
-        .quit => c.gtk_window_close(cast(*c.GtkWindow, self.window)),
+        // Every window, each asking about its own unsaved changes
+        .quit => forEachWindow(struct {
+            fn call(w: *Window) void {
+                c.gtk_window_close(cast(*c.GtkWindow, w.window));
+            }
+        }.call),
         .highlight_selection => self.annotator.highlightSelection(),
         .redact_selection => self.annotator.redactSelection(),
         .link_selection => self.annotator.linkSelection(),
