@@ -88,6 +88,8 @@ open_button: *c.GtkWidget,
 details: Details,
 /// As last read, for the cards' details
 listed: ?recents.List = null,
+/// Path → its entry in `listed`, keys borrowed: every listed document's row looks it up
+listed_at: std.StringHashMapUnmanaged(u8) = .empty,
 /// What the cards show of `listed`, to leave them be while it stays the same
 listed_stamp: u64 = 0,
 /// Of the files `listed` came from, and which listed documents were on disk
@@ -418,8 +420,7 @@ pub fn browse(self: *StartPage, to: enum { back, forward, up }) void {
 /// The recent document at `path`, if it is one
 pub fn recentEntry(self: *StartPage, path: []const u8) ?recents.Entry {
     const list = self.listed orelse return null;
-    const i = list.find(path) orelse return null;
-    return list.items.items[i];
+    return list.items.items[self.listed_at.get(path) orelse return null];
 }
 
 /// What names are searched for, if searching them; the collection searches names only
@@ -647,6 +648,7 @@ pub fn deinit(self: *StartPage) void {
     self.collection.deinit();
     self.recents_list.deinit();
     self.full_text.deinit();
+    self.listed_at.deinit(self.window().allocator);
     if (self.listed) |*l| l.deinit();
     self.listed = null;
 }
@@ -683,6 +685,8 @@ pub fn refresh(self: *StartPage) void {
     if (self.listed) |*old| old.deinit();
     self.present = present;
     self.listed = list;
+    self.listed_at.clearRetainingCapacity();
+    for (entries, 0..) |e, i| self.listed_at.put(w.allocator, e.path, @intCast(i)) catch {};
     self.has_listable = std.mem.findScalar(bool, present[0..entries.len], true) != null;
     self.listRecents();
     self.searchChanged();
