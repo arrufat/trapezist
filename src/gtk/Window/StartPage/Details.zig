@@ -14,6 +14,7 @@ const ui = @import("../../ui.zig");
 const App = @import("../../App.zig");
 const library = @import("core").library;
 const writeback = @import("../../writeback.zig");
+const batch_edit = @import("../../batch_edit.zig");
 const i18n = @import("../../i18n.zig");
 const tr = i18n.tr;
 const cast = ui.cast;
@@ -45,6 +46,7 @@ multi_title: *c.GtkLabel,
 multi_subtitle: *c.GtkLabel,
 select_all_btn: *c.GtkWidget,
 clear_sel_btn: *c.GtkWidget,
+batch_edit_row: *c.GtkWidget,
 /// A row per tool with a `batch` label in `menus.tool_sections`, in order
 batch_rows: [batch_count]*c.AdwActionRow,
 
@@ -152,6 +154,20 @@ pub fn create() Details {
     c.gtk_box_append(cast(*c.GtkBox, sel_btns), clear_sel_btn);
     c.gtk_box_append(cast(*c.GtkBox, multi_box), sel_btns);
 
+    // What the selected documents say they are, given to them all
+    const edit_list: *c.GtkListBox = cast(*c.GtkListBox, c.gtk_list_box_new());
+    c.gtk_list_box_set_selection_mode(edit_list, c.GTK_SELECTION_NONE);
+    c.gtk_widget_add_css_class(cast(*c.GtkWidget, edit_list), "boxed-list");
+    const batch_edit_row = c.adw_action_row_new();
+    c.adw_preferences_row_set_title(cast(*c.AdwPreferencesRow, batch_edit_row), tr("_Edit Details…"));
+    c.adw_preferences_row_set_use_underline(cast(*c.AdwPreferencesRow, batch_edit_row), 1);
+    c.gtk_list_box_row_set_activatable(cast(*c.GtkListBoxRow, batch_edit_row), 1);
+    const edit_arrow = c.gtk_image_new_from_icon_name("go-next-symbolic");
+    c.gtk_widget_add_css_class(edit_arrow, "dim-label");
+    c.adw_action_row_add_suffix(cast(*c.AdwActionRow, batch_edit_row), edit_arrow);
+    c.gtk_list_box_append(edit_list, batch_edit_row);
+    c.gtk_box_append(cast(*c.GtkBox, multi_box), cast(*c.GtkWidget, edit_list));
+
     // A list per section of the menus, those with tools for several files
     var batch_rows: [batch_count]*c.AdwActionRow = undefined;
     var n: usize = 0;
@@ -212,6 +228,7 @@ pub fn create() Details {
         .multi_subtitle = multi_subtitle,
         .select_all_btn = select_all_btn,
         .clear_sel_btn = clear_sel_btn,
+        .batch_edit_row = batch_edit_row,
         .batch_rows = batch_rows,
     };
 }
@@ -221,6 +238,7 @@ pub fn connect(self: *Details) void {
     ui.connect(self.select_all_btn, "clicked", &onSelectAllClicked, self);
     ui.connect(self.clear_sel_btn, "clicked", &onClearSelClicked, self);
     for (self.edit_rows) |row| ui.connect(row, "apply", &onFieldApplied, self);
+    ui.connect(self.batch_edit_row, "activated", &onBatchEdit, self);
 }
 
 pub fn deinit(self: *Details) void {
@@ -269,6 +287,15 @@ pub fn showEditable(self: *Details, path: []const u8, details: ?library.Details)
 /// `path` asks to be read now to show its details, unless shown already
 pub fn showsEditable(self: *Details, path: []const u8) bool {
     return if (self.edit_path) |p| std.mem.eql(u8, p, path) else false;
+}
+
+fn onBatchEdit(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *Details = cast(*Details, userdata orelse return);
+    const sp = self.startPage();
+    const w = sp.window();
+    var paths = sp.selectedPaths(w.allocator, false);
+    defer paths.deinit(w.allocator);
+    batch_edit.show(w, @ptrCast(paths.items));
 }
 
 fn onFieldApplied(row: *c.AdwEntryRow, userdata: ?*anyopaque) callconv(.c) void {
