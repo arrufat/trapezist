@@ -72,6 +72,8 @@ failed: usize = 0,
 unstamped: usize = 0,
 /// Signed without an issuer's word on the certificate
 unrevoked: usize = 0,
+/// Not signed, as signed with the certificate already; among `succeeded`
+skipped: usize = 0,
 compare_summary: Document.Files.CompareSummary = .{},
 compare_err: ?Document.Files.CompareError = null,
 message: [256]u8 = @splat(0),
@@ -202,9 +204,15 @@ fn runSign(job: *Job, batch: *const SignWithCertificate.Chosen) void {
             var opts = b.chosen.options();
             // Stopped, the copy being signed isn't written either
             opts.stop = &j.stop;
+            // Signed already by it, as when chosen again, isn't signed twice
+            opts.once = true;
             // A server that failed once isn't asked again for each of the rest
             if (j.unstamped > 0) opts.timestamp_url = null;
-            const signed = try j.stop.run(Document.signFile, .{ std.heap.c_allocator, j.io, src, dest, pw, b.chosen.cert, b.signer, opts });
+            const signed = j.stop.run(Document.signFile, .{ std.heap.c_allocator, j.io, src, dest, pw, b.chosen.cert, b.signer, opts }) catch |err| {
+                if (err != error.SignedAlready) return err;
+                j.skipped += 1;
+                return;
+            };
             if (signed.timestamp_failed) j.unstamped += 1;
             if (signed.revocation_failed) j.unrevoked += 1;
         }

@@ -1048,8 +1048,15 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
         .sign => {
             if (job.unstamped > 0) w.showToast(signature_status.unstamped());
             if (job.unrevoked > 0) w.showToast(signature_status.unrevoked());
-            if (job.failed > 0) return w.showToast(i18n.print(&buf, i18n.trn("Signed %d of %d PDF", "Signed %d of %d PDFs", n), .{ ok_c, n_c }));
-            if (n > 1) return w.showToast(i18n.print(&buf, i18n.trn("Signed %d PDF in %s", "Signed %d PDFs in %s", job.succeeded), .{ ok_c, name }));
+            const signed = job.succeeded - job.skipped;
+            const signed_c: c_int = @intCast(signed);
+            if (job.skipped > 0) {
+                const skipped_c: c_int = @intCast(job.skipped);
+                if (n == 1) return w.showToast(tr("This document is signed with this certificate already"));
+                w.showToast(i18n.print(&buf, i18n.trn("Skipped %d PDF signed with this certificate already", "Skipped %d PDFs signed with this certificate already", job.skipped), .{skipped_c}));
+            }
+            if (job.failed > 0) return w.showToast(i18n.print(&buf, i18n.trn("Signed %d of %d PDF", "Signed %d of %d PDFs", n), .{ signed_c, n_c }));
+            if (n > 1) return if (signed > 0) w.showToast(i18n.print(&buf, i18n.trn("Signed %d PDF in %s", "Signed %d PDFs in %s", signed), .{ signed_c, name }));
             // The copy's signed state, as signing in the document does
             if (same) session.openCopy(job.dest);
             w.showToast(if (same) tr("Document signed") else i18n.print(&buf, tr("Saved %s"), .{name}));

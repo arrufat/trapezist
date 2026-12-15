@@ -450,6 +450,7 @@ fn accept(state: *State, cert: signing.Certificate, remember: [:0]const u8) void
     const info = cert.info(gpa) catch return setStatus(state, tr("The certificate can't be read"), null, true);
     defer info.deinit(gpa);
     if (!describe(state, info)) return;
+    noteSignedBefore(state, cert, info);
     state.holder = gpa.dupeSentinel(u8, info.display_name, 0) catch return;
     state.cert = cert;
     kept = true;
@@ -485,6 +486,25 @@ fn describe(state: *State, info: signing.Info) bool {
     // Translators: the certificate's issuer, then the date it expires
     setStatus(state, info.name.ptr, i18n.print(&buf, tr("Issued by %s, valid until %s"), .{ info.issuer.ptr, until.ptr }).ptr, false);
     return true;
+}
+
+/// Say so if `cert` signed the document already, unless warned of something else: a
+/// second signature by it is made all the same
+fn noteSignedBefore(state: *State, cert: signing.Certificate, info: signing.Info) void {
+    if (state.subject != .document) return;
+    const row = ui.cast(*c.GtkWidget, state.status);
+    if (c.gtk_widget_has_css_class(row, "warning") != 0) return;
+    const before = state.subject.document.doc.signedBy(cert) orelse return;
+    var date_buf: [64]u8 = undefined;
+    var buf: [256]u8 = undefined;
+    const date = if (before.date) |d| ui.formatDateAs(d, "%x", &date_buf) else null;
+    const subtitle = if (date) |d|
+        // Translators: the date it signed the document
+        i18n.print(&buf, tr("Signed this document already, on %s"), .{d.ptr}).ptr
+    else
+        tr("Signed this document already");
+    setStatus(state, info.name.ptr, subtitle, false);
+    c.gtk_widget_add_css_class(row, "warning");
 }
 
 /// Whether a card present has a certificate for signing documents
