@@ -31,6 +31,9 @@ unsaved: std.ArrayList(*Tab) = .empty,
 force_close: bool = false,
 /// Asks the session to hold off logging out while a tab has unsaved changes
 inhibit_cookie: c.guint = 0,
+/// The tab menu's actions, on the tab it was opened on
+menu_actions: ?*c.GActionMap = null,
+menu_page: ?*c.AdwTabPage = null,
 
 fn window(self: *Tabs) *Window {
     return @alignCast(@fieldParentPtr("tabs", self));
@@ -57,6 +60,81 @@ pub fn connect(self: *Tabs) void {
     ui.connect(self.view, "page-detached", &onPageDetached, self);
     ui.connect(self.view, "create-window", &onCreateWindow, self);
     ui.connect(w.progress.widget(), "notify::visible", &onBusyChanged, self);
+    self.setUpMenu();
+}
+
+/// The menu each tab has on right click
+const menu_items = .{
+    .{ "move-left", menuMoveLeft },
+    .{ "move-right", menuMoveRight },
+    .{ "move-to-window", menuMoveToWindow },
+    .{ "close", menuClose },
+};
+
+fn setUpMenu(self: *Tabs) void {
+    const menu = c.g_menu_new().?;
+    defer c.g_object_unref(menu);
+    const moves = c.g_menu_new().?;
+    defer c.g_object_unref(moves);
+    c.g_menu_append(moves, tr("Move _Left"), "tab.move-left");
+    c.g_menu_append(moves, tr("Move _Right"), "tab.move-right");
+    c.g_menu_append(moves, tr("Move to New _Window"), "tab.move-to-window");
+    c.g_menu_append_section(menu, null, cast(*c.GMenuModel, moves));
+    const closes = c.g_menu_new().?;
+    defer c.g_object_unref(closes);
+    c.g_menu_append(closes, tr("_Close"), "tab.close");
+    c.g_menu_append_section(menu, null, cast(*c.GMenuModel, closes));
+    c.adw_tab_view_set_menu_model(self.view, cast(*c.GMenuModel, menu));
+
+    const group = c.g_simple_action_group_new().?;
+    defer c.g_object_unref(group);
+    inline for (menu_items) |a| {
+        const Handler = struct {
+            fn activate(_: *c.GSimpleAction, _: ?*c.GVariant, data: ?*anyopaque) callconv(.c) void {
+                const tabs = cast(*Tabs, data.?);
+                if (tabs.menu_page) |page| a[1](tabs, page);
+            }
+        };
+        const act = c.g_simple_action_new(a[0], null);
+        defer c.g_object_unref(act);
+        ui.connect(act, "activate", &Handler.activate, self);
+        c.g_action_map_add_action(cast(*c.GActionMap, group), cast(*c.GAction, act));
+    }
+    // The menu looks its actions up from the window
+    c.gtk_widget_insert_action_group(cast(*c.GtkWidget, self.window().window), "tab", cast(*c.GActionGroup, group));
+    self.menu_actions = cast(*c.GActionMap, group);
+    ui.connect(self.view, "setup-menu", &onSetupMenu, self);
+}
+
+/// The menu opens on `page`, or closed with null
+fn onSetupMenu(view: *c.AdwTabView, page: ?*c.AdwTabPage, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *Tabs = cast(*Tabs, userdata orelse return);
+    // Kept once closed, as its action runs after
+    const p = page orelse return;
+    self.menu_page = p;
+    const map = self.menu_actions orelse return;
+    const n = c.adw_tab_view_get_n_pages(view);
+    const at = c.adw_tab_view_get_page_position(view, p);
+    ui.setActionEnabled(map, "move-left", at > 0);
+    ui.setActionEnabled(map, "move-right", at < n - 1);
+    // The only tab is its window's already
+    ui.setActionEnabled(map, "move-to-window", n > 1);
+}
+
+fn menuMoveLeft(self: *Tabs, page: *c.AdwTabPage) void {
+    _ = c.adw_tab_view_reorder_backward(self.view, page);
+}
+
+fn menuMoveRight(self: *Tabs, page: *c.AdwTabPage) void {
+    _ = c.adw_tab_view_reorder_forward(self.view, page);
+}
+
+fn menuMoveToWindow(self: *Tabs, page: *c.AdwTabPage) void {
+    self.moveToNewWindow(page);
+}
+
+fn menuClose(self: *Tabs, page: *c.AdwTabPage) void {
+    c.adw_tab_view_close_page(self.view, page);
 }
 
 /// The window closed: every tab goes, its document with it. The shown one's document is
@@ -318,12 +396,23 @@ fn onPageDetached(_: *c.AdwTabView, page: *c.AdwTabPage, _: c_int, userdata: ?*a
     self.syncInhibit();
 }
 
+/// `page` in a window of its own, as when dragged out of the bar
+pub fn moveToNewWindow(self: *Tabs, page: *c.AdwTabPage) void {
+    if (c.adw_tab_view_get_n_pages(self.view) < 2) return;
+    const new = self.newWindow() orelse return;
+    c.adw_tab_view_transfer_page(self.view, page, new.tabs.view, 0);
+}
+
+fn newWindow(self: *Tabs) ?*Window {
+    const w = self.window();
+    const app = c.gtk_window_get_application(cast(*c.GtkWindow, w.window));
+    return Window.create(w.allocator, w.io, cast(*c.AdwApplication, app)) catch null;
+}
+
 /// A tab dropped outside the windows opens in a window of its own
 fn onCreateWindow(_: *c.AdwTabView, userdata: ?*anyopaque) callconv(.c) ?*c.AdwTabView {
     const self: *Tabs = cast(*Tabs, userdata orelse return null);
-    const w = self.window();
-    const app = c.gtk_window_get_application(cast(*c.GtkWindow, w.window));
-    const new = Window.create(w.allocator, w.io, cast(*c.AdwApplication, app)) catch return null;
+    const new = self.newWindow() orelse return null;
     return new.tabs.view;
 }
 
