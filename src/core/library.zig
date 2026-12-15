@@ -93,8 +93,7 @@ const probe_store = 32 * 1024 * 1024;
 
 pub const ProbeError = error{ OpenFailed, OutOfMemory };
 
-/// `path` opened to read or write its details, without a window: only its first page is
-/// measured, for its cover and the identifier on it
+/// `path` opened for its details, without a window
 fn openDocument(allocator: Allocator, io: Io, path: [:0]const u8) error{ NeedsPassword, OpenFailed, OutOfMemory }!*Document {
     var err_buf: [256]u8 = undefined;
     return Document.openForDetails(allocator, io, path, probe_store, &err_buf) catch |e| switch (e) {
@@ -209,9 +208,8 @@ pub fn write(allocator: Allocator, io: Io, path: [:0]const u8, changes: []const 
     try writeTo(doc, path, changes);
 }
 
-/// As `write`, then what `path` says once written, as `probe` reads it. `before` is what it
-/// said before, if known: an EPUB's or comic's format and pages are kept from it, so that the
-/// book isn't opened and laid out again
+/// As `write`, then what `path` says once written. An EPUB's or comic's format and pages
+/// come from `before`, if given, rather than from opening it again
 pub fn writeRead(allocator: Allocator, io: Io, path: [:0]const u8, changes: []const Change, before: ?Details) WriteError!Details {
     const kind = Archived.of(path);
     if (kind == .none) {
@@ -230,7 +228,6 @@ pub fn writeRead(allocator: Allocator, io: Io, path: [:0]const u8, changes: []co
     };
     var after = try known.clone(allocator);
     errdefer after.deinit(allocator);
-    // What the archive says now, in place of what it said
     inline for (.{ "title", "author", "subject", "keywords" }) |name| {
         if (@field(after, name)) |t| allocator.free(t);
         @field(after, name) = null;
@@ -263,7 +260,7 @@ const Archived = enum {
 };
 
 /// What an EPUB's package or a comic's ComicInfo.xml says, as a library's fields, into
-/// `details`; read from the archive alone, the book not laid out
+/// `details`
 fn readArchived(allocator: Allocator, fz: *mupdf.Context, path: [:0]const u8, kind: Archived, details: *Details) Allocator.Error!void {
     switch (kind) {
         .epub => {

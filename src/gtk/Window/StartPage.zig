@@ -88,7 +88,7 @@ open_button: *c.GtkWidget,
 details: Details,
 /// As last read, for the cards' details
 listed: ?recents.List = null,
-/// Path → its entry in `listed`, keys borrowed: every listed document's row looks it up
+/// Path → its index in `listed`, keys borrowed
 listed_at: std.StringHashMapUnmanaged(u8) = .empty,
 /// What the cards show of `listed`, to leave them be while it stays the same
 listed_stamp: u64 = 0,
@@ -99,9 +99,9 @@ has_listable: bool = false,
 present: [recents.max]bool = @splat(false),
 filter: Filter = .all,
 sort: Sort = .recent,
-/// The selected document's details being read, as the collection hasn't
+/// The selected document's details, while being read
 reading: ?*DetailsRead = null,
-/// The last document whose details couldn't be read, owned, not to try it on each refresh
+/// The last document whose details couldn't be read, owned
 unreadable: ?[:0]u8 = null,
 
 /// A document's details read in the background, for the sidebar
@@ -796,7 +796,6 @@ fn showSelectedIn(self: *StartPage, l: *Listing) void {
     }
     if (selected > 1) {
         w.preview.want(null, 0);
-        // Once, as selected folders walk the whole collection
         var all = l.selectedPaths(w.allocator, false);
         defer all.deinit(w.allocator);
         var pdfs: usize = 0;
@@ -820,7 +819,7 @@ fn showSelectedIn(self: *StartPage, l: *Listing) void {
 }
 
 /// What `path` says of itself, to change in the sidebar: as the collection read it, else
-/// read in the background, as a book is laid out to be read
+/// read in the background
 fn showEditable(self: *StartPage, path: []const u8) void {
     if (library_index.get(path)) |item| if (item.probed) return self.details.showEditable(path, item.details);
     if (!library.writableByName(path)) return self.details.showEditable(path, null);
@@ -831,7 +830,7 @@ fn showEditable(self: *StartPage, path: []const u8) void {
         r.owner = null;
         self.reading = null;
     }
-    // Hidden until read, not to show another document's
+    // Hidden until read
     self.details.showEditable(path, null);
     const w = self.window();
     const read = w.allocator.create(DetailsRead) catch return;

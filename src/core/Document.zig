@@ -606,9 +606,7 @@ pub fn openWithLayout(
 /// What a document is opened for
 const Use = enum {
     reading,
-    /// Its details and cover: only the first page is measured, the rest given a common
-    /// size, as a comic's would each load an image; and an EPUB's title isn't read, as
-    /// whoever reads its details reads its package
+    /// Its details and cover: only the first page measured, and an EPUB's own title unread
     details,
 };
 

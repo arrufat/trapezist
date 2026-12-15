@@ -21,8 +21,7 @@ const i18n = @import("../../i18n.zig");
 const tr = i18n.tr;
 const cast = ui.cast;
 
-/// The folders are counted again this long after a document's details change, as a scan
-/// changes many at once
+/// The folders are counted again this long after a document's details change
 const recount_delay_ms = 250;
 
 pub const Source = enum {
@@ -438,8 +437,7 @@ fn onEvent(data: ?*anyopaque, event: collection.Event) void {
         },
         .changed => |pos| {
             const path = collection.all()[pos].path;
-            // Filtered and placed again, that document alone: the store keeps the
-            // collection's order
+            // Filtered and sorted again alone; the store is in the collection's order
             c.g_list_model_items_changed(cast(*c.GListModel, self.store), pos, 1, 1);
             self.rebind(path);
             self.syncMatches();
@@ -611,7 +609,6 @@ fn relist(self: *Listing, sort: bool) void {
         self.syncPathBar();
     }
     c.gtk_filter_changed(cast(*c.GtkFilter, self.filter), c.GTK_FILTER_CHANGE_DIFFERENT);
-    // The order is the sort's alone: what the filter lets through is placed as it comes
     if (sort) c.gtk_sorter_changed(cast(*c.GtkSorter, self.sorter), c.GTK_SORTER_CHANGE_DIFFERENT);
     self.syncMatches();
     self.syncColumnSort();
@@ -1001,8 +998,7 @@ fn onCardSetup(_: *c.GtkSignalListItemFactory, obj: *c.GObject, _: ?*anyopaque) 
     const card = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 6);
     c.gtk_widget_add_css_class(card, "tpz-recent");
 
-    // The cover stands on the bottom of its box, opening on hover onto the page where
-    // reading stopped; made as bound
+    // The cover, bottom-aligned; made as bound
     const cover_box = c.gtk_overlay_new();
     c.gtk_box_append(cast(*c.GtkBox, card), cover_box);
     const motion = c.gtk_event_controller_motion_new().?;
@@ -1011,8 +1007,7 @@ fn onCardSetup(_: *c.GtkSignalListItemFactory, obj: *c.GObject, _: ?*anyopaque) 
     ui.connect(motion, "leave", &onCardLeave, null);
     c.gtk_widget_add_controller(card, motion);
 
-    // The reading progress, under the cover as wide as it; holding its place unknown, for
-    // the titles to line up
+    // Reading progress, as wide as the cover; there even when unknown, so titles line up
     const bar = c.gtk_progress_bar_new();
     c.gtk_widget_set_halign(bar, c.GTK_ALIGN_CENTER);
     c.gtk_widget_set_can_target(bar, 0);
@@ -1075,7 +1070,6 @@ fn bindCard(self: *Listing, list_item: *c.GtkListItem, with_cover: bool) void {
     if (self.folderOfItem(list_item)) |f| return bindFolder(card, bar, f);
     const row = self.rowOf(c.gtk_list_item_get_item(list_item)) orelse return;
     const size = settings.coverSize();
-    // Rebound as the recent documents change, most cards keep their pictures
     const stamp = if (with_cover) coverStamp(row, size.w, size.h) else null;
     if (with_cover and c.g_object_get_data(card, COVER_STAMP_KEY) != stamp) {
         c.g_object_set_data(card, COVER_STAMP_KEY, stamp);
@@ -1130,7 +1124,6 @@ fn folderStamp(f: *const Folder, w: c_int, h: c_int) ?*anyopaque {
 
 fn bindFolder(card: *c.GObject, bar: *c.GtkWidget, f: *const Folder) void {
     const size = settings.coverSize();
-    // Bound again each time the folders are counted, as a scan goes
     const stamp = folderStamp(f, size.w, size.h);
     if (c.g_object_get_data(card, COVER_STAMP_KEY) != stamp) {
         c.g_object_set_data(card, COVER_STAMP_KEY, stamp);

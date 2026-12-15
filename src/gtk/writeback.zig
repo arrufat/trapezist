@@ -42,7 +42,7 @@ const Job = struct {
     paths: [][:0]u8,
     /// Values owned
     changes: []library.Change,
-    /// Per path, what the collection read of it, owned: kept for what writing doesn't change
+    /// Per path, what the collection read of it, owned
     before: []?library.Details,
     mutex: Io.Mutex = .init,
     /// Handed over on the main thread; guarded by `mutex`
@@ -99,15 +99,14 @@ const Job = struct {
     }
 };
 
-/// Write `changes` into each of `paths`, borrowed. PDFs open in a tab take them at once, to
-/// be saved with the rest; the rest are written on a thread, EPUBs and CBZs open or not, as
-/// their tabs keep nothing of these details to save
+/// Write `changes` into each of `paths`, borrowed. A PDF open in a tab takes them unsaved;
+/// the rest are written on a thread
 pub fn write(allocator: Allocator, io: Io, paths: []const []const u8, changes: []const library.Change) void {
     var on_disk: std.ArrayList([:0]u8) = .empty;
     defer on_disk.deinit(allocator);
     var failures: usize = 0;
     for (paths) |path| {
-        // What `writeTo` can't change in a tab, an EPUB's or comic's, goes to the file
+        // Else to the file
         if (Tabs.find(path)) |tab| if (tab.document()) |doc| written: {
             library.writeTo(doc, null, changes) catch |e| {
                 if (e == error.NotWritable) break :written;

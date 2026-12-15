@@ -27,7 +27,7 @@ const Doc = struct {
     name: ?[:0]u8 = null,
     /// Why it isn't renamed, if it isn't
     skip: ?Skip = null,
-    /// Its details are read in the background, as the collection hasn't
+    /// Its details are being read in the background
     unread: bool = false,
 };
 
@@ -261,7 +261,7 @@ fn showPreview(self: *State) void {
             c.adw_action_row_set_subtitle(row, was.ptr);
         }
     }
-    // All at once, not some before the rest are read
+    // Not until all are read
     c.adw_alert_dialog_set_response_enabled(self.dialog, "rename", @intFromBool(renamed > 0 and self.read == null));
 }
 
@@ -275,7 +275,6 @@ fn onResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) 
     settings.setRenamePattern(std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, state.pattern))));
     const a = state.window.allocator;
     var failed: usize = 0;
-    // The recent documents told at once, in one write
     var moves: std.ArrayList(recents.Move) = .empty;
     defer {
         for (moves.items) |m| a.free(m.new);

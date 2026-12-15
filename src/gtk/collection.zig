@@ -564,8 +564,7 @@ fn cachePath(buf: []u8) ?[:0]const u8 {
     return std.fmt.bufPrintSentinel(buf, "{s}/trapezist/collection.ini", .{std.mem.span(c.g_get_user_cache_dir())}, 0) catch null;
 }
 
-/// Raised when what a probe reads changes, so documents read before are read again: 2, as
-/// EPUBs' and CBZs' details became writable and an EPUB's description its subject
+/// Raised when what a probe reads changes, so documents read before are read again
 const cache_version = 2;
 
 fn loadCache() void {
