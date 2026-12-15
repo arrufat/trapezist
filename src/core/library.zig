@@ -1,0 +1,437 @@
+//! A document's details as a library lists them, read and written without a window: a
+//! collection's index reads them, and its editing writes them back into the file itself,
+//! so they go wherever the file goes
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const Io = std.Io;
+
+const Document = @import("Document.zig");
+const epub = @import("Document/epub.zig");
+const comic = @import("Document/comic.zig");
+
+/// What a library edits
+pub const Field = enum {
+    title,
+    author,
+    subject,
+    keywords,
+
+    /// Its key in MuPDF's PDF metadata
+    pub fn pdfKey(self: Field) [*:0]const u8 {
+        return switch (self) {
+            .title => "info:Title",
+            .author => "info:Author",
+            .subject => "info:Subject",
+            .keywords => "info:Keywords",
+        };
+    }
+};
+
+/// Each null if the document doesn't say
+pub const Details = struct {
+    /// "PDF 1.7", "EPUB", "CBZ"…
+    format: ?[:0]u8 = null,
+    title: ?[:0]u8 = null,
+    author: ?[:0]u8 = null,
+    subject: ?[:0]u8 = null,
+    keywords: ?[:0]u8 = null,
+    year: ?u16 = null,
+    pages: u32 = 0,
+    /// Asks for a password to open: nothing else is known
+    locked: bool = false,
+    /// `write` can change its fields
+    writable: bool = false,
+    /// Signed: writing adds a change after the signatures
+    signed: bool = false,
+
+    pub fn deinit(self: Details, allocator: Allocator) void {
+        inline for (.{ self.format, self.title, self.author, self.subject, self.keywords }) |field| if (field) |f| allocator.free(f);
+    }
+
+    pub fn get(self: Details, field: Field) ?[:0]const u8 {
+        return switch (field) {
+            inline else => |f| @field(self, @tagName(f)),
+        };
+    }
+};
+
+/// A cover's size, in pixels; the first page is drawn to fit it
+pub const CoverSize = struct { w: u31, h: u31 };
+
+pub const Probe = struct {
+    details: Details,
+    /// The first page, if a size was asked for and it could be drawn
+    cover: ?Document.RenderedPixmap = null,
+
+    pub fn deinit(self: Probe, allocator: Allocator) void {
+        self.details.deinit(allocator);
+        if (self.cover) |c| c.deinit();
+    }
+};
+
+/// What MuPDF may keep while probing: a page or two is laid out and drawn
+const probe_store = 32 * 1024 * 1024;
+
+pub const ProbeError = error{ OpenFailed, OutOfMemory };
+
+/// Read `path`'s details, and draw its cover if `cover` gives a size
+pub fn probe(allocator: Allocator, io: Io, path: [:0]const u8, cover: ?CoverSize) ProbeError!Probe {
+    var err_buf: [256]u8 = undefined;
+    const doc = Document.openWithLayout(allocator, io, path, null, .{}, probe_store, &err_buf) catch |e| return switch (e) {
+        error.NeedsPassword => .{ .details = .{ .locked = true } },
+        error.OutOfMemory => error.OutOfMemory,
+        else => error.OpenFailed,
+    };
+    defer doc.deinit();
+
+    var details: Details = .{ .pages = std.math.cast(u32, doc.pageCount()) orelse std.math.maxInt(u32) };
+    errdefer details.deinit(allocator);
+    var buf: [1024]u8 = undefined;
+    details.format = try dupeZ(allocator, doc.metadata("format", &buf));
+
+    const format = details.format orelse "";
+    if (doc.isPdf()) {
+        inline for (comptime std.enums.values(Field)) |f| {
+            @field(details, @tagName(f)) = try dupeZ(allocator, doc.metadata(f.pdfKey(), &buf));
+        }
+        if (doc.date("info:CreationDate")) |seconds| details.year = yearOf(seconds);
+        details.signed = doc.isSigned();
+        details.writable = true;
+    } else if (std.mem.startsWith(u8, format, "EPUB")) {
+        const book = try epub.info(allocator, doc.root_ctx.fz, path);
+        defer book.deinit(allocator);
+        details.title = try dupeZ(allocator, book.title);
+        details.author = try dupeZ(allocator, book.author);
+        details.keywords = try dupeZ(allocator, book.subject);
+        if (book.date) |d| details.year = parseYear(d);
+    } else if (std.ascii.startsWithIgnoreCase(format, "cbz") or std.ascii.startsWithIgnoreCase(format, "zip")) {
+        const info = try comic.info(allocator, doc.root_ctx.fz, path);
+        defer info.deinit(allocator);
+        details.title = try info.displayTitle(allocator);
+        details.author = try dupeZ(allocator, info.writer);
+        details.subject = try dupeZ(allocator, info.summary);
+        details.keywords = try dupeZ(allocator, info.tags);
+        details.year = info.year;
+    } else {
+        // MOBI, FB2, XPS: what MuPDF reads
+        details.title = try dupeZ(allocator, doc.metadata("info:Title", &buf));
+        details.author = try dupeZ(allocator, doc.metadata("info:Author", &buf));
+    }
+
+    var result: Probe = .{ .details = details };
+    if (cover) |size| if (doc.pageCount() > 0) {
+        result.cover = doc.renderPageTransient(doc.root_ctx, 0, size.w, size.h, false);
+    };
+    return result;
+}
+
+pub const Change = struct {
+    field: Field,
+    /// Empty removes it
+    value: [:0]const u8,
+};
+
+pub const WriteError = error{
+    /// Not a format whose details can be written
+    NotWritable,
+    /// Signed, and can't be saved without rewriting what was signed
+    WouldBreakSignatures,
+    NeedsPassword,
+    OpenFailed,
+    SaveFailed,
+    OutOfMemory,
+};
+
+/// Write `changes` into `path` itself. A PDF is saved incrementally where it can be, so
+/// signatures stay valid, only followed by the change.
+pub fn write(allocator: Allocator, io: Io, path: [:0]const u8, changes: []const Change) WriteError!void {
+    var err_buf: [256]u8 = undefined;
+    const doc = Document.openWithLayout(allocator, io, path, null, .{}, probe_store, &err_buf) catch |e| return switch (e) {
+        error.NeedsPassword => error.NeedsPassword,
+        error.OutOfMemory => error.OutOfMemory,
+        else => error.OpenFailed,
+    };
+    defer doc.deinit();
+    try writeTo(doc, path, changes);
+}
+
+/// As `write`, to a document already open, such as one in a tab: saved to `path` unless
+/// `path` is null, which leaves the changes unsaved in `doc`
+pub fn writeTo(doc: *Document, path: ?[:0]const u8, changes: []const Change) WriteError!void {
+    if (!doc.isPdf()) return error.NotWritable;
+    const incremental = doc.canSaveIncrementally();
+    if (path != null and !incremental and doc.isSigned()) return error.WouldBreakSignatures;
+    var buf: [1024]u8 = undefined;
+    var changed = false;
+    for (changes) |change| {
+        const old = doc.metadata(change.field.pdfKey(), &buf) orelse "";
+        if (std.mem.eql(u8, old, std.mem.trim(u8, change.value, " \t\r\n"))) continue;
+        doc.setMetadata(change.field.pdfKey(), change.value) catch return error.SaveFailed;
+        changed = true;
+    }
+    if (!changed) return;
+    const p = path orelse return;
+    doc.save(p, incremental) catch return error.SaveFailed;
+}
+
+/// Where a paper's details can be looked up
+pub const Identifier = struct {
+    kind: Kind,
+    /// "10.1000/xyz123", "2101.00001v2", "hep-th/9901001"
+    id: []const u8,
+
+    pub const Kind = enum { doi, arxiv };
+};
+
+/// A DOI or arXiv identifier in the document's details or first page; `id` points into
+/// `buf`
+pub fn findIdentifier(allocator: Allocator, doc: *Document, buf: []u8) ?Identifier {
+    for ([_][*:0]const u8{ "info:Subject", "info:Keywords", "info:Title" }) |key| {
+        const text = doc.metadata(key, buf) orelse continue;
+        if (scanIdentifier(text)) |found| return found;
+    }
+    if (doc.pageCount() == 0) return null;
+    const size = doc.page_sizes[0];
+    const text = (doc.copySelection(allocator, 0, 0, 0, size.width, size.height, .flow) catch null) orelse return null;
+    defer allocator.free(text);
+    const found = scanIdentifier(text) orelse return null;
+    if (found.id.len > buf.len) return null;
+    @memcpy(buf[0..found.id.len], found.id);
+    return .{ .kind = found.kind, .id = buf[0..found.id.len] };
+}
+
+/// The first DOI or arXiv identifier in `text`, DOIs first as journals print both
+pub fn scanIdentifier(text: []const u8) ?Identifier {
+    if (scanDoi(text)) |doi| return .{ .kind = .doi, .id = doi };
+    if (scanArxiv(text)) |id| return .{ .kind = .arxiv, .id = id };
+    return null;
+}
+
+/// "10." then 4 to 9 digits, "/", and a suffix up to a space, less closing punctuation
+fn scanDoi(text: []const u8) ?[]const u8 {
+    var from: usize = 0;
+    while (std.mem.findPos(u8, text, from, "10.")) |start| : (from = start + 3) {
+        if (start > 0 and std.ascii.isAlphanumeric(text[start - 1])) continue;
+        var i = start + 3;
+        while (i < text.len and std.ascii.isDigit(text[i])) i += 1;
+        const digits = i - start - 3;
+        if (digits < 4 or digits > 9 or i >= text.len or text[i] != '/') continue;
+        i += 1;
+        const suffix_start = i;
+        while (i < text.len and !std.ascii.isWhitespace(text[i]) and text[i] != '"' and text[i] != '<' and text[i] != '>') i += 1;
+        while (i > suffix_start and std.mem.findScalar(u8, ".,;:)]}'", text[i - 1]) != null) i -= 1;
+        if (i == suffix_start) continue;
+        return text[start..i];
+    }
+    return null;
+}
+
+/// "arXiv:" then a new-style "YYMM.NNNNN" with any version, or an old-style "archive/YYMMNNN"
+fn scanArxiv(text: []const u8) ?[]const u8 {
+    var from: usize = 0;
+    while (findIgnoreCase(text, from, "arxiv:")) |at| : (from = at + 6) {
+        var start = at + 6;
+        while (start < text.len and text[start] == ' ') start += 1;
+        var i = start;
+        // New style
+        while (i < text.len and std.ascii.isDigit(text[i])) i += 1;
+        if (i - start == 4 and i < text.len and text[i] == '.') {
+            const dot = i;
+            i += 1;
+            while (i < text.len and std.ascii.isDigit(text[i])) i += 1;
+            if (i - dot - 1 >= 4 and i - dot - 1 <= 5) {
+                if (i < text.len and text[i] == 'v') {
+                    var v = i + 1;
+                    while (v < text.len and std.ascii.isDigit(text[v])) v += 1;
+                    if (v > i + 1) i = v;
+                }
+                return text[start..i];
+            }
+            continue;
+        }
+        // Old style
+        i = start;
+        while (i < text.len and (std.ascii.isLower(text[i]) or text[i] == '-' or text[i] == '.')) i += 1;
+        if (i == start or i >= text.len or text[i] != '/') continue;
+        i += 1;
+        const digits_start = i;
+        while (i < text.len and std.ascii.isDigit(text[i])) i += 1;
+        if (i - digits_start == 7) return text[start..i];
+    }
+    return null;
+}
+
+fn findIgnoreCase(text: []const u8, from: usize, needle: []const u8) ?usize {
+    var i = from;
+    while (i + needle.len <= text.len) : (i += 1) {
+        if (std.ascii.eqlIgnoreCase(text[i..][0..needle.len], needle)) return i;
+    }
+    return null;
+}
+
+/// The year of Unix time `seconds`, in UTC
+pub fn yearOf(seconds: i64) ?u16 {
+    if (seconds < 0) return null;
+    const epoch: std.time.epoch.EpochSeconds = .{ .secs = @intCast(seconds) };
+    return epoch.getEpochDay().calculateYearDay().year;
+}
+
+/// The year a date written as "2019", "2019-05-04" or "2019-05-04T10:00Z" starts with
+pub fn parseYear(text: []const u8) ?u16 {
+    const t = std.mem.trim(u8, text, " \t\r\n");
+    if (t.len < 4) return null;
+    if (t.len > 4 and std.ascii.isDigit(t[4])) return null;
+    return std.fmt.parseInt(u16, t[0..4], 10) catch null;
+}
+
+fn dupeZ(allocator: Allocator, text: ?[]const u8) Allocator.Error!?[:0]u8 {
+    const t = text orelse return null;
+    return try allocator.dupeSentinel(u8, t, 0);
+}
+
+const tests = @import("Document/tests.zig");
+
+test "a DOI or arXiv identifier is found in text, less the punctuation after it" {
+    const doi = scanIdentifier("See https://doi.org/10.1145/3290605.3300356. Thanks").?;
+    try std.testing.expectEqual(Identifier.Kind.doi, doi.kind);
+    try std.testing.expectEqualStrings("10.1145/3290605.3300356", doi.id);
+    try std.testing.expectEqualStrings("10.1038/nature14539", scanIdentifier("(doi:10.1038/nature14539)").?.id);
+    const arxiv = scanIdentifier("Preprint arXiv:2101.00001v2 [cs.CL] 1 Jan 2021").?;
+    try std.testing.expectEqual(Identifier.Kind.arxiv, arxiv.kind);
+    try std.testing.expectEqualStrings("2101.00001v2", arxiv.id);
+    try std.testing.expectEqualStrings("hep-th/9901001", scanIdentifier("ARXIV: hep-th/9901001").?.id);
+    // A version number or a price is no DOI
+    try std.testing.expect(scanIdentifier("version 10.12 costs 110.00/month, arXiv:12.3") == null);
+}
+
+test "a year is read from a date as written" {
+    try std.testing.expectEqual(@as(?u16, 2019), parseYear(" 2019-05-04T10:00Z"));
+    try std.testing.expectEqual(@as(?u16, 2019), parseYear("2019"));
+    try std.testing.expectEqual(@as(?u16, null), parseYear("20190504"));
+    try std.testing.expectEqual(@as(?u16, null), parseYear("May 2019"));
+    try std.testing.expectEqual(@as(?u16, 2025), yearOf(1_747_724_646));
+}
+
+test "a PDF's details are probed, written back into it and read again" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const path = tests.tmpPath("trapezist_library_pdf_test.pdf");
+    const content = "BT /F1 12 Tf 72 700 Td (doi:10.1234/abcd.5678) Tj ET";
+    var buf: [128]u8 = undefined;
+    try tests.writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        try std.fmt.bufPrint(&buf, "<< /Length {d} >> stream\n{s}\nendstream", .{ content.len, content }),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    {
+        const p = try probe(alloc, io, path, .{ .w = 40, .h = 50 });
+        defer p.deinit(alloc);
+        try std.testing.expect(p.details.writable);
+        try std.testing.expect(!p.details.signed);
+        try std.testing.expectEqual(@as(u32, 1), p.details.pages);
+        try std.testing.expect(p.details.title == null);
+        try std.testing.expect(std.mem.startsWith(u8, p.details.format.?, "PDF"));
+        // Letter, fit into 40×50
+        try std.testing.expect(p.cover.?.width <= 40 and p.cover.?.height == 50);
+    }
+
+    try write(alloc, io, path, &.{
+        .{ .field = .title, .value = "Deep Learning" },
+        .{ .field = .author, .value = "LeCun, Bengio, Hinton" },
+        .{ .field = .keywords, .value = "" },
+    });
+    {
+        const p = try probe(alloc, io, path, null);
+        defer p.deinit(alloc);
+        try std.testing.expectEqualStrings("Deep Learning", p.details.get(.title).?);
+        try std.testing.expectEqualStrings("LeCun, Bengio, Hinton", p.details.get(.author).?);
+        try std.testing.expect(p.details.keywords == null);
+        try std.testing.expect(p.cover == null);
+    }
+
+    var err_buf: [256]u8 = undefined;
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    var id_buf: [256]u8 = undefined;
+    const id = findIdentifier(alloc, doc, &id_buf).?;
+    try std.testing.expectEqual(Identifier.Kind.doi, id.kind);
+    try std.testing.expectEqualStrings("10.1234/abcd.5678", id.id);
+}
+
+test "writing to a signed PDF appends to it, leaving the signed bytes as they were" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const path = tests.tmpPath("trapezist_library_signed_test.pdf");
+    try tests.writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /SigFlags 3 >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Approval) /Rect [72 700 300 740] /P 3 0 R /F 4 /V 5 0 R >>",
+        "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /ByteRange [0 5 8 2] /Contents <00> >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const before = try std.Io.Dir.cwd().readFileAlloc(io, path, alloc, .unlimited);
+    defer alloc.free(before);
+
+    {
+        const p = try probe(alloc, io, path, null);
+        defer p.deinit(alloc);
+        try std.testing.expect(p.details.signed);
+    }
+    try write(alloc, io, path, &.{.{ .field = .subject, .value = "Approved" }});
+
+    const after = try std.Io.Dir.cwd().readFileAlloc(io, path, alloc, .unlimited);
+    defer alloc.free(after);
+    try std.testing.expect(after.len > before.len);
+    try std.testing.expectEqualSlices(u8, before, after[0..before.len]);
+    const p = try probe(alloc, io, path, null);
+    defer p.deinit(alloc);
+    try std.testing.expectEqualStrings("Approved", p.details.subject.?);
+}
+
+test "an EPUB's details come from its package, every author and subject" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const path = tests.tmpPath("trapezist_library_epub_test.epub");
+    try tests.writeEpub(io, path,
+        \\<dc:title>Ç'est la vie</dc:title><dc:creator> Anna Müller </dc:creator><dc:creator>Ben Ng</dc:creator>
+        \\<dc:subject>Fiction</dc:subject><dc:subject/><dc:subject>Paris</dc:subject><dc:date>1999-12-31</dc:date>
+    , "<p>Hi</p>");
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const p = try probe(alloc, io, path, null);
+    defer p.deinit(alloc);
+    try std.testing.expectEqualStrings("Ç'est la vie", p.details.title.?);
+    try std.testing.expectEqualStrings("Anna Müller, Ben Ng", p.details.author.?);
+    try std.testing.expectEqualStrings("Fiction, Paris", p.details.keywords.?);
+    try std.testing.expectEqual(@as(?u16, 1999), p.details.year);
+    try std.testing.expect(!p.details.writable);
+    try std.testing.expectError(error.NotWritable, write(alloc, io, path, &.{.{ .field = .title, .value = "No" }}));
+}
+
+test "a comic's details come from its ComicInfo.xml" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const path = tests.tmpPath("trapezist_library_comic_test.cbz");
+    // A 1×1 PNG
+    const png = "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0aIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\x0d\x0a\x2d\xb4\x00\x00\x00\x00IEND\xaeB`\x82";
+    try tests.writeZip(io, path, &.{
+        .{ "001.png", png },
+        .{ comic.entry_name, "<?xml version=\"1.0\"?><ComicInfo><Series>Tintin</Series><Number>3</Number><Writer>Hergé</Writer><Year>1931</Year><Genre>Adventure</Genre></ComicInfo>" },
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const p = try probe(alloc, io, path, .{ .w = 10, .h = 10 });
+    defer p.deinit(alloc);
+    try std.testing.expectEqualStrings("Tintin #3", p.details.title.?);
+    try std.testing.expectEqualStrings("Hergé", p.details.author.?);
+    try std.testing.expectEqualStrings("Adventure", p.details.keywords.?);
+    try std.testing.expectEqual(@as(?u16, 1931), p.details.year);
+    try std.testing.expectEqual(@as(u32, 1), p.details.pages);
+    try std.testing.expect(p.cover != null);
+}

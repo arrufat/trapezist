@@ -391,9 +391,9 @@ fn writePdfWithTrailer(io: std.Io, path: []const u8, objs: []const []const u8, e
 }
 
 /// Uncompressed EPUB with `meta` in the package file and one chapter of `body`
-fn writeEpub(io: std.Io, path: []const u8, meta: []const u8, body: []const u8) !void {
+pub fn writeEpub(io: std.Io, path: []const u8, meta: []const u8, body: []const u8) !void {
     var bufs: [2][4096]u8 = undefined;
-    const entries = [_]struct { []const u8, []const u8 }{
+    const entries = [_]ZipEntry{
         .{ "mimetype", "application/epub+zip" },
         .{
             "META-INF/container.xml",
@@ -410,10 +410,19 @@ fn writeEpub(io: std.Io, path: []const u8, meta: []const u8, body: []const u8) !
         },
         .{ "OEBPS/c.xhtml", try std.fmt.bufPrint(&bufs[1], "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body>{s}</body></html>", .{body}) },
     };
+    try writeZip(io, path, &entries);
+}
+
+/// Name and bytes
+pub const ZipEntry = struct { []const u8, []const u8 };
+
+/// A zip of `entries`, stored uncompressed
+pub fn writeZip(io: std.Io, path: []const u8, entries: []const ZipEntry) !void {
     var out: [16384]u8 = undefined;
     var w: std.Io.Writer = .fixed(&out);
-    var offsets: [entries.len]u32 = undefined;
-    for (entries, &offsets) |e, *offset| {
+    var offsets_buf: [16]u32 = undefined;
+    const offsets = offsets_buf[0..entries.len];
+    for (entries, offsets) |e, *offset| {
         offset.* = @intCast(w.end);
         try w.writeStruct(std.zip.LocalFileHeader{
             .signature = std.zip.local_file_header_sig,
@@ -458,8 +467,8 @@ fn writeEpub(io: std.Io, path: []const u8, meta: []const u8, body: []const u8) !
         .signature = std.zip.end_record_sig,
         .disk_number = 0,
         .central_directory_disk_number = 0,
-        .record_count_disk = entries.len,
-        .record_count_total = entries.len,
+        .record_count_disk = @intCast(entries.len),
+        .record_count_total = @intCast(entries.len),
         .central_directory_size = @intCast(w.end - cd_start),
         .central_directory_offset = @intCast(cd_start),
         .comment_len = 0,

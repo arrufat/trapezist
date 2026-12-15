@@ -397,7 +397,7 @@ undo_pos: c_int = 0,
 /// Modification date set by hand since the last save; saving keeps it
 mod_date_set: bool = false,
 /// From epub.title, replacing MuPDF's
-epub_title: ?[]u8 = null,
+epub_title: ?[:0]u8 = null,
 /// The bytes a document opened from memory reads, for incremental saves to memory
 memory: ?*mc.fz_buffer = null,
 /// The handwritten signature last previewed, read once while its box is resized
@@ -2205,6 +2205,11 @@ pub fn hasUnsavedChanges(self: *Document) bool {
     defer self.doc.unlock();
     const pdf = self.doc.pdf(self.root_ctx.fz) orelse return false;
     return mc.pdf_has_unsaved_changes(mupdf.context(self.root_ctx), pdf) != 0;
+}
+
+/// Has a signature field that is signed
+pub fn isSigned(self: *Document) bool {
+    return self.read(self.root_ctx, Read.isSigned, .{}) catch false;
 }
 
 pub fn canSaveIncrementally(self: *Document) bool {
