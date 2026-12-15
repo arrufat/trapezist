@@ -7,7 +7,7 @@ const Allocator = std.mem.Allocator;
 const mc = @import("mupdf_c");
 const mupdf = @import("../mupdf.zig");
 const http = @import("../http.zig");
-const epub = @import("../Document/epub.zig");
+const xml_read = @import("../xml.zig");
 const library = @import("../library.zig");
 const Details = library.Details;
 const Identifier = library.Identifier;
@@ -122,18 +122,18 @@ pub fn parseArxiv(allocator: Allocator, xml: []const u8) Error!Details {
     const root = mc.fz_xml_root(root_xml);
     const entry = mc.fz_xml_find_dfs(root, "entry", null, null) orelse return error.NotFound;
     // An unknown identifier gives an entry saying so
-    if (try epub.joined(allocator, entry, "id", "")) |id| {
+    if (try xml_read.joined(allocator, entry, "id", "")) |id| {
         defer allocator.free(id);
         if (std.mem.find(u8, id, "/api/errors") != null) return error.NotFound;
     }
 
     var out: Details = .{};
     errdefer out.deinit(allocator);
-    out.title = try collapsed(allocator, try epub.joined(allocator, entry, "title", ""));
+    out.title = try collapsed(allocator, try xml_read.joined(allocator, entry, "title", ""));
     if (out.title == null) return error.NotFound;
-    out.author = try collapsed(allocator, try epub.joined(allocator, entry, "name", ", "));
-    out.subject = try collapsed(allocator, try epub.joined(allocator, entry, "journal_ref", ""));
-    if (try epub.joined(allocator, entry, "published", "")) |date| {
+    out.author = try collapsed(allocator, try xml_read.joined(allocator, entry, "name", ", "));
+    out.subject = try collapsed(allocator, try xml_read.joined(allocator, entry, "journal_ref", ""));
+    if (try xml_read.joined(allocator, entry, "published", "")) |date| {
         defer allocator.free(date);
         out.year = library.parseYear(date);
     }

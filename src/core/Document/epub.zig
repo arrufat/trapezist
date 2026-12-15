@@ -8,12 +8,13 @@ const mc = @import("mupdf_c");
 const mupdf = @import("../mupdf.zig");
 const archive = @import("archive.zig");
 const xml_edit = @import("xml_edit.zig");
+const xml = @import("../xml.zig");
 
 /// <dc:title> from the package file named in META-INF/container.xml; null if missing
 pub fn title(allocator: Allocator, fz: *mupdf.Context, path: [:0]const u8) ?[:0]u8 {
     var package = Package.open(fz, path) orelse return null;
     defer package.close(fz);
-    return joined(allocator, package.metadata(), "title", "") catch null;
+    return xml.joined(allocator, package.metadata(), "title", "") catch null;
 }
 
 /// What a library lists of a book; each null if missing
@@ -38,11 +39,11 @@ pub fn info(allocator: Allocator, fz: *mupdf.Context, path: [:0]const u8) Alloca
     const meta = package.metadata();
     var result: Info = .{};
     errdefer result.deinit(allocator);
-    result.title = try joined(allocator, meta, "title", "");
-    result.author = try joined(allocator, meta, "creator", ", ");
-    result.subject = try joined(allocator, meta, "subject", ", ");
-    result.date = try joined(allocator, meta, "date", "");
-    result.description = try joined(allocator, meta, "description", "");
+    result.title = try xml.joined(allocator, meta, "title", "");
+    result.author = try xml.joined(allocator, meta, "creator", ", ");
+    result.subject = try xml.joined(allocator, meta, "subject", ", ");
+    result.date = try xml.joined(allocator, meta, "date", "");
+    result.description = try xml.joined(allocator, meta, "description", "");
     return result;
 }
 
@@ -117,7 +118,7 @@ fn texts(arena: Allocator, parent: ?*mc.fz_xml, tag: [*:0]const u8) Allocator.Er
     var element = mc.fz_xml_find_dfs(parent, tag, null, null);
     while (element) |e| : (element = mc.fz_xml_find_next_dfs_top(e, tag, null, null, parent)) {
         var text: std.ArrayList(u8) = .empty;
-        try appendText(arena, &text, e);
+        try xml.appendText(arena, &text, e);
         const t = std.mem.trim(u8, text.items, " \t\r\n");
         if (t.len > 0) try out.append(arena, t);
     }
@@ -157,7 +158,7 @@ test "a list splits at commas and semicolons, but for the entries known" {
 
 /// The package file's entry name, as META-INF/container.xml gives it, copied into `buf`
 fn packageName(fz: *mupdf.Context, zip: *mc.fz_archive, buf: []u8) ?[:0]const u8 {
-    const container = parse(fz, zip, "META-INF/container.xml") orelse return null;
+    const container = xml.parseEntry(fz, zip, "META-INF/container.xml") orelse return null;
     defer mc.fz_drop_xml(fz, container);
     const rootfile = mc.fz_xml_find_dfs(mc.fz_xml_root(container), "rootfile", null, null);
     const full_path = std.mem.span(mc.fz_xml_att(rootfile, "full-path") orelse return null);
@@ -174,7 +175,7 @@ const Package = struct {
         errdefer mc.fz_drop_archive(fz, zip);
         var name_buf: [std.fs.max_path_bytes]u8 = undefined;
         const name = packageName(fz, zip, &name_buf) orelse return null;
-        const opf = parse(fz, zip, name.ptr) orelse return null;
+        const opf = xml.parseEntry(fz, zip, name.ptr) orelse return null;
         return .{ .zip = zip, .opf = opf };
     }
 
@@ -189,43 +190,3 @@ const Package = struct {
         return mc.fz_xml_find_dfs(root, "metadata", null, null) orelse root;
     }
 };
-
-/// The text of every `tag` element under `parent`, in order, trimmed and joined with
-/// `sep`; the first only if `sep` is empty. Null if none has any
-pub fn joined(allocator: Allocator, parent: ?*mc.fz_xml, tag: [*:0]const u8, sep: []const u8) Allocator.Error!?[:0]u8 {
-    var out: std.ArrayList(u8) = .empty;
-    defer out.deinit(allocator);
-    var element = mc.fz_xml_find_dfs(parent, tag, null, null);
-    while (element) |e| : (element = mc.fz_xml_find_next_dfs_top(e, tag, null, null, parent)) {
-        const start = out.items.len;
-        if (start > 0) try out.appendSlice(allocator, sep);
-        const text_start = out.items.len;
-        try appendText(allocator, &out, e);
-        const text = std.mem.trim(u8, out.items[text_start..], " \t\r\n");
-        if (text.len == 0) {
-            out.shrinkRetainingCapacity(start);
-            continue;
-        }
-        std.mem.copyForwards(u8, out.items[text_start..], text);
-        out.shrinkRetainingCapacity(text_start + text.len);
-        if (sep.len == 0) break;
-    }
-    if (out.items.len == 0) return null;
-    return try out.toOwnedSliceSentinel(allocator, 0);
-}
-
-/// The text under `element`, child elements' included
-pub fn appendText(allocator: Allocator, out: *std.ArrayList(u8), element: *mc.fz_xml) Allocator.Error!void {
-    var child = mc.fz_xml_down(element);
-    while (child) |ch| : (child = mc.fz_xml_next(ch)) {
-        if (mc.fz_xml_text(ch)) |text| {
-            try out.appendSlice(allocator, std.mem.span(text));
-        } else try appendText(allocator, out, ch);
-    }
-}
-
-pub fn parse(fz: *mupdf.Context, zip: *mc.fz_archive, name: [*:0]const u8) ?*mc.fz_xml {
-    const buf = mupdf.call(fz, .fz_read_archive_entry, .{ zip, name }) catch return null;
-    defer mc.fz_drop_buffer(fz, buf);
-    return mupdf.call(fz, .fz_parse_xml, .{ buf, @as(c_int, 0) }) catch null;
-}

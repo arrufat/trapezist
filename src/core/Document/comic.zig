@@ -6,7 +6,7 @@ const Allocator = std.mem.Allocator;
 
 const mc = @import("mupdf_c");
 const mupdf = @import("../mupdf.zig");
-const epub = @import("epub.zig");
+const xml_read = @import("../xml.zig");
 const archive = @import("archive.zig");
 const xml_edit = @import("xml_edit.zig");
 
@@ -89,7 +89,7 @@ pub const Info = struct {
 pub fn info(allocator: Allocator, fz: *mupdf.Context, path: [:0]const u8) Allocator.Error!Info {
     const zip = mupdf.call(fz, .fz_open_archive, .{path.ptr}) catch return .{};
     defer mc.fz_drop_archive(fz, zip);
-    const xml = epub.parse(fz, zip, entry_name) orelse return .{};
+    const xml = xml_read.parseEntry(fz, zip, entry_name) orelse return .{};
     defer mc.fz_drop_xml(fz, xml);
     const root = mc.fz_xml_find_dfs(mc.fz_xml_root(xml), "ComicInfo", null, null) orelse return .{};
 
@@ -113,7 +113,7 @@ fn text(allocator: Allocator, root: *mc.fz_xml, tag: [*:0]const u8) Allocator.Er
     const element = mc.fz_xml_find_down(root, tag) orelse return null;
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(allocator);
-    try epub.appendText(allocator, &out, element);
+    try xml_read.appendText(allocator, &out, element);
     const trimmed = std.mem.trim(u8, out.items, " \t\r\n");
     if (trimmed.len == 0) return null;
     return try allocator.dupeSentinel(u8, trimmed, 0);
