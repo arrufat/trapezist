@@ -211,9 +211,20 @@ fn prompt(
 
 pub const UnsavedChoice = enum { cancel, discard, save };
 
+/// A document with unsaved changes, listed in `promptUnsavedChanges`
+pub const UnsavedDocument = struct {
+    /// Shown as the row's title
+    name: []const u8,
+    /// Its file, whose folder is shown under the name
+    path: ?[]const u8 = null,
+};
+
+/// Asks, as GNOME Text Editor does, whether to save the documents listed, each with a
+/// check box; Save is off with none checked. Worded for one document: with tabs, the
+/// choice would also need to say which were checked
 pub fn promptUnsavedChanges(
     parent: *c.GtkWidget,
-    file_name: []const u8,
+    docs: []const UnsavedDocument,
     comptime T: type,
     target: *T,
     comptime onChoice: fn (*T, UnsavedChoice) void,
@@ -223,21 +234,70 @@ pub fn promptUnsavedChanges(
             const choice = std.meta.stringToEnum(UnsavedChoice, std.mem.span(name)) orelse .cancel;
             onChoice(ui.cast(*T, data.?), choice);
         }
+
+        fn toggled(_: *c.GtkCheckButton, data: ?*anyopaque) callconv(.c) void {
+            const alert = ui.cast(*c.AdwAlertDialog, data.?);
+            const list = ui.cast(*c.GtkWidget, c.adw_alert_dialog_get_extra_child(alert));
+            var any = false;
+            var row = c.gtk_widget_get_first_child(list);
+            while (row) |r| : (row = c.gtk_widget_get_next_sibling(r)) {
+                const check = c.g_object_get_data(ui.cast(*c.GObject, r), "tpz-check") orelse continue;
+                any = any or c.gtk_check_button_get_active(ui.cast(*c.GtkCheckButton, check)) != 0;
+            }
+            c.adw_alert_dialog_set_response_enabled(alert, "save", @intFromBool(any));
+        }
     };
-    var name_buf: [256]u8 = undefined;
-    const name = std.fmt.bufPrintSentinel(&name_buf, "{s}", .{file_name[0..@min(file_name.len, name_buf.len - 1)]}, 0) catch unreachable;
-    var body_buf: [512]u8 = undefined;
-    const body = i18n.print(&body_buf, tr("“%s” has unsaved changes. Changes that aren't saved will be lost."), .{name.ptr});
-    const alert = alertDialog(tr("Save Changes?"), body.ptr);
-    c.adw_alert_dialog_add_response(alert, "discard", tr("_Discard"));
+    const alert = alertDialog(
+        tr("Save Changes?"),
+        tr("The document has unsaved changes. Changes which are not saved will be permanently lost."),
+    );
     c.adw_alert_dialog_add_response(alert, "cancel", tr("_Cancel"));
+    c.adw_alert_dialog_add_response(alert, "discard", tr("_Discard"));
     c.adw_alert_dialog_add_response(alert, "save", tr("_Save"));
     c.adw_alert_dialog_set_response_appearance(alert, "discard", c.ADW_RESPONSE_DESTRUCTIVE);
     c.adw_alert_dialog_set_response_appearance(alert, "save", c.ADW_RESPONSE_SUGGESTED);
     c.adw_alert_dialog_set_default_response(alert, "save");
     c.adw_alert_dialog_set_close_response(alert, "cancel");
+
+    const list = c.gtk_list_box_new();
+    c.gtk_list_box_set_selection_mode(ui.cast(*c.GtkListBox, list), c.GTK_SELECTION_NONE);
+    c.gtk_widget_add_css_class(list, "boxed-list");
+    for (docs) |doc| {
+        const row = c.adw_action_row_new();
+        var title_buf: [256]u8 = undefined;
+        const title = std.fmt.bufPrintSentinel(&title_buf, "{s}", .{doc.name[0..@min(doc.name.len, title_buf.len - 1)]}, 0) catch unreachable;
+        c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), title.ptr);
+        c.adw_preferences_row_set_use_markup(ui.cast(*c.AdwPreferencesRow, row), 0);
+        if (doc.path) |path| {
+            var dir_buf: [1024]u8 = undefined;
+            if (folderForDisplay(&dir_buf, path)) |dir| c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, row), dir.ptr);
+        }
+        const check = c.gtk_check_button_new();
+        c.gtk_check_button_set_active(ui.cast(*c.GtkCheckButton, check), 1);
+        c.gtk_widget_set_valign(check, c.GTK_ALIGN_CENTER);
+        c.adw_action_row_add_prefix(ui.cast(*c.AdwActionRow, row), check);
+        c.adw_action_row_set_activatable_widget(ui.cast(*c.AdwActionRow, row), check);
+        c.g_object_set_data(ui.cast(*c.GObject, row), "tpz-check", check);
+        ui.connect(check, "toggled", &Handler.toggled, alert);
+        c.gtk_list_box_append(ui.cast(*c.GtkListBox, list), row);
+    }
+    c.adw_alert_dialog_set_extra_child(alert, list);
+    // Wide enough for the folder and the buttons side by side, as in GNOME Text Editor
+    c.adw_alert_dialog_set_prefer_wide_layout(alert, 1);
     ui.connect(alert, "response", &Handler.response, target);
     present(alert, parent);
+}
+
+/// The folder of `path`, with the home folder as `~`; null if it doesn't fit
+fn folderForDisplay(buf: []u8, path: []const u8) ?[:0]const u8 {
+    const dir = std.Io.Dir.path.dirname(path) orelse return null;
+    const home = std.mem.span(c.g_get_home_dir());
+    const in_home = home.len > 0 and std.mem.startsWith(u8, dir, home) and
+        (dir.len == home.len or std.Io.Dir.path.isSep(dir[home.len]));
+    return if (in_home)
+        std.fmt.bufPrintSentinel(buf, "~{s}", .{dir[home.len..]}, 0) catch null
+    else
+        std.fmt.bufPrintSentinel(buf, "{s}", .{dir}, 0) catch null;
 }
 
 /// Redaction removes what lies under the marks

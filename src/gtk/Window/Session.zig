@@ -392,10 +392,15 @@ pub fn onCloseRequest(_: *c.GtkWindow, userdata: ?*anyopaque) callconv(.c) c.gbo
     w.annotator.finishInlineText();
     if (self.hasUnsaved()) {
         self.closing = .window;
-        dialogs.promptUnsavedChanges(cast(*c.GtkWidget, w.window), self.displayName(), Session, self, onUnsavedCloseChoice);
+        self.promptUnsaved();
         return 1;
     }
     return 0;
+}
+
+fn promptUnsaved(self: *Session) void {
+    const doc: dialogs.UnsavedDocument = .{ .name = self.displayName(), .path = self.path };
+    dialogs.promptUnsavedChanges(cast(*c.GtkWidget, self.window().window), &.{doc}, Session, self, onUnsavedCloseChoice);
 }
 
 /// The file name, for messages
@@ -415,7 +420,7 @@ pub fn closeDocument(self: *Session) void {
     w.annotator.finishInlineText();
     if (self.hasUnsaved()) {
         self.closing = .document;
-        dialogs.promptUnsavedChanges(cast(*c.GtkWidget, w.window), self.displayName(), Session, self, onUnsavedCloseChoice);
+        self.promptUnsaved();
         return;
     }
     w.backToStart();
