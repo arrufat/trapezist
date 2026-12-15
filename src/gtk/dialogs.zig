@@ -599,6 +599,8 @@ pub const NarrowTier = struct {
     max_width_sp: f64,
     /// Also hidden in narrower tiers
     hide: []const *c.GtkWidget = &.{},
+    /// Hidden in wider ones, shown in this and narrower tiers
+    show: []const *c.GtkWidget = &.{},
 };
 
 /// Overlay the sidebar and hide widgets per tier, `tiers` from wide to narrow, each a
@@ -624,6 +626,7 @@ pub fn setupAdaptiveLayout(window: *c.AdwApplicationWindow, split_view: *c.AdwOv
         c.adw_breakpoint_add_setter(bp, ui.cast(*c.GObject, split_view), "collapsed", &yes);
         for (tiers[0 .. i + 1]) |wider| {
             for (wider.hide) |w| c.adw_breakpoint_add_setter(bp, ui.cast(*c.GObject, w), "visible", &no);
+            for (wider.show) |w| c.adw_breakpoint_add_setter(bp, ui.cast(*c.GObject, w), "visible", &yes);
         }
         c.adw_application_window_add_breakpoint(window, bp);
     }

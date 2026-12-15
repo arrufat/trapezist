@@ -307,9 +307,10 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     // Work going on, as Files shows copying
     const progress = Progress.create();
     c.adw_header_bar_pack_end(header_bar, progress.widget());
+    const tabs: Tabs = .create();
+    c.adw_header_bar_pack_end(header_bar, tabs.button);
 
     c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, header_bar));
-    const tabs: Tabs = .create();
     c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, tabs.bar));
     // Annotation tools while annotating in a narrow window; wide, they sit right of the pages
     c.adw_toolbar_view_add_bottom_bar(toolbar_view, annot_bar.widget());
@@ -351,7 +352,8 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     dialogs.setupAdaptiveLayout(win, split_view, &.{
         // Docked sidebar (>= 260px) plus the full header (~370px)
         .{ .max_width_sp = 680.0 },
-        .{ .max_width_sp = 500.0, .hide = &.{cast(*c.GtkWidget, page_box)} },
+        // The tab bar too, for a button with the overview
+        .{ .max_width_sp = 500.0, .hide = &.{ cast(*c.GtkWidget, page_box), cast(*c.GtkWidget, tabs.bar) }, .show = &.{tabs.button} },
     });
     const preview_sidebar = try Sidebar.create(allocator, &self.preview.thumbs, start_page.details.root, &Preview.onSidebarEvent, &self.preview);
     _ = c.gtk_stack_add_named(sidebar_stack, preview_sidebar.root, "start");

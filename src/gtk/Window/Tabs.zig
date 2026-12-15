@@ -23,6 +23,8 @@ view: *c.AdwTabView,
 bar: *c.AdwTabBar,
 /// Every tab, pictured, over the window
 overview: *c.AdwTabOverview,
+/// Opens the overview, with how many tabs there are, in place of the bar in narrow windows
+button: *c.GtkWidget,
 /// The tabs in the view, owned
 list: std.ArrayList(*Tab) = .empty,
 /// Tabs whose documents are opening, maybe asking for a password first, owned
@@ -67,7 +69,12 @@ pub fn create() Tabs {
     const overview = cast(*c.AdwTabOverview, c.adw_tab_overview_new());
     c.adw_tab_overview_set_view(overview, view);
     c.adw_tab_overview_set_enable_new_tab(overview, 1);
-    return .{ .view = view, .bar = bar, .overview = overview };
+    const button = c.adw_tab_button_new();
+    c.adw_tab_button_set_view(cast(*c.AdwTabButton, button), view);
+    c.gtk_actionable_set_action_name(cast(*c.GtkActionable, button), "win.tab-overview");
+    c.gtk_widget_set_tooltip_text(button, tr("Show All Tabs"));
+    c.gtk_widget_set_visible(button, 0);
+    return .{ .view = view, .bar = bar, .overview = overview, .button = button };
 }
 
 /// Once `self` is where it stays
