@@ -907,6 +907,8 @@ fn folderPicture(f: *const Folder, w: c_int, h: c_int) *c.GtkWidget {
     // Stacked: each behind the first this much further up and right
     const offset = 4;
     const stack_left = pad + @divTrunc(inner_w - paper_w - offset * @as(c_int, @intCast(@max(n, 1) - 1)), 2);
+    fan.front_stacked = if (n == 0) body_h - pad else @divTrunc(body_h * 3, 8);
+    fan.front_fanned = if (n == 0) fan.front_stacked else @divTrunc(body_h, 5);
     // The first in front: added last
     var i = n;
     while (i > 0) {
@@ -919,14 +921,14 @@ fn folderPicture(f: *const Folder, w: c_int, h: c_int) *c.GtkWidget {
         c.gtk_picture_set_content_fit(cast(*c.GtkPicture, paper), c.GTK_CONTENT_FIT_COVER);
         c.gtk_widget_set_overflow(paper, c.GTK_OVERFLOW_HIDDEN);
         c.gtk_widget_add_css_class(paper, "tpz-folder-cover");
-        const bottom = h - pad;
+        // A quarter of it behind the front, however short a landscape page is, but not
+        // above the folder
+        const top = @max(tab_h + pad, h - fan.front_stacked + @divTrunc(paper_h, 4) - paper_h);
         fan.papers[i] = paper;
-        fan.stacked[i] = .{ stack_left + k * offset, bottom - paper_h - k * offset, paper_w, paper_h };
-        fan.fanned[i] = .{ pad + k * step, bottom - paper_h - pad, paper_w, paper_h };
+        fan.stacked[i] = .{ stack_left + k * offset, top - k * offset, paper_w, paper_h };
+        fan.fanned[i] = .{ pad + k * step, top - pad, paper_w, paper_h };
         c.gtk_overlay_add_overlay(cast(*c.GtkOverlay, shape), paper);
     }
-    fan.front_stacked = if (n == 0) body_h - pad else @divTrunc(body_h * 3, 8);
-    fan.front_fanned = if (n == 0) fan.front_stacked else @divTrunc(body_h, 5);
     c.gtk_widget_add_css_class(fan.front, "tpz-folder-front");
     c.gtk_overlay_add_overlay(cast(*c.GtkOverlay, shape), fan.front);
     ui.connect(shape, "get-child-position", &Fan.place, fan);
