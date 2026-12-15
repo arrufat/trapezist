@@ -107,8 +107,10 @@ pub fn write(allocator: Allocator, io: Io, paths: []const []const u8, changes: [
     defer on_disk.deinit(allocator);
     var failures: usize = 0;
     for (paths) |path| {
-        if (Tabs.find(path)) |tab| if (tab.document()) |doc| if (doc.isPdf()) {
-            library.writeTo(doc, null, changes) catch {
+        // What `writeTo` can't change in a tab, an EPUB's or comic's, goes to the file
+        if (Tabs.find(path)) |tab| if (tab.document()) |doc| written: {
+            library.writeTo(doc, null, changes) catch |e| {
+                if (e == error.NotWritable) break :written;
                 failures += 1;
                 continue;
             };
