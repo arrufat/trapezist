@@ -975,7 +975,7 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
 
     // Said when stopped
     if (job.canceled()) return;
-    if (job.succeeded == 0) {
+    if (job.succeeded == 0 and job.skipped == 0) {
         if (job.reason()) |r| std.log.warn("task failed: {s}", .{r});
         if (job.task == .compare) {
             if (job.compare_err) |err| if (compareErrorMessage(err)) |msg| return w.showToast(msg);
@@ -1048,14 +1048,12 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
         .sign => {
             if (job.unstamped > 0) w.showToast(signature_status.unstamped());
             if (job.unrevoked > 0) w.showToast(signature_status.unrevoked());
-            const signed = job.succeeded - job.skipped;
-            const signed_c: c_int = @intCast(signed);
             if (job.skipped > 0) {
                 const skipped_c: c_int = @intCast(job.skipped);
                 w.showToast(i18n.print(&buf, i18n.trn("Skipped %d PDF signed with this certificate already", "Skipped %d PDFs signed with this certificate already", job.skipped), .{skipped_c}));
             }
-            if (job.failed > 0) return w.showToast(i18n.print(&buf, i18n.trn("Signed %d of %d PDF", "Signed %d of %d PDFs", n), .{ signed_c, n_c }));
-            if (n > 1) return if (signed > 0) w.showToast(i18n.print(&buf, i18n.trn("Signed %d PDF in %s", "Signed %d PDFs in %s", signed), .{ signed_c, name }));
+            if (job.failed > 0) return w.showToast(i18n.print(&buf, i18n.trn("Signed %d of %d PDF", "Signed %d of %d PDFs", n), .{ ok_c, n_c }));
+            if (n > 1) return if (job.succeeded > 0) w.showToast(i18n.print(&buf, i18n.trn("Signed %d PDF in %s", "Signed %d PDFs in %s", job.succeeded), .{ ok_c, name }));
             // The copy's signed state, as signing in the document does
             if (same) session.openCopy(job.dest);
             w.showToast(if (same) tr("Document signed") else i18n.print(&buf, tr("Saved %s"), .{name}));

@@ -65,15 +65,14 @@ dest: [:0]u8,
 passwords: []tools.password.Secret,
 /// The one source's size, before it may be written over
 before: ?u64 = null,
-/// Set on the thread: sources, or parts of one, done and not
+/// Set on the thread: sources, or parts of one, done, not, and left as they are
 succeeded: usize = 0,
 failed: usize = 0,
+skipped: usize = 0,
 /// Signed without the timestamp asked for
 unstamped: usize = 0,
 /// Signed without an issuer's word on the certificate
 unrevoked: usize = 0,
-/// Not signed, as signed with the certificate already; among `succeeded`
-skipped: usize = 0,
 compare_summary: Document.Files.CompareSummary = .{},
 compare_err: ?Document.Files.CompareError = null,
 message: [256]u8 = @splat(0),
@@ -150,7 +149,8 @@ fn copyDest(job: *const Job, buf: []u8, src: [:0]const u8, suffix: []const u8) ?
 }
 
 /// For each source, `write(ctx, src, dest, password)` a copy named with `suffix`,
-/// counting those done and failed, as `what` (for the log) says
+/// counting those done, failed, and skipped (`error.Skipped`), as `what` (for the log)
+/// says
 fn eachCopy(job: *Job, suffix: []const u8, what: []const u8, ctx: anytype, comptime write: anytype) void {
     for (job.sources, 0..) |src, i| {
         if (job.canceled()) return;
@@ -161,6 +161,11 @@ fn eachCopy(job: *Job, suffix: []const u8, what: []const u8, ctx: anytype, compt
         };
         write(ctx, job, src, path, job.password(i)) catch |err| {
             if (err == error.Canceled) return;
+            if (err == error.Skipped) {
+                job.skipped += 1;
+                job.done.store(i + 1, .release);
+                continue;
+            }
             std.log.warn("couldn't {s} {s}: {s}", .{ what, src, @errorName(err) });
             job.failed += 1;
             continue;
@@ -208,11 +213,8 @@ fn runSign(job: *Job, batch: *const SignWithCertificate.Chosen) void {
             opts.once = j.sources.len > 1;
             // A server that failed once isn't asked again for each of the rest
             if (j.unstamped > 0) opts.timestamp_url = null;
-            const signed = j.stop.run(Document.signFile, .{ std.heap.c_allocator, j.io, src, dest, pw, b.chosen.cert, b.signer, opts }) catch |err| {
-                if (err != error.SignedAlready) return err;
-                j.skipped += 1;
-                return;
-            };
+            const signed = j.stop.run(Document.signFile, .{ std.heap.c_allocator, j.io, src, dest, pw, b.chosen.cert, b.signer, opts }) catch |err|
+                return if (err == error.SignedAlready) error.Skipped else err;
             if (signed.timestamp_failed) j.unstamped += 1;
             if (signed.revocation_failed) j.unrevoked += 1;
         }
