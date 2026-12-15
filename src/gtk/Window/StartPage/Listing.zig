@@ -1,7 +1,8 @@
 //! Documents listed as covers or as a list of their details, filtered, searched and sorted
 //! with the start page's controls: every document in the library folders, the collection,
-//! or the recent documents. Thousands may be listed,
-//! so only those in view have widgets, as GtkGridView and GtkColumnView make them.
+//! or the recent documents. Thousands may be listed, so only those in view have widgets, as
+//! GtkGridView and GtkColumnView make them. The collection is browsed folder by folder, as
+//! in Files, its folders listed before its documents, unless all are shown together.
 const Listing = @This();
 
 const std = @import("std");
@@ -10,6 +11,7 @@ const c = @import("c");
 const StartPage = @import("../StartPage.zig");
 const Cover = @import("Cover.zig");
 const collection = @import("../../collection.zig");
+const covers = @import("../../covers.zig");
 const recents = @import("../../recents.zig");
 const settings = @import("../../settings.zig");
 const ui = @import("../../ui.zig");
@@ -65,15 +67,19 @@ empty: *c.AdwStatusPage,
 reset_btn: *c.GtkWidget,
 /// Nothing named so: look in the content instead; the recent documents' only
 search_content_btn: *c.GtkWidget,
+/// Where the collection is browsed: a button for each folder down from a library folder
+path_bar: *c.GtkBox,
 /// Paths, in the source's order
 store: *c.GtkStringList,
 filter: *c.GtkCustomFilter,
 filtered: *c.GtkFilterListModel,
 /// The start page's sort, whichever the layout
 sorter: *c.GtkCustomSorter,
-/// By folder, while grouping by folder
-folder_sorter: *c.GtkCustomSorter,
 sorted: *c.GtkSortListModel,
+/// The folders in the one browsed, while browsing, listed before the documents
+folder_store: *c.GtkStringList,
+/// `folder_store`, then `sorted`
+visible: *c.GListModel,
 selection: *c.GtkMultiSelection,
 grid: *c.GtkGridView,
 columns: *c.GtkColumnView,
@@ -88,6 +94,29 @@ refilter_source: c_uint = 0,
 /// Set while the column headers are set to show the start page's sort
 syncing_sort: bool = false,
 connected: bool = false,
+/// The folder browsed, owned; null in the library folder, or among them if several
+folder: ?[:0]u8 = null,
+/// Those of `folder_store`
+folders: std.ArrayList(Folder) = .empty,
+/// Folders browsed before, to go back to, and gone back from; "" for the library folders
+back: std.ArrayList([:0]u8) = .empty,
+forward: std.ArrayList([:0]u8) = .empty,
+/// Where a path bar button goes, once its click is over, as the bar is made again
+going_to: ?[:0]u8 = null,
+
+/// A folder holding some of the documents shown, at any depth
+const Folder = struct {
+    path: [:0]u8,
+    /// Its documents shown
+    count: usize = 0,
+    /// The first of them, for their covers on its card
+    samples: [4]?[:0]u8 = @splat(null),
+
+    fn deinit(self: Folder, a: std.mem.Allocator) void {
+        a.free(self.path);
+        for (self.samples) |sample| if (sample) |p| a.free(p);
+    }
+};
 
 pub fn create(source: Source) Listing {
     const store = c.gtk_string_list_new(null).?;
@@ -98,8 +127,14 @@ pub fn create(source: Source) Listing {
     const sorter = c.gtk_custom_sorter_new(null, null, null).?;
     const sorted = c.gtk_sort_list_model_new(cast(*c.GListModel, filtered), cast(*c.GtkSorter, sorter)).?;
     _ = c.g_object_ref(sorter);
-    const folder_sorter = c.gtk_custom_sorter_new(&compareFolders, null, null).?;
-    const selection = c.gtk_multi_selection_new(cast(*c.GListModel, sorted)).?;
+    // The folders, then the documents
+    const folder_store = c.gtk_string_list_new(null).?;
+    const parts = c.g_list_store_new(c.g_list_model_get_type()).?;
+    c.g_list_store_append(parts, folder_store);
+    c.g_list_store_append(parts, sorted);
+    const flat = cast(*c.GListModel, c.gtk_flatten_list_model_new(cast(*c.GListModel, parts)).?);
+    _ = c.g_object_ref(flat);
+    const selection = c.gtk_multi_selection_new(flat).?;
 
     const grid_factory = c.gtk_signal_list_item_factory_new().?;
     _ = c.g_object_ref(selection);
@@ -138,8 +173,12 @@ pub fn create(source: Source) Listing {
     _ = c.gtk_stack_add_named(layouts, no_matches, "no-matches");
 
     const banner = c.adw_banner_new("").?;
+    const path_bar = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
+    c.gtk_widget_add_css_class(path_bar, "tpz-path-bar");
+    c.gtk_widget_set_visible(path_bar, 0);
     const items_box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
     c.gtk_box_append(cast(*c.GtkBox, items_box), cast(*c.GtkWidget, banner));
+    c.gtk_box_append(cast(*c.GtkBox, items_box), path_bar);
     c.gtk_box_append(cast(*c.GtkBox, items_box), cast(*c.GtkWidget, layouts));
 
     const empty = cast(*c.AdwStatusPage, c.adw_status_page_new());
@@ -169,8 +208,10 @@ pub fn create(source: Source) Listing {
         .filter = filter,
         .filtered = filtered,
         .sorter = sorter,
-        .folder_sorter = folder_sorter,
         .sorted = sorted,
+        .folder_store = folder_store,
+        .visible = flat,
+        .path_bar = cast(*c.GtkBox, path_bar),
         .selection = selection,
         .grid = grid,
         .columns = columns,
@@ -190,7 +231,6 @@ pub fn connect(self: *Listing, owner: *StartPage) void {
     self.owner = owner;
     c.gtk_custom_filter_set_filter_func(self.filter, &matchItem, self, null);
     c.gtk_custom_sorter_set_sort_func(self.sorter, &compareItems, self, null);
-    c.gtk_custom_sorter_set_sort_func(self.folder_sorter, &compareFolders, self, null);
 
     const grid_factory = c.gtk_grid_view_get_factory(self.grid).?;
     ui.connect(grid_factory, "setup", &onCardSetup, self);
@@ -231,18 +271,17 @@ pub fn connect(self: *Listing, owner: *StartPage) void {
     }
     ui.connect(c.gtk_column_view_get_sorter(self.columns), "changed", &onColumnSort, self);
 
-    // Each folder's documents under its name, while grouping by folder
-    const header_factory = c.gtk_signal_list_item_factory_new().?;
-    ui.connect(header_factory, "setup", &onHeaderSetup, self);
-    ui.connect(header_factory, "bind", &onHeaderBind, self);
-    c.gtk_column_view_set_header_factory(self.columns, header_factory);
-    c.g_object_unref(header_factory);
+    // The mouse's back and forward buttons
+    const nav = c.gtk_gesture_click_new().?;
+    c.gtk_gesture_single_set_button(cast(*c.GtkGestureSingle, nav), 0);
+    ui.connect(nav, "pressed", &onNavButton, self);
+    c.gtk_widget_add_controller(self.root, cast(*c.GtkEventController, nav));
 
     if (self.source == .collection) collection.subscribe(.{ .on_event = &onEvent, .data = self });
     self.connected = true;
     if (self.source == .collection) self.reload();
     self.applyLayout();
-    self.applyGrouping();
+    self.applyFolders();
 }
 
 pub fn deinit(self: *Listing) void {
@@ -254,7 +293,15 @@ pub fn deinit(self: *Listing) void {
     self.freeStamps();
     c.g_object_unref(self.filter);
     c.g_object_unref(self.sorter);
-    c.g_object_unref(self.folder_sorter);
+    c.g_object_unref(self.visible);
+    self.freeFolders();
+    self.folders.deinit(a);
+    if (self.folder) |f| a.free(f);
+    for ([_]*std.ArrayList([:0]u8){ &self.back, &self.forward }) |list| {
+        for (list.items) |p| a.free(p);
+        list.deinit(a);
+    }
+    if (self.going_to) |p| a.free(p);
 }
 
 fn freeStamps(self: *Listing) void {
@@ -318,9 +365,11 @@ fn reselect(self: *Listing, paths: []const [:0]const u8, fallback: ?c.guint) voi
 
 /// Something selected while some are listed: the first, unless one is
 fn ensureSelected(self: *Listing) void {
-    if (self.selectedCount() > 0) return;
-    if (c.g_list_model_get_n_items(cast(*c.GListModel, self.selection)) == 0) return;
-    _ = c.gtk_selection_model_select_item(cast(*c.GtkSelectionModel, self.selection), 0, 1);
+    if (self.firstSelected() != null) return;
+    // A document, not a folder
+    const first: c.guint = @intCast(self.folders.items.len);
+    if (c.g_list_model_get_n_items(cast(*c.GListModel, self.selection)) <= first) return;
+    _ = c.gtk_selection_model_select_item(cast(*c.GtkSelectionModel, self.selection), first, 1);
 }
 
 /// The path listed at `pos`, kept by the store
@@ -457,7 +506,7 @@ fn syncState(self: *Listing) void {
 }
 
 fn syncMatches(self: *Listing) void {
-    const n = c.g_list_model_get_n_items(cast(*c.GListModel, self.sorted));
+    const n = c.g_list_model_get_n_items(self.visible);
     const listed = c.g_list_model_get_n_items(cast(*c.GListModel, self.store)) > 0;
     // Searching the text, more may come
     const pending = self.source == .recents and self.owner.searchingText() and self.owner.full_text.running();
@@ -481,9 +530,10 @@ pub fn applyLayout(self: *Listing) void {
     self.syncColumnSort();
 }
 
-/// Under their folders, or not
-pub fn applyGrouping(self: *Listing) void {
-    c.gtk_sort_list_model_set_section_sorter(self.sorted, if (settings.current.group_by_folder) cast(*c.GtkSorter, self.folder_sorter) else null);
+/// Folder by folder, or all together, as the start page says
+pub fn applyFolders(self: *Listing) void {
+    if (self.source != .collection) return;
+    self.refilter();
 }
 
 /// The covers drawn at the start page's size
@@ -529,6 +579,11 @@ pub fn refilter(self: *Listing) void {
         _ = c.g_source_remove(self.refilter_source);
         self.refilter_source = 0;
     }
+    if (self.source == .collection) {
+        self.checkFolder();
+        self.listFolders();
+        self.syncPathBar();
+    }
     c.gtk_filter_changed(cast(*c.GtkFilter, self.filter), c.GTK_FILTER_CHANGE_DIFFERENT);
     c.gtk_sorter_changed(cast(*c.GtkSorter, self.sorter), c.GTK_SORTER_CHANGE_DIFFERENT);
     self.syncMatches();
@@ -550,25 +605,286 @@ fn onRefilterTimeout(data: ?*anyopaque) callconv(.c) c.gboolean {
     return 0;
 }
 
+// ---- Folders ----
+
+/// Browsing the collection folder by folder
+fn browsing(self: *const Listing) bool {
+    return self.source == .collection and settings.current.show_folders;
+}
+
+/// The folder browsed: the library folder, if only one; null among several
+fn here(self: *const Listing) ?[:0]const u8 {
+    if (self.folder) |f| return f;
+    const roots = collection.libraryRoots();
+    return if (roots.len == 1) roots[0] else null;
+}
+
+/// `path` is in `dir`, at any depth
+fn under(path: []const u8, dir: []const u8) bool {
+    if (dir.len == 0 or !std.mem.startsWith(u8, path, dir) or path.len <= dir.len) return false;
+    return std.fs.path.isSep(path[dir.len]) or std.fs.path.isSep(dir[dir.len - 1]);
+}
+
+/// The folder in `dir` that `path` is in, at any depth below it
+fn childOf(path: []const u8, dir: []const u8) ?[]const u8 {
+    if (!under(path, dir)) return null;
+    const start = if (std.fs.path.isSep(dir[dir.len - 1])) dir.len else dir.len + 1;
+    const sep = std.mem.findAnyPos(u8, path, start, std.fs.path.sep_str ++ "/") orelse return null;
+    return path[0..sep];
+}
+
+/// The folders of the one browsed holding documents shown, by name, to the folder store
+fn listFolders(self: *Listing) void {
+    const a = self.owner.window().allocator;
+    self.freeFolders();
+    if (self.browsing() and self.owner.nameQuery().len == 0) {
+        const h = self.here();
+        for (collection.all()) |*item| {
+            const child: []const u8 = if (h) |dir|
+                childOf(item.path, dir) orelse continue
+            else
+                collection.rootOf(std.fs.path.dirname(item.path) orelse continue) orelse continue;
+            const row = self.rowAt(item.path) orelse continue;
+            if (!self.passes(row)) continue;
+            const folder = for (self.folders.items) |*f| {
+                if (std.mem.eql(u8, f.path, child)) break f;
+            } else blk: {
+                const path = a.dupeSentinel(u8, child, 0) catch continue;
+                self.folders.append(a, .{ .path = path }) catch {
+                    a.free(path);
+                    continue;
+                };
+                break :blk &self.folders.items[self.folders.items.len - 1];
+            };
+            if (folder.count < folder.samples.len) folder.samples[folder.count] = a.dupeSentinel(u8, item.path, 0) catch null;
+            folder.count += 1;
+        }
+        std.mem.sort(Folder, self.folders.items, {}, struct {
+            fn lessThan(_: void, x: Folder, y: Folder) bool {
+                return orderText(std.fs.path.basename(x.path), std.fs.path.basename(y.path)) == .lt;
+            }
+        }.lessThan);
+    }
+    const paths = a.alloc(?[*:0]const u8, self.folders.items.len + 1) catch return;
+    defer a.free(paths);
+    for (self.folders.items, 0..) |f, i| paths[i] = f.path.ptr;
+    paths[self.folders.items.len] = null;
+    c.gtk_string_list_splice(self.folder_store, 0, c.g_list_model_get_n_items(cast(*c.GListModel, self.folder_store)), @ptrCast(paths.ptr));
+}
+
+fn freeFolders(self: *Listing) void {
+    const a = self.owner.window().allocator;
+    for (self.folders.items) |f| f.deinit(a);
+    self.folders.clearRetainingCapacity();
+}
+
+/// The folder listed as `path`, if one is
+fn folderAt(self: *const Listing, path: []const u8) ?*const Folder {
+    for (self.folders.items) |*f| if (std.mem.eql(u8, f.path, path)) return f;
+    return null;
+}
+
+/// Browse `path`, or the library folders if null; remembered to go back to
+pub fn goTo(self: *Listing, path: ?[]const u8) void {
+    const a = self.owner.window().allocator;
+    const from = a.dupeSentinel(u8, self.folder orelse "", 0) catch return;
+    self.back.append(a, from) catch a.free(from);
+    for (self.forward.items) |p| a.free(p);
+    self.forward.clearRetainingCapacity();
+    self.setFolder(path);
+}
+
+/// Into the folder holding the one browsed
+pub fn goUp(self: *Listing) void {
+    if (!self.browsing()) return;
+    const h = self.here() orelse return;
+    if (self.folder == null) return;
+    const roots = collection.libraryRoots();
+    const is_root = for (roots) |r| {
+        if (std.mem.eql(u8, r, h)) break true;
+    } else false;
+    // Above a library folder, the library folders, if several
+    if (is_root and roots.len < 2) return;
+    self.goTo(if (is_root) null else std.fs.path.dirname(h));
+}
+
+/// The folder browsed before, or after, going back
+pub fn goBack(self: *Listing, forward: bool) void {
+    if (!self.browsing()) return;
+    const a = self.owner.window().allocator;
+    const from = if (forward) &self.forward else &self.back;
+    const to = if (forward) &self.back else &self.forward;
+    const path = from.pop() orelse return;
+    defer a.free(path);
+    const here_now = a.dupeSentinel(u8, self.folder orelse "", 0) catch return;
+    to.append(a, here_now) catch a.free(here_now);
+    self.setFolder(if (path.len > 0) path else null);
+}
+
+/// Browse `path`; the folder left selected if listed there, as on going up or back, else
+/// from the top
+fn setFolder(self: *Listing, path: ?[]const u8) void {
+    const a = self.owner.window().allocator;
+    const new: ?[:0]u8 = if (path) |p| a.dupeSentinel(u8, p, 0) catch return else null;
+    const left = self.folder;
+    defer if (left) |f| a.free(f);
+    self.folder = new;
+    self.clearSelection();
+    self.refilter();
+    if (left) |f| if (self.folderAt(f) != null) return self.select(f);
+    if (c.g_list_model_get_n_items(self.visible) > 0) switch (self.layout()) {
+        .covers => c.gtk_grid_view_scroll_to(self.grid, 0, c.GTK_LIST_SCROLL_NONE, null),
+        .list => c.gtk_column_view_scroll_to(self.columns, 0, null, c.GTK_LIST_SCROLL_NONE, null),
+    };
+}
+
+/// The folder browsed no longer in the library, as its folders changed: back to the top
+fn checkFolder(self: *Listing) void {
+    const f = self.folder orelse return;
+    if (collection.rootOf(f) != null) return;
+    self.owner.window().allocator.free(f);
+    self.folder = null;
+}
+
+/// A button per folder from the library folder down to the one browsed
+fn syncPathBar(self: *Listing) void {
+    const bar = self.path_bar;
+    while (c.gtk_widget_get_first_child(cast(*c.GtkWidget, bar))) |child| c.gtk_box_remove(bar, child);
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, bar), @intFromBool(self.browsing()));
+    if (!self.browsing()) return;
+    const roots = collection.libraryRoots();
+    if (roots.len > 1) self.addCrumb(tr("Library"), "", self.folder == null);
+    const h = self.here() orelse return;
+    const root = collection.rootOf(h) orelse return;
+    var end = root.len;
+    while (true) {
+        const path = h[0..end];
+        const last = end == h.len;
+        var buf: [std.fs.max_path_bytes]u8 = undefined;
+        if (path.len > root.len or roots.len > 1) self.addSeparator();
+        const name = std.fmt.bufPrintSentinel(&buf, "{s}", .{std.fs.path.basename(path)}, 0) catch return;
+        self.addCrumb(name.ptr, path, last);
+        if (last) break;
+        end = std.mem.findAnyPos(u8, h, end + 1, std.fs.path.sep_str ++ "/") orelse h.len;
+    }
+}
+
+fn addSeparator(self: *Listing) void {
+    const sep = c.gtk_label_new("/");
+    c.gtk_widget_add_css_class(sep, "dim-label");
+    c.gtk_box_append(self.path_bar, sep);
+}
+
+/// A button going to `path`, "" for the library folders; the folder browsed in bold
+fn addCrumb(self: *Listing, name: [*:0]const u8, path: []const u8, current: bool) void {
+    const btn = c.gtk_button_new_with_label(name);
+    c.gtk_widget_add_css_class(btn, "flat");
+    if (current) c.gtk_widget_add_css_class(btn, "heading");
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{path}, 0) catch return;
+    c.g_object_set_data_full(cast(*c.GObject, btn), "tpz-path", c.g_strdup(z.ptr), &c.g_free);
+    ui.connect(btn, "clicked", &onCrumb, self);
+    c.gtk_box_append(self.path_bar, btn);
+}
+
+fn onCrumb(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
+    const self: *Listing = cast(*Listing, data orelse return);
+    const path = std.mem.span(@as([*:0]const u8, @ptrCast(c.g_object_get_data(cast(*c.GObject, btn), "tpz-path") orelse return)));
+    const a = self.owner.window().allocator;
+    if (self.going_to) |p| a.free(p);
+    self.going_to = a.dupeSentinel(u8, path, 0) catch return;
+    // The bar is made again, this button going with it, once its click is over
+    _ = c.g_idle_add(&onGoTo, self);
+}
+
+fn onGoTo(data: ?*anyopaque) callconv(.c) c.gboolean {
+    const self: *Listing = cast(*Listing, data orelse return 0);
+    const path = self.going_to orelse return 0;
+    defer {
+        self.owner.window().allocator.free(path);
+        self.going_to = null;
+    }
+    const current = self.folder orelse "";
+    if (!std.mem.eql(u8, path, current)) self.goTo(if (path.len > 0) path else null);
+    return 0;
+}
+
+fn onNavButton(gesture: *c.GtkGestureClick, _: c_int, _: f64, _: f64, data: ?*anyopaque) callconv(.c) void {
+    const self: *Listing = cast(*Listing, data orelse return);
+    if (!self.browsing()) return;
+    switch (c.gtk_gesture_single_get_current_button(cast(*c.GtkGestureSingle, gesture))) {
+        8 => self.goBack(false),
+        9 => self.goBack(true),
+        else => return,
+    }
+    _ = c.gtk_gesture_set_state(cast(*c.GtkGesture, gesture), c.GTK_EVENT_SEQUENCE_CLAIMED);
+}
+
+/// A folder's card: the covers of its first documents, or a folder icon
+fn folderPicture(f: *const Folder, w: c_int, h: c_int) *c.GtkWidget {
+    const frame = c.gtk_grid_new();
+    const grid = cast(*c.GtkGrid, frame);
+    c.gtk_grid_set_row_homogeneous(grid, 1);
+    c.gtk_grid_set_column_homogeneous(grid, 1);
+    c.gtk_grid_set_row_spacing(grid, 4);
+    c.gtk_grid_set_column_spacing(grid, 4);
+    c.gtk_widget_add_css_class(frame, "tpz-folder");
+    c.gtk_widget_set_size_request(frame, w, h);
+    c.gtk_widget_set_overflow(frame, c.GTK_OVERFLOW_HIDDEN);
+    var any = false;
+    for (f.samples, 0..) |sample, i| {
+        const path = sample orelse break;
+        const texture = covers.load(path, .cover) orelse continue;
+        defer c.g_object_unref(texture);
+        const picture = c.gtk_picture_new_for_paintable(cast(*c.GdkPaintable, texture));
+        c.gtk_picture_set_content_fit(cast(*c.GtkPicture, picture), c.GTK_CONTENT_FIT_COVER);
+        c.gtk_widget_set_overflow(picture, c.GTK_OVERFLOW_HIDDEN);
+        c.gtk_widget_add_css_class(picture, "tpz-folder-cover");
+        c.gtk_grid_attach(grid, picture, @intCast(i % 2), @intCast(i / 2), 1, 1);
+        any = true;
+    }
+    if (!any) {
+        const icon = c.gtk_image_new_from_icon_name("folder-symbolic");
+        c.gtk_image_set_pixel_size(cast(*c.GtkImage, icon), @divTrunc(w, 2));
+        c.gtk_widget_set_hexpand(icon, 1);
+        c.gtk_widget_set_vexpand(icon, 1);
+        c.gtk_widget_add_css_class(icon, "dim-label");
+        c.gtk_grid_attach(grid, icon, 0, 0, 1, 1);
+    }
+    return frame;
+}
+
 // ---- Filter and sort ----
 
 fn matchItem(obj: ?*anyopaque, data: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *Listing = cast(*Listing, data orelse return 1);
     const row = self.rowOf(obj) orelse return 0;
+    if (!self.passes(row)) return 0;
     const sp = self.owner;
-    const pass = switch (sp.filter) {
+    // Searching their text, those holding it
+    if (self.source == .recents) if (sp.textMatches(row.path)) |n| if (n == 0) return 0;
+    const query = sp.nameQuery();
+    // Browsing, those in the folder; searching, those in it at any depth, as Files searches
+    if (self.browsing()) {
+        const in = if (self.here()) |h|
+            (if (query.len > 0) under(row.path, h) else std.mem.eql(u8, std.fs.path.dirname(row.path) orelse "", h))
+        else
+            query.len > 0;
+        if (!in) return 0;
+    }
+    if (query.len == 0) return 1;
+    return @intFromBool(matchesQuery(row, query));
+}
+
+/// `row` is of those the start page's filter shows
+fn passes(self: *const Listing, row: Row) bool {
+    return switch (self.owner.filter) {
         .all => true,
         .pdf => row.pdf,
         .books => !row.pdf,
         .annotated => (row.annotations orelse 0) > 0,
         .in_progress => if (row.progress) |p| p.page > 1 and p.page < row.pages else false,
     };
-    if (!pass) return 0;
-    // Searching their text, those holding it
-    if (self.source == .recents) if (sp.textMatches(row.path)) |n| if (n == 0) return 0;
-    const query = sp.nameQuery();
-    if (query.len == 0) return 1;
-    return @intFromBool(matchesQuery(row, query));
 }
 
 pub fn matchesQuery(row: Row, query: []const u8) bool {
@@ -601,12 +917,6 @@ pub fn orderBy(sort: StartPage.Sort, a: Row, b: Row) std.math.Order {
         .size => std.math.order(b.size, a.size),
     };
     return if (order != .eq) order else orderText(a.path, b.path);
-}
-
-fn compareFolders(a_obj: ?*const anyopaque, b_obj: ?*const anyopaque, _: ?*anyopaque) callconv(.c) c_int {
-    const a = std.mem.span(c.gtk_string_object_get_string(cast(*c.GtkStringObject, @constCast(a_obj orelse return 0))) orelse return 0);
-    const b = std.mem.span(c.gtk_string_object_get_string(cast(*c.GtkStringObject, @constCast(b_obj orelse return 0))) orelse return 0);
-    return toInt(orderText(std.fs.path.dirname(a) orelse "", std.fs.path.dirname(b) orelse ""));
 }
 
 fn orderText(a: []const u8, b: []const u8) std.math.Order {
@@ -715,8 +1025,9 @@ fn onCardBind(_: *c.GtkSignalListItemFactory, obj: *c.GObject, data: ?*anyopaque
 /// What the card of `list_item` shows of its document; its cover drawn again if `with_cover`
 fn bindCard(self: *Listing, list_item: *c.GtkListItem, with_cover: bool) void {
     const card = cast(*c.GObject, c.gtk_list_item_get_child(list_item) orelse return);
-    const row = self.rowOf(c.gtk_list_item_get_item(list_item)) orelse return;
     const bar = cast(*c.GtkWidget, c.g_object_get_data(card, PROGRESS_KEY));
+    if (self.folderOf(c.gtk_list_item_get_item(list_item))) |f| return bindFolder(card, bar, f);
+    const row = self.rowOf(c.gtk_list_item_get_item(list_item)) orelse return;
     if (with_cover) {
         const cover_box = cast(*c.GtkOverlay, c.g_object_get_data(card, COVER_BOX_KEY));
         const size = settings.coverSize();
@@ -741,6 +1052,29 @@ fn bindCard(self: *Listing, list_item: *c.GtkListItem, with_cover: bool) void {
     else
         "";
     setCaption(cast(*c.GtkLabel, c.g_object_get_data(card, CAPTION_KEY)), caption);
+}
+
+/// The card of folder `f`: its documents' covers, its name and how many it holds
+fn bindFolder(card: *c.GObject, bar: *c.GtkWidget, f: *const Folder) void {
+    const size = settings.coverSize();
+    const cover_box = cast(*c.GtkOverlay, c.g_object_get_data(card, COVER_BOX_KEY));
+    c.gtk_overlay_set_child(cover_box, folderPicture(f, size.w, size.h));
+    c.g_object_set_data(card, COVER_KEY, null);
+    c.gtk_widget_set_opacity(bar, 0);
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const name = std.fmt.bufPrintSentinel(&buf, "{s}", .{std.fs.path.basename(f.path)}, 0) catch "";
+    c.gtk_label_set_text(cast(*c.GtkLabel, c.g_object_get_data(card, TITLE_KEY)), name.ptr);
+    var count_buf: [64]u8 = undefined;
+    const count = i18n.print(&count_buf, i18n.trn("%d document", "%d documents", f.count), .{@as(c_int, @intCast(f.count))});
+    setCaption(cast(*c.GtkLabel, c.g_object_get_data(card, AUTHOR_KEY)), count);
+    setCaption(cast(*c.GtkLabel, c.g_object_get_data(card, CAPTION_KEY)), "");
+}
+
+/// The folder `obj` stands for, if one
+fn folderOf(self: *const Listing, obj: ?*anyopaque) ?*const Folder {
+    if (self.folders.items.len == 0) return null;
+    const path = std.mem.span(c.gtk_string_object_get_string(cast(*c.GtkStringObject, obj orelse return null)) orelse return null);
+    return self.folderAt(path);
 }
 
 /// `text` on `label`, which shows only with some
@@ -853,8 +1187,19 @@ fn Cell(comptime column: Column) type {
 
 fn bindCellAs(self: *Listing, list_item: *c.GtkListItem, column: Column) void {
     const label = cast(*c.GtkLabel, c.gtk_list_item_get_child(list_item) orelse return);
-    const row = self.rowOf(c.gtk_list_item_get_item(list_item)) orelse return;
     var buf: [std.fs.max_path_bytes]u8 = undefined;
+    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, label), null);
+    if (self.folderOf(c.gtk_list_item_get_item(list_item))) |f| {
+        const text: [:0]const u8 = switch (column) {
+            .title => std.fmt.bufPrintSentinel(&buf, "{s}", .{std.fs.path.basename(f.path)}, 0) catch "",
+            .format => std.mem.span(tr("Folder")),
+            .size => i18n.print(&buf, i18n.trn("%d document", "%d documents", f.count), .{@as(c_int, @intCast(f.count))}),
+            else => "",
+        };
+        c.gtk_label_set_text(label, text.ptr);
+        return;
+    }
+    const row = self.rowOf(c.gtk_list_item_get_item(list_item)) orelse return;
     const text: [:0]const u8 = switch (column) {
         .title => row.title,
         .author => row.author orelse "",
@@ -934,26 +1279,6 @@ fn syncColumnSort(self: *Listing) void {
     c.gtk_column_view_sort_by_column(self.columns, null, c.GTK_SORT_ASCENDING);
 }
 
-fn onHeaderSetup(_: *c.GtkSignalListItemFactory, obj: *c.GObject, _: ?*anyopaque) callconv(.c) void {
-    const label = c.gtk_label_new("");
-    c.gtk_label_set_xalign(cast(*c.GtkLabel, label), 0);
-    c.gtk_label_set_ellipsize(cast(*c.GtkLabel, label), c.PANGO_ELLIPSIZE_MIDDLE);
-    c.gtk_widget_add_css_class(label, "heading");
-    c.gtk_widget_set_margin_top(label, 12);
-    c.gtk_widget_set_margin_bottom(label, 6);
-    c.gtk_widget_set_margin_start(label, 6);
-    c.gtk_list_header_set_child(cast(*c.GtkListHeader, obj), label);
-}
-
-fn onHeaderBind(_: *c.GtkSignalListItemFactory, obj: *c.GObject, _: ?*anyopaque) callconv(.c) void {
-    const header = cast(*c.GtkListHeader, obj);
-    const label = cast(*c.GtkLabel, c.gtk_list_header_get_child(header) orelse return);
-    const item = c.gtk_list_header_get_item(header) orelse return;
-    const path = std.mem.span(c.gtk_string_object_get_string(cast(*c.GtkStringObject, item)) orelse return);
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
-    c.gtk_label_set_text(label, folderName(path, &buf).ptr);
-}
-
 // ---- Selection ----
 
 /// Its child knows the list item, to find what was right-clicked
@@ -1013,6 +1338,11 @@ fn onKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.GdkM
         self.menuForKeyboard();
         return 1;
     }
+    // Up a folder, as in Files; Alt+Up, Alt+Left and Alt+Right are the window's, see `StartPage.browse`
+    if (self.browsing() and state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK | c.GDK_SHIFT_MASK) == 0 and keyval == c.GDK_KEY_BackSpace) {
+        self.goUp();
+        return 1;
+    }
     if (state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK | c.GDK_SHIFT_MASK) != 0) return 0;
     switch (keyval) {
         // Of several selected, the first alone
@@ -1036,6 +1366,7 @@ fn onActivate(_: ?*anyopaque, position: c.guint, data: ?*anyopaque) callconv(.c)
     const obj = c.g_list_model_get_item(cast(*c.GListModel, self.selection), position) orelse return;
     defer c.g_object_unref(obj);
     const path = std.mem.span(c.gtk_string_object_get_string(cast(*c.GtkStringObject, obj)) orelse return);
+    if (self.folderAt(path) != null) return self.goTo(path);
     self.owner.openDocument(path);
 }
 
@@ -1057,6 +1388,7 @@ pub fn selectedPaths(self: *Listing, allocator: std.mem.Allocator, pdf_only: boo
         defer c.g_object_unref(obj);
         // Kept by the store while listed
         const path = std.mem.span(c.gtk_string_object_get_string(cast(*c.GtkStringObject, obj)) orelse continue);
+        if (self.folderAt(path) != null) continue;
         if (pdf_only) {
             const row = self.rowAt(path) orelse continue;
             if (!row.pdf) continue;
@@ -1066,10 +1398,15 @@ pub fn selectedPaths(self: *Listing, allocator: std.mem.Allocator, pdf_only: boo
     return out;
 }
 
+/// The documents selected, not the folders
 pub fn selectedCount(self: *Listing) usize {
     const bitset = c.gtk_selection_model_get_selection(cast(*c.GtkSelectionModel, self.selection)) orelse return 0;
     defer c.gtk_bitset_unref(bitset);
-    return @intCast(c.gtk_bitset_get_size(bitset));
+    const all: usize = @intCast(c.gtk_bitset_get_size(bitset));
+    // Listed first
+    const n_folders = self.folders.items.len;
+    if (n_folders == 0) return all;
+    return all - @as(usize, @intCast(c.gtk_bitset_get_size_in_range(bitset, 0, @intCast(n_folders - 1))));
 }
 
 pub fn selectAll(self: *Listing) void {

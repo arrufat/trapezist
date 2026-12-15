@@ -127,6 +127,11 @@ fn readRoots() void {
     roots = settings.libraryFolders(gpa) catch &.{};
 }
 
+/// The library folders, as last scanned or read
+pub fn libraryRoots() []const [:0]const u8 {
+    return roots;
+}
+
 /// The library folder `dir` is in, or is
 pub fn rootOf(dir: []const u8) ?[]const u8 {
     for (roots) |root| {

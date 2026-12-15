@@ -123,10 +123,10 @@
       <summary>Rename pattern</summary>
       <description>How documents renamed from their details are named: {title}, {author}, {year} and {subject} stand for them</description>
     </key>
-    <key name="group-by-folder" type="b">
-      <default>false</default>
-      <summary>Group by folder</summary>
-      <description>List the collection's documents under their folders</description>
+    <key name="show-folders" type="b">
+      <default>true</default>
+      <summary>Show folders</summary>
+      <description>Browse the collection's documents folder by folder, as in a file manager; else list them all together</description>
     </key>
   </schema>
 </schemalist>

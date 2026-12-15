@@ -1662,6 +1662,13 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
     const vh = self.layout.viewport_height;
 
     if (!action.available()) return;
+    // With no document, Back, Forward and Alt+Up browse the collection's folders, as in Files
+    if (self.doc == null) switch (action) {
+        .history_back => return self.start_page.browse(.back),
+        .history_forward => return self.start_page.browse(.forward),
+        .prev_change => return self.start_page.browse(.up),
+        else => {},
+    };
     if (action.info().pdf and !self.hasPdf() and !(self.doc == null and (action.info().files or action.info().opens))) return;
     if (self.doc == null and action.info().opens) return self.runOnPicked(action);
     // While organizing, page view actions go to the grid or nowhere
