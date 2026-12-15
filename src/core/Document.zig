@@ -1182,6 +1182,77 @@ pub fn signFile(
     return doc.signWithSigner(0, .invisible, cert, signer, opts, dest_path_z);
 }
 
+pub const RemoveSignatureError = error{
+    /// No signature is `Signature.removable`
+    NotRemovable,
+    /// The version before it couldn't be told apart in the file
+    NoVersionBefore,
+    NotPdf,
+    SaveFailed,
+    OutOfMemory,
+} || OpenError;
+
+/// The PDF `src_path_z` without its latest signature, as `Signature.removable` says,
+/// written to `dest_path_z`, which may be the same: the file as it was before it was
+/// signed, byte for byte, so the other signatures hold as they did. Paths are absolute.
+pub fn removeLatestSignatureFile(allocator: Allocator, io: Io, src_path_z: [:0]const u8, dest_path_z: [:0]const u8, password_z: ?[:0]const u8) RemoveSignatureError!void {
+    var err_buf: [256]u8 = @splat(0);
+    const doc = try open(allocator, io, src_path_z, password_z, &err_buf);
+    defer doc.deinit();
+    if (!doc.isPdf()) return error.NotPdf;
+    const start = (doc.read(doc.root_ctx, Read.removableSignatureStart, .{}) catch return error.NotRemovable) orelse return error.NotRemovable;
+    const sigs = doc.listSignatures(allocator) catch return error.NotRemovable;
+    const kept_count = sigs.len - 1;
+    freeSignatures(allocator, sigs);
+
+    const bytes = Io.Dir.cwd().readFileAlloc(io, src_path_z, allocator, .unlimited) catch |e| return switch (e) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => error.SaveFailed,
+    };
+    defer allocator.free(bytes);
+    const end = try versionBefore(allocator, io, bytes[0..@min(start, bytes.len)], password_z, kept_count) orelse return error.NoVersionBefore;
+
+    const work = Files.Beside.init(io, dest_path_z) catch return error.SaveFailed;
+    errdefer work.abandon(io);
+    Io.Dir.cwd().writeFile(io, .{ .sub_path = work.path(), .data = bytes[0..end] }) catch return error.SaveFailed;
+    work.commit(io, dest_path_z) catch return error.SaveFailed;
+}
+
+/// Where the version of the file before `head`, all of it up to a signature's value,
+/// ends: after the last end-of-file marker in it that ends a file MuPDF opens whole with
+/// `signed` signatures. A marker may be in a stream's bytes, so a few are tried.
+fn versionBefore(allocator: Allocator, io: Io, head: []const u8, password_z: ?[:0]const u8, signed: usize) error{OutOfMemory}!?usize {
+    const marker = "%%EOF";
+    var tries: usize = 0;
+    var before = head.len;
+    while (tries < 8) : (tries += 1) {
+        const at = std.mem.findLast(u8, head[0..before], marker) orelse return null;
+        before = at;
+        var end = at + marker.len;
+        // Its line's end is the version's
+        if (end < head.len and head[end] == '\r') end += 1;
+        if (end < head.len and head[end] == '\n') end += 1;
+        if (try opensWith(allocator, io, head[0..end], password_z, signed)) return end;
+    }
+    return null;
+}
+
+/// Whether `bytes` open as a PDF without repair, with `signed` signatures
+fn opensWith(allocator: Allocator, io: Io, bytes: []const u8, password_z: ?[:0]const u8, signed: usize) error{OutOfMemory}!bool {
+    const copy: [*]u8 = @ptrCast(std.c.malloc(bytes.len) orelse return error.OutOfMemory);
+    @memcpy(copy[0..bytes.len], bytes);
+    var err_buf: [256]u8 = @splat(0);
+    const doc = openSource(allocator, io, .{ .memory = .{ .data = copy, .len = bytes.len, .magic = "doc.pdf" } }, password_z, .{}, default_store, &err_buf) catch |e| return switch (e) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => false,
+    };
+    defer doc.deinit();
+    if (!doc.isPdf()) return false;
+    const sigs = doc.listSignatures(allocator) catch return false;
+    defer freeSignatures(allocator, sigs);
+    return sigs.len == signed and !doc.read(doc.root_ctx, Read.wasRepaired, .{});
+}
+
 pub const RecognizeFileOptions = struct {
     ocr: ocr.Options,
     /// Leave pages that have text already
@@ -1310,6 +1381,9 @@ pub const Signature = struct {
     /// Whether it holds and whom it's by; null in builds that can't check, or if it isn't
     /// a signature one can
     check: ?signing.Check = null,
+    /// It's the latest, and the file was saved before it was signed: removing it goes back
+    /// to that version, all the others as they were. Changes after it go too, as `changed`.
+    removable: bool = false,
 
     pub fn deinit(self: Signature, allocator: Allocator) void {
         inline for (.{ self.field, self.signer, self.reason, self.location }) |s| if (s) |t| allocator.free(t);
@@ -1345,6 +1419,18 @@ pub fn checkedSignaturesOf(allocator: Allocator, io: Io, path_z: [:0]const u8, p
     const doc = try open(allocator, io, path_z, password_z, &err_buf);
     defer doc.deinit();
     return doc.readSignatures(allocator, .{ .online = if (online) .{ .io = io } else null });
+}
+
+/// When a certificate signed a document before
+pub const SignedBefore = struct {
+    /// Unix seconds, as the signature says; null if it doesn't
+    date: ?i64,
+};
+
+/// When `cert` signed this document, the latest if more than once; null if it didn't.
+/// Signatures aren't checked, only whom they name.
+pub fn signedBy(self: *Document, cert: signing.Certificate) ?SignedBefore {
+    return self.read(self.root_ctx, Read.signedBy, .{cert}) catch null;
 }
 
 pub fn freeSignatures(allocator: Allocator, items: []const Signature) void {
@@ -3582,6 +3668,8 @@ pub const SignOptions = struct {
     timestamp_url: ?[:0]const u8 = null,
     /// Set to stop: `signWithCertificate` then writes nothing, even once signed
     stop: ?*signing.Stop = null,
+    /// Not if the certificate signed the document before: `error.SignedAlready`
+    once: bool = false,
 };
 
 /// A certificate signature made
@@ -3603,6 +3691,8 @@ pub const SignError = error{
     SaveFailed,
     /// The document can only be written whole, which would break the signatures it has
     WouldBreakSignatures,
+    /// The certificate signed it before, and `SignOptions.once` was set
+    SignedAlready,
     NotPdf,
     OutOfMemory,
 };
@@ -3623,6 +3713,7 @@ pub fn signWithCertificate(self: *Document, page_index: usize, target: SignTarge
 /// As `signWithCertificate`, with `signer` from `prepareSigner`, as for signing many
 /// documents having asked the issuers once
 pub fn signWithSigner(self: *Document, page_index: usize, target: SignTarget, cert: signing.Certificate, signer: signing.Prepared, opts: SignOptions, dest_path_z: [:0]const u8) SignError!SignResult {
+    if (opts.once and self.signedBy(cert) != null) return error.SignedAlready;
     var pending: PendingSignature = try .save(self, page_index, target, cert, signer, opts, dest_path_z);
     pending.complete(self.allocator, .{ .io = self.io }, signer, opts.timestamp_url) catch |e| {
         pending.abandon(self.io);

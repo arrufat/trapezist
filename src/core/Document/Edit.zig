@@ -427,10 +427,8 @@ pub fn addField(self: Edit, page_index: usize, kind: Document.FieldKind, rect: R
 }
 
 /// Where a certificate signature goes: an unsigned signature field, by its widget's
-/// object number, a new one filling a rectangle, or a new one of no size, which shows
-/// nowhere, as Acrobat writes invisible signatures
-/// Where a certificate signature goes: an unsigned signature field, by its widget's
-/// object number, or a new field filling a rectangle, in points
+/// object number, a new one filling a rectangle, in points, or a new one of no size,
+/// which shows nowhere, as Acrobat writes invisible signatures
 pub const SignTarget = union(enum) {
     field: i32,
     rect: geometry.RectPt,

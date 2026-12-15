@@ -5315,6 +5315,110 @@ test "a file is signed into a copy, and signed again keeps the first signature" 
     try std.testing.expectEqual(0, none.len);
 }
 
+test "a document tells when a certificate signed it, and signing once skips it then" {
+    if (comptime !signing.available) return error.SkipZigTest;
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+    const path = tmpPath("trapezist_signed_by_test.pdf");
+    const signed = tmpPath("trapezist_signed_by_test-signed.pdf");
+    const again = tmpPath("trapezist_signed_by_test-again.pdf");
+    defer for ([_][:0]const u8{ path, signed, again }) |p| std.Io.Dir.deleteFileAbsolute(io, p) catch {};
+    try writeBlankPdf(io, path, 1);
+    const cert = try testCertificate();
+    defer cert.deinit();
+    const other = try testCertificate();
+    defer other.deinit();
+    const signer = try Document.prepareSigner(io, cert);
+    defer signing.releaseSigner(signer);
+    _ = try Document.signFile(alloc, io, path, signed, null, cert, signer, .{ .once = true });
+
+    const doc = try Document.open(alloc, io, signed, null, &err_buf);
+    defer doc.deinit();
+    const before = doc.signedBy(cert) orelse return error.TestExpectedEqual;
+    try std.testing.expect(before.date != null);
+    try std.testing.expectEqual(null, doc.signedBy(other));
+    try std.testing.expectError(error.SignedAlready, Document.signFile(alloc, io, signed, again, null, cert, signer, .{ .once = true }));
+    try std.testing.expectError(error.FileNotFound, std.Io.Dir.accessAbsolute(io, again, .{}));
+}
+
+test "only the latest signature is removed, going back to the file before it" {
+    if (comptime !signing.available) return error.SkipZigTest;
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+    const path = tmpPath("trapezist_unsign_test.pdf");
+    const signed = tmpPath("trapezist_unsign_test-signed.pdf");
+    const twice = tmpPath("trapezist_unsign_test-twice.pdf");
+    const back = tmpPath("trapezist_unsign_test-back.pdf");
+    defer for ([_][:0]const u8{ path, signed, twice, back }) |p| std.Io.Dir.deleteFileAbsolute(io, p) catch {};
+    try writeBlankPdf(io, path, 1);
+    const cert = try testCertificate();
+    defer cert.deinit();
+    const signer = try Document.prepareSigner(io, cert);
+    defer signing.releaseSigner(signer);
+    _ = try Document.signFile(alloc, io, path, signed, null, cert, signer, .{});
+    _ = try Document.signFile(alloc, io, signed, twice, null, cert, signer, .{});
+
+    {
+        const doc = try Document.open(alloc, io, twice, null, &err_buf);
+        defer doc.deinit();
+        const sigs = try doc.listSignatures(alloc);
+        defer Document.freeSignatures(alloc, sigs);
+        var removable: usize = 0;
+        for (sigs) |sig| removable += @intFromBool(sig.removable);
+        try std.testing.expectEqual(1, removable);
+    }
+    const read = std.Io.Dir.cwd();
+    try Document.removeLatestSignatureFile(alloc, io, twice, back, null);
+    const once_bytes = try read.readFileAlloc(io, signed, alloc, .unlimited);
+    defer alloc.free(once_bytes);
+    const back_bytes = try read.readFileAlloc(io, back, alloc, .unlimited);
+    defer alloc.free(back_bytes);
+    try std.testing.expectEqualSlices(u8, once_bytes, back_bytes);
+
+    // In place, back to the blank file, which has none to remove
+    try Document.removeLatestSignatureFile(alloc, io, back, back, null);
+    const blank_bytes = try read.readFileAlloc(io, path, alloc, .unlimited);
+    defer alloc.free(blank_bytes);
+    const none_bytes = try read.readFileAlloc(io, back, alloc, .unlimited);
+    defer alloc.free(none_bytes);
+    try std.testing.expectEqualSlices(u8, blank_bytes, none_bytes);
+    try std.testing.expectError(error.NotRemovable, Document.removeLatestSignatureFile(alloc, io, back, back, null));
+}
+
+test "a signature in the file as first saved isn't removable" {
+    if (comptime !signing.available) return error.SkipZigTest;
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+    const path = tmpPath("trapezist_unsign_first_test.pdf");
+    const signed = tmpPath("trapezist_unsign_first_test-signed.pdf");
+    const whole = tmpPath("trapezist_unsign_first_test-whole.pdf");
+    defer for ([_][:0]const u8{ path, signed, whole }) |p| std.Io.Dir.deleteFileAbsolute(io, p) catch {};
+    try writeBlankPdf(io, path, 1);
+    const cert = try testCertificate();
+    defer cert.deinit();
+    const signer = try Document.prepareSigner(io, cert);
+    defer signing.releaseSigner(signer);
+    _ = try Document.signFile(alloc, io, path, signed, null, cert, signer, .{});
+    // Written whole, the signature's version is the first
+    {
+        const doc = try Document.open(alloc, io, signed, null, &err_buf);
+        defer doc.deinit();
+        const bytes = try doc.saveToMemory(false);
+        defer std.c.free(bytes.ptr);
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = whole, .data = bytes });
+    }
+    const doc = try Document.open(alloc, io, whole, null, &err_buf);
+    defer doc.deinit();
+    const sigs = try doc.listSignatures(alloc);
+    defer Document.freeSignatures(alloc, sigs);
+    try std.testing.expectEqual(1, sigs.len);
+    try std.testing.expect(!sigs[0].removable);
+    try std.testing.expectError(error.NotRemovable, Document.removeLatestSignatureFile(alloc, io, whole, whole, null));
+}
+
 test "signing fills a signature field the document has, once" {
     if (comptime !signing.available) return error.SkipZigTest;
     const alloc = std.testing.allocator;

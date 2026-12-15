@@ -668,16 +668,124 @@ pub fn signatures(self: Read, allocator: Allocator, checking: ?signing.CheckOpti
         try self.loadDss(allocator, pdf, &dss);
         o.stored = &dss;
     }
-    var list: std.ArrayList(Document.Signature) = .empty;
+    const Collect = struct {
+        read: Read,
+        allocator: Allocator,
+        opts: ?signing.CheckOptions,
+        list: std.ArrayList(Document.Signature) = .empty,
+        versions: std.ArrayList(c_int) = .empty,
+
+        fn visit(c: *@This(), p: *mc.pdf_document, field: *mupdf.Obj) Error!bool {
+            try c.versions.ensureUnusedCapacity(c.allocator, 1);
+            try c.list.append(c.allocator, try c.read.signature(c.allocator, p, field, c.opts));
+            c.versions.appendAssumeCapacity(try c.read.versionOf(p, field));
+            return false;
+        }
+    };
+    var collect: Collect = .{ .read = self, .allocator = allocator, .opts = opts };
+    defer collect.versions.deinit(allocator);
     errdefer {
-        for (list.items) |s| s.deinit(allocator);
-        list.deinit(allocator);
+        for (collect.list.items) |s| s.deinit(allocator);
+        collect.list.deinit(allocator);
     }
+    _ = try self.eachSigned(pdf, &collect, Collect.visit);
+    if (latestOf(collect.versions.items)) |i| {
+        collect.list.items[i].removable = collect.versions.items[i] < try self.oldestVersion(pdf);
+    }
+    return collect.list.toOwnedSlice(allocator);
+}
+
+/// Which of signatures in versions `versions` is the latest: the newest version is 0
+fn latestOf(versions: []const c_int) ?usize {
+    var latest: ?usize = null;
+    for (versions, 0..) |v, i| {
+        if (v < 0) continue;
+        if (latest == null or v < versions[latest.?]) latest = i;
+    }
+    return latest;
+}
+
+/// The version of the file signature `field` was signed in, the newest 0; -1 if unknown
+fn versionOf(self: Read, pdf: *mc.pdf_document, field: *mupdf.Obj) Error!c_int {
+    const v = try mupdf.get(self.fz, field, "V") orelse return -1;
+    return try self.call(.pdf_find_version_for_obj, .{ pdf, v });
+}
+
+/// The version of the file as first saved, before any increment
+fn oldestVersion(self: Read, pdf: *mc.pdf_document) Error!c_int {
+    return try self.call(.pdf_count_versions, .{pdf}) + try self.call(.pdf_count_unsaved_versions, .{pdf}) - 1;
+}
+
+/// Where the latest signature's signed value starts, if it can be removed by going back
+/// to the version before it: see `Document.Signature.removable`
+pub fn removableSignatureStart(self: Read) Error!?u64 {
+    const pdf = self.pdf orelse return null;
+    const Latest = struct {
+        read: Read,
+        field: ?*mupdf.Obj = null,
+        version: c_int = -1,
+
+        fn visit(l: *@This(), p: *mc.pdf_document, field: *mupdf.Obj) Error!bool {
+            const v = try l.read.versionOf(p, field);
+            if (v >= 0 and (l.field == null or v < l.version)) {
+                l.field = field;
+                l.version = v;
+            }
+            return false;
+        }
+    };
+    var latest: Latest = .{ .read = self };
+    _ = try self.eachSigned(pdf, &latest, Latest.visit);
+    const field = latest.field orelse return null;
+    if (latest.version >= try self.oldestVersion(pdf)) return null;
+    const slot = try self.slotOf(field) orelse return null;
+    return slot.start;
+}
+
+/// When `cert` signed the document, the latest if more than once, as the signature says;
+/// null if it didn't. The date is null if the signature doesn't say.
+pub fn signedBy(self: Read, cert: signing.Certificate) Error!?Document.SignedBefore {
+    const pdf = self.pdf orelse return null;
+    const Find = struct {
+        read: Read,
+        cert: signing.Certificate,
+        found: ?Document.SignedBefore = null,
+
+        fn visit(f: *@This(), p: *mc.pdf_document, field: *mupdf.Obj) Error!bool {
+            var contents: [*c]u8 = null;
+            const len = try f.read.call(.pdf_signature_contents, .{ p, field, &contents });
+            defer mc.fz_free(f.read.fz, contents);
+            if (contents == null or !signing.signedBy(@as([*]const u8, @ptrCast(contents))[0..len], f.cert)) return false;
+            const date = mupdf.parseDate(f.read.fz, try f.read.call(.pdf_dict_get_text_string, .{ try mupdf.get(f.read.fz, field, "V"), mupdf.pdfName("M") }));
+            if (f.found == null or (date orelse 0) > (f.found.?.date orelse 0)) f.found = .{ .date = date };
+            return false;
+        }
+    };
+    var find: Find = .{ .read = self, .cert = cert };
+    _ = try self.eachSigned(pdf, &find, Find.visit);
+    return find.found;
+}
+
+/// `visit(context, pdf, field)` for each signed signature field, in field order, until it
+/// returns true; whether one did
+fn eachSigned(self: Read, pdf: *mc.pdf_document, context: anytype, comptime visit: anytype) Error!bool {
     const fields = try mupdf.formFields(self.fz, pdf);
     for (0..try mupdf.arrayLen(self.fz, fields)) |i| {
-        try self.appendSignatures(allocator, &list, pdf, try mupdf.arrayGet(self.fz, fields, i), 0, opts);
+        if (try self.eachSignedIn(pdf, try mupdf.arrayGet(self.fz, fields, i), 0, context, visit)) return true;
     }
-    return list.toOwnedSlice(allocator);
+    return false;
+}
+
+fn eachSignedIn(self: Read, pdf: *mc.pdf_document, field: ?*mupdf.Obj, depth: usize, context: anytype, comptime visit: anytype) Error!bool {
+    const f = field orelse return false;
+    if (depth > 32) return false;
+    const kids = try mupdf.get(self.fz, f, "Kids");
+    for (0..try mupdf.arrayLen(self.fz, kids)) |i| {
+        if (try self.eachSignedIn(pdf, try mupdf.arrayGet(self.fz, kids, i), depth + 1, context, visit)) return true;
+    }
+    if (!try mupdf.isName(self.fz, try self.call(.pdf_dict_get_inheritable, .{ f, mupdf.pdfName("FT") }), "Sig")) return false;
+    if (try self.call(.pdf_signature_is_signed, .{ pdf, f }) == 0) return false;
+    return visit(context, pdf, f);
 }
 
 /// The file's Document Security Store (ISO 32000-2, 12.8.4.3) into `dss`. MuPDF reads
@@ -700,35 +808,26 @@ fn loadDss(self: Read, allocator: Allocator, pdf: *mc.pdf_document, dss: *signin
     }
 }
 
+/// Whether MuPDF had to repair the file to open it
+pub fn wasRepaired(self: Read) bool {
+    const pdf = self.pdf orelse return false;
+    return mc.pdf_was_repaired(self.fz, pdf) != 0;
+}
+
 /// Whether a field is signed, checking none of them
 pub fn isSigned(self: Read) Error!bool {
     const pdf = self.pdf orelse return false;
-    const fields = try mupdf.formFields(self.fz, pdf);
-    for (0..try mupdf.arrayLen(self.fz, fields)) |i| {
-        if (try self.anySigned(pdf, try mupdf.arrayGet(self.fz, fields, i), 0)) return true;
-    }
-    return false;
+    return self.eachSigned(pdf, {}, struct {
+        fn any(_: void, _: *mc.pdf_document, _: *mupdf.Obj) Error!bool {
+            return true;
+        }
+    }.any);
 }
 
-fn anySigned(self: Read, pdf: *mc.pdf_document, field: ?*mupdf.Obj, depth: usize) Error!bool {
-    if (field == null or depth > 32) return false;
-    const kids = try mupdf.get(self.fz, field, "Kids");
-    for (0..try mupdf.arrayLen(self.fz, kids)) |i| {
-        if (try self.anySigned(pdf, try mupdf.arrayGet(self.fz, kids, i), depth + 1)) return true;
-    }
-    if (!try mupdf.isName(self.fz, try self.call(.pdf_dict_get_inheritable, .{ field, mupdf.pdfName("FT") }), "Sig")) return false;
-    return try self.call(.pdf_signature_is_signed, .{ pdf, field }) != 0;
-}
-
-fn appendSignatures(self: Read, allocator: Allocator, list: *std.ArrayList(Document.Signature), pdf: *mc.pdf_document, field: ?*mupdf.Obj, depth: usize, checking: ?signing.CheckOptions) Error!void {
+/// The signed signature `field`, checked if `checking`
+fn signature(self: Read, allocator: Allocator, pdf: *mc.pdf_document, field: *mupdf.Obj, checking: ?signing.CheckOptions) Error!Document.Signature {
     const fz = self.fz;
-    if (field == null or depth > 32) return;
     const kids = try mupdf.get(fz, field, "Kids");
-    for (0..try mupdf.arrayLen(fz, kids)) |i| {
-        try self.appendSignatures(allocator, list, pdf, try mupdf.arrayGet(fz, kids, i), depth + 1, checking);
-    }
-    if (!try mupdf.isName(fz, try self.call(.pdf_dict_get_inheritable, .{ field, mupdf.pdfName("FT") }), "Sig")) return;
-    if (try self.call(.pdf_signature_is_signed, .{ pdf, field }) == 0) return;
     const v = try mupdf.get(fz, field, "V");
     var sig: Document.Signature = .{
         // A file damaged after signing may not say
@@ -746,12 +845,12 @@ fn appendSignatures(self: Read, allocator: Allocator, list: *std.ArrayList(Docum
         sig.widget = mc.pdf_to_num(fz, w);
         sig.page = try self.widgetPage(pdf, w);
     }
-    if (checking) |opts| sig.check = self.checkSignature(allocator, pdf, field.?, opts) catch |e| switch (e) {
+    if (checking) |opts| sig.check = self.checkSignature(allocator, pdf, field, opts) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         // Damaged, or of a kind not checked, as adbe.pkcs7.sha1's
         else => null,
     };
-    try list.append(allocator, sig);
+    return sig;
 }
 
 /// The page widget `w` is on: as its /P says, else the one listing it
@@ -772,10 +871,14 @@ fn widgetPage(self: Read, pdf: *mc.pdf_document, w: *mupdf.Obj) mupdf.Error!?usi
 /// byte range says: read as numbers, as the document in memory may be the one saved from,
 /// which MuPDF's own reading checks against
 pub fn signatureSlot(self: Read, num: i32) Error!?Document.SignatureSlot {
-    const fz = self.fz;
     const pdf = self.pdf orelse return null;
     const field = try self.call(.pdf_new_indirect, .{ pdf, num, 0 }) orelse return null;
-    defer mc.pdf_drop_obj(fz, field);
+    defer mc.pdf_drop_obj(self.fz, field);
+    return self.slotOf(field);
+}
+
+fn slotOf(self: Read, field: *mupdf.Obj) Error!?Document.SignatureSlot {
+    const fz = self.fz;
     const range = try mupdf.get(fz, try mupdf.get(fz, field, "V"), "ByteRange");
     if (try self.call(.pdf_array_len, .{range}) != 4) return null;
     var n: [4]u64 = undefined;

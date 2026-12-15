@@ -465,6 +465,18 @@ pub fn verifyDetached(der: []const u8, data: []const u8) Error!bool {
     return ssl.CMS_verify(cms, null, null, bio, null, ssl.CMS_BINARY | ssl.CMS_NO_SIGNER_CERT_VERIFY) == 1;
 }
 
+/// Whether `der`, a CMS signature, was made with `cert`'s certificate, as the signature
+/// names it; whether it holds isn't checked
+pub fn signedBy(der: []const u8, cert: Certificate) bool {
+    if (comptime !available) return false;
+    defer ssl.ERR_clear_error();
+    var p: [*c]const u8 = der.ptr;
+    const cms = ssl.d2i_CMS_ContentInfo(null, &p, std.math.cast(c_long, der.len) orelse return false) orelse return false;
+    defer ssl.CMS_ContentInfo_free(cms);
+    const si = firstSignerInfo(cms) orelse return false;
+    return ssl.CMS_SignerInfo_cert_cmp(si, cert.leaf) == 0;
+}
+
 /// How far a signature's certificate can be trusted, now
 pub const Trust = enum {
     /// It leads to a root the system trusts
