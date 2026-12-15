@@ -36,6 +36,7 @@ const StartPage = @import("Window/StartPage.zig");
 const Preview = @import("Window/Preview.zig");
 const PageZoom = @import("Window/PageZoom.zig");
 const recents = @import("recents.zig");
+const covers = @import("covers.zig");
 const keymap = @import("keymap.zig");
 const shortcuts = @import("shortcuts.zig");
 const ui = @import("ui.zig");
@@ -91,8 +92,11 @@ toolbar_view: *c.AdwToolbarView,
 /// What a signed document's signatures say together, once checked on opening it
 signed_toast: ?*c.AdwToast = null,
 window_title: *c.AdwWindowTitle,
-/// Shows `window_title`, or `header_search` while searching
+/// Shows `window_title`, `view_switch` over the start page, or `header_search` while
+/// searching
 title_stack: *c.GtkStack,
+/// Collection | Recents
+view_switch: *c.AdwToggleGroup,
 /// The document's search, or the start page's
 header_search: HeaderSearch,
 stack: *c.GtkStack,
@@ -257,6 +261,17 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.adw_clamp_set_maximum_size(cast(*c.AdwClamp, search_clamp), 400);
     c.adw_clamp_set_child(cast(*c.AdwClamp, search_clamp), header_search.root);
     _ = c.gtk_stack_add_named(title_stack, search_clamp, "search");
+    // What the start page lists
+    const view_switch = cast(*c.AdwToggleGroup, c.adw_toggle_group_new());
+    for ([_][2][*:0]const u8{ .{ "collection", tr("Collection") }, .{ "recents", tr("Recents") } }) |t| {
+        const toggle = c.adw_toggle_new();
+        c.adw_toggle_set_name(toggle, t[0]);
+        c.adw_toggle_set_label(toggle, t[1]);
+        c.adw_toggle_group_add(view_switch, toggle);
+    }
+    c.adw_toggle_group_set_active_name(view_switch, @tagName(settings.current.start_view));
+    c.gtk_widget_set_valign(cast(*c.GtkWidget, view_switch), c.GTK_ALIGN_CENTER);
+    _ = c.gtk_stack_add_named(title_stack, cast(*c.GtkWidget, view_switch), "views");
     c.gtk_stack_set_visible_child_name(title_stack, "title");
     c.adw_header_bar_set_title_widget(header_bar, cast(*c.GtkWidget, title_stack));
 
@@ -362,6 +377,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     // Start page header controls (shown only when listing recent documents)
     c.adw_header_bar_pack_start(header_bar, start_page.open_header_btn);
     c.adw_header_bar_pack_end(header_bar, cast(*c.GtkWidget, start_page.filter_btn));
+    c.adw_header_bar_pack_end(header_bar, start_page.collection.layout_btn);
 
     const cb: Canvas.Callbacks = .{
         .on_snapshot = onCanvasSnapshot,
@@ -431,6 +447,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .toolbar_view = toolbar_view,
         .window_title = window_title,
         .title_stack = title_stack,
+        .view_switch = view_switch,
         .stack = stack,
         .canvas = canvas,
         .page_entry = page_entry,
@@ -468,6 +485,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     connect(start_page.open_button, "clicked", actionSignal(.open_file), self);
     connect(start_page.open_header_btn, "clicked", actionSignal(.open_file), self);
     self.start_page.connect();
+    ui.connect(self.view_switch, "notify::active-name", &onViewSwitched, self);
     self.preview.connect();
     self.start_page.refresh();
     // Other instances change the list too
@@ -820,6 +838,7 @@ fn showStartChrome(self: *Window, start: bool) void {
     } else {
         self.start_page.showHeaderButtons(false);
         self.preview.release();
+        self.syncTitleStack();
     }
     const shown = c.adw_overlay_split_view_get_show_sidebar(self.split_view) != 0;
     self.sidebar.setVisible(!start and shown);
@@ -1188,7 +1207,7 @@ fn refreshStartPage(self: *Window) void {
 pub fn showHeaderSearch(self: *Window, on: bool) void {
     if (self.header_search.shown == on) return;
     self.header_search.shown = on;
-    c.gtk_stack_set_visible_child_name(self.title_stack, if (on) "search" else "title");
+    self.syncTitleStack();
     // A narrow window lays the sidebar over the header: get it out of the way of the entry,
     // as Files does. The matches stay a sidebar away.
     if (on and c.adw_overlay_split_view_get_collapsed(self.split_view) != 0)
@@ -1200,6 +1219,22 @@ fn syncStartTitle(self: *Window) void {
     const has_items = self.start_page.listing();
     c.adw_window_title_set_title(self.window_title, if (has_items) tr("Recent Documents") else "");
     self.start_page.showHeaderButtons(true);
+    self.syncTitleStack();
+}
+
+/// The search entry while searching, else the switch over the start page, else the title
+fn syncTitleStack(self: *Window) void {
+    const name: [*:0]const u8 = if (self.header_search.shown) "search" else if (self.doc == null) "views" else "title";
+    c.gtk_stack_set_visible_child_name(self.title_stack, name);
+}
+
+fn onViewSwitched(group: *c.AdwToggleGroup, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *Window = cast(*Window, userdata orelse return);
+    const name = std.mem.span(c.adw_toggle_group_get_active_name(group) orelse return);
+    const view = std.meta.stringToEnum(settings.StartView, name) orelse return;
+    self.start_page.closeSearch();
+    self.start_page.setView(view);
+    self.syncStartTitle();
 }
 
 /// Where reading is in every window, for when the app quits without closing them
@@ -1240,7 +1275,7 @@ pub fn savePosition(self: *Window) void {
         self.pictured_page = pos.page;
         // The first page is the cover
         if (pos.page == 0)
-            recents.deletePicture(path, .page)
+            covers.delete(path, .page)
         else
             self.tab.session.drawPicture(.page, pos.page);
         changed = true;

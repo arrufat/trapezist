@@ -6,6 +6,7 @@ const c = @import("c");
 const ui = @import("ui.zig");
 const Window = @import("Window.zig");
 const settings = @import("settings.zig");
+const collection = @import("collection.zig");
 const recognize = @import("recognize.zig");
 const i18n = @import("i18n.zig");
 const shortcuts = @import("shortcuts.zig");
@@ -41,6 +42,7 @@ pub fn run(allocator: Allocator, io: Io, argv: [][*:0]u8) u8 {
 
     // The main loop can end with windows still open
     defer Window.saveAllPositions();
+    defer collection.deinit();
 
     ui.connect(adw_app, "startup", &onStartup, &app_state);
     ui.connect(adw_app, "activate", &onActivate, &app_state);
@@ -63,6 +65,7 @@ fn onStartup(gapp: *c.GApplication, userdata: ?*anyopaque) callconv(.c) void {
     }
     c.gtk_window_set_default_icon_name(app_id);
     settings.load(self.io);
+    collection.init(self.allocator, self.io);
     recognize.probe(self.io);
     var lists_buf: [1024]u8 = undefined;
     if (std.fmt.bufPrint(&lists_buf, "{s}/trapezist/trusted-lists", .{std.mem.span(c.g_get_user_cache_dir())})) |dir| {

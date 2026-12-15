@@ -108,6 +108,11 @@ pub fn probe(allocator: Allocator, io: Io, path: [:0]const u8, cover: ?CoverSize
     } else if (std.ascii.startsWithIgnoreCase(format, "cbz") or std.ascii.startsWithIgnoreCase(format, "zip")) {
         const info = try comic.info(allocator, doc.root_ctx.fz, path);
         defer info.deinit(allocator);
+        // MuPDF says the archive's format; a comic book is what it holds
+        if (std.ascii.endsWithIgnoreCase(path, ".cbz")) {
+            allocator.free(details.format.?);
+            details.format = try allocator.dupeSentinel(u8, "CBZ", 0);
+        }
         details.title = try info.displayTitle(allocator);
         details.author = try dupeZ(allocator, info.writer);
         details.subject = try dupeZ(allocator, info.summary);
@@ -433,5 +438,6 @@ test "a comic's details come from its ComicInfo.xml" {
     try std.testing.expectEqualStrings("Adventure", p.details.keywords.?);
     try std.testing.expectEqual(@as(?u16, 1931), p.details.year);
     try std.testing.expectEqual(@as(u32, 1), p.details.pages);
+    try std.testing.expectEqualStrings("CBZ", p.details.format.?);
     try std.testing.expect(p.cover != null);
 }

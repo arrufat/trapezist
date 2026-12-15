@@ -14,6 +14,7 @@ const geometry = @import("core").geometry;
 const dialogs = @import("../dialogs.zig");
 const settings = @import("../settings.zig");
 const recents = @import("../recents.zig");
+const covers = @import("../covers.zig");
 const draw = @import("../draw.zig");
 const ui = @import("../ui.zig");
 const i18n = @import("../i18n.zig");
@@ -230,13 +231,13 @@ fn updateCard(self: *Session) void {
 }
 
 /// Page `page_index`, for the start page's recent documents
-pub fn drawPicture(self: *Session, picture: recents.Picture, page_index: usize) void {
+pub fn drawPicture(self: *Session, picture: covers.Picture, page_index: usize) void {
     const d = self.document() orelse return;
     const path = self.path orelse return;
-    const pix = d.renderPageTransient(d.root_ctx, page_index, recents.cover_px.w, recents.cover_px.h, false) orelse return;
+    const pix = d.renderPageTransient(d.root_ctx, page_index, covers.cover_px.w, covers.cover_px.h, false) orelse return;
     const texture = draw.textureFromRgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, true, &Document.freeSamples) orelse return;
     defer draw.unref(texture);
-    recents.savePicture(path, picture, texture);
+    covers.save(path, picture, texture);
 }
 
 fn onPasswordSubmitted(self: *Session, pw: [:0]const u8) void {

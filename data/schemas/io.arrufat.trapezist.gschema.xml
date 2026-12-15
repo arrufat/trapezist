@@ -92,5 +92,20 @@
       <summary>Signature appearance</summary>
       <description>What a certificate signature last showed on the page: "full" (handwritten signature and details), "handwritten", "details" or "invisible"</description>
     </key>
+    <key name="library-folders" type="as">
+      <default>[]</default>
+      <summary>Library folders</summary>
+      <description>The folders the collection lists documents from, with their subfolders; empty for the Documents folder</description>
+    </key>
+    <key name="start-view" type="s">
+      <default>"recents"</default>
+      <summary>Start view</summary>
+      <description>What a window without a document lists: "recents" or "collection"</description>
+    </key>
+    <key name="collection-layout" type="s">
+      <default>"covers"</default>
+      <summary>Collection layout</summary>
+      <description>How the collection lists documents: "covers" or "list"</description>
+    </key>
   </schema>
 </schemalist>

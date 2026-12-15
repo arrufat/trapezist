@@ -13,6 +13,7 @@ const signatures = @import("signatures.zig");
 const decorations = @import("decorations.zig");
 const Window = @import("Window.zig");
 const Document = @import("core").Document;
+const collection = @import("collection.zig");
 
 pub const Settings = struct {
     /// Image drags also offer the image data, which apps like Files then save as a PNG
@@ -49,7 +50,64 @@ pub const Settings = struct {
     signature_appearance: SignatureAppearance = .full,
     /// The colour handwritten signatures are put in; null for as drawn
     signature_ink: ?[3]u8 = null,
+    /// What a window without a document lists
+    start_view: StartView = .recents,
+    collection_layout: CollectionLayout = .covers,
 };
+
+pub const StartView = enum { recents, collection };
+pub const CollectionLayout = enum { covers, list };
+
+pub fn setStartView(view: StartView) void {
+    if (view == current.start_view) return;
+    current.start_view = view;
+    write("start-view", c.g_variant_new_string(@tagName(view)));
+}
+
+pub fn setCollectionLayout(layout: CollectionLayout) void {
+    if (layout == current.collection_layout) return;
+    current.collection_layout = layout;
+    write("collection-layout", c.g_variant_new_string(@tagName(layout)));
+}
+
+/// The folders the collection lists, owned, each as the user chose it; the Documents
+/// folder if none was chosen
+pub fn libraryFolders(allocator: std.mem.Allocator) std.mem.Allocator.Error![][:0]u8 {
+    var out: std.ArrayList([:0]u8) = .empty;
+    errdefer {
+        for (out.items) |f| allocator.free(f);
+        out.deinit(allocator);
+    }
+    if (gsettings) |s| {
+        const strv = c.g_settings_get_strv(s, "library-folders");
+        defer c.g_strfreev(strv);
+        var i: usize = 0;
+        while (strv[i]) |folder| : (i += 1) {
+            const span = std.mem.span(folder);
+            if (span.len > 0) try out.append(allocator, try allocator.dupeSentinel(u8, span, 0));
+        }
+    }
+    if (out.items.len == 0) {
+        const documents = c.g_get_user_special_dir(c.G_USER_DIRECTORY_DOCUMENTS) orelse c.g_get_home_dir();
+        try out.append(allocator, try allocator.dupeSentinel(u8, std.mem.span(documents), 0));
+    }
+    return out.toOwnedSlice(allocator);
+}
+
+pub fn freeFolders(allocator: std.mem.Allocator, folders: []const [:0]u8) void {
+    for (folders) |f| allocator.free(f);
+    allocator.free(folders);
+}
+
+/// Chosen by the user: none goes back to the Documents folder
+pub fn setLibraryFolders(folders: []const []const u8) void {
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    const strv = arena.allocator().alloc(?[*:0]const u8, folders.len + 1) catch return;
+    for (folders, 0..) |f, i| strv[i] = (arena.allocator().dupeSentinel(u8, f, 0) catch return).ptr;
+    strv[folders.len] = null;
+    write("library-folders", c.g_variant_new_strv(@ptrCast(strv.ptr), @intCast(folders.len)));
+}
 
 pub fn setSignatureInk(ink: ?[3]u8) void {
     if (std.meta.eql(ink, current.signature_ink)) return;
@@ -301,6 +359,9 @@ const keys = [_][:0]const u8{
     "smart-card-module",
     "signature-appearance",
     "signature-ink",
+    "library-folders",
+    "start-view",
+    "collection-layout",
 };
 
 fn read(s: *c.GSettings, key: [:0]const u8) void {
@@ -356,6 +417,14 @@ fn read(s: *c.GSettings, key: [:0]const u8) void {
         const text = c.g_settings_get_string(s, key.ptr);
         defer c.g_free(text);
         current.signature_ink = parseInk(std.mem.span(text));
+    } else if (eql(u8, k, "start-view")) {
+        const name = c.g_settings_get_string(s, key.ptr);
+        defer c.g_free(name);
+        current.start_view = std.meta.stringToEnum(StartView, std.mem.span(name)) orelse .recents;
+    } else if (eql(u8, k, "collection-layout")) {
+        const name = c.g_settings_get_string(s, key.ptr);
+        defer c.g_free(name);
+        current.collection_layout = std.meta.stringToEnum(CollectionLayout, std.mem.span(name)) orelse .covers;
     }
 }
 
@@ -372,6 +441,8 @@ fn react(key: []const u8) void {
         decorations.applyAll();
     } else if (std.mem.eql(u8, key, "annotation-author")) {
         Document.setAnnotAuthor(annotAuthor());
+    } else if (std.mem.eql(u8, key, "library-folders")) {
+        collection.rescan();
     }
 }
 

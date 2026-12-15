@@ -9,6 +9,7 @@ const Window = @import("../Window.zig");
 const Tab = @import("Tab.zig");
 const keymap = @import("../keymap.zig");
 const recents = @import("../recents.zig");
+const covers = @import("../covers.zig");
 const dialogs = @import("../dialogs.zig");
 const ui = @import("../ui.zig");
 const i18n = @import("../i18n.zig");
@@ -350,7 +351,7 @@ fn pictureKept(tab: *Tab) void {
     const pic = cast(*c.GtkPicture, tab.picture orelse return);
     if (c.gtk_picture_get_paintable(pic) != null) return;
     const path = tab.session.path orelse return;
-    const texture = recents.loadPicture(path, .page) orelse recents.loadPicture(path, .cover) orelse return;
+    const texture = covers.load(path, .page) orelse covers.load(path, .cover) orelse return;
     defer c.g_object_unref(texture);
     c.gtk_picture_set_paintable(pic, cast(*c.GdkPaintable, texture));
 }

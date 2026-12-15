@@ -445,6 +445,16 @@ const document_types = [_]FileType{
     .{ "application/vnd.comicbook+zip", "cbz" },
 };
 
+/// Named as a document the app opens, by its extension
+pub fn isDocumentName(name: []const u8) bool {
+    const ext = std.fs.path.extension(name);
+    if (ext.len < 2) return false;
+    for (document_types) |t| {
+        if (std.ascii.eqlIgnoreCase(ext[1..], std.mem.span(t[1].?))) return true;
+    }
+    return false;
+}
+
 const image_types = [_]FileType{
     .{ "image/png", null },
     .{ "image/jpeg", null },
