@@ -9,7 +9,8 @@ url='https://github.com/arrufat/trapezist'
 license=('AGPL-3.0-or-later')
 depends=('cairo' 'glib2' 'glibc' 'graphene' 'gtk4' 'hicolor-icon-theme' 'libadwaita' 'libmupdf' 'openssl' 'pango')
 makedepends=('gettext' 'git' 'pkgconf' 'zig')
-optdepends=('opensc: Sign with smart cards and ID cards, such as the DNIe')
+optdepends=('opensc: Sign with smart cards and ID cards, such as the DNIe (enable pcscd.socket)'
+            'ccid: Use USB smart card readers')
 provides=('trapezist')
 conflicts=('trapezist')
 source=("trapezist::git+$url.git")
