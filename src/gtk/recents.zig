@@ -250,20 +250,27 @@ pub fn annotated(allocator: Allocator, path: []const u8, annotations: ?u32) void
     save(&list);
 }
 
-/// Remembers what `path` says it is, as written into it, if it is listed
-pub fn described(allocator: Allocator, path: []const u8, title: ?[]const u8, author: ?[]const u8) void {
+pub const Description = struct { path: []const u8, title: ?[]const u8, author: ?[]const u8 };
+
+/// Remembers what each document says it is, as written into it, if it is listed; in one
+/// write
+pub fn described(allocator: Allocator, descriptions: []const Description) void {
     var list = load(allocator);
     defer list.deinit();
-    const i = list.find(path) orelse return;
-    const e = &list.items.items[i];
-    const same_title = std.mem.eql(u8, e.title orelse "", title orelse "");
-    const same_author = std.mem.eql(u8, e.author orelse "", author orelse "");
-    if (same_title and same_author) return;
-    if (e.title) |t| allocator.free(t);
-    if (e.author) |a| allocator.free(a);
-    e.title = dupeZ(allocator, title);
-    e.author = dupeZ(allocator, author);
-    save(&list);
+    var changed = false;
+    for (descriptions) |d| {
+        const i = list.find(d.path) orelse continue;
+        const e = &list.items.items[i];
+        const same_title = std.mem.eql(u8, e.title orelse "", d.title orelse "");
+        const same_author = std.mem.eql(u8, e.author orelse "", d.author orelse "");
+        if (same_title and same_author) continue;
+        if (e.title) |t| allocator.free(t);
+        if (e.author) |a| allocator.free(a);
+        e.title = dupeZ(allocator, d.title);
+        e.author = dupeZ(allocator, d.author);
+        changed = true;
+    }
+    if (changed) save(&list);
 }
 
 /// Remembers that `path` asks for a password, if it is listed; true if that changed it
@@ -279,15 +286,21 @@ pub fn needsPassword(allocator: Allocator, path: []const u8) bool {
 }
 
 /// `old`, if listed, was renamed to `new`, keeping where reading stopped
-pub fn renamed(allocator: Allocator, old: []const u8, new: []const u8) void {
+pub const Move = struct { old: []const u8, new: []const u8 };
+
+pub fn renamed(allocator: Allocator, moves: []const Move) void {
     var list = load(allocator);
     defer list.deinit();
-    const i = list.find(old) orelse return;
-    const e = &list.items.items[i];
-    const path = allocator.dupeSentinel(u8, new, 0) catch return;
-    allocator.free(e.path);
-    e.path = path;
-    save(&list);
+    var changed = false;
+    for (moves) |m| {
+        const i = list.find(m.old) orelse continue;
+        const e = &list.items.items[i];
+        const path = allocator.dupeSentinel(u8, m.new, 0) catch continue;
+        allocator.free(e.path);
+        e.path = path;
+        changed = true;
+    }
+    if (changed) save(&list);
 }
 
 pub fn remove(allocator: Allocator, path: []const u8) void {

@@ -275,20 +275,27 @@ fn onResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) 
     settings.setRenamePattern(std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, state.pattern))));
     const a = state.window.allocator;
     var failed: usize = 0;
+    // The recent documents told at once, in one write
+    var moves: std.ArrayList(recents.Move) = .empty;
+    defer {
+        for (moves.items) |m| a.free(m.new);
+        moves.deinit(a);
+    }
     for (state.docs) |d| {
         if (d.skip != null) continue;
         const name = d.name orelse continue;
         const dir = std.fs.path.dirname(d.path) orelse continue;
         const target = std.fmt.allocPrintSentinel(a, "{s}{c}{s}", .{ dir, std.fs.path.sep, name }, 0) catch continue;
-        defer a.free(target);
         if (!move(d.path, target)) {
+            a.free(target);
             failed += 1;
             continue;
         }
         covers.moved(d.path, target);
-        recents.renamed(a, d.path, target);
         collection.renamed(d.path, target);
+        moves.append(a, .{ .old = d.path, .new = target }) catch a.free(target);
     }
+    recents.renamed(a, moves.items);
     Window.refreshRecents();
     if (failed > 0) {
         var buf: [160]u8 = undefined;

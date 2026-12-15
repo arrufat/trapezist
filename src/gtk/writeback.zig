@@ -159,8 +159,11 @@ fn drain(data: ?*anyopaque) callconv(.c) c.gboolean {
         w.deinit(allocator);
     }
 
+    var descriptions: std.ArrayList(recents.Description) = .empty;
+    defer descriptions.deinit(allocator);
+    for (written.items) |w| descriptions.append(allocator, .{ .path = w.path, .title = w.details.title, .author = w.details.author }) catch {};
+    recents.described(allocator, descriptions.items);
     for (written.items) |w| {
-        recents.described(self.allocator, w.path, w.details.title, w.details.author);
         // Takes the details
         collection.updated(w.path, w.details);
         self.allocator.free(w.path);
