@@ -21,8 +21,9 @@ const i18n = @import("../../i18n.zig");
 const tr = i18n.tr;
 const cast = ui.cast;
 
-/// The filter and sorting wait this long after a change, as a scan changes many at once
-const refilter_delay_ms = 250;
+/// The folders are counted again this long after a document's details change, as a scan
+/// changes many at once
+const recount_delay_ms = 250;
 
 pub const Source = enum {
     /// `collection`, kept in step with it
@@ -108,8 +109,8 @@ column_list: [std.enums.values(Column).len]*c.GtkColumnViewColumn = undefined,
 bound: std.ArrayList(*c.GtkListItem) = .empty,
 /// Of the recent documents, their files' times and sizes, as they are listed
 stamps: std.StringHashMapUnmanaged(ui.FileStamp) = .empty,
-/// Waiting to filter and sort again
-refilter_source: c_uint = 0,
+/// Waiting to count the folders again
+recount_source: c_uint = 0,
 /// Set while the column headers are set to show the start page's sort
 syncing_sort: bool = false,
 connected: bool = false,
@@ -306,8 +307,8 @@ pub fn connect(self: *Listing, owner: *StartPage) void {
 pub fn deinit(self: *Listing) void {
     const a = self.owner.window().allocator;
     if (self.connected and self.source == .collection) collection.unsubscribe(self);
-    if (self.refilter_source != 0) _ = c.g_source_remove(self.refilter_source);
-    self.refilter_source = 0;
+    if (self.recount_source != 0) _ = c.g_source_remove(self.recount_source);
+    self.recount_source = 0;
     self.bound.deinit(a);
     self.freeStamps();
     c.g_object_unref(self.filter);
@@ -437,8 +438,12 @@ fn onEvent(data: ?*anyopaque, event: collection.Event) void {
         },
         .changed => |pos| {
             const path = collection.all()[pos].path;
+            // Filtered and placed again, that document alone: the store keeps the
+            // collection's order
+            c.g_list_model_items_changed(cast(*c.GListModel, self.store), pos, 1, 1);
             self.rebind(path);
-            self.refilterSoon();
+            self.syncMatches();
+            self.recountSoon();
             // Its details in the sidebar, if selected
             if (self.owner.shownListing() == self) if (self.selectedRow()) |sel| if (std.mem.eql(u8, sel.path, path)) self.owner.showSelected();
         },
@@ -596,9 +601,9 @@ pub fn resort(self: *Listing) void {
 }
 
 fn relist(self: *Listing, sort: bool) void {
-    if (self.refilter_source != 0) {
-        _ = c.g_source_remove(self.refilter_source);
-        self.refilter_source = 0;
+    if (self.recount_source != 0) {
+        _ = c.g_source_remove(self.recount_source);
+        self.recount_source = 0;
     }
     if (self.source == .collection) {
         self.checkFolder();
@@ -615,15 +620,17 @@ fn relist(self: *Listing, sort: bool) void {
     if (self.owner.shownListing() == self) self.owner.showSelected();
 }
 
-fn refilterSoon(self: *Listing) void {
-    if (self.refilter_source != 0) return;
-    self.refilter_source = c.g_timeout_add(refilter_delay_ms, &onRefilterTimeout, self);
+fn recountSoon(self: *Listing) void {
+    if (self.recount_source != 0) return;
+    self.recount_source = c.g_timeout_add(recount_delay_ms, &onRecountTimeout, self);
 }
 
-fn onRefilterTimeout(data: ?*anyopaque) callconv(.c) c.gboolean {
+/// The folders and what they hold, as the documents' details changed
+fn onRecountTimeout(data: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *Listing = cast(*Listing, data orelse return 0);
-    self.refilter_source = 0;
-    self.resort();
+    self.recount_source = 0;
+    self.listFolders();
+    self.ensureSelected();
     return 0;
 }
 
