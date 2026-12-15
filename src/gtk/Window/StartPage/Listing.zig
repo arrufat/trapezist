@@ -8,8 +8,8 @@ const std = @import("std");
 const c = @import("c");
 
 const StartPage = @import("../StartPage.zig");
+const Cover = @import("Cover.zig");
 const collection = @import("../../collection.zig");
-const covers = @import("../../covers.zig");
 const recents = @import("../../recents.zig");
 const settings = @import("../../settings.zig");
 const ui = @import("../../ui.zig");
@@ -45,6 +45,8 @@ pub const Row = struct {
     opened: i64 = 0,
     annotations: ?u32 = null,
     progress: ?recents.Entry.Progress = null,
+    /// Reading stopped past the cover, whose picture was kept
+    reading_on: bool = false,
     locked: bool = false,
     pdf: bool,
 };
@@ -322,6 +324,7 @@ pub fn rowAt(self: *const Listing, path: [:0]const u8) ?Row {
         row.opened = e.opened;
         row.annotations = e.annotations;
         row.progress = e.progress();
+        row.reading_on = e.position.page > 0;
         row.locked = e.locked;
         if (e.format) |f| row.pdf = std.ascii.startsWithIgnoreCase(f, "PDF");
     }
@@ -410,7 +413,34 @@ pub fn applyCoverSize(self: *Listing) void {
         if (c.g_object_get_data(cast(*c.GObject, list_item), COLUMN_KEY) != null) continue;
         const card = c.gtk_list_item_get_child(list_item) orelse continue;
         sizeCard(card, size);
+        self.bindCard(list_item);
     }
+}
+
+/// The cover of `path` on a card in view, if any
+pub fn coverOf(self: *Listing, path: []const u8) ?*Cover {
+    if (settings.current.start_layout != .covers) return null;
+    for (self.bound.items) |list_item| {
+        if (c.g_object_get_data(cast(*c.GObject, list_item), COLUMN_KEY) != null) continue;
+        const obj = c.gtk_list_item_get_item(list_item) orelse continue;
+        const item_path = std.mem.span(c.gtk_string_object_get_string(cast(*c.GtkStringObject, obj)) orelse continue);
+        if (!std.mem.eql(u8, item_path, path)) continue;
+        const card = c.gtk_list_item_get_child(list_item) orelse return null;
+        return cast(*Cover, c.g_object_get_data(cast(*c.GObject, card), COVER_KEY) orelse return null);
+    }
+    return null;
+}
+
+fn onCardMotion(motion: *c.GtkEventControllerMotion, x: f64, y: f64, _: ?*anyopaque) callconv(.c) void {
+    const card = c.gtk_event_controller_get_widget(cast(*c.GtkEventController, motion)) orelse return;
+    const cover = cast(*Cover, c.g_object_get_data(cast(*c.GObject, card), COVER_KEY) orelse return);
+    cover.pointerAt(card, x, y);
+}
+
+fn onCardLeave(motion: *c.GtkEventControllerMotion, _: ?*anyopaque) callconv(.c) void {
+    const card = c.gtk_event_controller_get_widget(cast(*c.GtkEventController, motion)) orelse return;
+    const cover = cast(*Cover, c.g_object_get_data(cast(*c.GObject, card), COVER_KEY) orelse return);
+    cover.pointerLeft();
 }
 
 /// Filter and sort again, as the start page's controls changed
@@ -518,8 +548,8 @@ fn toInt(order: std.math.Order) c_int {
 
 // ---- Covers ----
 
-const PICTURE_KEY = "tpz-picture";
-const PLACEHOLDER_KEY = "tpz-placeholder";
+/// The card's `Cover`, if its document has a picture
+const COVER_KEY = "tpz-cover";
 const COVER_BOX_KEY = "tpz-cover-box";
 const TITLE_KEY = "tpz-title";
 const AUTHOR_KEY = "tpz-author";
@@ -529,20 +559,15 @@ fn onCardSetup(_: *c.GtkSignalListItemFactory, obj: *c.GObject, _: ?*anyopaque) 
     const card = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 6);
     c.gtk_widget_add_css_class(card, "tpz-recent");
 
-    // The cover stands on the bottom of its box, as the recent documents' do
+    // The cover stands on the bottom of its box, as the recent documents' do, and opens
+    // as theirs onto the page where reading stopped; made as bound
     const cover_box = c.gtk_overlay_new();
-    const picture = c.gtk_picture_new();
-    c.gtk_picture_set_content_fit(cast(*c.GtkPicture, picture), c.GTK_CONTENT_FIT_CONTAIN);
-    c.gtk_widget_set_valign(picture, c.GTK_ALIGN_END);
-    c.gtk_widget_set_halign(picture, c.GTK_ALIGN_CENTER);
-    c.gtk_widget_add_css_class(picture, "tpz-cover");
-    c.gtk_overlay_set_child(cast(*c.GtkOverlay, cover_box), picture);
-    const placeholder = c.gtk_image_new_from_icon_name("x-office-document-symbolic");
-    c.gtk_image_set_pixel_size(cast(*c.GtkImage, placeholder), 48);
-    c.gtk_widget_add_css_class(placeholder, "dim-label");
-    c.gtk_widget_add_css_class(placeholder, "tpz-cover");
-    c.gtk_overlay_add_overlay(cast(*c.GtkOverlay, cover_box), placeholder);
     c.gtk_box_append(cast(*c.GtkBox, card), cover_box);
+    const motion = c.gtk_event_controller_motion_new().?;
+    ui.connect(motion, "enter", &onCardMotion, null);
+    ui.connect(motion, "motion", &onCardMotion, null);
+    ui.connect(motion, "leave", &onCardLeave, null);
+    c.gtk_widget_add_controller(card, motion);
 
     const title = c.gtk_label_new("");
     const title_label = cast(*c.GtkLabel, title);
@@ -563,8 +588,6 @@ fn onCardSetup(_: *c.GtkSignalListItemFactory, obj: *c.GObject, _: ?*anyopaque) 
     c.gtk_box_append(cast(*c.GtkBox, card), author);
 
     const card_obj = cast(*c.GObject, card);
-    c.g_object_set_data(card_obj, PICTURE_KEY, picture);
-    c.g_object_set_data(card_obj, PLACEHOLDER_KEY, placeholder);
     c.g_object_set_data(card_obj, COVER_BOX_KEY, cover_box);
     c.g_object_set_data(card_obj, TITLE_KEY, title);
     c.g_object_set_data(card_obj, AUTHOR_KEY, author);
@@ -589,19 +612,17 @@ fn onCardBind(_: *c.GtkSignalListItemFactory, obj: *c.GObject, data: ?*anyopaque
 fn bindCard(self: *Listing, list_item: *c.GtkListItem) void {
     const card = cast(*c.GObject, c.gtk_list_item_get_child(list_item) orelse return);
     const row = self.rowOf(c.gtk_list_item_get_item(list_item)) orelse return;
-    const picture = cast(*c.GtkPicture, c.g_object_get_data(card, PICTURE_KEY));
-    const placeholder = cast(*c.GtkWidget, c.g_object_get_data(card, PLACEHOLDER_KEY));
-    const texture = covers.load(row.path, .cover);
-    defer if (texture) |t| c.g_object_unref(t);
-    c.gtk_picture_set_paintable(picture, if (texture) |t| cast(*c.GdkPaintable, t) else null);
-    c.gtk_widget_set_visible(cast(*c.GtkWidget, picture), @intFromBool(texture != null));
-    c.gtk_widget_set_visible(placeholder, @intFromBool(texture == null));
-    c.gtk_image_set_from_icon_name(cast(*c.GtkImage, placeholder), if (row.locked) "document-locked-symbolic" else "x-office-document-symbolic");
+    const cover_box = cast(*c.GtkOverlay, c.g_object_get_data(card, COVER_BOX_KEY));
+    const size = settings.coverSize();
+    const made = Cover.forDocument(self.owner.window().allocator, row.path, row.reading_on, row.locked, size.w, size.h);
+    c.gtk_widget_set_valign(made.widget, c.GTK_ALIGN_END);
+    // The one before goes with its widget
+    c.gtk_overlay_set_child(cover_box, made.widget);
+    c.g_object_set_data(card, COVER_KEY, made.cover);
     c.gtk_label_set_text(cast(*c.GtkLabel, c.g_object_get_data(card, TITLE_KEY)), row.title.ptr);
     const author = cast(*c.GtkLabel, c.g_object_get_data(card, AUTHOR_KEY));
     c.gtk_label_set_text(author, if (row.author) |a| a.ptr else "");
     c.gtk_widget_set_visible(cast(*c.GtkWidget, author), @intFromBool(row.author != null));
-    c.gtk_widget_set_tooltip_text(c.gtk_list_item_get_child(list_item), row.path.ptr);
 }
 
 fn onUnbind(_: *c.GtkSignalListItemFactory, obj: *c.GObject, data: ?*anyopaque) callconv(.c) void {
@@ -622,7 +643,9 @@ fn rebind(self: *Listing, path: []const u8) void {
     }
 }
 
-fn rebindAll(self: *Listing) void {
+/// What shows again, as the recent documents changed: where reading stopped, the
+/// details last kept
+pub fn rebindAll(self: *Listing) void {
     for (self.bound.items) |list_item| self.bindAgain(list_item);
 }
 
@@ -891,7 +914,11 @@ pub fn select(self: *Listing, path: []const u8) void {
         defer c.g_object_unref(obj);
         const p = std.mem.span(c.gtk_string_object_get_string(cast(*c.GtkStringObject, obj)) orelse continue);
         if (!std.mem.eql(u8, p, path)) continue;
-        _ = c.gtk_selection_model_select_item(cast(*c.GtkSelectionModel, self.selection), i, 1);
+        // In view, selected alone
+        switch (settings.current.start_layout) {
+            .covers => c.gtk_grid_view_scroll_to(self.grid, i, c.GTK_LIST_SCROLL_SELECT, null),
+            .list => c.gtk_column_view_scroll_to(self.columns, i, null, c.GTK_LIST_SCROLL_SELECT, null),
+        }
         return;
     }
 }

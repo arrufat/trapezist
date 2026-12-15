@@ -6,6 +6,7 @@ const std = @import("std");
 const c = @import("c");
 
 const Canvas = @import("../../Canvas.zig");
+const covers = @import("../../covers.zig");
 const draw = @import("../../draw.zig");
 const ui = @import("../../ui.zig");
 const cast = ui.cast;
@@ -73,6 +74,54 @@ fn onDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     if (self.turned) |t| c.g_object_unref(t);
     if (self.page) |p| c.g_object_unref(p);
     self.allocator.destroy(self);
+}
+
+/// What stands for a document on a card: its cover, over `page` where reading stopped if
+/// past the cover, as large as fits `w` by `h`; else a placeholder that size, locked for a
+/// document that asks for a password
+pub const Made = struct {
+    widget: *c.GtkWidget,
+    /// As drawn, for what goes under it
+    width: c_int,
+    cover: ?*Cover,
+};
+
+pub fn forDocument(allocator: std.mem.Allocator, path: []const u8, page: bool, locked: bool, w: c_int, h: c_int) Made {
+    const texture = covers.load(path, .cover);
+    defer if (texture) |t| c.g_object_unref(t);
+    const page_texture = if (page) covers.load(path, .page) else null;
+    defer if (page_texture) |t| c.g_object_unref(t);
+    if (texture) |t| {
+        const size = fit(t, @floatFromInt(w), @floatFromInt(h)).size;
+        const width: c_int = @intFromFloat(@round(size.width));
+        const height: c_int = @intFromFloat(@round(size.height));
+        if (create(allocator, t, page_texture, width, height)) |cover| {
+            c.gtk_widget_set_halign(cover.widget, c.GTK_ALIGN_CENTER);
+            return .{ .widget = cover.widget, .width = width, .cover = cover };
+        }
+    }
+    const icon = c.gtk_image_new_from_icon_name(if (locked) "document-locked-symbolic" else "x-office-document-symbolic");
+    c.gtk_image_set_pixel_size(cast(*c.GtkImage, icon), 48);
+    c.gtk_widget_add_css_class(icon, "dim-label");
+    c.gtk_widget_set_size_request(icon, w, h);
+    c.gtk_widget_add_css_class(icon, "tpz-cover");
+    c.gtk_widget_set_halign(icon, c.GTK_ALIGN_CENTER);
+    return .{ .widget = icon, .width = w, .cover = null };
+}
+
+/// The pointer at `x`, `y` in `over`, its card: open while over the cover itself, not the
+/// box around it
+pub fn pointerAt(self: *Cover, over: *c.GtkWidget, x: f64, y: f64) void {
+    if (self.held) return;
+    var bounds: c.graphene_rect_t = undefined;
+    if (c.gtk_widget_compute_bounds(self.widget, over, &bounds) == 0) return;
+    const point: c.graphene_point_t = .{ .x = @floatCast(x), .y = @floatCast(y) };
+    self.swing(c.graphene_rect_contains_point(&bounds, &point), c.ADW_EASE_OUT_CUBIC);
+}
+
+/// The pointer left its card
+pub fn pointerLeft(self: *Cover) void {
+    if (!self.held) self.swing(false, c.ADW_EASE_OUT_CUBIC);
 }
 
 /// Open at once, for the page closing into it

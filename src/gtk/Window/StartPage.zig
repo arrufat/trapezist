@@ -640,9 +640,14 @@ pub fn nameQuery(self: *StartPage) []const u8 {
 /// Open `path` in a tab
 pub fn openPath(self: *StartPage, path: []const u8) void {
     const w = self.window();
+    // The card goes as the grid refreshes
     const copy = w.allocator.dupeSentinel(u8, path, 0) catch return;
     defer w.allocator.free(copy);
+    // Its cover, or the page it opens on, grows into the view
+    if (self.coverOf(copy)) |cover| if (cover.shown(w.page_zoom.widget)) |picture| w.page_zoom.open(picture.texture, picture.rect);
     w.tabs.open(copy, .none);
+    // Asking for a password, or failed
+    if (w.doc == null) w.page_zoom.stop();
 }
 
 /// Search names, or the text in the documents; the entry keeps what it has
@@ -913,6 +918,7 @@ fn listRecents(self: *StartPage) void {
         if (slot.present) paths.append(a, e.path) catch {};
     }
     self.recents_list.setPaths(paths.items);
+    self.collection.rebindAll();
 }
 
 fn rebuildGrid(self: *StartPage) void {
@@ -1518,46 +1524,19 @@ fn pointerOver(widget: *c.GtkWidget) bool {
     return c.gtk_widget_contains(widget, dst.x, dst.y) != 0;
 }
 
-/// Open while the pointer is over the cover itself, not the box around it
 fn onCoverMotion(motion: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const cover: *Cover = cast(*Cover, userdata orelse return);
-    if (cover.held) return;
-    const box = c.gtk_event_controller_get_widget(cast(*c.GtkEventController, motion)) orelse return;
-    var bounds: c.graphene_rect_t = undefined;
-    if (c.gtk_widget_compute_bounds(cover.widget, box, &bounds) == 0) return;
-    const point: c.graphene_point_t = .{ .x = @floatCast(x), .y = @floatCast(y) };
-    cover.swing(c.graphene_rect_contains_point(&bounds, &point), c.ADW_EASE_OUT_CUBIC);
+    cover.pointerAt(c.gtk_event_controller_get_widget(cast(*c.GtkEventController, motion)) orelse return, x, y);
 }
 
 fn onCoverLeave(_: *c.GtkEventControllerMotion, userdata: ?*anyopaque) callconv(.c) void {
-    const cover: *Cover = cast(*Cover, userdata orelse return);
-    if (!cover.held) cover.swing(false, c.ADW_EASE_OUT_CUBIC);
+    cast(*Cover, userdata orelse return).pointerLeft();
 }
 
-/// The cover drawn of `e`, over the page where reading stopped, else a placeholder, locked
-/// for a document that asks for a password; either
-/// one sized to fit the cover box
-fn coverWidget(self: *StartPage, e: recents.Entry) struct { widget: *c.GtkWidget, width: c_int, cover: ?*Cover } {
-    const texture = covers.load(e.path, .cover);
-    defer if (texture) |t| c.g_object_unref(t);
-    const page = if (e.position.page > 0) covers.load(e.path, .page) else null;
-    defer if (page) |t| c.g_object_unref(t);
-    if (texture) |t| {
-        const size = Cover.fit(t, @floatFromInt(settings.coverSize().w), @floatFromInt(settings.coverSize().h)).size;
-        const width: c_int = @intFromFloat(@round(size.width));
-        const height: c_int = @intFromFloat(@round(size.height));
-        if (Cover.create(self.window().allocator, t, page, width, height)) |cover| {
-            c.gtk_widget_set_halign(cover.widget, c.GTK_ALIGN_CENTER);
-            return .{ .widget = cover.widget, .width = width, .cover = cover };
-        }
-    }
-    const icon = c.gtk_image_new_from_icon_name(if (e.locked) "document-locked-symbolic" else "x-office-document-symbolic");
-    c.gtk_image_set_pixel_size(cast(*c.GtkImage, icon), 48);
-    c.gtk_widget_add_css_class(icon, "dim-label");
-    c.gtk_widget_set_size_request(icon, settings.coverSize().w, settings.coverSize().h);
-    c.gtk_widget_add_css_class(icon, "tpz-cover");
-    c.gtk_widget_set_halign(icon, c.GTK_ALIGN_CENTER);
-    return .{ .widget = icon, .width = settings.coverSize().w, .cover = null };
+/// The cover drawn of `e`, over the page where reading stopped, else a placeholder
+fn coverWidget(self: *StartPage, e: recents.Entry) Cover.Made {
+    const size = settings.coverSize();
+    return Cover.forDocument(self.window().allocator, e.path, e.position.page > 0, e.locked, size.w, size.h);
 }
 
 const basename = ui.basename;
@@ -1581,6 +1560,7 @@ fn coverOfCard(card: *c.GtkWidget) ?*Cover {
 }
 
 fn coverOf(self: *StartPage, path: []const u8) ?*Cover {
+    if (self.listingShown()) |l| return l.coverOf(path);
     return coverOfCard(self.cardOf(path) orelse return null);
 }
 
@@ -1611,11 +1591,5 @@ fn openCard(self: *StartPage, child: *c.GtkWidget) void {
     const w = self.window();
     // Searching its text: at the first match, the search going on
     if (self.fullTextQuery() != null and w.preview.matchesIn(path) > 0) return w.preview.openAtFirstMatch();
-    // The card goes as the grid refreshes
-    const copy = w.allocator.dupeSentinel(u8, path, 0) catch return;
-    defer w.allocator.free(copy);
-    if (coverOfCard(child)) |cover| if (cover.shown(w.page_zoom.widget)) |picture| w.page_zoom.open(picture.texture, picture.rect);
-    w.tabs.open(copy, .none);
-    // Asking for a password, or failed
-    if (w.doc == null) w.page_zoom.stop();
+    self.openPath(path);
 }
