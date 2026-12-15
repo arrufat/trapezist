@@ -13,12 +13,8 @@ const ui = @import("ui.zig");
 const i18n = @import("i18n.zig");
 const tr = i18n.tr;
 
-/// Row title, marked for translation; the title is left out, as it's each document's own
-const fields = [_]struct { library.Field, [*:0]const u8 }{
-    .{ .author, i18n.mark("Author") },
-    .{ .subject, i18n.mark("Subject") },
-    .{ .keywords, i18n.mark("Keywords") },
-};
+/// The title is left out, as it's each document's own
+const fields = writeback.fields[1..].*;
 
 /// Freed as the dialog goes
 const State = struct {
@@ -44,7 +40,7 @@ pub fn show(window: *Window, paths: []const []const u8) void {
     var signed: usize = 0;
     for (paths) |path| {
         if (!isWritable(path)) continue;
-        if (collection.find(path)) |pos| signed += @intFromBool(collection.all()[pos].details.signed);
+        if (collection.get(path)) |item| signed += @intFromBool(item.details.signed);
         pdfs.append(a, a.dupeSentinel(u8, path, 0) catch continue) catch {};
     }
     if (pdfs.items.len == 0) {
@@ -100,10 +96,7 @@ pub fn show(window: *Window, paths: []const []const u8) void {
 
 /// One whose details can be changed, as the collection read it or as named
 pub fn isWritable(path: []const u8) bool {
-    if (collection.find(path)) |pos| {
-        const item = &collection.all()[pos];
-        if (item.probed) return item.details.writable;
-    }
+    if (collection.get(path)) |item| if (item.probed) return item.details.writable;
     return library.writableByName(path);
 }
 

@@ -15,10 +15,19 @@ const recents = @import("recents.zig");
 const Window = @import("Window.zig");
 const Tabs = @import("Window/Tabs.zig");
 const ui = @import("ui.zig");
+const dialogs = @import("dialogs.zig");
 const i18n = @import("i18n.zig");
 const tr = i18n.tr;
 
 const log = std.log.scoped(.writeback);
+
+/// Each field written, with its row title, marked for translation; the title first
+pub const fields = [_]struct { library.Field, [*:0]const u8 }{
+    .{ .title, i18n.mark("Title") },
+    .{ .author, i18n.mark("Author") },
+    .{ .subject, i18n.mark("Subject") },
+    .{ .keywords, i18n.mark("Keywords") },
+};
 
 /// A file that couldn't be written, and why
 pub const Failure = struct {
@@ -197,9 +206,7 @@ fn reportFailures(failures: []const Failure) void {
     }
     text.append(w.allocator, 0) catch return;
     const heading = i18n.trn("A Document Couldn't Be Changed", "Some Documents Couldn't Be Changed", failures.len);
-    const dialog = c.adw_alert_dialog_new(heading, @ptrCast(text.items.ptr));
-    c.adw_alert_dialog_add_response(@ptrCast(dialog), "close", tr("_Close"));
-    c.adw_dialog_present(@ptrCast(dialog), @ptrCast(w.window));
+    dialogs.showMessage(ui.cast(*c.GtkWidget, w.window), heading, @ptrCast(text.items.ptr));
 }
 
 fn reason(err: library.WriteError) [*:0]const u8 {

@@ -12,6 +12,8 @@ const StartPage = @import("../StartPage.zig");
 const Cover = @import("Cover.zig");
 const collection = @import("../../collection.zig");
 const covers = @import("../../covers.zig");
+const dialogs = @import("../../dialogs.zig");
+const library = @import("core").library;
 const recents = @import("../../recents.zig");
 const settings = @import("../../settings.zig");
 const ui = @import("../../ui.zig");
@@ -51,6 +53,23 @@ pub const Row = struct {
     reading_on: bool = false,
     locked: bool = false,
     pdf: bool,
+
+    /// Read past its first page, not to its end
+    pub fn inProgress(row: Row) bool {
+        const p = row.progress orelse return false;
+        return p.page > 1 and p.page < row.pages;
+    }
+
+    /// Shown with the start page's `filter`
+    pub fn passes(row: Row, filter: StartPage.Filter) bool {
+        return switch (filter) {
+            .all => true,
+            .pdf => row.pdf,
+            .books => !row.pdf,
+            .annotated => (row.annotations orelse 0) > 0,
+            .in_progress => row.inProgress(),
+        };
+    }
 };
 
 source: Source,
@@ -88,7 +107,7 @@ column_list: [std.enums.values(Column).len]*c.GtkColumnViewColumn = undefined,
 /// List items bound now, to show an item's change at once
 bound: std.ArrayList(*c.GtkListItem) = .empty,
 /// Of the recent documents, their files' times and sizes, as they are listed
-stamps: std.StringHashMapUnmanaged(struct { modified: i64, size: u64 }) = .empty,
+stamps: std.StringHashMapUnmanaged(ui.FileStamp) = .empty,
 /// Waiting to filter and sort again
 refilter_source: c_uint = 0,
 /// Set while the column headers are set to show the start page's sort
@@ -327,12 +346,8 @@ pub fn setPaths(self: *Listing, paths: []const [:0]const u8) void {
     self.freeStamps();
     for (paths) |p| {
         const key = a.dupe(u8, p) catch continue;
-        self.stamps.put(a, key, .{ .modified = ui.fileModified(p) orelse 0, .size = ui.fileSize(p) orelse 0 }) catch a.free(key);
+        self.stamps.put(a, key, ui.fileStamp(p) orelse .{ .modified = 0, .size = 0 }) catch a.free(key);
     }
-    const strv = a.alloc(?[*:0]const u8, paths.len + 1) catch return;
-    defer a.free(strv);
-    for (paths, 0..) |p, i| strv[i] = p.ptr;
-    strv[paths.len] = null;
     // Selected as they were, else what takes the first's place, as one is forgotten
     var was = self.selectedPaths(a, false);
     defer was.deinit(a);
@@ -340,7 +355,7 @@ pub fn setPaths(self: *Listing, paths: []const [:0]const u8) void {
     // Borrowed from the store, which lets them go
     for (was.items) |*p| p.* = a.dupeSentinel(u8, p.*, 0) catch "";
     defer for (was.items) |p| if (p.len > 0) a.free(p);
-    c.gtk_string_list_splice(self.store, 0, c.g_list_model_get_n_items(cast(*c.GListModel, self.store)), @ptrCast(strv.ptr));
+    self.replaceAll(self.store, paths) catch return;
     self.rebindAll();
     self.syncState();
     self.reselect(was.items, first);
@@ -376,7 +391,12 @@ fn ensureSelected(self: *Listing) void {
 fn pathAt(self: *Listing, pos: c.guint) ?[:0]const u8 {
     const obj = c.g_list_model_get_item(cast(*c.GListModel, self.selection), pos) orelse return null;
     defer c.g_object_unref(obj);
-    return std.mem.span(c.gtk_string_object_get_string(cast(*c.GtkStringObject, obj)) orelse return null);
+    return pathOf(obj);
+}
+
+/// The path `obj`, a string object of the store, holds
+fn pathOf(obj: ?*anyopaque) ?[:0]const u8 {
+    return std.mem.span(c.gtk_string_object_get_string(cast(*c.GtkStringObject, obj orelse return null)) orelse return null);
 }
 
 /// Where the first selected is listed, if any is
@@ -389,27 +409,30 @@ fn firstSelected(self: *Listing) ?c.guint {
 
 /// Every item of the collection listed again, as after the index was read
 fn reload(self: *Listing) void {
-    const a = self.owner.window().allocator;
-    const items = collection.all();
-    const paths = a.alloc(?[*:0]const u8, items.len + 1) catch return;
-    defer a.free(paths);
-    for (items, 0..) |item, i| paths[i] = item.path.ptr;
-    paths[items.len] = null;
-    c.gtk_string_list_splice(self.store, 0, c.g_list_model_get_n_items(cast(*c.GListModel, self.store)), @ptrCast(paths.ptr));
+    self.replaceAll(self.store, collection.all()) catch return;
     self.syncState();
+}
+
+/// `store` to list `items`: paths, or what has a `path`
+fn replaceAll(self: *Listing, store: *c.GtkStringList, items: anytype) error{OutOfMemory}!void {
+    try self.splice(store, 0, c.g_list_model_get_n_items(cast(*c.GListModel, store)), items);
+}
+
+/// Of `store`, `removed` from `pos` replaced with `items`: paths, or what has a `path`
+fn splice(self: *Listing, store: *c.GtkStringList, pos: c.guint, removed: c.guint, items: anytype) error{OutOfMemory}!void {
+    const a = self.owner.window().allocator;
+    const strv = try a.alloc(?[*:0]const u8, items.len + 1);
+    defer a.free(strv);
+    for (items, 0..) |item, i| strv[i] = if (@TypeOf(item) == [:0]const u8) item.ptr else item.path.ptr;
+    strv[items.len] = null;
+    c.gtk_string_list_splice(store, pos, removed, @ptrCast(strv.ptr));
 }
 
 fn onEvent(data: ?*anyopaque, event: collection.Event) void {
     const self: *Listing = cast(*Listing, data orelse return);
     switch (event) {
         .splice => |s| {
-            const a = self.owner.window().allocator;
-            const items = collection.all();
-            const paths = a.alloc(?[*:0]const u8, s.added + 1) catch return self.reload();
-            defer a.free(paths);
-            for (items[s.pos..][0..s.added], 0..) |item, i| paths[i] = item.path.ptr;
-            paths[s.added] = null;
-            c.gtk_string_list_splice(self.store, s.pos, s.removed, @ptrCast(paths.ptr));
+            self.splice(self.store, s.pos, s.removed, collection.all()[s.pos..][0..s.added]) catch return self.reload();
             self.syncState();
         },
         .changed => |pos| {
@@ -425,17 +448,16 @@ fn onEvent(data: ?*anyopaque, event: collection.Event) void {
 
 /// The document at `obj`, a string object holding its path
 pub fn rowOf(self: *const Listing, obj: ?*anyopaque) ?Row {
-    const path = std.mem.span(c.gtk_string_object_get_string(cast(*c.GtkStringObject, obj orelse return null)) orelse return null);
-    return self.rowAt(path);
+    return self.rowAt(pathOf(obj) orelse return null);
 }
 
 /// What is known of `path`: what it says of itself, and where reading stopped in it
 pub fn rowAt(self: *const Listing, path: [:0]const u8) ?Row {
-    const item: ?*const collection.Item = if (collection.find(path)) |pos| &collection.all()[pos] else null;
+    const item = collection.get(path);
     const entry = self.owner.recentEntry(path);
     if (self.source == .collection and item == null) return null;
     if (self.source == .recents and entry == null) return null;
-    var row: Row = .{ .path = path, .title = ui.basename(path), .pdf = std.ascii.endsWithIgnoreCase(path, ".pdf") };
+    var row: Row = .{ .path = path, .title = ui.basename(path), .pdf = library.isPdf(null, path) };
     if (entry) |e| {
         row.title = e.title orelse row.title;
         row.author = e.author;
@@ -446,7 +468,7 @@ pub fn rowAt(self: *const Listing, path: [:0]const u8) ?Row {
         row.progress = e.progress();
         row.reading_on = e.position.page > 0;
         row.locked = e.locked;
-        if (e.format) |f| row.pdf = std.ascii.startsWithIgnoreCase(f, "PDF");
+        row.pdf = library.isPdf(e.format, path);
     }
     if (self.stamps.get(path)) |s| {
         row.modified = s.modified;
@@ -479,9 +501,7 @@ fn syncState(self: *Listing) void {
     c.gtk_stack_set_visible_child_name(self.stack, if (has_items or busy or self.source == .recents) "items" else "empty");
     if (self.source == .collection and !has_items and !busy) {
         var buf: [1024]u8 = undefined;
-        const a = self.owner.window().allocator;
-        const folders = settings.libraryFolders(a) catch &.{};
-        defer if (folders.len > 0) settings.freeFolders(a, folders);
+        const folders = collection.libraryRoots();
         const first: []const u8 = if (folders.len > 0) folders[0] else "";
         const text = i18n.print(&buf, tr("Documents in %s show here, with those in its folders"), .{first.ptr});
         c.adw_status_page_set_description(self.empty, text.ptr);
@@ -534,7 +554,7 @@ pub fn applyLayout(self: *Listing) void {
 pub fn applyCoverSize(self: *Listing) void {
     const size = settings.coverSize();
     for (self.bound.items) |list_item| {
-        if (c.g_object_get_data(cast(*c.GObject, list_item), COLUMN_KEY) != null) continue;
+        if (!isCard(list_item)) continue;
         const card = c.gtk_list_item_get_child(list_item) orelse continue;
         sizeCard(card, size);
         self.bindCard(list_item, true);
@@ -545,30 +565,37 @@ pub fn applyCoverSize(self: *Listing) void {
 pub fn coverOf(self: *Listing, path: []const u8) ?*Cover {
     if (self.layout() != .covers) return null;
     for (self.bound.items) |list_item| {
-        if (c.g_object_get_data(cast(*c.GObject, list_item), COLUMN_KEY) != null) continue;
-        const obj = c.gtk_list_item_get_item(list_item) orelse continue;
-        const item_path = std.mem.span(c.gtk_string_object_get_string(cast(*c.GtkStringObject, obj)) orelse continue);
+        if (!isCard(list_item)) continue;
+        const item_path = pathOf(c.gtk_list_item_get_item(list_item)) orelse continue;
         if (!std.mem.eql(u8, item_path, path)) continue;
-        const card = c.gtk_list_item_get_child(list_item) orelse return null;
-        return cast(*Cover, c.g_object_get_data(cast(*c.GObject, card), COVER_KEY) orelse return null);
+        return coverOfCard(c.gtk_list_item_get_child(list_item) orelse return null);
     }
     return null;
 }
 
 fn onCardMotion(motion: *c.GtkEventControllerMotion, x: f64, y: f64, _: ?*anyopaque) callconv(.c) void {
     const card = c.gtk_event_controller_get_widget(cast(*c.GtkEventController, motion)) orelse return;
-    const cover = cast(*Cover, c.g_object_get_data(cast(*c.GObject, card), COVER_KEY) orelse return);
+    const cover = coverOfCard(card) orelse return;
     cover.pointerAt(card, x, y);
 }
 
 fn onCardLeave(motion: *c.GtkEventControllerMotion, _: ?*anyopaque) callconv(.c) void {
     const card = c.gtk_event_controller_get_widget(cast(*c.GtkEventController, motion)) orelse return;
-    const cover = cast(*Cover, c.g_object_get_data(cast(*c.GObject, card), COVER_KEY) orelse return);
+    const cover = coverOfCard(card) orelse return;
     cover.pointerLeft();
 }
 
-/// Filter and sort again, as the start page's controls changed
+/// Filter again, as the start page's search, filter or folder changed
 pub fn refilter(self: *Listing) void {
+    self.relist(false);
+}
+
+/// Filter and sort again, as the sort or the documents' details changed
+pub fn resort(self: *Listing) void {
+    self.relist(true);
+}
+
+fn relist(self: *Listing, sort: bool) void {
     if (self.refilter_source != 0) {
         _ = c.g_source_remove(self.refilter_source);
         self.refilter_source = 0;
@@ -579,7 +606,8 @@ pub fn refilter(self: *Listing) void {
         self.syncPathBar();
     }
     c.gtk_filter_changed(cast(*c.GtkFilter, self.filter), c.GTK_FILTER_CHANGE_DIFFERENT);
-    c.gtk_sorter_changed(cast(*c.GtkSorter, self.sorter), c.GTK_SORTER_CHANGE_DIFFERENT);
+    // The order is the sort's alone: what the filter lets through is placed as it comes
+    if (sort) c.gtk_sorter_changed(cast(*c.GtkSorter, self.sorter), c.GTK_SORTER_CHANGE_DIFFERENT);
     self.syncMatches();
     self.syncColumnSort();
     self.ensureSelected();
@@ -595,7 +623,7 @@ fn refilterSoon(self: *Listing) void {
 fn onRefilterTimeout(data: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *Listing = cast(*Listing, data orelse return 0);
     self.refilter_source = 0;
-    self.refilter();
+    self.resort();
     return 0;
 }
 
@@ -617,10 +645,7 @@ fn here(self: *const Listing) ?[:0]const u8 {
     return if (roots.len == 1) roots[0] else null;
 }
 
-fn under(path: []const u8, dir: []const u8) bool {
-    if (dir.len == 0 or !std.mem.startsWith(u8, path, dir) or path.len <= dir.len) return false;
-    return std.fs.path.isSep(path[dir.len]) or std.fs.path.isSep(dir[dir.len - 1]);
-}
+const under = collection.under;
 
 fn childOf(path: []const u8, dir: []const u8) ?[]const u8 {
     if (!under(path, dir)) return null;
@@ -641,7 +666,7 @@ fn listFolders(self: *Listing) void {
             else
                 collection.rootOf(std.fs.path.dirname(item.path) orelse continue) orelse continue;
             const row = self.rowAt(item.path) orelse continue;
-            if (!self.passes(row)) continue;
+            if (!row.passes(self.owner.filter)) continue;
             const folder = for (self.folders.items) |*f| {
                 if (std.mem.eql(u8, f.path, child)) break f;
             } else blk: {
@@ -655,7 +680,7 @@ fn listFolders(self: *Listing) void {
             if (folder.count < folder.samples.len) folder.samples[folder.count] = a.dupeSentinel(u8, item.path, 0) catch null;
             folder.count += 1;
             folder.pdfs += @intFromBool(row.pdf);
-            folder.in_progress += @intFromBool(if (row.progress) |pr| pr.page > 1 and pr.page < row.pages else false);
+            folder.in_progress += @intFromBool(row.inProgress());
             folder.size += row.size;
         }
         std.mem.sort(Folder, self.folders.items, {}, struct {
@@ -664,11 +689,7 @@ fn listFolders(self: *Listing) void {
             }
         }.lessThan);
     }
-    const paths = a.alloc(?[*:0]const u8, self.folders.items.len + 1) catch return;
-    defer a.free(paths);
-    for (self.folders.items, 0..) |f, i| paths[i] = f.path.ptr;
-    paths[self.folders.items.len] = null;
-    c.gtk_string_list_splice(self.folder_store, 0, c.g_list_model_get_n_items(cast(*c.GListModel, self.folder_store)), @ptrCast(paths.ptr));
+    self.replaceAll(self.folder_store, self.folders.items) catch {};
 }
 
 fn freeFolders(self: *Listing) void {
@@ -873,7 +894,7 @@ fn folderPicture(f: *const Folder, w: c_int, h: c_int) *c.GtkWidget {
 fn matchItem(obj: ?*anyopaque, data: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *Listing = cast(*Listing, data orelse return 1);
     const row = self.rowOf(obj) orelse return 0;
-    if (!self.passes(row)) return 0;
+    if (!row.passes(self.owner.filter)) return 0;
     const sp = self.owner;
     // Searching their text, those holding it
     if (self.source == .recents) if (sp.textMatches(row.path)) |n| if (n == 0) return 0;
@@ -888,16 +909,6 @@ fn matchItem(obj: ?*anyopaque, data: ?*anyopaque) callconv(.c) c.gboolean {
     }
     if (query.len == 0) return 1;
     return @intFromBool(matchesQuery(row, query));
-}
-
-fn passes(self: *const Listing, row: Row) bool {
-    return switch (self.owner.filter) {
-        .all => true,
-        .pdf => row.pdf,
-        .books => !row.pdf,
-        .annotated => (row.annotations orelse 0) > 0,
-        .in_progress => if (row.progress) |p| p.page > 1 and p.page < row.pages else false,
-    };
 }
 
 pub fn matchesQuery(row: Row, query: []const u8) bool {
@@ -956,6 +967,15 @@ fn toInt(order: std.math.Order) c_int {
 
 /// The card's `Cover`, if its document has a picture
 const COVER_KEY = "tpz-cover";
+
+pub fn coverOfCard(card: *c.GtkWidget) ?*Cover {
+    return cast(*Cover, c.g_object_get_data(cast(*c.GObject, card), COVER_KEY) orelse return null);
+}
+
+/// A card of the covers layout, not a cell of the list
+fn isCard(list_item: *c.GtkListItem) bool {
+    return c.g_object_get_data(cast(*c.GObject, list_item), COLUMN_KEY) == null;
+}
 const COVER_BOX_KEY = "tpz-cover-box";
 const PROGRESS_KEY = "tpz-progress";
 const TITLE_KEY = "tpz-title";
@@ -1084,8 +1104,7 @@ fn bindFolder(card: *c.GObject, bar: *c.GtkWidget, f: *const Folder) void {
 
 fn folderOf(self: *const Listing, obj: ?*anyopaque) ?*const Folder {
     if (self.folders.items.len == 0) return null;
-    const path = std.mem.span(c.gtk_string_object_get_string(cast(*c.GtkStringObject, obj orelse return null)) orelse return null);
-    return self.folderAt(path);
+    return self.folderAt(pathOf(obj) orelse return null);
 }
 
 /// `text` on `label`, which shows only with some
@@ -1106,8 +1125,7 @@ fn onUnbind(_: *c.GtkSignalListItemFactory, obj: *c.GObject, data: ?*anyopaque) 
 /// What shows `path` now, with what it says now
 fn rebind(self: *Listing, path: []const u8) void {
     for (self.bound.items) |list_item| {
-        const obj = c.gtk_list_item_get_item(list_item) orelse continue;
-        const item_path = std.mem.span(c.gtk_string_object_get_string(cast(*c.GtkStringObject, obj)) orelse continue);
+        const item_path = pathOf(c.gtk_list_item_get_item(list_item)) orelse continue;
         if (std.mem.eql(u8, item_path, path)) self.bindAgain(list_item);
     }
 }
@@ -1122,7 +1140,7 @@ pub fn rebindAll(self: *Listing) void {
 /// as the search goes on
 pub fn recaption(self: *Listing) void {
     for (self.bound.items) |list_item| {
-        if (c.g_object_get_data(cast(*c.GObject, list_item), COLUMN_KEY) == null) self.bindCard(list_item, false);
+        if (isCard(list_item)) self.bindCard(list_item, false);
     }
 }
 
@@ -1276,11 +1294,7 @@ fn folderName(path: []const u8, buf: []u8) [:0]const u8 {
         const name = if (rest.len > 0) rest else std.fs.path.basename(root);
         return std.fmt.bufPrintSentinel(buf, "{s}", .{name}, 0) catch "";
     }
-    const home = std.mem.span(c.g_get_home_dir());
-    if (home.len > 0 and std.mem.startsWith(u8, dir, home)) {
-        return std.fmt.bufPrintSentinel(buf, "~{s}", .{dir[home.len..]}, 0) catch "";
-    }
-    return std.fmt.bufPrintSentinel(buf, "{s}", .{dir}, 0) catch "";
+    return dialogs.folderForDisplay(buf, path) orelse "";
 }
 
 /// A header clicked: the start page sorts by it, covers too
@@ -1349,8 +1363,7 @@ fn menuAt(self: *Listing, view: *c.GtkWidget, x: f64, y: f64) void {
     if (alone) _ = c.gtk_selection_model_select_item(model, pos, 1);
     const child = c.gtk_list_item_get_child(list_item).?;
     _ = c.gtk_widget_grab_focus(child);
-    const cover: ?*Cover = if (c.g_object_get_data(cast(*c.GObject, child), COVER_KEY)) |cv| cast(*Cover, cv) else null;
-    self.owner.showListMenu(self, view, x, y, if (cover != null) child else null);
+    self.owner.showListMenu(self, view, x, y, if (coverOfCard(child) != null) child else null);
 }
 
 /// The menu from the keyboard, under the first selected document in view
@@ -1401,9 +1414,7 @@ fn onKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.GdkM
 
 fn onActivate(_: ?*anyopaque, position: c.guint, data: ?*anyopaque) callconv(.c) void {
     const self: *Listing = cast(*Listing, data orelse return);
-    const obj = c.g_list_model_get_item(cast(*c.GListModel, self.selection), position) orelse return;
-    defer c.g_object_unref(obj);
-    const path = std.mem.span(c.gtk_string_object_get_string(cast(*c.GtkStringObject, obj)) orelse return);
+    const path = self.pathAt(position) orelse return;
     if (self.folderAt(path) != null) return self.goTo(path);
     self.owner.openDocument(path);
 }
@@ -1424,10 +1435,8 @@ pub fn selectedPaths(self: *Listing, allocator: std.mem.Allocator, pdf_only: boo
     var pos: c.guint = 0;
     var more = c.gtk_bitset_iter_init_first(&iter, bitset, &pos) != 0;
     while (more) : (more = c.gtk_bitset_iter_next(&iter, &pos) != 0) {
-        const obj = c.g_list_model_get_item(cast(*c.GListModel, self.selection), pos) orelse continue;
-        defer c.g_object_unref(obj);
         // Kept by the store while listed
-        const path = std.mem.span(c.gtk_string_object_get_string(cast(*c.GtkStringObject, obj)) orelse continue);
+        const path = self.pathAt(pos) orelse continue;
         if (self.folderAt(path)) |f| {
             folders = true;
             self.appendInFolder(allocator, &out, f.path, pdf_only);
@@ -1463,7 +1472,7 @@ fn appendInFolder(self: *Listing, allocator: std.mem.Allocator, out: *std.ArrayL
     for (collection.all()) |*item| {
         if (!under(item.path, dir)) continue;
         const row = self.rowAt(item.path) orelse continue;
-        if (!self.passes(row) or (pdf_only and !row.pdf)) continue;
+        if (!row.passes(self.owner.filter) or (pdf_only and !row.pdf)) continue;
         out.append(allocator, item.path) catch return;
     }
 }
@@ -1485,13 +1494,10 @@ pub fn clearSelection(self: *Listing) void {
 
 /// Select `path` alone, if listed
 pub fn select(self: *Listing, path: []const u8) void {
-    const model = cast(*c.GListModel, self.selection);
-    const n = c.g_list_model_get_n_items(model);
+    const n = c.g_list_model_get_n_items(cast(*c.GListModel, self.selection));
     var i: c.guint = 0;
     while (i < n) : (i += 1) {
-        const obj = c.g_list_model_get_item(model, i) orelse continue;
-        defer c.g_object_unref(obj);
-        const p = std.mem.span(c.gtk_string_object_get_string(cast(*c.GtkStringObject, obj)) orelse continue);
+        const p = self.pathAt(i) orelse continue;
         if (!std.mem.eql(u8, p, path)) continue;
         // In view, selected alone
         switch (self.layout()) {
@@ -1522,16 +1528,9 @@ fn onSearchContent(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
 
 fn onChooseFolder(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const self: *Listing = cast(*Listing, data orelse return);
-    const dialog = c.gtk_file_dialog_new().?;
-    defer c.g_object_unref(dialog);
-    c.gtk_file_dialog_set_title(dialog, tr("Choose a Folder of Documents"));
-    c.gtk_file_dialog_select_folder(dialog, cast(*c.GtkWindow, self.owner.window().window), null, &onFolderChosen, null);
+    dialogs.showFolderDialog(cast(*c.GtkWindow, self.owner.window().window), tr("Choose a Folder of Documents"), Listing, self, onFolderChosen);
 }
 
-fn onFolderChosen(source: ?*c.GObject, result: ?*c.GAsyncResult, _: ?*anyopaque) callconv(.c) void {
-    const file = c.gtk_file_dialog_select_folder_finish(cast(*c.GtkFileDialog, source), result, null) orelse return;
-    defer c.g_object_unref(file);
-    const path = c.g_file_get_path(file) orelse return;
-    defer c.g_free(path);
-    settings.setLibraryFolders(&.{std.mem.span(path)});
+fn onFolderChosen(_: *Listing, path: [:0]const u8) void {
+    settings.setLibraryFolders(&.{path});
 }

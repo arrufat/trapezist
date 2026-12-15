@@ -18,6 +18,7 @@ const writeback = @import("../../writeback.zig");
 const batch_edit = @import("../../batch_edit.zig");
 const lookup = @import("../../lookup.zig");
 const rows = @import("../../rows.zig");
+const dialogs = @import("../../dialogs.zig");
 const settings = @import("../../settings.zig");
 const i18n = @import("../../i18n.zig");
 const tr = i18n.tr;
@@ -63,13 +64,7 @@ batch_edit_row: *c.GtkWidget,
 /// A row per tool with a `batch` label in `menus.tool_sections`, in order
 batch_rows: [batch_count]*c.AdwActionRow,
 
-/// Row title, marked for translation
-const edited_fields = [_]struct { library.Field, [*:0]const u8 }{
-    .{ .title, i18n.mark("Title") },
-    .{ .author, i18n.mark("Author") },
-    .{ .subject, i18n.mark("Subject") },
-    .{ .keywords, i18n.mark("Keywords") },
-};
+const edited_fields = writeback.fields;
 
 const folder_facts = [_][*:0]const u8{
     i18n.mark("Documents"),
@@ -348,10 +343,8 @@ fn forgetEdited(self: *Details) void {
 /// The details `path` says of itself, to change, if it can be changed: filled again only
 /// when they differ from what was shown, so typing isn't lost to a refresh
 pub fn showEditable(self: *Details, path: []const u8, details: ?library.Details) void {
-    const d = details orelse {
-        c.gtk_widget_set_visible(self.edit_group, 0);
-        return self.forgetEdited();
-    };
+    // None known can't be written
+    const d = details orelse library.Details{};
     if (!d.writable) {
         c.gtk_widget_set_visible(self.edit_group, 0);
         return self.forgetEdited();
@@ -419,9 +412,8 @@ fn confirmSigned(self: *Details, change: library.Change) void {
     c.adw_alert_dialog_add_response(@ptrCast(dialog), "cancel", tr("_Cancel"));
     c.adw_alert_dialog_add_response(@ptrCast(dialog), "change", tr("C_hange"));
     c.adw_alert_dialog_set_default_response(@ptrCast(dialog), "cancel");
-    // Kept on the dialog until it answers
-    const field_name: [*:0]const u8 = @tagName(change.field);
-    c.g_object_set_data(@ptrCast(dialog), "tpz-field", @ptrCast(@constCast(field_name)));
+    // Kept on the dialog until it answers; off by one, as null is none
+    c.g_object_set_data(@ptrCast(dialog), "tpz-field", @ptrFromInt(@as(usize, @backingInt(change.field)) + 1));
     c.g_object_set_data_full(@ptrCast(dialog), "tpz-value", c.g_strdup(change.value.ptr), &c.g_free);
     ui.connect(dialog, "response", &onSignedResponse, self);
     c.adw_dialog_present(@ptrCast(dialog), @ptrCast(self.startPage().window().window));
@@ -431,8 +423,8 @@ fn onSignedResponse(dialog: *c.AdwAlertDialog, response: [*:0]const u8, userdata
     const self: *Details = cast(*Details, userdata orelse return);
     if (!std.mem.eql(u8, std.mem.span(response), "change")) return;
     const path = self.edit_path orelse return;
-    const field_name: [*:0]const u8 = @ptrCast(c.g_object_get_data(@ptrCast(dialog), "tpz-field") orelse return);
-    const field = std.meta.stringToEnum(library.Field, std.mem.span(field_name)) orelse return;
+    const field_ptr = c.g_object_get_data(@ptrCast(dialog), "tpz-field") orelse return;
+    const field: library.Field = @fromBackingInt(@intCast(@intFromPtr(field_ptr) - 1));
     const value: [*:0]const u8 = @ptrCast(c.g_object_get_data(@ptrCast(dialog), "tpz-value") orelse return);
     self.writeChange(path, .{ .field = field, .value = std.mem.span(value) });
 }
@@ -547,12 +539,7 @@ pub fn showFolder(self: *Details, f: *const Listing.Folder) void {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     const name = std.fmt.bufPrintSentinel(&buf, "{s}", .{std.fs.path.basename(f.path)}, 0) catch "";
     c.gtk_label_set_text(self.folder_title, name.ptr);
-    const dir = std.fs.path.dirname(f.path) orelse "";
-    const home = std.mem.span(c.g_get_home_dir());
-    const location = if (home.len > 0 and std.mem.startsWith(u8, dir, home))
-        std.fmt.bufPrintSentinel(&buf, "~{s}", .{dir[home.len..]}, 0) catch ""
-    else
-        std.fmt.bufPrintSentinel(&buf, "{s}", .{dir}, 0) catch "";
+    const location = dialogs.folderForDisplay(&buf, f.path) orelse "";
     c.gtk_label_set_text(self.folder_location, location.ptr);
     for (self.folder_values, 0..) |label, i| {
         var value_buf: [64]u8 = undefined;

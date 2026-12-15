@@ -42,8 +42,7 @@ pub const Item = struct {
     }
 
     pub fn isPdf(self: *const Item) bool {
-        if (self.details.format) |f| return std.ascii.startsWithIgnoreCase(f, "PDF");
-        return std.ascii.endsWithIgnoreCase(self.path, ".pdf");
+        return library.isPdf(self.details.format, self.path);
     }
 };
 
@@ -87,6 +86,8 @@ var progress_now: Progress = .{};
 var writing_now: ?Progress = null;
 /// The library folders, as last scanned or read
 var roots: [][:0]u8 = &.{};
+/// The idle that saves the cache, if one is queued
+var save_source: c_uint = 0;
 
 /// Before any window; lists what was found last time
 pub fn init(allocator: Allocator, app_io: Io) void {
@@ -105,6 +106,11 @@ pub fn deinit() void {
         s.finish();
         scan = null;
     }
+    if (save_source != 0) {
+        _ = c.g_source_remove(save_source);
+        save_source = 0;
+        saveCache();
+    }
     for (items.items) |item| item.deinit(gpa);
     items.deinit(gpa);
     positions.deinit(gpa);
@@ -122,6 +128,11 @@ pub fn find(path: []const u8) ?u32 {
     return positions.get(path);
 }
 
+/// The item of `path`, if listed
+pub fn get(path: []const u8) ?*const Item {
+    return &items.items[find(path) orelse return null];
+}
+
 fn readRoots() void {
     if (roots.len > 0) settings.freeFolders(gpa, roots);
     roots = settings.libraryFolders(gpa) catch &.{};
@@ -135,10 +146,15 @@ pub fn libraryRoots() []const [:0]const u8 {
 /// The library folder `dir` is in, or is
 pub fn rootOf(dir: []const u8) ?[]const u8 {
     for (roots) |root| {
-        if (!std.mem.startsWith(u8, dir, root)) continue;
-        if (dir.len == root.len or std.fs.path.isSep(dir[root.len]) or (root.len > 0 and std.fs.path.isSep(root[root.len - 1]))) return root;
+        if (std.mem.eql(u8, dir, root) or under(dir, root)) return root;
     }
     return null;
+}
+
+/// `path` is inside `dir`, at any depth
+pub fn under(path: []const u8, dir: []const u8) bool {
+    if (dir.len == 0 or !std.mem.startsWith(u8, path, dir) or path.len <= dir.len) return false;
+    return std.fs.path.isSep(path[dir.len]) or std.fs.path.isSep(dir[dir.len - 1]);
 }
 
 pub fn progress() Progress {
@@ -202,16 +218,13 @@ pub fn rescan() void {
 /// `path`'s details, written into it: listed so at once, without waiting for a scan
 pub fn updated(path: []const u8, details: library.Details) void {
     const pos = find(path) orelse return details.deinit(gpa);
-    const item = &items.items[pos];
-    item.details.deinit(gpa);
-    item.details = details;
-    item.probed = true;
+    const item = setDetails(pos, details);
     if (fileStamp(item.path)) |stamp| {
         item.modified = stamp.modified;
         item.size = stamp.size;
     }
     tell(.{ .changed = pos });
-    saveCache();
+    saveCacheSoon();
 }
 
 /// `old` moved to `new`, by the app: listed under its new name with what it said
@@ -225,7 +238,7 @@ pub fn renamed(old: []const u8, new: []const u8) void {
     positions.put(gpa, item.path, pos) catch {};
     // Listed again under its new path
     tell(.{ .splice = .{ .pos = pos, .removed = 1, .added = 1 } });
-    saveCache();
+    saveCacheSoon();
 }
 
 // ---- Merging what a scan found ----
@@ -246,16 +259,37 @@ fn applyListing(found: []Found) void {
     seen.ensureTotalCapacity(gpa, @intCast(found.len)) catch return;
     for (found) |f| seen.putAssumeCapacity(f.path, {});
 
-    // Gone, from the end so positions before stay
-    var i: usize = items.items.len;
-    while (i > 0) {
-        i -= 1;
-        if (seen.contains(items.items[i].path)) continue;
-        const item = items.orderedRemove(i);
+    // Gone, in one pass, told as runs from the end so the positions before stay
+    const Run = struct { pos: u32, removed: u32 };
+    var runs: std.ArrayList(Run) = .empty;
+    defer runs.deinit(gpa);
+    var runs_kept = true;
+    const old_len = items.items.len;
+    var kept: usize = 0;
+    for (items.items, 0..) |item, i| {
+        if (seen.contains(item.path)) {
+            items.items[kept] = item;
+            kept += 1;
+            continue;
+        }
         _ = positions.remove(item.path);
         item.deinit(gpa);
-        reindexFrom(i);
-        tell(.{ .splice = .{ .pos = @intCast(i), .removed = 1, .added = 0 } });
+        if (runs.items.len > 0 and runs.items[runs.items.len - 1].pos + runs.items[runs.items.len - 1].removed == i) {
+            runs.items[runs.items.len - 1].removed += 1;
+        } else runs.append(gpa, .{ .pos = @intCast(i), .removed = 1 }) catch {
+            runs_kept = false;
+        };
+    }
+    if (kept < old_len) {
+        items.shrinkRetainingCapacity(kept);
+        reindexFrom(0);
+        if (runs_kept) {
+            var r = runs.items.len;
+            while (r > 0) {
+                r -= 1;
+                tell(.{ .splice = .{ .pos = runs.items[r].pos, .removed = runs.items[r].removed, .added = 0 } });
+            }
+        } else tell(.{ .splice = .{ .pos = 0, .removed = @intCast(old_len), .added = @intCast(kept) } });
     }
 
     // Changed: read again, still listed with what it said
@@ -289,11 +323,17 @@ fn reindexFrom(start: usize) void {
 
 fn applyProbe(path: []const u8, details: library.Details) void {
     const pos = find(path) orelse return details.deinit(gpa);
+    _ = setDetails(pos, details);
+    tell(.{ .changed = pos });
+}
+
+/// The item at `pos` says `details`, which it takes
+fn setDetails(pos: u32, details: library.Details) *Item {
     const item = &items.items[pos];
     item.details.deinit(gpa);
     item.details = details;
     item.probed = true;
-    tell(.{ .changed = pos });
+    return item;
 }
 
 // ---- The scan, on its thread ----
@@ -576,12 +616,21 @@ fn loadCache() void {
     }
 }
 
+/// Saved once the main loop is idle, as many change at once
+fn saveCacheSoon() void {
+    if (save_source == 0) save_source = c.g_idle_add(&onSaveIdle, null);
+}
+
+fn onSaveIdle(_: ?*anyopaque) callconv(.c) c.gboolean {
+    save_source = 0;
+    saveCache();
+    return 0;
+}
+
 fn saveCache() void {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     const path = cachePath(&buf) orelse return;
-    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const dir = std.fmt.bufPrintSentinel(&dir_buf, "{s}", .{std.fs.path.dirname(path) orelse return}, 0) catch return;
-    if (c.g_mkdir_with_parents(dir.ptr, 0o700) != 0) return;
+    if (!ui.makeParentDir(path)) return;
     const kf = c.g_key_file_new().?;
     defer c.g_key_file_free(kf);
     c.g_key_file_set_integer(kf, "Collection", "version", cache_version);
@@ -609,21 +658,8 @@ fn saveCache() void {
 }
 
 fn readString(kf: *c.GKeyFile, group: [*:0]const u8, key: [*:0]const u8) ?[:0]u8 {
-    const v = c.g_key_file_get_string(kf, group, key, null) orelse return null;
-    defer c.g_free(v);
-    const span = std.mem.span(v);
-    if (span.len == 0) return null;
-    return gpa.dupeSentinel(u8, span, 0) catch null;
+    return ui.keyFileString(gpa, kf, group, key);
 }
 
-const Stamp = struct { modified: i64, size: u64 };
-
-fn fileStamp(path: [:0]const u8) ?Stamp {
-    const file = c.g_file_new_for_path(path.ptr) orelse return null;
-    defer c.g_object_unref(file);
-    const info = c.g_file_query_info(file, "standard::size,time::modified", c.G_FILE_QUERY_INFO_NONE, null, null) orelse return null;
-    defer c.g_object_unref(info);
-    const time = c.g_file_info_get_modification_date_time(info) orelse return null;
-    defer c.g_date_time_unref(time);
-    return .{ .modified = c.g_date_time_to_unix(time), .size = @intCast(@max(c.g_file_info_get_size(info), 0)) };
-}
+const Stamp = ui.FileStamp;
+const fileStamp = ui.fileStamp;

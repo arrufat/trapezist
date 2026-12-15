@@ -170,11 +170,7 @@ fn firstString(allocator: Allocator, value: ?std.json.Value) Allocator.Error!?[:
         .array => |a| if (a.items.len > 0) string(a.items[0]) orelse return null else return null,
         else => return null,
     };
-    var out: std.ArrayList(u8) = .empty;
-    defer out.deinit(allocator);
-    try appendWords(allocator, &out, text);
-    if (out.items.len == 0) return null;
-    return try out.toOwnedSliceSentinel(allocator, 0);
+    return wordsOf(allocator, text);
 }
 
 fn joinedStrings(allocator: Allocator, value: ?std.json.Value) Allocator.Error!?[:0]u8 {
@@ -206,9 +202,14 @@ fn appendWords(allocator: Allocator, out: *std.ArrayList(u8), text: []const u8) 
 fn collapsed(allocator: Allocator, text: ?[:0]u8) Allocator.Error!?[:0]u8 {
     const t = text orelse return null;
     defer allocator.free(t);
+    return wordsOf(allocator, t);
+}
+
+/// `text`'s words one space apart, owned; null if it has none
+fn wordsOf(allocator: Allocator, text: []const u8) Allocator.Error!?[:0]u8 {
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(allocator);
-    try appendWords(allocator, &out, t);
+    try appendWords(allocator, &out, text);
     if (out.items.len == 0) return null;
     return try out.toOwnedSliceSentinel(allocator, 0);
 }

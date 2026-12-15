@@ -602,19 +602,12 @@ fn onLibraryGroupGone(_: *c.GtkWidget, _: ?*anyopaque) callconv(.c) void {
 }
 
 fn onAddFolder(button: *c.GtkButton, _: ?*anyopaque) callconv(.c) void {
-    const dialog = c.gtk_file_dialog_new().?;
-    defer c.g_object_unref(dialog);
-    c.gtk_file_dialog_set_title(dialog, tr("Add a Folder of Documents"));
     const parent = ui.cast(*c.GtkWindow, c.gtk_widget_get_root(ui.cast(*c.GtkWidget, button)));
-    c.gtk_file_dialog_select_folder(dialog, parent, null, &onFolderAdded, null);
+    // The button only stands for a target, never used
+    dialogs.showFolderDialog(parent, tr("Add a Folder of Documents"), c.GtkButton, button, onFolderAdded);
 }
 
-fn onFolderAdded(source: ?*c.GObject, result: ?*c.GAsyncResult, _: ?*anyopaque) callconv(.c) void {
-    const file = c.gtk_file_dialog_select_folder_finish(ui.cast(*c.GtkFileDialog, source), result, null) orelse return;
-    defer c.g_object_unref(file);
-    const path = c.g_file_get_path(file) orelse return;
-    defer c.g_free(path);
-    const added = std.mem.span(path);
+fn onFolderAdded(_: *c.GtkButton, added: [:0]const u8) void {
     const a = std.heap.c_allocator;
     const folders = libraryFolders(a) catch return;
     defer freeFolders(a, folders);

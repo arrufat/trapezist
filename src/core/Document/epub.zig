@@ -70,11 +70,7 @@ pub fn write(allocator: Allocator, io: std.Io, fz: *mupdf.Context, path: [:0]con
     var opf = read: {
         const zip = mupdf.call(fz, .fz_open_archive, .{path.ptr}) catch return error.OpenFailed;
         defer mc.fz_drop_archive(fz, zip);
-        const container = parse(fz, zip, "META-INF/container.xml") orelse return error.OpenFailed;
-        defer mc.fz_drop_xml(fz, container);
-        const rootfile = mc.fz_xml_find_dfs(mc.fz_xml_root(container), "rootfile", null, null);
-        const full_path = std.mem.span(mc.fz_xml_att(rootfile, "full-path") orelse return error.OpenFailed);
-        opf_name = std.fmt.bufPrintSentinel(&entry_name, "{s}", .{full_path}, 0) catch return error.OpenFailed;
+        opf_name = packageName(fz, zip, &entry_name) orelse return error.OpenFailed;
         break :read (try archive.read(allocator, fz, zip, opf_name.ptr)) orelse return error.OpenFailed;
     };
     defer allocator.free(opf);
@@ -159,6 +155,15 @@ test "a list splits at commas and semicolons, but for the entries known" {
     try std.testing.expectEqual(@as(usize, 2), splitList("Müller, Annabel", &.{"Müller, Anna"}, &out));
 }
 
+/// The package file's entry name, as META-INF/container.xml gives it, copied into `buf`
+fn packageName(fz: *mupdf.Context, zip: *mc.fz_archive, buf: []u8) ?[:0]const u8 {
+    const container = parse(fz, zip, "META-INF/container.xml") orelse return null;
+    defer mc.fz_drop_xml(fz, container);
+    const rootfile = mc.fz_xml_find_dfs(mc.fz_xml_root(container), "rootfile", null, null);
+    const full_path = std.mem.span(mc.fz_xml_att(rootfile, "full-path") orelse return null);
+    return std.fmt.bufPrintSentinel(buf, "{s}", .{full_path}, 0) catch null;
+}
+
 /// The package file, parsed
 const Package = struct {
     zip: *mc.fz_archive,
@@ -167,10 +172,9 @@ const Package = struct {
     fn open(fz: *mupdf.Context, path: [:0]const u8) ?Package {
         const zip = mupdf.call(fz, .fz_open_archive, .{path.ptr}) catch return null;
         errdefer mc.fz_drop_archive(fz, zip);
-        const container = parse(fz, zip, "META-INF/container.xml") orelse return null;
-        defer mc.fz_drop_xml(fz, container);
-        const rootfile = mc.fz_xml_find_dfs(mc.fz_xml_root(container), "rootfile", null, null);
-        const opf = parse(fz, zip, mc.fz_xml_att(rootfile, "full-path") orelse return null) orelse return null;
+        var name_buf: [std.fs.max_path_bytes]u8 = undefined;
+        const name = packageName(fz, zip, &name_buf) orelse return null;
+        const opf = parse(fz, zip, name.ptr) orelse return null;
         return .{ .zip = zip, .opf = opf };
     }
 

@@ -15,18 +15,14 @@ const writeback = @import("writeback.zig");
 const Window = @import("Window.zig");
 const rows = @import("rows.zig");
 const ui = @import("ui.zig");
+const dialogs = @import("dialogs.zig");
 const i18n = @import("i18n.zig");
 const tr = i18n.tr;
 
 const log = std.log.scoped(.lookup);
 
 /// Fields written from what was found, in this order; the year has no field of its own
-const filled = [_]struct { library.Field, [*:0]const u8 }{
-    .{ .title, i18n.mark("Title") },
-    .{ .author, i18n.mark("Author") },
-    .{ .subject, i18n.mark("Subject") },
-    .{ .keywords, i18n.mark("Keywords") },
-};
+const filled = writeback.fields;
 
 /// One lookup, from finding the identifier to writing what was found; on the main thread
 /// but while `thread` runs
@@ -85,7 +81,7 @@ pub fn show(window: *Window, path: []const u8) void {
             a.destroy(self);
             return;
         },
-        .signed = if (collection.find(path)) |pos| collection.all()[pos].details.signed else false,
+        .signed = if (collection.get(path)) |item| item.details.signed else false,
     };
     self.spawn(findId, askId);
 }
@@ -158,9 +154,7 @@ fn showFound(self: *Lookup) void {
             error.Offline => .{ tr("Couldn't Look Up Details"), tr("The server couldn't be reached. Check the connection and try again.") },
             error.OutOfMemory => .{ tr("Couldn't Look Up Details"), tr("Not enough memory") },
         };
-        const alert = c.adw_alert_dialog_new(heading, body);
-        c.adw_alert_dialog_add_response(@ptrCast(alert), "close", tr("_Close"));
-        c.adw_dialog_present(@ptrCast(alert), @ptrCast(parent()));
+        if (parent()) |p| dialogs.showMessage(p, heading, body);
         return self.deinit();
     };
 

@@ -4,6 +4,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const ui = @import("ui.zig");
 
 /// Covers are drawn this many pixels across at most, for 2x screens
 pub const cover_px = .{ .w = 368, .h = 520 };
@@ -66,9 +67,7 @@ pub fn dirVersion() i64 {
 pub fn save(path: []const u8, picture: Picture, texture: *c.GdkTexture) void {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     const file = filePath(&buf, path, picture) orelse return;
-    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const dir = std.fmt.bufPrintSentinel(&dir_buf, "{s}", .{std.fs.path.dirname(file) orelse return}, 0) catch return;
-    if (c.g_mkdir_with_parents(dir.ptr, 0o700) != 0) return;
+    if (!ui.makeParentDir(file)) return;
     // Renamed into place, so that no half-written picture is read, and the folder's time
     // tells of it
     var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;

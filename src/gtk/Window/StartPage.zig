@@ -23,9 +23,6 @@ const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
 const cast = ui.cast;
 
-/// Cards hold their cover under this key, unless a placeholder stands for it
-const COVER_KEY = "tpz-cover";
-
 pub const Filter = enum {
     all,
     pdf,
@@ -96,17 +93,10 @@ listed_stamp: u64 = 0,
 /// Of the files `listed` came from, and which listed documents were on disk
 files_stamp: u64 = 0,
 has_listable: bool = false,
-/// Per entry of `listed`
-slots: [recents.max]Slot = @splat(.{}),
+/// Per entry of `listed`: its document was there as listed
+present: [recents.max]bool = @splat(false),
 filter: Filter = .all,
 sort: Sort = .recent,
-
-const Slot = struct {
-    /// Its document was there as listed
-    present: bool = false,
-    /// Of all its card and details show
-    stamp: u64 = 0,
-};
 
 pub fn window(self: *StartPage) *Window {
     return @alignCast(@fieldParentPtr("start_page", self));
@@ -529,7 +519,7 @@ fn onSearchActivate(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) vo
 
 fn searchChanged(self: *StartPage) void {
     self.updateFullText();
-    self.relist();
+    self.relist(false);
 }
 
 /// The search entry's text, trimmed
@@ -557,7 +547,9 @@ fn updateFullText(self: *StartPage) void {
     var paths: [recents.max][:0]const u8 = undefined;
     var n: usize = 0;
     for (list.items.items, 0..) |e, i| {
-        if (!self.slots[i].present or !matchesFilter(e, self.filter)) continue;
+        if (!self.present[i]) continue;
+        const row = self.recents_list.rowAt(e.path) orelse continue;
+        if (!row.passes(self.filter)) continue;
         paths[n] = e.path;
         n += 1;
     }
@@ -615,7 +607,7 @@ fn onSortChanged(action: *c.GSimpleAction, value: ?*c.GVariant, userdata: ?*anyo
     const name = std.mem.span(c.g_variant_get_string(v, null));
     self.sort = std.meta.stringToEnum(Sort, name) orelse .recent;
     c.g_simple_action_set_state(action, v);
-    self.relist();
+    self.relist(true);
 }
 
 pub fn deinit(self: *StartPage) void {
@@ -639,16 +631,17 @@ pub fn refresh(self: *StartPage) void {
         if (filesStamp(list_version, pictures_version, present[0..l.items.items.len]) == self.files_stamp) return self.showSelected();
     }
     var list = recents.load(w.allocator);
-    var slots: [recents.max]Slot = @splat(.{});
-    for (list.items.items, 0..) |e, i| {
-        slots[i].present = listable(e);
-        if (slots[i].present) slots[i].stamp = entryStamp(e);
+    const entries = list.items.items;
+    var present: [recents.max]bool = @splat(false);
+    // Of all that the cards and their details show
+    var shown: std.hash.Wyhash = .init(0);
+    for (entries, 0..) |e, i| {
+        present[i] = listable(e);
+        if (present[i]) shown.update(std.mem.asBytes(&entryStamp(e)));
     }
-    var present: [recents.max]bool = undefined;
-    for (slots[0..list.items.items.len], 0..) |slot, i| present[i] = slot.present;
-    self.files_stamp = filesStamp(list_version, pictures_version, present[0..list.items.items.len]);
+    self.files_stamp = filesStamp(list_version, pictures_version, present[0..entries.len]);
     // Nor, if one did, anything shown
-    const stamp = shownStamp(slots[0..list.items.items.len]);
+    const stamp = shown.final();
     if (self.listed != null and stamp == self.listed_stamp) {
         list.deinit();
         // The file's size and times, and "Today" turning to "Yesterday", may have
@@ -656,11 +649,9 @@ pub fn refresh(self: *StartPage) void {
     }
     self.listed_stamp = stamp;
     if (self.listed) |*old| old.deinit();
-    self.slots = slots;
+    self.present = present;
     self.listed = list;
-    self.has_listable = for (slots[0..list.items.items.len]) |slot| {
-        if (slot.present) break true;
-    } else false;
+    self.has_listable = std.mem.findScalar(bool, present[0..entries.len], true) != null;
     self.listRecents();
     self.searchChanged();
 }
@@ -671,17 +662,16 @@ fn listRecents(self: *StartPage) void {
     const a = self.window().allocator;
     var paths: std.ArrayList([:0]const u8) = .empty;
     defer paths.deinit(a);
-    for (list.items.items, self.slots[0..list.items.items.len]) |e, slot| {
-        if (slot.present) paths.append(a, e.path) catch {};
+    for (list.items.items, self.present[0..list.items.items.len]) |e, present| {
+        if (present) paths.append(a, e.path) catch {};
     }
     self.recents_list.setPaths(paths.items);
     self.collection.rebindAll();
 }
 
-/// Filtered, searched and sorted again, as the controls say
-fn relist(self: *StartPage) void {
-    self.recents_list.refilter();
-    self.collection.refilter();
+/// Filtered and searched again, as the controls say, and sorted if `sort`
+fn relist(self: *StartPage, sort: bool) void {
+    for ([_]*Listing{ &self.recents_list, &self.collection }) |l| if (sort) l.resort() else l.refilter();
     // Nothing named so: the recent documents' text may hold it
     const query = if (self.search_mode == .name) self.typed() else "";
     c.gtk_widget_set_visible(self.recents_list.search_content_btn, @intFromBool(query.len > 0));
@@ -698,21 +688,6 @@ fn relist(self: *StartPage) void {
             }
         },
     }
-}
-
-pub fn isPdfEntry(e: recents.Entry) bool {
-    if (e.format) |f| return std.ascii.startsWithIgnoreCase(f, "PDF");
-    return std.ascii.endsWithIgnoreCase(e.path, ".pdf");
-}
-
-fn matchesFilter(e: recents.Entry, filter: Filter) bool {
-    return switch (filter) {
-        .all => true,
-        .pdf => isPdfEntry(e),
-        .books => !isPdfEntry(e),
-        .annotated => (e.annotations orelse 0) > 0,
-        .in_progress => if (e.progress()) |p| p.page > 1 and p.page < e.page_count else false,
-    };
 }
 
 fn listable(e: recents.Entry) bool {
@@ -736,13 +711,6 @@ fn entryStamp(e: recents.Entry) u64 {
         h.update(t);
     }
     for ([_]covers.Picture{ .cover, .page }) |picture| h.update(std.mem.asBytes(&covers.version(e.path, picture)));
-    return h.final();
-}
-
-/// Of all that the cards and their details show
-fn shownStamp(slots: []const Slot) u64 {
-    var h: std.hash.Wyhash = .init(0);
-    for (slots) |slot| if (slot.present) h.update(std.mem.asBytes(&slot.stamp));
     return h.final();
 }
 
@@ -810,10 +778,7 @@ fn showSelectedIn(self: *StartPage, l: *Listing) void {
 /// What `path` says of itself, to change in the sidebar: as the collection read it, else
 /// read now, as a PDF's details read fast
 fn showEditable(self: *StartPage, path: []const u8) void {
-    if (library_index.find(path)) |pos| {
-        const item = &library_index.all()[pos];
-        if (item.probed) return self.details.showEditable(path, item.details);
-    }
+    if (library_index.get(path)) |item| if (item.probed) return self.details.showEditable(path, item.details);
     if (!library.writableByName(path)) return self.details.showEditable(path, null);
     if (self.details.showsEditable(path)) return;
     const w = self.window();
@@ -991,9 +956,7 @@ fn pointerOver(widget: *c.GtkWidget) bool {
     return c.gtk_widget_contains(widget, dst.x, dst.y) != 0;
 }
 
-fn coverOfCard(card: *c.GtkWidget) ?*Cover {
-    return cast(*Cover, c.g_object_get_data(cast(*c.GObject, card), COVER_KEY) orelse return null);
-}
+const coverOfCard = Listing.coverOfCard;
 
 fn coverOf(self: *StartPage, path: []const u8) ?*Cover {
     return self.shownListing().coverOf(path);

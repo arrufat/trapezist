@@ -76,7 +76,7 @@ const spare_room: usize = 16 * 1024;
 pub const Online = struct {
     io: std.Io,
     /// GET `url`, or POST `post` to it, giving the 200 answer's body
-    fetch: *const fn (io: std.Io, allocator: Allocator, url: []const u8, post: ?Post) anyerror![]u8 = http.fetch,
+    fetch: http.Fetch = http.fetch,
 
     /// As `fetch`; null if the network or the server failed
     pub fn ask(online: Online, allocator: Allocator, url: []const u8, post: ?Post) error{OutOfMemory}!?[]u8 {

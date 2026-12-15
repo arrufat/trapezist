@@ -331,7 +331,7 @@ pub fn promptUnsavedChanges(
 }
 
 /// The folder of `path`, with the home folder as `~`; null if it doesn't fit
-fn folderForDisplay(buf: []u8, path: []const u8) ?[:0]const u8 {
+pub fn folderForDisplay(buf: []u8, path: []const u8) ?[:0]const u8 {
     const dir = std.Io.Dir.path.dirname(path) orelse return null;
     const home = std.mem.span(c.g_get_home_dir());
     const in_home = home.len > 0 and std.mem.startsWith(u8, dir, home) and

@@ -93,13 +93,27 @@ const probe_store = 32 * 1024 * 1024;
 
 pub const ProbeError = error{ OpenFailed, OutOfMemory };
 
-/// Read `path`'s details, and draw its cover if `cover` gives a size
-pub fn probe(allocator: Allocator, io: Io, path: [:0]const u8, cover: ?CoverSize) ProbeError!Probe {
+/// `path` opened to read or write its details, without a window
+fn openDocument(allocator: Allocator, io: Io, path: [:0]const u8) error{ NeedsPassword, OpenFailed, OutOfMemory }!*Document {
     var err_buf: [256]u8 = undefined;
-    const doc = Document.openWithLayout(allocator, io, path, null, .{}, probe_store, &err_buf) catch |e| return switch (e) {
-        error.NeedsPassword => .{ .details = .{ .locked = true } },
+    return Document.openWithLayout(allocator, io, path, null, .{}, probe_store, &err_buf) catch |e| switch (e) {
+        error.NeedsPassword => error.NeedsPassword,
         error.OutOfMemory => error.OutOfMemory,
         else => error.OpenFailed,
+    };
+}
+
+/// A PDF, by the format `probe` read, else by its name
+pub fn isPdf(format: ?[]const u8, path: []const u8) bool {
+    if (format) |f| return std.ascii.startsWithIgnoreCase(f, "PDF");
+    return std.ascii.endsWithIgnoreCase(path, ".pdf");
+}
+
+/// Read `path`'s details, and draw its cover if `cover` gives a size
+pub fn probe(allocator: Allocator, io: Io, path: [:0]const u8, cover: ?CoverSize) ProbeError!Probe {
+    const doc = openDocument(allocator, io, path) catch |e| return switch (e) {
+        error.NeedsPassword => .{ .details = .{ .locked = true } },
+        else => |other| other,
     };
     defer doc.deinit();
 
@@ -198,18 +212,11 @@ pub const WriteError = error{
 pub fn write(allocator: Allocator, io: Io, path: [:0]const u8, changes: []const Change) WriteError!void {
     const kind = Archived.of(path);
     if (kind != .none) return writeArchived(allocator, io, path, kind, changes);
-    var err_buf: [256]u8 = undefined;
-    const doc = Document.openWithLayout(allocator, io, path, null, .{}, probe_store, &err_buf) catch |e| return switch (e) {
-        error.NeedsPassword => error.NeedsPassword,
-        error.OutOfMemory => error.OutOfMemory,
-        else => error.OpenFailed,
-    };
+    const doc = try openDocument(allocator, io, path);
     defer doc.deinit();
     try writeTo(doc, path, changes);
 }
 
-/// As `write`, to a document already open, such as one in a tab: saved to `path` unless
-/// `path` is null, which leaves the changes unsaved in `doc`
 /// Whether a document so named is of a format whose details `write` changes: PDF, EPUB, CBZ.
 /// `probe` knows better, as a protected PDF isn't
 pub fn writableByName(path: []const u8) bool {
@@ -277,6 +284,8 @@ fn writeArchived(allocator: Allocator, io: Io, path: [:0]const u8, kind: Archive
     };
 }
 
+/// As `write`, to a document already open, such as one in a tab: saved to `path` unless
+/// `path` is null, which leaves the changes unsaved in `doc`
 pub fn writeTo(doc: *Document, path: ?[:0]const u8, changes: []const Change) WriteError!void {
     if (!doc.isPdf()) return error.NotWritable;
     const incremental = doc.canSaveIncrementally();
@@ -332,8 +341,7 @@ pub fn findIdentifier(allocator: Allocator, doc: *Document, buf: []u8) ?Identifi
 
 /// As `findIdentifier`, of the document at `path`; the identifier written into `buf`
 pub fn identifierOf(allocator: Allocator, io: Io, path: [:0]const u8, buf: []u8) ?Identifier {
-    var err_buf: [256]u8 = undefined;
-    const doc = Document.openWithLayout(allocator, io, path, null, .{}, probe_store, &err_buf) catch return null;
+    const doc = openDocument(allocator, io, path) catch return null;
     defer doc.deinit();
     return findIdentifier(allocator, doc, buf);
 }
@@ -385,7 +393,7 @@ fn scanDoi(text: []const u8) ?[]const u8 {
 /// "arXiv:" then a new-style "YYMM.NNNNN" with any version, or an old-style "archive/YYMMNNN"
 fn scanArxiv(text: []const u8) ?[]const u8 {
     var from: usize = 0;
-    while (findIgnoreCase(text, from, "arxiv:")) |at| : (from = at + 6) {
+    while (std.ascii.findIgnoreCasePos(text, from, "arxiv:")) |at| : (from = at + 6) {
         var start = at + 6;
         while (start < text.len and text[start] == ' ') start += 1;
         var i = start;
@@ -413,14 +421,6 @@ fn scanArxiv(text: []const u8) ?[]const u8 {
         const digits_start = i;
         while (i < text.len and std.ascii.isDigit(text[i])) i += 1;
         if (i - digits_start == 7) return text[start..i];
-    }
-    return null;
-}
-
-fn findIgnoreCase(text: []const u8, from: usize, needle: []const u8) ?usize {
-    var i = from;
-    while (i + needle.len <= text.len) : (i += 1) {
-        if (std.ascii.eqlIgnoreCase(text[i..][0..needle.len], needle)) return i;
     }
     return null;
 }

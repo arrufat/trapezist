@@ -337,6 +337,39 @@ pub fn fileModified(path: [:0]const u8) ?i64 {
     return c.g_date_time_to_unix(time);
 }
 
+/// The folder `path` goes in, made if missing, for the user alone; false if it can't be
+pub fn makeParentDir(path: []const u8) bool {
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = std.fmt.bufPrintSentinel(&buf, "{s}", .{std.fs.path.dirname(path) orelse return false}, 0) catch return false;
+    return c.g_mkdir_with_parents(dir.ptr, 0o700) == 0;
+}
+
+/// A key file's string, owned; null if missing or empty
+pub fn keyFileString(allocator: std.mem.Allocator, kf: *c.GKeyFile, group: [*:0]const u8, key: [*:0]const u8) ?[:0]u8 {
+    const v = c.g_key_file_get_string(kf, group, key, null) orelse return null;
+    defer c.g_free(v);
+    const text = std.mem.span(v);
+    if (text.len == 0) return null;
+    return allocator.dupeSentinel(u8, text, 0) catch null;
+}
+
+pub const FileStamp = struct {
+    /// Unix seconds
+    modified: i64,
+    size: u64,
+};
+
+/// The file's last change and size, in one query
+pub fn fileStamp(path: [:0]const u8) ?FileStamp {
+    const file = c.g_file_new_for_path(path.ptr) orelse return null;
+    defer c.g_object_unref(file);
+    const info = c.g_file_query_info(file, "standard::size,time::modified", c.G_FILE_QUERY_INFO_NONE, null, null) orelse return null;
+    defer c.g_object_unref(info);
+    const time = c.g_file_info_get_modification_date_time(info) orelse return null;
+    defer c.g_date_time_unref(time);
+    return .{ .modified = c.g_date_time_to_unix(time), .size = @intCast(@max(c.g_file_info_get_size(info), 0)) };
+}
+
 /// NUL-terminated within `path`, which is
 pub fn basename(path: [:0]const u8) [:0]const u8 {
     const name = std.fs.path.basename(path);

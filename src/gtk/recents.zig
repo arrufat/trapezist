@@ -6,6 +6,7 @@ const std = @import("std");
 const c = @import("c");
 const Allocator = std.mem.Allocator;
 const covers = @import("covers.zig");
+const ui = @import("ui.zig");
 
 /// Older ones are forgotten
 pub const max = 50;
@@ -111,11 +112,7 @@ fn readInt(kf: *c.GKeyFile, group: [*:0]const u8, key: [*:0]const u8) ?c_int {
     return v;
 }
 
-fn readString(allocator: Allocator, kf: *c.GKeyFile, group: [*:0]const u8, key: [*:0]const u8) ?[:0]u8 {
-    const v = c.g_key_file_get_string(kf, group, key, null) orelse return null;
-    defer c.g_free(v);
-    return dupeZ(allocator, std.mem.span(v));
-}
+const readString = ui.keyFileString;
 
 fn dupeZ(allocator: Allocator, text: ?[]const u8) ?[:0]u8 {
     const t = text orelse return null;
@@ -179,10 +176,7 @@ pub fn load(allocator: Allocator) List {
 fn save(list: *const List) void {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     const path = filePath(&buf) orelse return;
-    const dir = std.fs.path.dirname(path) orelse return;
-    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const dir_z = std.fmt.bufPrintSentinel(&dir_buf, "{s}", .{dir}, 0) catch return;
-    if (c.g_mkdir_with_parents(dir_z.ptr, 0o700) != 0) return;
+    if (!ui.makeParentDir(path)) return;
 
     const kf = c.g_key_file_new().?;
     defer c.g_key_file_free(kf);

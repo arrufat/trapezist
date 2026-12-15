@@ -13,6 +13,7 @@ const Window = @import("Window.zig");
 const Tabs = @import("Window/Tabs.zig");
 const rows = @import("rows.zig");
 const ui = @import("ui.zig");
+const dialogs = @import("dialogs.zig");
 const i18n = @import("i18n.zig");
 const tr = i18n.tr;
 
@@ -128,10 +129,7 @@ pub fn show(window: *Window, paths: []const []const u8) void {
 /// As the collection read it, else read now; owned
 fn detailsOf(window: *Window, path: [:0]const u8) ?library.Details {
     const a = window.allocator;
-    if (collection.find(path)) |pos| {
-        const item = &collection.all()[pos];
-        if (item.probed) return item.details.clone(a) catch null;
-    }
+    if (collection.get(path)) |item| if (item.probed) return item.details.clone(a) catch null;
     const probe = library.probe(a, window.io, path, null) catch return null;
     return probe.details;
 }
@@ -234,9 +232,7 @@ fn onResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) 
     if (failed > 0) {
         var buf: [160]u8 = undefined;
         const text = i18n.print(&buf, i18n.trn("%d document couldn't be renamed: it may be read-only, or its folder.", "%d documents couldn't be renamed: they may be read-only, or their folders.", failed), .{@as(c_int, @intCast(failed))});
-        const alert = c.adw_alert_dialog_new(i18n.trn("A Document Couldn't Be Renamed", "Some Documents Couldn't Be Renamed", failed), text.ptr);
-        c.adw_alert_dialog_add_response(@ptrCast(alert), "close", tr("_Close"));
-        c.adw_dialog_present(@ptrCast(alert), @ptrCast(state.window.window));
+        dialogs.showMessage(ui.cast(*c.GtkWidget, state.window.window), i18n.trn("A Document Couldn't Be Renamed", "Some Documents Couldn't Be Renamed", failed), text.ptr);
     }
 }
 
