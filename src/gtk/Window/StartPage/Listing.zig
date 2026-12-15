@@ -381,10 +381,9 @@ fn reselect(self: *Listing, paths: []const [:0]const u8, fallback: ?c.guint) voi
 /// Something selected while some are listed: the first, unless one is
 fn ensureSelected(self: *Listing) void {
     if (self.firstSelected() != null) return;
-    // A document, not a folder
-    const first: c.guint = @intCast(self.folders.items.len);
-    if (c.g_list_model_get_n_items(cast(*c.GListModel, self.selection)) <= first) return;
-    _ = c.gtk_selection_model_select_item(cast(*c.GtkSelectionModel, self.selection), first, 1);
+    // The first, folder or not: the view scrolls to what is selected
+    if (c.g_list_model_get_n_items(cast(*c.GListModel, self.selection)) == 0) return;
+    _ = c.gtk_selection_model_select_item(cast(*c.GtkSelectionModel, self.selection), 0, 1);
 }
 
 /// The path listed at `pos`, kept by the store
@@ -693,7 +692,14 @@ fn listFolders(self: *Listing) void {
             }
         }.lessThan);
     }
+    // Listed above the documents: the view would keep to the one it showed first
+    const view: *c.GtkWidget = switch (self.layout()) {
+        .covers => cast(*c.GtkWidget, self.grid),
+        .list => cast(*c.GtkWidget, self.columns),
+    };
+    const at_top = if (c.gtk_scrollable_get_vadjustment(cast(*c.GtkScrollable, view))) |adj| c.gtk_adjustment_get_value(adj) == 0 else true;
     self.replaceAll(self.folder_store, self.folders.items) catch {};
+    if (at_top) self.scrollToTop();
 }
 
 fn freeFolders(self: *Listing) void {
