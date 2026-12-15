@@ -253,7 +253,7 @@ pub fn findOpen(_: *const Tabs, path: []const u8) ?*Tab {
 }
 
 /// The tab `path` is open in, in any window
-fn find(path: []const u8) ?*Tab {
+pub fn find(path: []const u8) ?*Tab {
     var found: ?*Tab = null;
     Window.forEachWindowCtx(&found, struct {
         fn check(out: *?*Tab, w: *Window, p: []const u8) void {

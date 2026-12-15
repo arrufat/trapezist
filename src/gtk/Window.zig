@@ -270,7 +270,12 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         c.adw_toggle_group_add(view_switch, toggle);
     }
     c.adw_toggle_group_set_active_name(view_switch, @tagName(settings.current.start_view));
+    // As wide as its labels, in the middle of the header
     c.gtk_widget_set_valign(cast(*c.GtkWidget, view_switch), c.GTK_ALIGN_CENTER);
+    c.gtk_widget_set_halign(cast(*c.GtkWidget, view_switch), c.GTK_ALIGN_CENTER);
+    c.gtk_widget_set_hexpand(cast(*c.GtkWidget, view_switch), 0);
+    // Both as wide as the wider
+    c.adw_toggle_group_set_homogeneous(view_switch, 1);
     _ = c.gtk_stack_add_named(title_stack, cast(*c.GtkWidget, view_switch), "views");
     c.gtk_stack_set_visible_child_name(title_stack, "title");
     c.adw_header_bar_set_title_widget(header_bar, cast(*c.GtkWidget, title_stack));

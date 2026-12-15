@@ -83,6 +83,8 @@ var rescan_pending = false;
 /// Scanned since the app started
 var scanned = false;
 var progress_now: Progress = .{};
+/// Details being written into files, if any
+var writing_now: ?Progress = null;
 
 /// Before any window; lists what was found last time
 pub fn init(allocator: Allocator, app_io: Io) void {
@@ -117,6 +119,16 @@ pub fn find(path: []const u8) ?u32 {
 
 pub fn progress() Progress {
     return progress_now;
+}
+
+/// How writing details into files goes, if it does
+pub fn writing() ?Progress {
+    return writing_now;
+}
+
+pub fn setWriting(p: ?Progress) void {
+    writing_now = p;
+    tell(.progress);
 }
 
 pub fn indexing() bool {

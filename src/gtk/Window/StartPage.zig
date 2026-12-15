@@ -13,6 +13,8 @@ const Details = @import("StartPage/Details.zig");
 const FullText = @import("StartPage/FullText.zig");
 const Collection = @import("StartPage/Collection.zig");
 const settings = @import("../settings.zig");
+const library_index = @import("../collection.zig");
+const library = @import("core").library;
 const ui = @import("../ui.zig");
 const menus = @import("../menus.zig");
 const i18n = @import("../i18n.zig");
@@ -724,6 +726,7 @@ fn onSortChanged(action: *c.GSimpleAction, value: ?*c.GVariant, userdata: ?*anyo
 }
 
 pub fn deinit(self: *StartPage) void {
+    self.details.deinit();
     self.collection.deinit();
     self.full_text.deinit();
     for (&self.slots) |*slot| slot.deinit();
@@ -1030,7 +1033,10 @@ pub fn showSelected(self: *StartPage) void {
         return;
     }
     if (total == 1) {
-        if (first_entry) |e| self.details.show(e) else self.details.showNone(true);
+        if (first_entry) |e| {
+            self.details.show(e);
+            self.showEditable(e.path);
+        } else self.details.showNone(true);
         one = first_entry;
         return;
     }
@@ -1066,7 +1072,25 @@ fn showSelectedInCollection(self: *StartPage) void {
         entry.format = @constCast(item.details.format);
     }
     self.details.show(entry);
+    self.details.showEditable(item.path, if (item.probed) item.details else null);
     w.preview.want(item.path, entry.position.page);
+}
+
+/// What `path` says of itself, to change in the sidebar: as the collection read it, else
+/// read now, as a PDF's details read fast
+fn showEditable(self: *StartPage, path: []const u8) void {
+    if (library_index.find(path)) |pos| {
+        const item = &library_index.all()[pos];
+        if (item.probed) return self.details.showEditable(path, item.details);
+    }
+    if (!std.ascii.endsWithIgnoreCase(path, ".pdf")) return self.details.showEditable(path, null);
+    if (self.details.showsEditable(path)) return;
+    const w = self.window();
+    const path_z = w.allocator.dupeSentinel(u8, path, 0) catch return;
+    defer w.allocator.free(path_z);
+    const probe = library.probe(w.allocator, w.io, path_z, null) catch return self.details.showEditable(path, null);
+    defer probe.deinit(w.allocator);
+    self.details.showEditable(path, probe.details);
 }
 
 fn selectedCount(self: *StartPage) usize {

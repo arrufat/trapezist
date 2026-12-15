@@ -133,8 +133,16 @@ pub fn probe(allocator: Allocator, io: Io, path: [:0]const u8, cover: ?CoverSize
 
 pub const Change = struct {
     field: Field,
-    /// Empty removes it
+    /// Empty removes it, unless appending
     value: [:0]const u8,
+    mode: Mode = .replace,
+
+    pub const Mode = enum {
+        replace,
+        /// Added after what is there, comma-separated, unless already in the list, as for
+        /// keywords given to many documents at once
+        append,
+    };
 };
 
 pub const WriteError = error{
@@ -168,16 +176,36 @@ pub fn writeTo(doc: *Document, path: ?[:0]const u8, changes: []const Change) Wri
     const incremental = doc.canSaveIncrementally();
     if (path != null and !incremental and doc.isSigned()) return error.WouldBreakSignatures;
     var buf: [1024]u8 = undefined;
+    var joined_buf: [2048]u8 = undefined;
     var changed = false;
     for (changes) |change| {
         const old = doc.metadata(change.field.pdfKey(), &buf) orelse "";
-        if (std.mem.eql(u8, old, std.mem.trim(u8, change.value, " \t\r\n"))) continue;
-        doc.setMetadata(change.field.pdfKey(), change.value) catch return error.SaveFailed;
+        const value = std.mem.trim(u8, change.value, " \t\r\n");
+        const new: [:0]const u8 = switch (change.mode) {
+            .replace => change.value,
+            .append => if (value.len == 0 or inList(old, value))
+                continue
+            else if (old.len == 0)
+                change.value
+            else
+                std.fmt.bufPrintSentinel(&joined_buf, "{s}, {s}", .{ old, value }, 0) catch return error.SaveFailed,
+        };
+        if (std.mem.eql(u8, old, std.mem.trim(u8, new, " \t\r\n"))) continue;
+        doc.setMetadata(change.field.pdfKey(), new) catch return error.SaveFailed;
         changed = true;
     }
     if (!changed) return;
     const p = path orelse return;
     doc.save(p, incremental) catch return error.SaveFailed;
+}
+
+/// `item` is one of the comma- or semicolon-separated items of `list`, case ignored
+fn inList(list: []const u8, item: []const u8) bool {
+    var it = std.mem.tokenizeAny(u8, list, ",;");
+    while (it.next()) |entry| {
+        if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, entry, " \t\r\n"), item)) return true;
+    }
+    return false;
 }
 
 /// Where a paper's details can be looked up
@@ -357,6 +385,16 @@ test "a PDF's details are probed, written back into it and read again" {
         try std.testing.expectEqualStrings("LeCun, Bengio, Hinton", p.details.get(.author).?);
         try std.testing.expect(p.details.keywords == null);
         try std.testing.expect(p.cover == null);
+    }
+
+    // Appended keywords go once
+    for (0..2) |_| try write(alloc, io, path, &.{.{ .field = .keywords, .value = "AI", .mode = .append }});
+    try write(alloc, io, path, &.{.{ .field = .keywords, .value = "Vision", .mode = .append }});
+    try write(alloc, io, path, &.{.{ .field = .keywords, .value = "vision", .mode = .append }});
+    {
+        const p = try probe(alloc, io, path, null);
+        defer p.deinit(alloc);
+        try std.testing.expectEqualStrings("AI, Vision", p.details.keywords.?);
     }
 
     var err_buf: [256]u8 = undefined;

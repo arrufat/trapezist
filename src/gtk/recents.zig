@@ -256,6 +256,22 @@ pub fn annotated(allocator: Allocator, path: []const u8, annotations: ?u32) void
     save(&list);
 }
 
+/// Remembers what `path` says it is, as written into it, if it is listed
+pub fn described(allocator: Allocator, path: []const u8, title: ?[]const u8, author: ?[]const u8) void {
+    var list = load(allocator);
+    defer list.deinit();
+    const i = list.find(path) orelse return;
+    const e = &list.items.items[i];
+    const same_title = std.mem.eql(u8, e.title orelse "", title orelse "");
+    const same_author = std.mem.eql(u8, e.author orelse "", author orelse "");
+    if (same_title and same_author) return;
+    if (e.title) |t| allocator.free(t);
+    if (e.author) |a| allocator.free(a);
+    e.title = dupeZ(allocator, title);
+    e.author = dupeZ(allocator, author);
+    save(&list);
+}
+
 /// Remembers that `path` asks for a password, if it is listed; true if that changed it
 pub fn needsPassword(allocator: Allocator, path: []const u8) bool {
     var list = load(allocator);

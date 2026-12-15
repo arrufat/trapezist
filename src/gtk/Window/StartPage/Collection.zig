@@ -243,7 +243,11 @@ fn syncState(self: *Collection) void {
         c.adw_status_page_set_description(self.empty, text.ptr);
     }
     var buf: [128]u8 = undefined;
-    if (collection.indexing() and p.total > 0) {
+    if (collection.writing()) |w| {
+        const text = i18n.print(&buf, tr("Changing details: %d of %d"), .{ @as(c_int, @intCast(w.done)), @as(c_int, @intCast(w.total)) });
+        c.adw_banner_set_title(self.banner, text.ptr);
+        c.adw_banner_set_revealed(self.banner, 1);
+    } else if (collection.indexing() and p.total > 0) {
         const text = i18n.print(&buf, tr("Reading documents: %d of %d"), .{ @as(c_int, @intCast(p.done)), @as(c_int, @intCast(p.total)) });
         c.adw_banner_set_title(self.banner, text.ptr);
         c.adw_banner_set_revealed(self.banner, 1);

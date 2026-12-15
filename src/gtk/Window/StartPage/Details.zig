@@ -12,6 +12,8 @@ const menus = @import("../../menus.zig");
 const keymap = @import("../../keymap.zig");
 const ui = @import("../../ui.zig");
 const App = @import("../../App.zig");
+const library = @import("core").library;
+const writeback = @import("../../writeback.zig");
 const i18n = @import("../../i18n.zig");
 const tr = i18n.tr;
 const cast = ui.cast;
@@ -26,6 +28,13 @@ author: *c.GtkLabel,
 progress: *c.GtkProgressBar,
 progress_label: *c.GtkLabel,
 props_box: *c.GtkBox,
+/// What the document says it is, each written into it as applied; for PDFs only
+edit_group: *c.GtkWidget,
+edit_rows: [edited_fields.len]*c.AdwEntryRow,
+/// Of the document `edit_rows` show, and what they were filled with, owned
+edit_path: ?[:0]u8 = null,
+edit_values: [edited_fields.len]?[:0]u8 = @splat(null),
+edit_signed: bool = false,
 /// Path and metadata stamp currently rendered in `props_box`, to avoid tearing it down on focus refresh
 shown_path: [std.fs.max_path_bytes]u8 = undefined,
 shown_path_len: usize = 0,
@@ -38,6 +47,14 @@ select_all_btn: *c.GtkWidget,
 clear_sel_btn: *c.GtkWidget,
 /// A row per tool with a `batch` label in `menus.tool_sections`, in order
 batch_rows: [batch_count]*c.AdwActionRow,
+
+/// Row title, marked for translation
+const edited_fields = [_]struct { library.Field, [*:0]const u8 }{
+    .{ .title, i18n.mark("Title") },
+    .{ .author, i18n.mark("Author") },
+    .{ .subject, i18n.mark("Subject") },
+    .{ .keywords, i18n.mark("Keywords") },
+};
 
 const batch_count = blk: {
     var n: usize = 0;
@@ -81,6 +98,20 @@ pub fn create() Details {
     c.gtk_widget_add_css_class(open_btn, "suggested-action");
     c.gtk_widget_set_halign(open_btn, c.GTK_ALIGN_CENTER);
     c.gtk_box_append(cast(*c.GtkBox, box), open_btn);
+
+    const edit_group = c.adw_preferences_group_new();
+    c.adw_preferences_group_set_title(cast(*c.AdwPreferencesGroup, edit_group), tr("Details"));
+    c.adw_preferences_group_set_description(cast(*c.AdwPreferencesGroup, edit_group), tr("Written into the file"));
+    c.gtk_widget_set_margin_top(edit_group, 6);
+    var edit_rows: [edited_fields.len]*c.AdwEntryRow = undefined;
+    for (edited_fields, &edit_rows) |field, *row| {
+        row.* = cast(*c.AdwEntryRow, c.adw_entry_row_new());
+        c.adw_preferences_row_set_title(cast(*c.AdwPreferencesRow, row.*), tr(field[1]));
+        c.adw_entry_row_set_show_apply_button(row.*, 1);
+        c.adw_preferences_group_add(cast(*c.AdwPreferencesGroup, edit_group), cast(*c.GtkWidget, row.*));
+    }
+    c.gtk_widget_set_visible(edit_group, 0);
+    c.gtk_box_append(cast(*c.GtkBox, box), edit_group);
 
     const props_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 18));
     c.gtk_widget_set_margin_top(cast(*c.GtkWidget, props_box), 6);
@@ -174,6 +205,8 @@ pub fn create() Details {
         .progress = progress,
         .progress_label = progress_label,
         .props_box = props_box,
+        .edit_group = edit_group,
+        .edit_rows = edit_rows,
         .open_btn = open_btn,
         .multi_title = multi_title,
         .multi_subtitle = multi_subtitle,
@@ -187,6 +220,97 @@ pub fn connect(self: *Details) void {
     ui.connect(self.open_btn, "clicked", &onOpenClicked, self);
     ui.connect(self.select_all_btn, "clicked", &onSelectAllClicked, self);
     ui.connect(self.clear_sel_btn, "clicked", &onClearSelClicked, self);
+    for (self.edit_rows) |row| ui.connect(row, "apply", &onFieldApplied, self);
+}
+
+pub fn deinit(self: *Details) void {
+    self.forgetEdited();
+}
+
+fn forgetEdited(self: *Details) void {
+    const a = self.startPage().window().allocator;
+    if (self.edit_path) |p| a.free(p);
+    self.edit_path = null;
+    for (&self.edit_values) |*v| {
+        if (v.*) |t| a.free(t);
+        v.* = null;
+    }
+}
+
+/// The details `path` says of itself, to change, if it can be changed: filled again only
+/// when they differ from what was shown, so typing isn't lost to a refresh
+pub fn showEditable(self: *Details, path: []const u8, details: ?library.Details) void {
+    const d = details orelse {
+        c.gtk_widget_set_visible(self.edit_group, 0);
+        return self.forgetEdited();
+    };
+    if (!d.writable) {
+        c.gtk_widget_set_visible(self.edit_group, 0);
+        return self.forgetEdited();
+    }
+    c.gtk_widget_set_visible(self.edit_group, 1);
+    self.edit_signed = d.signed;
+    const same_path = if (self.edit_path) |p| std.mem.eql(u8, p, path) else false;
+    var same = same_path;
+    for (edited_fields, self.edit_values) |field, old| {
+        same = same and std.mem.eql(u8, old orelse "", d.get(field[0]) orelse "");
+    }
+    if (same) return;
+    self.forgetEdited();
+    const a = self.startPage().window().allocator;
+    self.edit_path = a.dupeSentinel(u8, path, 0) catch null;
+    for (edited_fields, self.edit_rows, &self.edit_values) |field, row, *value| {
+        const text = d.get(field[0]);
+        value.* = if (text) |t| a.dupeSentinel(u8, t, 0) catch null else null;
+        c.gtk_editable_set_text(cast(*c.GtkEditable, row), if (text) |t| t.ptr else "");
+    }
+}
+
+/// `path` asks to be read now to show its details, unless shown already
+pub fn showsEditable(self: *Details, path: []const u8) bool {
+    return if (self.edit_path) |p| std.mem.eql(u8, p, path) else false;
+}
+
+fn onFieldApplied(row: *c.AdwEntryRow, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *Details = cast(*Details, userdata orelse return);
+    const path = self.edit_path orelse return;
+    for (edited_fields, self.edit_rows) |field, r| {
+        if (r != row) continue;
+        const text = std.mem.span(c.gtk_editable_get_text(cast(*c.GtkEditable, row)));
+        const change: library.Change = .{ .field = field[0], .value = text };
+        if (!self.edit_signed) return self.writeChange(path, change);
+        self.confirmSigned(change);
+        return;
+    }
+}
+
+fn writeChange(self: *Details, path: []const u8, change: library.Change) void {
+    const w = self.startPage().window();
+    writeback.write(w.allocator, w.io, &.{path}, &.{change});
+}
+
+/// A signed document keeps its signatures, but they then tell of a change made after them
+fn confirmSigned(self: *Details, change: library.Change) void {
+    const dialog = c.adw_alert_dialog_new(tr("Change a Signed Document?"), tr("Its signatures stay valid, but they will show that the file was changed after it was signed."));
+    c.adw_alert_dialog_add_response(@ptrCast(dialog), "cancel", tr("_Cancel"));
+    c.adw_alert_dialog_add_response(@ptrCast(dialog), "change", tr("C_hange"));
+    c.adw_alert_dialog_set_default_response(@ptrCast(dialog), "cancel");
+    // Kept on the dialog until it answers
+    const field_name: [*:0]const u8 = @tagName(change.field);
+    c.g_object_set_data(@ptrCast(dialog), "tpz-field", @ptrCast(@constCast(field_name)));
+    c.g_object_set_data_full(@ptrCast(dialog), "tpz-value", c.g_strdup(change.value.ptr), &c.g_free);
+    ui.connect(dialog, "response", &onSignedResponse, self);
+    c.adw_dialog_present(@ptrCast(dialog), @ptrCast(self.startPage().window().window));
+}
+
+fn onSignedResponse(dialog: *c.AdwAlertDialog, response: [*:0]const u8, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *Details = cast(*Details, userdata orelse return);
+    if (!std.mem.eql(u8, std.mem.span(response), "change")) return;
+    const path = self.edit_path orelse return;
+    const field_name: [*:0]const u8 = @ptrCast(c.g_object_get_data(@ptrCast(dialog), "tpz-field") orelse return);
+    const field = std.meta.stringToEnum(library.Field, std.mem.span(field_name)) orelse return;
+    const value: [*:0]const u8 = @ptrCast(c.g_object_get_data(@ptrCast(dialog), "tpz-value") orelse return);
+    self.writeChange(path, .{ .field = field, .value = std.mem.span(value) });
 }
 
 /// Runs `action`, as "win.compress"
