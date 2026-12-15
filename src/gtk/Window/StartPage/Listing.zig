@@ -768,10 +768,15 @@ fn setFolder(self: *Listing, path: ?[]const u8) void {
     self.clearSelection();
     self.refilter();
     if (left) |f| if (self.folderAt(f) != null) return self.select(f);
-    if (c.g_list_model_get_n_items(self.visible) > 0) switch (self.layout()) {
+    self.scrollToTop();
+}
+
+fn scrollToTop(self: *Listing) void {
+    if (c.g_list_model_get_n_items(self.visible) == 0) return;
+    switch (self.layout()) {
         .covers => c.gtk_grid_view_scroll_to(self.grid, 0, c.GTK_LIST_SCROLL_NONE, null),
         .list => c.gtk_column_view_scroll_to(self.columns, 0, null, c.GTK_LIST_SCROLL_NONE, null),
-    };
+    }
 }
 
 /// Back to the top if the library folders changed under the folder browsed
@@ -855,55 +860,159 @@ fn onNavButton(gesture: *c.GtkGestureClick, _: c_int, _: f64, _: f64, data: ?*an
     _ = c.gtk_gesture_set_state(cast(*c.GtkGesture, gesture), c.GTK_EVENT_SEQUENCE_CLAIMED);
 }
 
-/// A folder shape holding the covers of its first documents, or a folder icon
+/// A folder holding its first documents' covers stacked, their feet behind its front: on
+/// hover they fan out and the front drops, showing them
 fn folderPicture(f: *const Folder, w: c_int, h: c_int) *c.GtkWidget {
     const tab_h = 12;
-    const shape = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
+    const pad = 8;
+    const body_h = h - tab_h;
+    const shape = c.gtk_overlay_new();
+    c.gtk_widget_set_size_request(shape, w, h);
+    c.gtk_widget_set_halign(shape, c.GTK_ALIGN_CENTER);
+    c.gtk_widget_set_valign(shape, c.GTK_ALIGN_END);
+    const back = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
     const tab = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
     c.gtk_widget_add_css_class(tab, "tpz-folder-tab");
     c.gtk_widget_set_halign(tab, c.GTK_ALIGN_START);
     c.gtk_widget_set_size_request(tab, @divTrunc(w * 2, 5), tab_h);
-    c.gtk_box_append(cast(*c.GtkBox, shape), tab);
-    const frame = c.gtk_grid_new();
-    c.gtk_box_append(cast(*c.GtkBox, shape), frame);
-    const grid = cast(*c.GtkGrid, frame);
-    c.gtk_grid_set_row_homogeneous(grid, 1);
-    c.gtk_grid_set_column_homogeneous(grid, 1);
-    c.gtk_grid_set_row_spacing(grid, 4);
-    c.gtk_grid_set_column_spacing(grid, 4);
-    c.gtk_widget_add_css_class(frame, "tpz-folder");
-    c.gtk_widget_set_size_request(frame, w, h - tab_h);
-    c.gtk_widget_set_overflow(frame, c.GTK_OVERFLOW_HIDDEN);
-    // Two by two however many, so that they look held by the folder, not shown as documents
-    var cells: [4]*c.GtkWidget = undefined;
-    var any = false;
-    for (f.samples, &cells) |sample, *cell| {
-        const texture = if (sample) |path| covers.load(path, .cover) else null;
-        defer if (texture) |t| c.g_object_unref(t);
-        if (texture) |t| {
-            cell.* = c.gtk_picture_new_for_paintable(cast(*c.GdkPaintable, t));
-            c.gtk_picture_set_content_fit(cast(*c.GtkPicture, cell.*), c.GTK_CONTENT_FIT_COVER);
-            c.gtk_widget_set_overflow(cell.*, c.GTK_OVERFLOW_HIDDEN);
-            c.gtk_widget_add_css_class(cell.*, "tpz-folder-cover");
-            any = true;
-        } else {
-            cell.* = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
-            c.gtk_widget_add_css_class(cell.*, "tpz-folder-slot");
-        }
+    c.gtk_box_append(cast(*c.GtkBox, back), tab);
+    const body = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
+    c.gtk_widget_add_css_class(body, "tpz-folder");
+    c.gtk_widget_set_vexpand(body, 1);
+    c.gtk_box_append(cast(*c.GtkBox, back), body);
+    c.gtk_overlay_set_child(cast(*c.GtkOverlay, shape), back);
+
+    const fan: *Fan = @ptrCast(@alignCast(c.g_malloc0(@sizeOf(Fan)) orelse return shape));
+    fan.* = .{ .shape = shape, .w = w, .h = h, .front = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0) };
+    c.g_object_set_data_full(@ptrCast(shape), FAN_KEY, fan, &Fan.free);
+
+    var textures: [4]*c.GdkTexture = undefined;
+    for (f.samples) |sample| {
+        const path = sample orelse break;
+        textures[fan.n] = covers.load(path, .cover) orelse continue;
+        fan.n += 1;
     }
-    if (any) {
-        for (cells, 0..) |cell, i| c.gtk_grid_attach(grid, cell, @intCast(i % 2), @intCast(i / 2), 1, 1);
-    } else {
-        for (cells) |cell| _ = c.g_object_ref_sink(cell);
-        for (cells) |cell| c.g_object_unref(cell);
-        const icon = c.gtk_image_new_from_icon_name("folder-symbolic");
-        c.gtk_image_set_pixel_size(cast(*c.GtkImage, icon), @divTrunc(w, 2));
-        c.gtk_widget_set_hexpand(icon, 1);
-        c.gtk_widget_set_vexpand(icon, 1);
-        c.gtk_grid_attach(grid, icon, 0, 0, 1, 1);
+    const n = fan.n;
+    defer for (textures[0..n]) |t| c.g_object_unref(t);
+    const inner_w = w - 2 * pad;
+    const paper_w = @divTrunc(inner_w * @as(c_int, if (n < 2) 84 else 74), 100);
+    // Fanned: spread across the folder, the first on the left
+    const step = if (n < 2) 0 else @divTrunc(inner_w - paper_w, @as(c_int, @intCast(n - 1)));
+    // Stacked: each behind the first this much further up and right
+    const offset = 4;
+    const stack_left = pad + @divTrunc(inner_w - paper_w - offset * @as(c_int, @intCast(@max(n, 1) - 1)), 2);
+    // The first in front: added last
+    var i = n;
+    while (i > 0) {
+        i -= 1;
+        const t = textures[i];
+        const aspect = @as(f32, @floatFromInt(c.gdk_texture_get_height(t))) / @as(f32, @floatFromInt(c.gdk_texture_get_width(t)));
+        const k: c_int = @intCast(i);
+        const paper_h = @min(@as(c_int, @intFromFloat(@as(f32, @floatFromInt(paper_w)) * aspect)), body_h - 2 * pad);
+        const paper = c.gtk_picture_new_for_paintable(cast(*c.GdkPaintable, t));
+        c.gtk_picture_set_content_fit(cast(*c.GtkPicture, paper), c.GTK_CONTENT_FIT_COVER);
+        c.gtk_widget_set_overflow(paper, c.GTK_OVERFLOW_HIDDEN);
+        c.gtk_widget_add_css_class(paper, "tpz-folder-cover");
+        const bottom = h - pad;
+        fan.papers[i] = paper;
+        fan.stacked[i] = .{ stack_left + k * offset, bottom - paper_h - k * offset, paper_w, paper_h };
+        fan.fanned[i] = .{ pad + k * step, bottom - paper_h - pad, paper_w, paper_h };
+        c.gtk_overlay_add_overlay(cast(*c.GtkOverlay, shape), paper);
+    }
+    fan.front_stacked = if (n == 0) body_h - pad else @divTrunc(body_h * 3, 8);
+    fan.front_fanned = if (n == 0) fan.front_stacked else @divTrunc(body_h, 5);
+    c.gtk_widget_add_css_class(fan.front, "tpz-folder-front");
+    c.gtk_overlay_add_overlay(cast(*c.GtkOverlay, shape), fan.front);
+    ui.connect(shape, "get-child-position", &Fan.place, fan);
+    if (n > 0) {
+        const motion = c.gtk_event_controller_motion_new();
+        ui.connect(motion, "enter", &Fan.onEnter, fan);
+        ui.connect(motion, "leave", &Fan.onLeave, fan);
+        c.gtk_widget_add_controller(shape, motion);
     }
     return shape;
 }
+
+const FAN_KEY = "tpz-fan";
+
+/// A folder card's papers and front, placed between stacked and fanned by `t`
+const Fan = struct {
+    shape: *c.GtkWidget,
+    w: c_int,
+    h: c_int,
+    front: *c.GtkWidget,
+    front_stacked: c_int = 0,
+    front_fanned: c_int = 0,
+    n: usize = 0,
+    papers: [4]?*c.GtkWidget = @splat(null),
+    /// x, y, width, height
+    stacked: [4][4]c_int = undefined,
+    fanned: [4][4]c_int = undefined,
+    /// 0 stacked, 1 fanned
+    t: f64 = 0,
+    animation: ?*c.AdwAnimation = null,
+
+    const fan_ms = 220.0;
+
+    fn free(data: ?*anyopaque) callconv(.c) void {
+        const self: *Fan = @ptrCast(@alignCast(data orelse return));
+        if (self.animation) |a| c.g_object_unref(a);
+        c.g_free(self);
+    }
+
+    fn lerp(self: *const Fan, a: c_int, b: c_int) c_int {
+        return a + @as(c_int, @intFromFloat(@round(@as(f64, @floatFromInt(b - a)) * self.t)));
+    }
+
+    /// The overlay's children where `t` has them; a picture would ask for its texture's size
+    fn place(_: *c.GtkOverlay, widget: *c.GtkWidget, alloc: *c.GdkRectangle, data: ?*anyopaque) callconv(.c) c.gboolean {
+        const self: *Fan = @ptrCast(@alignCast(data orelse return 0));
+        if (widget == self.front) {
+            const fh = self.lerp(self.front_stacked, self.front_fanned);
+            alloc.* = .{ .x = 0, .y = self.h - fh, .width = self.w, .height = fh };
+            return 1;
+        }
+        for (self.papers[0..self.n], self.stacked[0..self.n], self.fanned[0..self.n]) |paper, a, b| {
+            if (paper != widget) continue;
+            alloc.* = .{ .x = self.lerp(a[0], b[0]), .y = self.lerp(a[1], b[1]), .width = a[2], .height = a[3] };
+            return 1;
+        }
+        return 0;
+    }
+
+    fn to(self: *Fan, target: f64) void {
+        const span = @abs(target - self.t);
+        if (span == 0) return;
+        const animation = self.animation orelse blk: {
+            const animation_target = c.adw_callback_animation_target_new(&onValue, self, null);
+            const a = c.adw_timed_animation_new(self.shape, 0, 1, 1, animation_target);
+            c.adw_timed_animation_set_easing(cast(*c.AdwTimedAnimation, a), c.ADW_EASE_OUT_CUBIC);
+            self.animation = a;
+            break :blk a;
+        };
+        const timed = cast(*c.AdwTimedAnimation, animation);
+        c.adw_timed_animation_set_value_from(timed, self.t);
+        c.adw_timed_animation_set_value_to(timed, target);
+        c.adw_timed_animation_set_duration(timed, @intFromFloat(@max(fan_ms * span, 1.0)));
+        c.adw_animation_play(animation);
+    }
+
+    fn onValue(value: f64, data: ?*anyopaque) callconv(.c) void {
+        const self: *Fan = @ptrCast(@alignCast(data orelse return));
+        self.t = value;
+        c.gtk_widget_queue_allocate(self.shape);
+    }
+
+    fn onEnter(_: *c.GtkEventControllerMotion, _: f64, _: f64, data: ?*anyopaque) callconv(.c) void {
+        const self: *Fan = @ptrCast(@alignCast(data orelse return));
+        self.to(1);
+    }
+
+    fn onLeave(_: *c.GtkEventControllerMotion, data: ?*anyopaque) callconv(.c) void {
+        const self: *Fan = @ptrCast(@alignCast(data orelse return));
+        self.to(0);
+    }
+};
 
 // ---- Filter and sort ----
 
