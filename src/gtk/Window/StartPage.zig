@@ -97,6 +97,37 @@ has_listable: bool = false,
 present: [recents.max]bool = @splat(false),
 filter: Filter = .all,
 sort: Sort = .recent,
+/// The selected document's details being read, as the collection hasn't
+reading: ?*DetailsRead = null,
+
+/// A document's details read in the background, for the sidebar
+const DetailsRead = struct {
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    /// Owned
+    path: [:0]u8,
+    /// Null once the start page went, or another document was selected
+    owner: ?*StartPage,
+    details: ?library.Details = null,
+
+    fn run(self: *DetailsRead) void {
+        const probe = library.probe(self.allocator, self.io, self.path, null) catch return;
+        self.details = probe.details;
+    }
+
+    fn done(self: *DetailsRead) void {
+        defer {
+            if (self.details) |d| d.deinit(self.allocator);
+            self.allocator.free(self.path);
+            self.allocator.destroy(self);
+        }
+        const sp = self.owner orelse return;
+        sp.reading = null;
+        // Still selected
+        const row = sp.shownListing().selectedRow() orelse return;
+        if (std.mem.eql(u8, row.path, self.path)) sp.details.showEditable(self.path, self.details);
+    }
+};
 
 pub fn window(self: *StartPage) *Window {
     return @alignCast(@fieldParentPtr("start_page", self));
@@ -611,6 +642,7 @@ fn onSortChanged(action: *c.GSimpleAction, value: ?*c.GVariant, userdata: ?*anyo
 }
 
 pub fn deinit(self: *StartPage) void {
+    if (self.reading) |r| r.owner = null;
     self.details.deinit();
     self.collection.deinit();
     self.recents_list.deinit();
@@ -776,17 +808,28 @@ fn showSelectedIn(self: *StartPage, l: *Listing) void {
 }
 
 /// What `path` says of itself, to change in the sidebar: as the collection read it, else
-/// read now, as a PDF's details read fast
+/// read in the background, as a book is laid out to be read
 fn showEditable(self: *StartPage, path: []const u8) void {
     if (library_index.get(path)) |item| if (item.probed) return self.details.showEditable(path, item.details);
     if (!library.writableByName(path)) return self.details.showEditable(path, null);
     if (self.details.showsEditable(path)) return;
+    if (self.reading) |r| {
+        if (std.mem.eql(u8, r.path, path)) return;
+        r.owner = null;
+        self.reading = null;
+    }
+    // Hidden until read, not to show another document's
+    self.details.showEditable(path, null);
     const w = self.window();
-    const path_z = w.allocator.dupeSentinel(u8, path, 0) catch return;
-    defer w.allocator.free(path_z);
-    const probe = library.probe(w.allocator, w.io, path_z, null) catch return self.details.showEditable(path, null);
-    defer probe.deinit(w.allocator);
-    self.details.showEditable(path, probe.details);
+    const read = w.allocator.create(DetailsRead) catch return;
+    read.* = .{
+        .allocator = w.allocator,
+        .io = w.io,
+        .path = w.allocator.dupeSentinel(u8, path, 0) catch return w.allocator.destroy(read),
+        .owner = self,
+    };
+    self.reading = read;
+    ui.inBackground(DetailsRead, read, DetailsRead.run, DetailsRead.done);
 }
 
 fn selectedCount(self: *StartPage) usize {

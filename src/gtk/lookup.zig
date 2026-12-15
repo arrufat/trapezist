@@ -25,14 +25,13 @@ const log = std.log.scoped(.lookup);
 const filled = writeback.fields;
 
 /// One lookup, from finding the identifier to writing what was found; on the main thread
-/// but while `thread` runs
+/// but for its work in the background
 const Lookup = struct {
     allocator: Allocator,
     io: Io,
     /// Owned
     path: [:0]u8,
     signed: bool,
-    thread: ?std.Thread = null,
     /// What the thread found, for the main thread once it's done
     found_id: ?library.Identifier = null,
     id_buf: [256]u8 = undefined,
@@ -41,7 +40,6 @@ const Lookup = struct {
     entry: ?*c.AdwEntryRow = null,
 
     fn deinit(self: *Lookup) void {
-        if (self.thread) |t| t.join();
         if (self.result) |r| if (r) |d| d.deinit(self.allocator) else |_| {};
         self.allocator.free(self.path);
         self.allocator.destroy(self);
@@ -49,24 +47,7 @@ const Lookup = struct {
 
     /// `work` on a thread, then `then` on the main thread
     fn spawn(self: *Lookup, comptime work: fn (*Lookup) void, comptime then: fn (*Lookup) void) void {
-        const S = struct {
-            fn run(l: *Lookup) void {
-                work(l);
-                _ = c.g_idle_add(&done, l);
-            }
-            fn done(data: ?*anyopaque) callconv(.c) c.gboolean {
-                const l: *Lookup = @ptrCast(@alignCast(data orelse return 0));
-                if (l.thread) |t| t.join();
-                l.thread = null;
-                then(l);
-                return 0;
-            }
-        };
-        self.thread = std.Thread.spawn(.{}, S.run, .{self}) catch {
-            work(self);
-            then(self);
-            return;
-        };
+        ui.inBackground(Lookup, self, work, then);
     }
 };
 

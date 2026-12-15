@@ -337,6 +337,27 @@ pub fn fileModified(path: [:0]const u8) ?i64 {
     return c.g_date_time_to_unix(time);
 }
 
+/// `work(ctx)` on a thread of its own, then `then(ctx)` on the main thread; both at once if
+/// no thread can be had. `ctx` must live until `then` runs
+pub fn inBackground(comptime T: type, ctx: *T, comptime work: fn (*T) void, comptime then: fn (*T) void) void {
+    const S = struct {
+        fn run(t: *T) void {
+            work(t);
+            _ = c.g_idle_add(&done, t);
+        }
+        fn done(data: ?*anyopaque) callconv(.c) c.gboolean {
+            then(cast(*T, data.?));
+            return 0;
+        }
+    };
+    const thread = std.Thread.spawn(.{}, S.run, .{ctx}) catch {
+        work(ctx);
+        then(ctx);
+        return;
+    };
+    thread.detach();
+}
+
 /// The folder `path` goes in, made if missing, for the user alone; false if it can't be
 pub fn makeParentDir(path: []const u8) bool {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
