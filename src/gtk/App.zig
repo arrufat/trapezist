@@ -14,6 +14,10 @@ const mupdf = @import("core").mupdf;
 const signing = @import("core").signing;
 const App = @This();
 
+/// Debug builds are an app of their own, for one to run beside the installed app rather than
+/// hand it their files
+const app_id = if (builtin.mode == .debug) "io.arrufat.trapezist.Devel" else "io.arrufat.trapezist";
+
 allocator: Allocator,
 io: Io,
 
@@ -25,8 +29,10 @@ pub fn run(allocator: Allocator, io: Io, argv: [][*:0]u8) u8 {
     if (builtin.os.tag == .windows) _ = c.g_setenv("GSETTINGS_BACKEND", "memory", 0);
     // One instance: launched again, it hands its files to the running one, which opens them
     // as tabs. GLib runs it on its own with no session bus to register on.
-    const adw_app = c.adw_application_new("io.arrufat.trapezist", c.G_APPLICATION_HANDLES_OPEN) orelse return 1;
+    const adw_app = c.adw_application_new(app_id, c.G_APPLICATION_HANDLES_OPEN) orelse return 1;
     defer c.g_object_unref(adw_app);
+    // Where style.css and the icons are, whatever the ID
+    c.g_application_set_resource_base_path(ui.cast(*c.GApplication, adw_app), "/io/arrufat/trapezist");
 
     var app_state = App{
         .allocator = allocator,
