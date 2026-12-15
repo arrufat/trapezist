@@ -101,6 +101,8 @@ filter: Filter = .all,
 sort: Sort = .recent,
 /// The selected document's details being read, as the collection hasn't
 reading: ?*DetailsRead = null,
+/// The last document whose details couldn't be read, owned, not to try it on each refresh
+unreadable: ?[:0]u8 = null,
 
 /// A document's details read in the background, for the sidebar
 const DetailsRead = struct {
@@ -125,6 +127,10 @@ const DetailsRead = struct {
         }
         const sp = self.owner orelse return;
         sp.reading = null;
+        if (self.details == null) {
+            if (sp.unreadable) |u| self.allocator.free(u);
+            sp.unreadable = self.allocator.dupeSentinel(u8, self.path, 0) catch null;
+        }
         // Still selected
         const row = sp.shownListing().selectedRow() orelse return;
         if (std.mem.eql(u8, row.path, self.path)) sp.details.showEditable(self.path, self.details);
@@ -644,6 +650,7 @@ fn onSortChanged(action: *c.GSimpleAction, value: ?*c.GVariant, userdata: ?*anyo
 
 pub fn deinit(self: *StartPage) void {
     if (self.reading) |r| r.owner = null;
+    if (self.unreadable) |u| self.window().allocator.free(u);
     self.details.deinit();
     self.collection.deinit();
     self.recents_list.deinit();
@@ -818,6 +825,7 @@ fn showEditable(self: *StartPage, path: []const u8) void {
     if (library_index.get(path)) |item| if (item.probed) return self.details.showEditable(path, item.details);
     if (!library.writableByName(path)) return self.details.showEditable(path, null);
     if (self.details.showsEditable(path)) return;
+    if (self.unreadable) |u| if (std.mem.eql(u8, u, path)) return self.details.showEditable(path, null);
     if (self.reading) |r| {
         if (std.mem.eql(u8, r.path, path)) return;
         r.owner = null;
