@@ -1053,10 +1053,11 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
                 w.showToast(i18n.print(&buf, i18n.trn("Skipped %d PDF signed with this certificate already", "Skipped %d PDFs signed with this certificate already", job.skipped), .{skipped_c}));
             }
             if (job.failed > 0) return w.showToast(i18n.print(&buf, i18n.trn("Signed %d of %d PDF", "Signed %d of %d PDFs", n), .{ ok_c, n_c }));
-            if (n > 1) return if (job.succeeded > 0) w.showToast(i18n.print(&buf, i18n.trn("Signed %d PDF in %s", "Signed %d PDFs in %s", job.succeeded), .{ ok_c, name }));
+            if (n > 1) return if (job.succeeded > 0) w.showWrittenToast(i18n.print(&buf, i18n.trn("Signed %d PDF in %s", "Signed %d PDFs in %s", job.succeeded), .{ ok_c, name }), job.dest, .folder);
             // The copy's signed state, as signing in the document does
-            if (same) session.openCopy(job.dest);
-            w.showToast(if (same) tr("Document signed") else i18n.print(&buf, tr("Saved %s"), .{name}));
+            if (!same) return w.showWrittenToast(i18n.print(&buf, tr("Signed %s"), .{name}), job.dest, .document);
+            session.openCopy(job.dest);
+            w.showToast(tr("Document signed"));
         },
         .export_files => |ex| w.showToast(if (n == 1 and !ex.opts.format.perPage())
             i18n.print(&buf, tr("Exported %s"), .{name})

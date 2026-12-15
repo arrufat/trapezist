@@ -239,6 +239,15 @@ pub fn showInFolder(window: ?*c.GtkWindow, path: [*:0]const u8) void {
     c.gtk_file_launcher_open_containing_folder(launcher, window, null, null, null);
 }
 
+/// Open the file or folder at `path` with its default app
+pub fn launchFile(window: ?*c.GtkWindow, path: [*:0]const u8) void {
+    const file = c.g_file_new_for_path(path);
+    defer c.g_object_unref(file);
+    const launcher = c.gtk_file_launcher_new(file);
+    defer c.g_object_unref(launcher);
+    c.gtk_file_launcher_launch(launcher, window, null, null, null);
+}
+
 pub fn setClipboardText(widget: *c.GtkWidget, text: [*:0]const u8) void {
     c.gdk_clipboard_set_text(c.gtk_widget_get_clipboard(widget), text);
 }
