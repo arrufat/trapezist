@@ -67,9 +67,11 @@ const Element = struct {
 };
 
 /// `xml` with the elements named `name`, as written with its prefix, inside the first
-/// element whose local name is `container`, holding `values`, one element each: the first
-/// keeps its attributes, those beyond are removed, and more are added after it, or before
-/// the container's end if there were none. No values removes them all. Owned.
+/// element whose local name is `container`, holding `values`, one element each, where the
+/// first of them stood, or before the container's end if there were none. An element that
+/// holds a value already is kept as it is; a value changed takes the attributes of one that
+/// is left over, but its file-as, as that sorts the old value. No values removes them all.
+/// Owned.
 pub fn setElements(allocator: Allocator, xml: []const u8, container: []const u8, name: []const u8, values: []const []const u8) Error![]u8 {
     // The container, and where it ends
     var pos: usize = 0;
@@ -119,20 +121,60 @@ pub fn setElements(allocator: Allocator, xml: []const u8, container: []const u8,
         return out.toOwnedSlice(allocator);
     }
 
+    // Which element each value takes: the one holding it already, else one left over
+    const taken = try allocator.alloc(bool, found.items.len);
+    defer allocator.free(taken);
+    @memset(taken, false);
+    const source = try allocator.alloc(?usize, values.len);
+    defer allocator.free(source);
+    const same = try allocator.alloc(bool, values.len);
+    defer allocator.free(same);
+    var escaped: std.ArrayList(u8) = .empty;
+    defer escaped.deinit(allocator);
+    for (values, source, same) |v, *src, *eq| {
+        escaped.clearRetainingCapacity();
+        try appendEscaped(allocator, &escaped, v);
+        src.* = for (found.items, taken, 0..) |e, *t, j| {
+            if (t.* or e.close == null) continue;
+            const text = std.mem.trim(u8, xml[e.open.end..e.close.?.start], " \t\r\n");
+            if (!std.mem.eql(u8, text, escaped.items)) continue;
+            t.* = true;
+            break j;
+        } else null;
+        eq.* = src.* != null;
+    }
+    for (source) |*src| {
+        if (src.* != null) continue;
+        src.* = for (taken, 0..) |*t, j| {
+            if (t.*) continue;
+            t.* = true;
+            break j;
+        } else null;
+    }
+
     var copied: usize = 0;
     for (found.items, 0..) |e, i| {
         const before = xml[copied..e.open.start];
         if (i == 0 and values.len > 0) {
             try out.appendSlice(allocator, before);
-            // Its start tag, attributes kept
-            const tag_text = xml[e.open.start..e.open.end];
-            if (e.close == null) {
-                try out.appendSlice(allocator, std.mem.trimEnd(u8, tag_text[0 .. tag_text.len - 2], " \t\r\n"));
-                try out.append(allocator, '>');
-            } else try out.appendSlice(allocator, tag_text);
-            try appendEscaped(allocator, &out, values[0]);
-            try out.print(allocator, "</{s}>", .{name});
-            for (values[1..]) |v| try appendElement(allocator, &out, ind, name, v);
+            for (values, source, same, 0..) |v, src, eq, n| {
+                if (n > 0) try out.appendSlice(allocator, ind);
+                const old = found.items[src orelse {
+                    try appendElement(allocator, &out, "", name, v);
+                    continue;
+                }];
+                if (eq) {
+                    try out.appendSlice(allocator, xml[old.open.start..old.end()]);
+                    continue;
+                }
+                // Its start tag, attributes kept
+                var tag_text = xml[old.open.start..old.open.end];
+                if (old.close == null) tag_text = std.mem.trimEnd(u8, tag_text[0 .. tag_text.len - 2], " \t\r\n");
+                try appendWithout(allocator, &out, tag_text, "file-as");
+                if (old.close == null) try out.append(allocator, '>');
+                try appendEscaped(allocator, &out, v);
+                try out.print(allocator, "</{s}>", .{name});
+            }
         } else {
             // Gone, with the space it stood in
             try out.appendSlice(allocator, std.mem.trimEnd(u8, before, " \t\r\n"));
@@ -141,6 +183,35 @@ pub fn setElements(allocator: Allocator, xml: []const u8, container: []const u8,
     }
     try out.appendSlice(allocator, xml[copied..]);
     return out.toOwnedSlice(allocator);
+}
+
+/// `tag`, a start tag without its ">" if empty, less the attributes whose local name is
+/// `attribute`
+fn appendWithout(allocator: Allocator, out: *std.ArrayList(u8), tag: []const u8, attribute: []const u8) Allocator.Error!void {
+    var i: usize = 1;
+    while (i < tag.len and !std.ascii.isWhitespace(tag[i]) and tag[i] != '>' and tag[i] != '/') : (i += 1) {}
+    try out.appendSlice(allocator, tag[0..i]);
+    while (i < tag.len) {
+        const space_start = i;
+        while (i < tag.len and std.ascii.isWhitespace(tag[i])) : (i += 1) {}
+        const name_start = i;
+        while (i < tag.len and tag[i] != '=' and !std.ascii.isWhitespace(tag[i]) and tag[i] != '>' and tag[i] != '/') : (i += 1) {}
+        const attr_name = tag[name_start..i];
+        // Its value, quoted
+        while (i < tag.len and (tag[i] == '=' or std.ascii.isWhitespace(tag[i]))) : (i += 1) {}
+        if (attr_name.len > 0 and i < tag.len and (tag[i] == '"' or tag[i] == '\'')) {
+            const quote = tag[i];
+            i = (std.mem.findScalarPos(u8, tag, i + 1, quote) orelse tag.len - 1) + 1;
+        }
+        if (attr_name.len == 0) {
+            // ">" and what may stand before it
+            try out.appendSlice(allocator, tag[space_start..]);
+            return;
+        }
+        const colon = std.mem.findScalarLast(u8, attr_name, ':');
+        const local = if (colon) |c| attr_name[c + 1 ..] else attr_name;
+        if (!std.mem.eql(u8, local, attribute)) try out.appendSlice(allocator, tag[space_start..i]);
+    }
 }
 
 /// From the line break before `at` to it, if only spaces stand between; else nothing
@@ -253,4 +324,22 @@ test "an empty element takes its value, and one on a single line its siblings' p
     const added = try setElements(a, "<ComicInfo><Series>S</Series></ComicInfo>", "ComicInfo", "Writer", &.{"W"});
     defer a.free(added);
     try std.testing.expectEqualStrings("<ComicInfo><Series>S</Series><Writer>W</Writer></ComicInfo>", added);
+}
+
+test "elements holding a value already are kept, attributes and all" {
+    const a = std.testing.allocator;
+    const xml =
+        \\<metadata>
+        \\  <dc:creator opf:role="aut" opf:file-as="Müller, Anna">Anna Müller</dc:creator>
+        \\  <dc:creator id="b" opf:file-as="Ng, Ben">Ben Ng</dc:creator>
+        \\</metadata>
+    ;
+    const out = try setElements(a, xml, "metadata", "dc:creator", &.{ "Ben Ng", "Cleo Park" });
+    defer a.free(out);
+    try std.testing.expectEqualStrings(
+        \\<metadata>
+        \\  <dc:creator id="b" opf:file-as="Ng, Ben">Ben Ng</dc:creator>
+        \\  <dc:creator opf:role="aut">Cleo Park</dc:creator>
+        \\</metadata>
+    , out);
 }

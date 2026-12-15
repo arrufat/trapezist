@@ -58,7 +58,7 @@ pub fn write(allocator: Allocator, io: std.Io, fz: *mupdf.Context, path: [:0]con
         allocator.free(xml);
         xml = next;
     }
-    try archive.rewrite(io, fz, path, &.{.{ .name = entry_name, .data = xml }});
+    try archive.rewrite(allocator, io, path, &.{.{ .name = entry_name, .data = xml }});
 }
 
 /// What a library lists of a comic; each null if missing

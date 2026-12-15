@@ -87,36 +87,76 @@ pub fn write(allocator: Allocator, io: std.Io, fz: *mupdf.Context, path: [:0]con
     if (found.len > prefix_buf.len) return error.NoContainer;
     const prefix = prefix_buf[0..found.len];
     @memcpy(prefix, found);
-    var subjects_buf: [64][]const u8 = undefined;
-    const fields = [_]struct { []const u8, ?[]const u8 }{
-        .{ "title", values.title },
-        .{ "creator", values.author },
-        .{ "description", values.description },
+    // What the book says now, to know its names whole, commas and all
+    var arena: std.heap.ArenaAllocator = .init(allocator);
+    defer arena.deinit();
+    const parsed = mupdf.parseXml(fz, opf, false) catch return error.OpenFailed;
+    defer mc.fz_drop_xml(fz, parsed);
+    const meta = mc.fz_xml_find_dfs(mc.fz_xml_root(parsed), "metadata", null, null) orelse mc.fz_xml_root(parsed);
+
+    const fields = [_]struct { [:0]const u8, ?[]const u8, bool }{
+        .{ "title", values.title, false },
+        .{ "creator", values.author, true },
+        .{ "description", values.description, false },
+        .{ "subject", values.subjects, true },
     };
+    var list_buf: [64][]const u8 = undefined;
     for (fields) |f| {
         const value = f[1] orelse continue;
         const name = std.fmt.bufPrint(&name_buf, "{s}:{s}", .{ prefix, f[0] }) catch return error.OpenFailed;
         const trimmed = std.mem.trim(u8, value, " \t\r\n");
-        const one: []const []const u8 = if (trimmed.len > 0) &.{trimmed} else &.{};
-        const next = try xml_edit.setElements(allocator, opf, "metadata", name, one);
+        const list: []const []const u8 = if (f[2])
+            list_buf[0..splitList(trimmed, try texts(arena.allocator(), meta, f[0]), &list_buf)]
+        else if (trimmed.len > 0) &.{trimmed} else &.{};
+        const next = try xml_edit.setElements(allocator, opf, "metadata", name, list);
         allocator.free(opf);
         opf = next;
     }
-    if (values.subjects) |list| {
-        var n: usize = 0;
-        var it = std.mem.tokenizeAny(u8, list, ",;");
-        while (it.next()) |s| {
-            const t = std.mem.trim(u8, s, " \t\r\n");
-            if (t.len == 0 or n == subjects_buf.len) continue;
-            subjects_buf[n] = t;
-            n += 1;
-        }
-        const name = std.fmt.bufPrint(&name_buf, "{s}:subject", .{prefix}) catch return error.OpenFailed;
-        const next = try xml_edit.setElements(allocator, opf, "metadata", name, subjects_buf[0..n]);
-        allocator.free(opf);
-        opf = next;
+    try archive.rewrite(allocator, io, path, &.{.{ .name = opf_name, .data = opf }});
+}
+
+/// The trimmed text of each element `tag` under `parent`, those empty left out
+fn texts(arena: Allocator, parent: ?*mc.fz_xml, tag: [*:0]const u8) Allocator.Error![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    var element = mc.fz_xml_find_dfs(parent, tag, null, null);
+    while (element) |e| : (element = mc.fz_xml_find_next_dfs_top(e, tag, null, null, parent)) {
+        var text: std.ArrayList(u8) = .empty;
+        try appendText(arena, &text, e);
+        const t = std.mem.trim(u8, text.items, " \t\r\n");
+        if (t.len > 0) try out.append(arena, t);
     }
-    try archive.rewrite(io, fz, path, &.{.{ .name = opf_name, .data = opf }});
+    return out.items;
+}
+
+/// `list`'s entries, separated by commas or semicolons, into `out`; how many. Those `known`
+/// are taken whole, so that "Müller, Anna" stays one name
+fn splitList(list: []const u8, known: []const []const u8, out: [][]const u8) usize {
+    var n: usize = 0;
+    var rest = list;
+    while (n < out.len) {
+        rest = std.mem.trimStart(u8, rest, " \t\r\n,;");
+        if (rest.len == 0) break;
+        const whole = for (known) |k| {
+            if (std.mem.startsWith(u8, rest, k) and (rest.len == k.len or std.mem.findScalar(u8, ",;", rest[k.len]) != null)) break k;
+        } else null;
+        const entry = whole orelse rest[0 .. std.mem.findAny(u8, rest, ",;") orelse rest.len];
+        rest = rest[entry.len..];
+        const t = std.mem.trim(u8, entry, " \t\r\n");
+        if (t.len == 0) continue;
+        out[n] = t;
+        n += 1;
+    }
+    return n;
+}
+
+test "a list splits at commas and semicolons, but for the entries known" {
+    var out: [8][]const u8 = undefined;
+    const n = splitList("Müller, Anna, Ben Ng; Cleo", &.{"Müller, Anna"}, &out);
+    try std.testing.expectEqual(@as(usize, 3), n);
+    try std.testing.expectEqualStrings("Müller, Anna", out[0]);
+    try std.testing.expectEqualStrings("Ben Ng", out[1]);
+    try std.testing.expectEqualStrings("Cleo", out[2]);
+    try std.testing.expectEqual(@as(usize, 2), splitList("Müller, Annabel", &.{"Müller, Anna"}, &out));
 }
 
 /// The package file, parsed

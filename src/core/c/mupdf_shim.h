@@ -115,12 +115,7 @@ extern "C" {
     GET(fz_archive *, fz_open_archive, (fz_context *fz, const char *path), (fz, path)) \
     GET(fz_buffer *, fz_read_archive_entry, (fz_context *fz, fz_archive *arch, const char *name), (fz, arch, name)) \
     GET(fz_xml *, fz_parse_xml, (fz_context *fz, fz_buffer *buf, int preserve_white), (fz, buf, preserve_white)) \
-    GET(int, fz_count_archive_entries, (fz_context *fz, fz_archive *arch), (fz, arch)) \
     GET(int, fz_has_archive_entry, (fz_context *fz, fz_archive *arch, const char *name), (fz, arch, name)) \
-    GET(const char *, fz_list_archive_entry, (fz_context *fz, fz_archive *arch, int idx), (fz, arch, idx)) \
-    GET(fz_zip_writer *, fz_new_zip_writer, (fz_context *fz, const char *filename), (fz, filename)) \
-    DO(fz_write_zip_entry, (fz_context *fz, fz_zip_writer *zip, const char *name, fz_buffer *buf, int compress), (fz, zip, name, buf, compress)) \
-    DO(fz_close_zip_writer, (fz_context *fz, fz_zip_writer *zip), (fz, zip)) \
     GET(char *, fz_format_link_uri, (fz_context *fz, fz_document *doc, fz_link_dest dest), (fz, doc, dest)) \
     GET(pdf_obj *, pdf_new_dest_from_link, (fz_context *fz, pdf_document *doc, const char *uri, int is_remote), (fz, doc, uri, is_remote)) \
     GET(fz_stream *, pdf_open_contents_stream, (fz_context *fz, pdf_document *doc, pdf_obj *obj), (fz, doc, obj)) \

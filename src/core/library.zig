@@ -559,6 +559,8 @@ const tests = @import("Document/tests.zig");
 test {
     _ = lookup;
     _ = @import("Document/xml_edit.zig");
+    _ = @import("Document/archive.zig");
+    _ = epub;
 }
 
 test "a DOI or arXiv identifier is found in text, less the punctuation after it" {
@@ -742,6 +744,12 @@ test "an EPUB's details are written into its package, the rest of the book kept"
     defer q.deinit(alloc);
     try std.testing.expect(q.details.keywords == null);
     try std.testing.expectEqualStrings("Zoë", q.details.author.?);
+
+    // Each author an element of their own
+    try write(alloc, io, path, &.{.{ .field = .author, .value = "Zoë; Ann Lee" }});
+    const r = try probe(alloc, io, path, null);
+    defer r.deinit(alloc);
+    try std.testing.expectEqualStrings("Zoë, Ann Lee", r.details.author.?);
 }
 
 test "a comic's details are written into its ComicInfo.xml, made if missing" {
