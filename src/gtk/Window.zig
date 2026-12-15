@@ -18,6 +18,8 @@ const JumpHistory = @import("Window/JumpHistory.zig");
 const Sidebar = @import("Sidebar.zig");
 const Annotator = @import("Annotator.zig");
 const Session = @import("Window/Session.zig");
+const Tab = @import("Window/Tab.zig");
+const Tabs = @import("Window/Tabs.zig");
 const ImageActions = @import("Window/ImageActions.zig");
 const TableActions = @import("Window/TableActions.zig");
 const FormDataActions = @import("Window/FormDataActions.zig");
@@ -131,9 +133,12 @@ sidebar: *Sidebar,
 /// Organize Pages, shown in place of the page view
 page_grid: *PageGrid,
 
+/// The shown tab's document; the other tabs keep theirs
 doc: ?*Document = null,
 renderer: ?*Renderer = null,
-session: Session = .{},
+/// The shown tab, or with no document the start page's, which the next document opens in
+tab: *Tab,
+tabs: Tabs,
 annotator: Annotator = .{},
 selection: TextSelection = .{},
 images: ImageActions = .{},
@@ -163,6 +168,9 @@ page_info_idle: c.guint = 0,
 position_timer: c.guint = 0,
 /// The page whose picture the start page shows on hover, for this document
 pictured_page: ?usize = null,
+/// Where reading was asked to go back to before the pages were first on screen, which is
+/// where they are till then: a document opened with others, before the window shows
+unshown_position: ?recents.Position = null,
 /// Where the primary-button drag began (widget px)
 press_x: f64 = 0.0,
 press_y: f64 = 0.0,
@@ -301,6 +309,8 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.adw_header_bar_pack_end(header_bar, progress.widget());
 
     c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, header_bar));
+    const tabs: Tabs = .create();
+    c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, tabs.bar));
     // Annotation tools while annotating in a narrow window; wide, they sit right of the pages
     c.adw_toolbar_view_add_bottom_bar(toolbar_view, annot_bar.widget());
     c.adw_toolbar_view_set_bottom_bar_style(toolbar_view, c.ADW_TOOLBAR_RAISED);
@@ -359,6 +369,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     };
     const canvas = Canvas.create(cb, self);
     ui.setAccessibleLabel(canvas, tr("Pages"));
+    connect(canvas, "map", &onCanvasMap, self);
 
     const scrolled: *c.GtkScrolledWindow = cast(*c.GtkScrolledWindow, c.gtk_scrolled_window_new());
     c.gtk_scrolled_window_set_policy(scrolled, c.GTK_POLICY_AUTOMATIC, c.GTK_POLICY_AUTOMATIC);
@@ -392,6 +403,8 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     const stack_overlay = c.gtk_overlay_new();
     c.gtk_overlay_set_child(cast(*c.GtkOverlay, stack_overlay), cast(*c.GtkWidget, stack));
     c.gtk_overlay_add_overlay(cast(*c.GtkOverlay, stack_overlay), page_zoom.widget);
+    // Hidden: the tab bar's, as the view shows the shown tab's document
+    c.gtk_overlay_add_overlay(cast(*c.GtkOverlay, stack_overlay), cast(*c.GtkWidget, tabs.view));
     c.adw_toolbar_view_set_content(toolbar_view, stack_overlay);
     c.adw_overlay_split_view_set_content(split_view, cast(*c.GtkWidget, toolbar_view));
     c.adw_toast_overlay_set_child(toast_overlay, cast(*c.GtkWidget, split_view));
@@ -437,7 +450,11 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .thumbs = ui.TextureCache.init(allocator, THUMB_CACHE_BYTES),
         .history = JumpHistory.init(allocator),
         .find = Find.init(allocator),
+        .tab = undefined,
+        .tabs = tabs,
     };
+    self.tab = try Tab.create(self);
+    self.tabs.connect();
     self.find.connect();
     self.progress.connect();
     self.syncLayoutToggles();
@@ -473,12 +490,13 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     connect(overlay_motion, "leave", &onOverlayLeave, self);
     // First, as the session's handler may stop the close to ask about unsaved changes
     connect(win, "close-request", &onCloseSaveSize, null);
-    connect(win, "close-request", &Session.onCloseRequest, &self.session);
+    connect(win, "close-request", &Tabs.onCloseRequest, &self.tabs);
     connect(win, "destroy", &onWindowDestroy, self);
 
     // Single-key shortcuts are skipped when an editable entry has focus
     ui.onKey(win, false, &onKeyPressed, self);
     c.gtk_widget_add_controller(cast(*c.GtkWidget, win), shortcuts.editingController());
+    c.gtk_widget_add_controller(cast(*c.GtkWidget, win), shortcuts.tabsController());
     ui.onKey(canvas, true, &onCanvasKey, self);
     c.gtk_widget_add_controller(canvas, shortcuts.viewController());
 
@@ -537,15 +555,29 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
 
     // Drag-and-drop documents onto window
     const drop_target: *c.GtkDropTarget = c.gtk_drop_target_new(c.g_file_get_type(), c.GDK_ACTION_COPY).?;
-    connect(drop_target, "drop", &Session.onFileDrop, &self.session);
+    connect(drop_target, "drop", &Tabs.onFileDrop, &self.tabs);
     c.gtk_widget_add_controller(cast(*c.GtkWidget, win), cast(*c.GtkEventController, drop_target));
 
     c.gtk_window_present(cast(*c.GtkWindow, win));
     return self;
 }
 
-/// Show `new_doc`, just opened; `keep` is the scroll position to keep when reloading.
-pub fn showDocument(self: *Window, new_doc: *Document, keep: ?geometry.ScrollPos) void {
+/// How a document comes to be shown
+pub const Shown = union(enum) {
+    /// Just opened, from its start
+    opened,
+    /// Opened again, at the scroll position it had
+    reloaded: geometry.ScrollPos,
+    /// Its tab selected again, back where reading was
+    switched: ?recents.Position,
+};
+
+/// Show `new_doc`, the shown tab's
+pub fn showDocument(self: *Window, new_doc: *Document, how: Shown) void {
+    const keep: ?geometry.ScrollPos = switch (how) {
+        .reloaded => |pos| pos,
+        else => null,
+    };
     self.doc = new_doc;
     new_doc.on_change = .{ .context = self, .func = onDocChanged };
     self.layout.setPages(new_doc.page_sizes) catch |err| {
@@ -586,20 +618,27 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?geometry.ScrollPos
     const from_start = c.gtk_stack_get_visible_child(self.stack) == cast(*c.GtkWidget, self.start_page.root);
     c.gtk_stack_set_visible_child_full(self.stack, "viewer", if (from_start) c.GTK_STACK_TRANSITION_TYPE_CROSSFADE else c.GTK_STACK_TRANSITION_TYPE_NONE);
     Canvas.setVirtualSize(self.canvas, self.layout.total_width, self.layout.total_height);
-    if (keep) |pos| {
-        self.scrollToView(pos.x, pos.y, null);
-    } else {
-        self.scrollToView(0.0, 0.0, 0);
-        // Briefly show the floating controls so a new document reveals them
-        self.showFloating();
-        self.hideFloatingLater(2000);
+    switch (how) {
+        .reloaded => |pos| self.scrollToView(pos.x, pos.y, null),
+        .opened => {
+            self.scrollToView(0.0, 0.0, 0);
+            // Briefly show the floating controls so a new document reveals them
+            self.showFloating();
+            self.hideFloatingLater(2000);
+        },
+        .switched => |pos| if (pos) |p| self.showReadingPosition(p) else self.scrollToView(0.0, 0.0, 0),
     }
+    const y = switch (how) {
+        .reloaded => |pos| pos.y,
+        .opened => 0.0,
+        .switched => |pos| if (pos) |p| self.anchorScrollY(.{ .page = @min(p.page, self.layout.pageCount() -| 1), .fraction = p.fraction }) else 0.0,
+    };
 
     self.last_reported_page = std.math.maxInt(usize);
     self.sidebar.loadDocument(new_doc, self.renderer.?, self.surface_scale);
-    if (self.session.path) |p| self.sidebar.signatures.check(self.io, p, self.session.password, keep == null);
-    self.updatePageIndicator(if (keep) |pos| pos.y else 0.0);
-    self.updateChapter(if (keep) |pos| pos.y else 0.0);
+    if (self.tab.session.path) |p| self.sidebar.signatures.check(self.io, p, self.tab.session.password, how == .opened);
+    self.updatePageIndicator(y);
+    self.updateChapter(y);
     self.updateZoomLabel();
     self.scheduleVisibleRenders();
     Canvas.queueDraw(self.canvas);
@@ -609,6 +648,7 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?geometry.ScrollPos
     self.comparing.documentShown();
 }
 
+/// Close the shown tab's document and forget its file
 pub fn closeDocument(self: *Window, update_ui: bool) void {
     // They read this document's pages
     self.tools.exporting.stop(update_ui);
@@ -617,17 +657,36 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
     if (self.signing) |s| s.release(update_ui);
     if (self.removing) |r| r.release(update_ui);
     self.comparing.documentClosed();
-    // The Properties dialog edits this document, so close it first
+    if (update_ui) self.leaveDocumentModes() else self.page_grid.close();
+    // The window is torn down by now without `update_ui`: its close request saved it
+    if (update_ui) self.savePosition() else self.cancelSavePosition();
+    self.tab.session.forget();
+    self.history.clear();
+    if (self.detachDocument(update_ui)) |d| d.deinit();
+}
+
+/// Close the Properties dialog and leave Organize Pages, which work on the shown document
+pub fn leaveDocumentModes(self: *Window) void {
+    self.closeProperties();
+    self.leaveOrganize(null);
+}
+
+/// The Properties dialog edits the shown document
+fn closeProperties(self: *Window) void {
     if (self.properties_dialog) |dialog| {
         c.g_object_remove_weak_pointer(@ptrCast(dialog), @ptrCast(&self.properties_dialog));
         self.properties_dialog = null;
         c.gtk_window_close(dialog);
     }
-    if (update_ui) self.leaveOrganize(null) else self.page_grid.close();
-    // The window is torn down by now without `update_ui`: its close request saved it
-    if (update_ui) self.savePosition() else self.cancelSavePosition();
+}
+
+/// The shown document out of the view, with what was picked or typed on it, for the
+/// caller to keep or close
+pub fn detachDocument(self: *Window, update_ui: bool) ?*Document {
+    self.closeProperties();
+    self.cancelSavePosition();
     self.pictured_page = null;
-    self.session.forget();
+    self.unshown_position = null;
     if (self.context_link_uri) |uri| {
         self.allocator.free(uri);
         self.context_link_uri = null;
@@ -649,7 +708,6 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
     self.sidebar.clear(update_ui);
     // Torn down with the window otherwise
     if (update_ui) self.dismissSignedToast() else self.signed_toast = null;
-    self.history.clear();
     if (self.hover != .none) {
         self.hover = .none;
         if (update_ui) {
@@ -663,10 +721,9 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
     self.cache.clear();
     self.thumbs.clear();
     self.layout.clear();
-    if (self.doc) |d| {
-        d.deinit();
-        self.doc = null;
-    }
+    const doc = self.doc;
+    self.doc = null;
+    return doc;
 }
 
 /// Close the document for the start page, where it is now first
@@ -675,13 +732,19 @@ pub fn backToStart(self: *Window) void {
     self.comparing.stop();
     // Drawn while the document is open, to shrink into its card
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const path: ?[]const u8 = if (self.session.path) |p| blk: {
+    const path: ?[]const u8 = if (self.tab.session.path) |p| blk: {
         @memcpy(path_buf[0..p.len], p);
         break :blk path_buf[0..p.len];
     } else null;
     const zoom_from = self.page_zoom.pageInView();
     const zoom_texture = if (zoom_from != null and path != null) self.pageInViewTexture() else null;
     self.closeDocument(true);
+    self.showStart(path, zoom_texture, zoom_from);
+}
+
+/// The start page in place of the view; `path`, the document just closed, listed first,
+/// its page in view shrinking from `zoom_from` into its card
+pub fn showStart(self: *Window, path: ?[]const u8, zoom_texture: ?*c.GdkTexture, zoom_from: ?c.graphene_rect_t) void {
     c.gtk_toggle_button_set_active(self.annot_bar.toggle, 0);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_bar.toggle), 0);
     c.adw_window_title_set_subtitle(self.window_title, "");
@@ -735,7 +798,7 @@ pub fn syncToolActions(self: *Window) void {
     } else {
         menus.enableForFiles(self.window);
     }
-    ui.setActionEnabled(cast(*c.GActionMap, self.window), "save", self.session.dirty);
+    ui.setActionEnabled(cast(*c.GActionMap, self.window), "save", self.tab.session.dirty);
     if (self.tools.job != null) return menus.disableFileTools(self.window);
     menus.enableFileTools(self.window);
 }
@@ -815,7 +878,7 @@ fn writtenPath(toast: *c.AdwToast) ?[*:0]const u8 {
 
 fn onOpenWritten(toast: *c.AdwToast, data: ?*anyopaque) callconv(.c) void {
     const self = ui.cast(*Window, data.?);
-    self.session.open(std.mem.span(writtenPath(toast) orelse return));
+    self.tabs.open(std.mem.span(writtenPath(toast) orelse return), .none);
 }
 
 fn onLaunchWritten(toast: *c.AdwToast, data: ?*anyopaque) callconv(.c) void {
@@ -844,12 +907,12 @@ pub fn showDocError(self: *Window, msg: [*:0]const u8) void {
 /// Title is the PDF's title (else the file name), subtitle the file name or current
 /// chapter; a leading dot marks unsaved changes
 pub fn updateWindowTitle(self: *Window) void {
-    const path = self.session.path orelse return;
+    const path = self.tab.session.path orelse return;
     const basename = std.Io.Dir.path.basename(path);
     var meta_buf: [256]u8 = undefined;
     const doc_title = if (self.doc) |d| d.title(&meta_buf) else null;
     var title_buf: [256]u8 = undefined;
-    const dot = if (self.session.dirty) "• " else "";
+    const dot = if (self.tab.session.dirty) "• " else "";
     const title_z = std.mem.printSentinel(&title_buf, "{s}{s}", .{ dot, doc_title orelse basename }, 0) catch "Trapezist";
     c.adw_window_title_set_title(self.window_title, title_z.ptr);
     c.gtk_window_set_title(cast(*c.GtkWindow, self.window), title_z.ptr);
@@ -863,6 +926,7 @@ pub fn updateWindowTitle(self: *Window) void {
     else
         "";
     c.adw_window_title_set_subtitle(self.window_title, sub_z.ptr);
+    self.tab.updatePage();
 }
 
 /// Show or hide the header bar, the annotation tools and the floating buttons
@@ -1075,7 +1139,8 @@ fn forEachWindow(comptime f: fn (*Window) void) void {
 pub fn reflowAllBooks() void {
     forEachWindow(struct {
         fn call(w: *Window) void {
-            w.session.reflow();
+            w.tab.session.reflow();
+            for (w.tabs.list.items) |t| if (t != w.tab) t.session.reflow();
         }
     }.call);
 }
@@ -1124,7 +1189,7 @@ fn onActiveChanged(win: *c.GtkWindow, _: ?*c.GParamSpec, userdata: ?*anyopaque) 
 
 /// Not only on close: the app may not get to close
 fn savePositionSoon(self: *Window) void {
-    if (self.session.path == null) return;
+    if (self.tab.session.path == null) return;
     if (self.position_timer != 0) _ = c.g_source_remove(self.position_timer);
     self.position_timer = c.g_timeout_add(1000, &onPositionTimer, self);
 }
@@ -1143,7 +1208,7 @@ fn cancelSavePosition(self: *Window) void {
 
 pub fn savePosition(self: *Window) void {
     self.cancelSavePosition();
-    const path = self.session.path orelse return;
+    const path = self.tab.session.path orelse return;
     const pos = self.readingPosition() orelse return;
     var changed = recents.moved(self.allocator, path, pos);
     if (self.pictured_page != pos.page) {
@@ -1152,7 +1217,7 @@ pub fn savePosition(self: *Window) void {
         if (pos.page == 0)
             recents.deletePicture(path, .page)
         else
-            self.session.drawPicture(.page, pos.page);
+            self.tab.session.drawPicture(.page, pos.page);
         changed = true;
     }
     if (changed) refreshRecents();
@@ -1160,6 +1225,7 @@ pub fn savePosition(self: *Window) void {
 
 /// Where reading is, to come back to
 pub fn readingPosition(self: *const Window) ?recents.Position {
+    if (c.gtk_widget_get_mapped(self.canvas) == 0) if (self.unshown_position) |p| return p;
     const a = self.readingAnchor(self.scrollPos().y) orelse return null;
     return .{
         .page = @intCast(a.page),
@@ -1169,6 +1235,7 @@ pub fn readingPosition(self: *const Window) ?recents.Position {
 
 /// Back to where reading stopped
 pub fn showReadingPosition(self: *Window, pos: recents.Position) void {
+    if (c.gtk_widget_get_mapped(self.canvas) == 0) self.unshown_position = pos;
     const n = self.layout.pageCount();
     if (n == 0) return;
     const page: usize = @min(pos.page, n - 1);
@@ -1178,6 +1245,11 @@ pub fn showReadingPosition(self: *Window, pos: recents.Position) void {
 
 /// GtkWindow data key holding its Window
 const WINDOW_KEY = "tpz-window";
+
+/// The Window of `win`, if one of ours
+pub fn of(win: *c.GtkWindow) ?*Window {
+    return @ptrCast(@alignCast(c.g_object_get_data(cast(*c.GObject, win), WINDOW_KEY) orelse return null));
+}
 
 /// Show page `page_index` from its top, without a stop in the jump history
 pub fn showPage(self: *Window, page_index: usize) void {
@@ -1327,7 +1399,7 @@ fn changePageLayout(self: *Window, comptime field: []const u8, toast_on: [*:0]co
 }
 
 /// Show the page layout in the document menu's check marks
-fn syncLayoutToggles(self: *Window) void {
+pub fn syncLayoutToggles(self: *Window) void {
     const dual = self.layout.dual;
     menus.setToggle(self.window, "continuous", self.layout.continuous, true);
     menus.setToggle(self.window, "dual-page", dual, true);
@@ -1374,7 +1446,7 @@ fn onDocChanged(context: *anyopaque, change: Document.Change) void {
         .pages, .all_pages, .layout => self.syncContentActions(),
         else => {},
     }
-    self.session.setDirty(doc.hasUnsavedChanges());
+    self.tab.session.setDirty(doc.hasUnsavedChanges());
     self.annotator.syncBar();
 }
 
@@ -1519,7 +1591,7 @@ fn runOnPicked(self: *Window, action: keymap.Action) void {
     // The card goes as the grid refreshes
     const path = self.allocator.dupeSentinel(u8, paths.items[0], 0) catch return;
     defer self.allocator.free(path);
-    self.session.openThen(path, action);
+    self.tabs.open(path, action);
 }
 
 pub fn executeAction(self: *Window, action: keymap.Action) void {
@@ -1588,9 +1660,9 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
         .zoom_reset => self.zoomAtCenter(.manual, 1.0),
         .zoom_fit_width => self.zoomAtCenter(.fit_width, self.layout.zoom),
         .zoom_fit_page => self.zoomAtCenter(.fit_page, self.layout.zoom),
-        .open_file => self.session.showOpenDialog(),
-        .save_file => self.session.save(),
-        .save_file_as => self.session.saveAs(),
+        .open_file => self.tabs.showOpenDialog(),
+        .save_file => self.tab.session.save(),
+        .save_file_as => self.tab.session.saveAs(),
         .export_form_data => FormDataActions.exportData(self),
         .import_form_data => FormDataActions.importData(self),
         .merge_documents => self.tools.merge(),
@@ -1679,7 +1751,11 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
             const dest = if (action == .history_back) self.history.goBack(here) else self.history.goForward(here);
             if (dest) |d| self.scrollToView(d.x, d.y, null);
         },
-        .close_document => self.session.closeDocument(),
+        .close_document => self.tabs.closeShown(),
+        .next_tab => self.tabs.step(.next),
+        .prev_tab => self.tabs.step(.prev),
+        .move_tab_left => self.tabs.move(.prev),
+        .move_tab_right => self.tabs.move(.next),
         .quit => c.gtk_window_close(cast(*c.GtkWindow, self.window)),
         .highlight_selection => self.annotator.highlightSelection(),
         .redact_selection => self.annotator.redactSelection(),
@@ -1727,7 +1803,7 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
                 self.allocator,
                 cast(*c.GtkWidget, self.window),
                 doc,
-                self.session.path orelse "",
+                self.tab.session.path orelse "",
                 self.sidebar.signatures.checked,
             ) orelse return;
             self.properties_dialog = dialog;
@@ -1893,6 +1969,10 @@ pub fn screenRect(self: *Window, page: usize, r: SelectionRect, min_size_pt: f32
     const pr = self.layout.page_rects[page];
     const scroll = self.scrollPos();
     return self.layout.pageRectToScreen(page, @floatCast(pr.x - scroll.x), @floatCast(pr.y - scroll.y), r, min_size_pt);
+}
+
+fn onCanvasMap(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
+    cast(*Window, userdata.?).unshown_position = null;
 }
 
 fn onCanvasResize(userdata: ?*anyopaque, width: c_int, height: c_int) void {
@@ -2803,7 +2883,7 @@ fn onWindowDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     self.progress.deinit();
     self.tools.deinit();
     self.closeDocument(false);
-    self.session.deinit();
+    self.tabs.deinit();
     self.annot_bar.destroy();
     self.annotator.deinit(self.allocator);
     self.sidebar.deinit();

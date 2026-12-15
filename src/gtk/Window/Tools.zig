@@ -261,11 +261,11 @@ fn setSources(self: *Tools, paths: []const [:0]const u8) bool {
 fn useDocument(self: *Tools) bool {
     const w = self.window();
     if (!self.ready()) return false;
-    _ = w.session.prepareSave() orelse return false;
-    const path = w.session.path orelse return false;
+    _ = w.tab.session.prepareSave() orelse return false;
+    const path = w.tab.session.path orelse return false;
     if (!self.setSources(&.{path})) return false;
     self.from_doc = true;
-    if (w.session.password) |pw| self.passwords.items[0].set(pw);
+    if (w.tab.session.password) |pw| self.passwords.items[0].set(pw);
     return true;
 }
 
@@ -326,7 +326,7 @@ fn stem(path: ?[]const u8) []const u8 {
 
 /// Copies of the open document are made from its file, warning of unsaved changes
 fn dirty(self: *Tools) bool {
-    return self.from_doc and self.window().session.dirty;
+    return self.from_doc and self.window().tab.session.dirty;
 }
 
 /// Ask where to write: a folder for `many` files, else a file first named `name`
@@ -349,7 +349,7 @@ fn askPdfDest(self: *Tools, title: [*:0]const u8, suffix: []const u8, many: bool
 
 fn onDest(self: *Tools, dest: [:0]const u8) void {
     if (self.pending.readsDocument() and self.dirty()) {
-        const session = &self.window().session;
+        const session = &self.window().tab.session;
         session.save();
         if (session.dirty) return self.forget();
     }
@@ -385,7 +385,7 @@ fn showRewrite(self: *Tools) void {
                     self.forget();
                     return;
                 };
-                break :blk doc.needsRepair(self.sources.items[0], w.session.password) catch {
+                break :blk doc.needsRepair(self.sources.items[0], w.tab.session.password) catch {
                     self.forget();
                     return w.showDocError(tr("Couldn't read the PDF"));
                 };
@@ -445,7 +445,7 @@ fn unlockOwner(self: *Tools) void {
     if (!self.from_doc) return self.unlocked();
     const w = self.window();
     const doc = w.doc orelse return;
-    if (doc.isUnrestricted(self.sources.items[0], w.session.password) catch false) return self.unlocked();
+    if (doc.isUnrestricted(self.sources.items[0], w.tab.session.password) catch false) return self.unlocked();
     dialogs.promptPassword(self.parent(), tr("Enter the permissions password to change the protection."), Tools, self, onOwnerPassword);
 }
 
@@ -675,14 +675,14 @@ fn review(self: *Tools) void {
     defer self.forget();
     const old = self.sources.items[0];
     const new = self.sources.items[1];
-    if (w.doc != null) if (w.session.path) |open_path| if (std.mem.eql(u8, open_path, new)) {
+    if (w.doc != null) if (w.tab.session.path) |open_path| if (std.mem.eql(u8, open_path, new)) {
         return w.comparing.start(old, self.passwordOf(0));
     };
     const target = if (w.doc == null) w else Window.create(w.allocator, w.io, cast(*c.AdwApplication, c.gtk_window_get_application(self.parentWindow()))) catch {
         return w.showToast(tr("Couldn't open the PDF"));
     };
     target.comparing.expect(old, self.passwordOf(0), new);
-    target.session.openUnlocked(new, self.passwordOf(1));
+    target.tab.session.openUnlocked(new, self.passwordOf(1));
 }
 
 /// Write the report of comparing `old` with `new`, the open document
@@ -780,7 +780,7 @@ fn onConvertChosen(self: *Tools, opts: tools.convert.Options) void {
         return dialogs.showFolderDialog(self.parentWindow(), null, Tools, self, onExportFolder);
     var name_buf: [256]u8 = undefined;
     const doc = w.doc orelse return;
-    const doc_stem = stem(w.session.path);
+    const doc_stem = stem(w.tab.session.path);
     // Copied PDF pages are named apart, as the open file can't be overwritten
     if (opts.format == .pdf and doc.isPdf()) {
         const pages = self.exportPages(doc) orelse return;
@@ -808,7 +808,7 @@ fn onExtractFile(self: *Tools, dest: [:0]const u8) void {
 }
 
 fn isOpenFile(self: *Tools, dest: []const u8) bool {
-    const path = self.window().session.path orelse return false;
+    const path = self.window().tab.session.path orelse return false;
     return std.mem.eql(u8, path, dest);
 }
 
@@ -835,7 +835,7 @@ fn onExportFolder(self: *Tools, folder: [:0]const u8) void {
     const doc = w.doc orelse return;
     var path_buf: [4096]u8 = undefined;
     const format = self.convert.format;
-    const path = format.pagePath(&path_buf, folder, stem(w.session.path), doc.pageCount()) catch {
+    const path = format.pagePath(&path_buf, folder, stem(w.tab.session.path), doc.pageCount()) catch {
         std.log.warn("export path too long in {s}", .{folder});
         w.showToast(tr("Couldn't export"));
         return;
@@ -924,7 +924,7 @@ fn startJob(self: *Tools, task: Job.Task, dest: [:0]const u8) !void {
     self.job_done = null;
     if (recognizing and n > 1) self.job_timer = c.g_timeout_add(300, &onJobTick, self);
     // Not reloading the open file as it is written over
-    if (self.from_doc) w.session.watch(null);
+    if (self.from_doc) w.tab.session.watch(null);
 }
 
 /// Wait for any task, without opening what it wrote
@@ -969,7 +969,7 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
     defer self.endJob(job);
 
     // Written from the open file: watched again, and reopened as a copy of it
-    const session = &w.session;
+    const session = &w.tab.session;
     if (self.from_doc) session.watch(session.path);
     const same = self.from_doc and if (session.path) |p| std.mem.eql(u8, p, job.sources[0]) else false;
 
@@ -1026,7 +1026,7 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
                 Window.create(w.allocator, w.io, cast(*c.AdwApplication, c.gtk_window_get_application(self.parentWindow()))) catch w
             else
                 w;
-            target.session.open(job.dest);
+            target.tab.session.open(job.dest);
             const total = job.compare_summary.totalChanges();
             if (total == 0) {
                 // Pages added or removed without text

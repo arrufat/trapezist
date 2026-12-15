@@ -1,5 +1,5 @@
-//! The open document's file: opening (with password), watching, saving, and asking about
-//! unsaved changes on close
+//! An open document's file: opening (with password), watching and saving. Each tab has
+//! its own
 const Session = @This();
 
 const std = @import("std");
@@ -7,6 +7,7 @@ const c = @import("c");
 
 const Document = @import("core").Document;
 const Window = @import("../Window.zig");
+const Tab = @import("Tab.zig");
 const Canvas = @import("../Canvas.zig");
 const keymap = @import("../keymap.zig");
 const geometry = @import("core").geometry;
@@ -29,17 +30,24 @@ pending_pw_path: ?[:0]u8 = null,
 then: keymap.Action = .none,
 monitor: ?*dialogs.FileMonitor = null,
 dirty: bool = false,
-/// Asks the session to hold off logging out while `dirty`
-inhibit_cookie: c.guint = 0,
-/// The user chose to close despite unsaved changes
-force_close: bool = false,
-/// What goes once unsaved changes are settled
-closing: enum { window, document } = .window,
 /// Pending `updateCard`
 card_idle: c.guint = 0,
 
+fn tab(self: *Session) *Tab {
+    return @alignCast(@fieldParentPtr("session", self));
+}
+
 fn window(self: *Session) *Window {
-    return @fieldParentPtr("session", self);
+    return self.tab().window;
+}
+
+/// Its document, shown or not
+fn document(self: *Session) ?*Document {
+    return self.tab().document();
+}
+
+fn shown(self: *Session) bool {
+    return self.tab().isShown();
 }
 
 pub fn deinit(self: *Session) void {
@@ -59,7 +67,7 @@ pub fn forget(self: *Session) void {
     self.path = null;
     self.password = null;
     self.dirty = false;
-    self.syncInhibit();
+    self.window().tabs.syncInhibit();
 }
 
 pub fn open(self: *Session, path_z: [:0]const u8) void {
@@ -87,14 +95,6 @@ pub fn openCopy(self: *Session, path_z: [:0]const u8) void {
     self.openUnlocked(path_z, same.nonEmpty());
 }
 
-/// Returns false if `file` has no local path
-pub fn openGFile(self: *Session, file: *c.GFile) bool {
-    const path_ptr = c.g_file_get_path(file) orelse return false;
-    defer c.g_free(path_ptr);
-    self.open(std.mem.span(path_ptr));
-    return true;
-}
-
 /// Open the file again, for its saved state
 pub fn reload(self: *Session) void {
     const allocator = self.window().allocator;
@@ -110,12 +110,13 @@ pub fn reload(self: *Session) void {
 /// quiet if the file can't be read
 fn load(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8, reloading: bool) void {
     const w = self.window();
+    const t = self.tab();
     const prev = if (reloading) Canvas.getScroll(w.canvas) else geometry.ScrollPos{ .x = 0.0, .y = 0.0 };
 
     var err_buf: [256]u8 = @splat(0);
     // Already open if the start page was previewing it
-    const previewed = if (reloading or password_z != null) null else w.preview.take(path_z);
-    const doc = if (previewed) |d| d else Document.openWithLayout(w.allocator, w.io, path_z, password_z, bookLayout(), Document.default_store, &err_buf) catch |err| {
+    const previewed = if (reloading or password_z != null or !self.shown()) null else w.preview.take(path_z);
+    const new_doc = if (previewed) |d| d else Document.openWithLayout(w.allocator, w.io, path_z, password_z, bookLayout(), Document.default_store, &err_buf) catch |err| {
         if (err == Document.OpenError.NeedsPassword and !reloading) {
             // Its card shows it, should it never open
             if (recents.needsPassword(w.allocator, path_z)) Window.refreshRecents();
@@ -133,20 +134,47 @@ fn load(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8, reloadi
         if (!reloading) {
             self.then = .none;
             w.showToast(tr("Couldn't open the document"));
+            w.tabs.dropPending(t);
         }
         return;
     };
 
+    // Opened again while another tab is shown: it keeps where reading was
+    if (!self.shown() and t.page != null) {
+        if (t.doc) |old| old.deinit();
+        t.doc = new_doc;
+        t.updatePage();
+        return;
+    }
+    // In a tab of its own, unless the shown tab is the start page's or opens it again
+    if (!self.shown() or t.page == null) {
+        if (!w.tabs.attach(t)) return self.keep(new_doc, path_z, password_z);
+    }
     w.closeDocument(true);
     self.path = w.allocator.dupeSentinel(u8, path_z, 0) catch null;
     self.password = if (password_z) |pw| w.allocator.dupeSentinel(u8, pw, 0) catch null else null;
     self.watch(path_z);
-    w.showDocument(doc, if (reloading) prev else null);
+    w.showDocument(new_doc, if (reloading) .{ .reloaded = prev } else .opened);
     if (reloading) return;
-    self.remember(true);
+    if (self.remember()) |pos| w.showReadingPosition(pos);
     const then = self.then;
     self.then = .none;
     if (then != .none) w.executeAction(then);
+}
+
+/// Keep `new_doc`, opened while work goes on in the shown tab, in its tab till selected
+fn keep(self: *Session, new_doc: *Document, path_z: [:0]const u8, password_z: ?[:0]const u8) void {
+    const w = self.window();
+    const t = self.tab();
+    self.then = .none;
+    t.doc = new_doc;
+    self.path = w.allocator.dupeSentinel(u8, path_z, 0) catch null;
+    self.password = if (password_z) |pw| w.allocator.dupeSentinel(u8, pw, 0) catch null else null;
+    self.watch(path_z);
+    var parked: Tab.Parked = .of(&w.layout, .init(w.allocator));
+    parked.position = self.remember();
+    t.parked = parked;
+    t.updatePage();
 }
 
 /// How books are laid out, as set in Preferences
@@ -158,21 +186,20 @@ pub fn bookLayout() Document.BookLayout {
     };
 }
 
-/// Put the document first in the recent ones, and maybe go back to where reading stopped
-fn remember(self: *Session, restore: bool) void {
+/// Put the document first in the recent ones; returns where reading stopped
+fn remember(self: *Session) ?recents.Position {
     const w = self.window();
-    const path = self.path orelse return;
-    const doc = w.doc orelse return;
+    const path = self.path orelse return null;
+    const d = self.document() orelse return null;
     var title_buf: [512]u8 = undefined;
     var author_buf: [256]u8 = undefined;
     var format_buf: [64]u8 = undefined;
-    const pos = recents.opened(w.allocator, path, doc.pageCount(), .{
-        .title = doc.title(&title_buf),
-        .author = doc.metadata("info:Author", &author_buf),
-        .format = doc.metadata("format", &format_buf),
+    const pos = recents.opened(w.allocator, path, d.pageCount(), .{
+        .title = d.title(&title_buf),
+        .author = d.metadata("info:Author", &author_buf),
+        .format = d.metadata("format", &format_buf),
         .locked = self.password != null,
     });
-    if (restore) if (pos) |p| w.showReadingPosition(p);
     // The desktop's too, for Files' Recent and other apps' file choosers
     if (c.g_filename_to_uri(path.ptr, null, null)) |uri| {
         defer c.g_free(uri);
@@ -180,6 +207,7 @@ fn remember(self: *Session, restore: bool) void {
     }
     // Start pages show it first once its cover is drawn
     self.updateCardSoon();
+    return pos;
 }
 
 /// Once the pages on screen are drawn, as a save may have changed the first page
@@ -199,16 +227,15 @@ fn onCardIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
 fn updateCard(self: *Session) void {
     self.drawPicture(.cover, 0);
     const w = self.window();
-    if (w.doc) |doc| if (self.path) |path| recents.annotated(w.allocator, path, doc.annotationCount());
+    if (self.document()) |d| if (self.path) |path| recents.annotated(w.allocator, path, d.annotationCount());
     Window.refreshRecents();
 }
 
 /// Page `page_index`, for the start page's recent documents
 pub fn drawPicture(self: *Session, picture: recents.Picture, page_index: usize) void {
-    const w = self.window();
-    const doc = w.doc orelse return;
+    const d = self.document() orelse return;
     const path = self.path orelse return;
-    const pix = doc.renderPageTransient(doc.root_ctx, page_index, recents.cover_px.w, recents.cover_px.h, false) orelse return;
+    const pix = d.renderPageTransient(d.root_ctx, page_index, recents.cover_px.w, recents.cover_px.h, false) orelse return;
     const texture = draw.textureFromRgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, true, &Document.freeSamples) orelse return;
     defer draw.unref(texture);
     recents.savePicture(path, picture, texture);
@@ -217,7 +244,9 @@ pub fn drawPicture(self: *Session, picture: recents.Picture, page_index: usize) 
 fn onPasswordSubmitted(self: *Session, pw: [:0]const u8) void {
     const path = self.pending_pw_path orelse return;
     self.pending_pw_path = null;
-    defer self.window().allocator.free(path);
+    // Freed by the time it returns, should the document not open in a tab of its own
+    const allocator = self.window().allocator;
+    defer allocator.free(path);
     self.load(path, pw, false);
 }
 
@@ -240,6 +269,12 @@ fn onChangedOnDisk(userdata: ?*anyopaque) void {
 /// top of the view; page numbers change on reflow
 pub fn reflow(self: *Session) void {
     const w = self.window();
+    if (!self.shown()) {
+        if (self.document()) |d| if (d.isReflowable()) {
+            self.tab().reflow_pending = true;
+        };
+        return;
+    }
     const doc = w.doc orelse return;
     if (!doc.isReflowable()) return;
     const old_count = w.layout.pageCount();
@@ -266,36 +301,25 @@ pub fn reflow(self: *Session) void {
 pub fn setDirty(self: *Session, dirty: bool) void {
     const w = self.window();
     self.dirty = dirty;
-    self.syncInhibit();
+    w.tabs.syncInhibit();
+    self.tab().updatePage();
+    if (!self.shown()) return;
     w.updateWindowTitle();
     w.annot_bar.setDirty(dirty);
     ui.setActionEnabled(cast(*c.GActionMap, w.window), "save", dirty);
     w.annotator.updateUndoRedoState();
 }
 
-/// Logging out, the desktop names the window with unsaved changes and offers to go back
-/// to it; closing the window still asks about them
-fn syncInhibit(self: *Session) void {
-    const app = cast(*c.GtkApplication, c.g_application_get_default() orelse return);
-    if (self.dirty and self.inhibit_cookie == 0) {
-        const win = cast(*c.GtkWindow, self.window().window);
-        self.inhibit_cookie = c.gtk_application_inhibit(app, win, c.GTK_APPLICATION_INHIBIT_LOGOUT, tr("There are unsaved changes"));
-    } else if (!self.dirty and self.inhibit_cookie != 0) {
-        c.gtk_application_uninhibit(app, self.inhibit_cookie);
-        self.inhibit_cookie = 0;
-    }
-}
-
 /// Null unless a PDF is open; commits any text being typed or drawing first
 pub fn prepareSave(self: *Session) ?*Document {
     const w = self.window();
-    w.annotator.finishPending();
-    const doc = w.doc orelse return null;
-    if (!doc.isPdf()) {
+    if (self.shown()) w.annotator.finishPending();
+    const d = self.document() orelse return null;
+    if (!d.isPdf()) {
         w.showToast(tr("Only PDFs can be saved"));
         return null;
     }
-    return doc;
+    return d;
 }
 
 pub fn save(self: *Session) void {
@@ -319,6 +343,7 @@ pub fn save(self: *Session) void {
         };
         self.setDirty(false);
         self.updateCardSoon();
+        if (!self.shown()) return;
         w.comparing.refresh();
         // Signatures from before now cover less of the file
         w.sidebar.refreshSignatures(w.io, path, self.password);
@@ -364,83 +389,5 @@ fn onSaveAsChosen(self: *Session, dest: [:0]const u8) void {
     self.path = w.allocator.dupeSentinel(u8, dest, 0) catch null;
     self.setDirty(false);
     self.reload();
-    self.remember(false);
-}
-
-pub fn showOpenDialog(self: *Session) void {
-    const w = self.window();
-    dialogs.showOpenDialog(cast(*c.GtkWindow, w.window), dialogs.fileDialog(tr("Open Document"), .documents), Session, self, open);
-}
-
-pub fn onFileDrop(target: *c.GtkDropTarget, value: *const c.GValue, _: f64, _: f64, userdata: ?*anyopaque) callconv(.c) c.gboolean {
-    const self: *Session = cast(*Session, userdata orelse return 0);
-    // Ignore images dragged out of a document
-    if (c.gtk_drop_target_get_current_drop(target)) |drop| {
-        if (c.gdk_drop_get_drag(drop) != null) return 0;
-    }
-    const obj = c.g_value_get_object(value) orelse return 0;
-    return @intFromBool(self.openGFile(cast(*c.GFile, obj)));
-}
-
-/// Asks first when closing with unsaved changes
-pub fn onCloseRequest(_: *c.GtkWindow, userdata: ?*anyopaque) callconv(.c) c.gboolean {
-    const self: *Session = cast(*Session, userdata orelse return 0);
-    const w = self.window();
-    // While the window is whole: its teardown loses the scroll position
-    defer w.savePosition();
-    if (self.force_close) return 0;
-    w.annotator.finishInlineText();
-    if (self.hasUnsaved()) {
-        self.closing = .window;
-        self.promptUnsaved();
-        return 1;
-    }
-    return 0;
-}
-
-fn promptUnsaved(self: *Session) void {
-    const doc: dialogs.UnsavedDocument = .{ .name = self.displayName(), .path = self.path };
-    dialogs.promptUnsavedChanges(cast(*c.GtkWidget, self.window().window), &.{doc}, Session, self, onUnsavedCloseChoice);
-}
-
-/// The file name, for messages
-fn displayName(self: *const Session) []const u8 {
-    return std.Io.Dir.path.basename(self.path orelse return std.mem.span(tr("The document")));
-}
-
-fn hasUnsaved(self: *Session) bool {
-    return self.dirty or self.window().annotator.ink.hasPoints();
-}
-
-/// Back to the start page, asking first about unsaved changes; without a document, close
-/// the window
-pub fn closeDocument(self: *Session) void {
-    const w = self.window();
-    if (w.doc == null) return c.gtk_window_close(cast(*c.GtkWindow, w.window));
-    w.annotator.finishInlineText();
-    if (self.hasUnsaved()) {
-        self.closing = .document;
-        self.promptUnsaved();
-        return;
-    }
-    w.backToStart();
-}
-
-fn onUnsavedCloseChoice(self: *Session, choice: dialogs.UnsavedChoice, saving: []const bool) void {
-    switch (choice) {
-        .cancel => return,
-        .discard => {},
-        // Close only if the save succeeded
-        .save => if (saving.len > 0 and saving[0]) {
-            self.save();
-            if (self.dirty) return;
-        },
-    }
-    switch (self.closing) {
-        .document => self.window().backToStart(),
-        .window => {
-            self.force_close = true;
-            c.gtk_window_close(cast(*c.GtkWindow, self.window().window));
-        },
-    }
+    _ = self.remember();
 }

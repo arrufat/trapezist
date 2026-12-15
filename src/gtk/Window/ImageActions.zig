@@ -69,7 +69,7 @@ pub fn saveArea(self: *ImageActions) void {
     const w = self.window();
     const area = self.area orelse return;
     var name_buf: [320]u8 = undefined;
-    const stem = std.Io.Dir.path.stem(w.session.path orelse "document.pdf");
+    const stem = std.Io.Dir.path.stem(w.tab.session.path orelse "document.pdf");
     const name = std.fmt.bufPrintSentinel(&name_buf, "{s}-page-{d}-area.png", .{ stem, area.page + 1 }, 0) catch "area.png";
     dialogs.showSaveDialog(cast(*c.GtkWindow, w.window), dialogs.fileDialog(tr("Save Area as Image"), .png), name.ptr, ImageActions, self, onSaveAreaChosen);
 }
@@ -116,7 +116,7 @@ pub fn saveContext(self: *ImageActions) void {
     self.dropPending();
     self.pending = img;
     var name_buf: [320]u8 = undefined;
-    const name_z = fileName(&name_buf, w.session.path, at.page_index, img) catch "image";
+    const name_z = fileName(&name_buf, w.tab.session.path, at.page_index, img) catch "image";
     const dialog = dialogs.fileDialog(tr("Save Image As"), switch (img.format) {
         .png => .png,
         .jpeg => .jpeg,
@@ -160,7 +160,7 @@ pub fn onDragPrepare(source: *c.GtkDragSource, x: f64, y: f64, userdata: ?*anyop
     setDragIcon(source, texture);
 
     const mime: [*:0]const u8 = if (img.format == .jpeg) "image/jpeg" else "image/png";
-    const file = writeDragFile(w.session.path, img, hit.page_index) orelse {
+    const file = writeDragFile(w.tab.session.path, img, hit.page_index) orelse {
         // No file: offer the extracted bytes
         return c.gdk_content_provider_new_for_bytes(mime, bytes);
     };

@@ -160,7 +160,7 @@ fn onOldChanged(data: ?*anyopaque) void {
 /// another
 pub fn documentShown(self: *Comparing) void {
     const w = self.window();
-    const path = w.session.path orelse return self.stop();
+    const path = w.tab.session.path orelse return self.stop();
     if (self.expected) |e| {
         const is = std.mem.eql(u8, e, path);
         w.allocator.free(e);
@@ -178,14 +178,14 @@ pub fn start(self: *Comparing, old_path: [:0]const u8, old_password: ?[:0]const 
 
 fn run(self: *Comparing) void {
     const w = self.window();
-    const path = w.session.path orelse return self.stop();
+    const path = w.tab.session.path orelse return self.stop();
     if (self.new_path) |p| w.allocator.free(p);
     self.new_path = w.allocator.dupeSentinel(u8, path, 0) catch {
         self.new_path = null;
         return self.stop();
     };
     self.new_password.clear();
-    if (w.session.password) |pw| self.new_password.set(pw);
+    if (w.tab.session.password) |pw| self.new_password.set(pw);
     self.job.ctx = Files.newContext() orelse return self.failed(error.OutOfMemory);
     self.job.cancel.store(false, .monotonic);
     self.job.thread = std.Thread.spawn(.{}, work, .{self}) catch return self.failed(error.OutOfMemory);

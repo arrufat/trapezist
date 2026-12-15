@@ -67,7 +67,7 @@ fn begin(job: *SignWithCertificate.Job, dest: [:0]const u8) !void {
         .stop = .init(w.io),
         .dest = dest_copy,
         .url = url,
-        .own_file = if (w.session.path) |p| std.mem.eql(u8, p, dest) else false,
+        .own_file = if (w.tab.session.path) |p| std.mem.eql(u8, p, dest) else false,
     };
     try self.spawn(prepare);
     w.signing = self;
@@ -94,7 +94,7 @@ fn prepared(data: ?*anyopaque) callconv(.c) void {
     if (doc != self.job.doc) return self.finish();
     var text_buf: [1024]u8 = undefined;
     // Writing its own file, it mustn't reload as if changed elsewhere
-    if (self.own_file) w.session.watch(null);
+    if (self.own_file) w.tab.session.watch(null);
     self.pending = Document.PendingSignature.save(doc, self.job.page, self.job.target, self.job.chosen.cert, signer, self.job.options(&text_buf), self.dest) catch |err| {
         // It holds a signature that was never made, which saving would make
         if (err == error.SaveFailed) self.saved = true;
@@ -147,7 +147,7 @@ fn onStop(owner: *anyopaque) void {
 
 /// The document as before signing: without the placeholder, watched again
 fn restore(self: *Signing, w: *Window) void {
-    if (self.saved) w.session.reload() else if (self.own_file) w.session.watch(w.session.path);
+    if (self.saved) w.tab.session.reload() else if (self.own_file) w.tab.session.watch(w.tab.session.path);
 }
 
 fn fail(self: *Signing, err: SignError) void {
@@ -169,7 +169,7 @@ fn finish(self: *Signing) void {
     self.release(true);
     defer self.destroy();
     if (w.doc == null or w.doc != self.job.doc) return;
-    w.session.openCopy(self.dest);
+    w.tab.session.openCopy(self.dest);
     const r = self.pending.?.result;
     if (!r.timestamp_failed and !r.revocation_failed) return w.showToast(tr("Document signed"));
     if (r.timestamp_failed) w.showToast(status.unstamped());

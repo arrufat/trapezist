@@ -1,0 +1,464 @@
+//! The window's open documents, a tab each: opening documents in tabs of their own,
+//! switching between them, moving them to other windows, and closing them and the window,
+//! asking first about unsaved changes. The view shows the selected tab's document; the
+//! others wait in their tabs, parked
+const Tabs = @This();
+
+const std = @import("std");
+const c = @import("c");
+
+const Window = @import("../Window.zig");
+const Tab = @import("Tab.zig");
+const keymap = @import("../keymap.zig");
+const dialogs = @import("../dialogs.zig");
+const ui = @import("../ui.zig");
+const i18n = @import("../i18n.zig");
+const tr = i18n.tr;
+const cast = ui.cast;
+
+/// Holds a page per tab, for the bar; hidden, as the window's view shows the documents
+view: *c.AdwTabView,
+bar: *c.AdwTabBar,
+/// The tabs in the view, owned
+list: std.ArrayList(*Tab) = .empty,
+/// Tabs whose documents are opening, maybe asking for a password first, owned
+pending: std.ArrayList(*Tab) = .empty,
+/// The page closing once its unsaved changes are settled
+closing_page: ?*c.AdwTabPage = null,
+/// The tabs asked about as the window closes, in the prompt's order
+unsaved: std.ArrayList(*Tab) = .empty,
+/// The user chose to close the window despite unsaved changes
+force_close: bool = false,
+/// Asks the session to hold off logging out while a tab has unsaved changes
+inhibit_cookie: c.guint = 0,
+
+fn window(self: *Tabs) *Window {
+    return @alignCast(@fieldParentPtr("tabs", self));
+}
+
+/// The bar shows with two tabs or more
+pub fn create() Tabs {
+    const view = cast(*c.AdwTabView, c.adw_tab_view_new());
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, view), 0);
+    // Not while hidden: the keymap's instead
+    c.adw_tab_view_set_shortcuts(view, c.ADW_TAB_VIEW_SHORTCUT_NONE);
+    const bar = cast(*c.AdwTabBar, c.adw_tab_bar_new());
+    c.adw_tab_bar_set_view(bar, view);
+    c.adw_tab_bar_set_autohide(bar, 1);
+    return .{ .view = view, .bar = bar };
+}
+
+/// Once `self` is where it stays
+pub fn connect(self: *Tabs) void {
+    const w = self.window();
+    ui.connect(self.view, "notify::selected-page", &onSelectedPage, self);
+    ui.connect(self.view, "close-page", &onClosePage, self);
+    ui.connect(self.view, "page-attached", &onPageAttached, self);
+    ui.connect(self.view, "page-detached", &onPageDetached, self);
+    ui.connect(self.view, "create-window", &onCreateWindow, self);
+    ui.connect(w.progress.widget(), "notify::visible", &onBusyChanged, self);
+}
+
+/// The window closed: every tab goes, its document with it. The shown one's document is
+/// the window's to close first
+pub fn deinit(self: *Tabs) void {
+    const w = self.window();
+    const allocator = w.allocator;
+    for (self.list.items) |t| if (t != w.tab) t.destroy();
+    for (self.pending.items) |t| if (t != w.tab) t.destroy();
+    w.tab.destroy();
+    self.list.deinit(allocator);
+    self.pending.deinit(allocator);
+    self.unsaved.deinit(allocator);
+    if (self.inhibit_cookie != 0) if (c.g_application_get_default()) |app| {
+        c.gtk_application_uninhibit(cast(*c.GtkApplication, app), self.inhibit_cookie);
+    };
+    self.inhibit_cookie = 0;
+}
+
+/// Work goes on, as the header's progress button shows; the document it works on stays
+/// shown till it ends
+pub fn busy(self: *Tabs) bool {
+    return c.gtk_widget_get_visible(self.window().progress.widget()) != 0;
+}
+
+fn onBusyChanged(_: *c.GtkWidget, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *Tabs = cast(*Tabs, userdata orelse return);
+    const busy_now = self.busy();
+    c.gtk_widget_set_sensitive(cast(*c.GtkWidget, self.bar), @intFromBool(!busy_now));
+}
+
+// ---------------- Opening ----------------
+
+/// Open `path` in a tab of its own, or show the tab it is open in, in any window; then
+/// run `then` on it
+pub fn open(self: *Tabs, path: [:0]const u8, then: keymap.Action) void {
+    if (find(path)) |tab| {
+        const tw = tab.window;
+        tw.tabs.select(tab);
+        c.gtk_window_present(cast(*c.GtkWindow, tw.window));
+        if (then != .none and tab.isShown()) tw.executeAction(then);
+        return;
+    }
+    const w = self.window();
+    // The start page's tab, unless it waits for a password
+    if (w.doc == null and w.tab.page == null and w.tab.session.pending_pw_path == null)
+        return w.tab.session.openThen(path, then);
+    const tab = Tab.create(w) catch return;
+    self.pending.append(w.allocator, tab) catch return tab.destroy();
+    tab.session.openThen(path, then);
+}
+
+/// `file`, which may have no local path
+pub fn openGFile(self: *Tabs, file: *c.GFile) bool {
+    const path_ptr = c.g_file_get_path(file) orelse return false;
+    defer c.g_free(path_ptr);
+    self.open(std.mem.span(path_ptr), .none);
+    return true;
+}
+
+fn openChosen(self: *Tabs, path: [:0]const u8) void {
+    self.open(path, .none);
+}
+
+pub fn showOpenDialog(self: *Tabs) void {
+    const w = self.window();
+    dialogs.showOpenDialog(cast(*c.GtkWindow, w.window), dialogs.fileDialog(tr("Open Document"), .documents), Tabs, self, openChosen);
+}
+
+pub fn onFileDrop(target: *c.GtkDropTarget, value: *const c.GValue, _: f64, _: f64, userdata: ?*anyopaque) callconv(.c) c.gboolean {
+    const self: *Tabs = cast(*Tabs, userdata orelse return 0);
+    // Ignore images dragged out of a document
+    if (c.gtk_drop_target_get_current_drop(target)) |drop| {
+        if (c.gdk_drop_get_drag(drop) != null) return 0;
+    }
+    const obj = c.g_value_get_object(value) orelse return 0;
+    return @intFromBool(self.openGFile(cast(*c.GFile, obj)));
+}
+
+/// The tab `path` is open in, in any window
+fn find(path: []const u8) ?*Tab {
+    const list = c.gtk_window_list_toplevels();
+    defer c.g_list_free(list);
+    var node: ?*c.GList = list;
+    while (node) |n| : (node = n.next) {
+        const w = Window.of(cast(*c.GtkWindow, n.data)) orelse continue;
+        for (w.tabs.list.items) |t| {
+            const p = t.session.path orelse continue;
+            if (std.mem.eql(u8, p, path)) return t;
+        }
+    }
+    return null;
+}
+
+/// `tab`'s document opened, which is about to be shown or, while work goes on in the shown
+/// tab, kept in it: it gets a page in the view. Returns whether it is to be shown
+pub fn attach(self: *Tabs, tab: *Tab) bool {
+    const w = self.window();
+    if (std.mem.findScalar(*Tab, self.pending.items, tab)) |i| _ = self.pending.swapRemove(i);
+    const show = tab == w.tab or !self.busy();
+    if (show and tab != w.tab) self.switchTo(tab);
+    self.list.append(w.allocator, tab) catch {};
+    const child = c.adw_bin_new();
+    c.g_object_set_data(cast(*c.GObject, child), Tab.KEY, tab);
+    // After the shown tab, as browsers open links
+    const at = if (w.tab.page) |p| c.adw_tab_view_get_page_position(self.view, p) + 1 else c.adw_tab_view_get_n_pages(self.view);
+    tab.page = c.adw_tab_view_insert(self.view, child, at);
+    if (show) c.adw_tab_view_set_selected_page(self.view, tab.page);
+    return show;
+}
+
+/// `tab` won't open after all
+pub fn dropPending(self: *Tabs, tab: *Tab) void {
+    const i = std.mem.findScalar(*Tab, self.pending.items, tab) orelse return;
+    _ = self.pending.swapRemove(i);
+    tab.destroy();
+}
+
+// ---------------- Switching ----------------
+
+pub const Direction = enum { prev, next };
+
+/// Show the tab before or after the shown one, round from the ends
+pub fn step(self: *Tabs, dir: Direction) void {
+    if (self.busy()) return;
+    const n = c.adw_tab_view_get_n_pages(self.view);
+    const page = self.window().tab.page orelse return;
+    if (n < 2) return;
+    const at = c.adw_tab_view_get_page_position(self.view, page);
+    const to = @mod(at + @as(c_int, if (dir == .next) 1 else -1), n);
+    c.adw_tab_view_set_selected_page(self.view, c.adw_tab_view_get_nth_page(self.view, to));
+}
+
+/// Move the shown tab a place before or after
+pub fn move(self: *Tabs, dir: Direction) void {
+    const page = self.window().tab.page orelse return;
+    _ = switch (dir) {
+        .prev => c.adw_tab_view_reorder_backward(self.view, page),
+        .next => c.adw_tab_view_reorder_forward(self.view, page),
+    };
+}
+
+pub fn select(self: *Tabs, tab: *Tab) void {
+    if (tab.page) |p| c.adw_tab_view_set_selected_page(self.view, p);
+}
+
+/// Show `tab`'s document in place of the shown one, which stays in its tab
+fn switchTo(self: *Tabs, tab: *Tab) void {
+    const w = self.window();
+    const old = w.tab;
+    if (old == tab) return;
+    self.park();
+    w.tab = tab;
+    // The start page's, which never opened anything
+    if (old.page == null and std.mem.findScalar(*Tab, self.pending.items, old) == null) {
+        if (old.session.pending_pw_path != null)
+            self.pending.append(w.allocator, old) catch old.destroy()
+        else
+            old.destroy();
+    }
+    self.unpark();
+}
+
+/// Keep the shown document in its tab, with where reading is, out of the view
+fn park(self: *Tabs) void {
+    const w = self.window();
+    if (w.doc == null) return;
+    w.annotator.finishPending();
+    w.comparing.stop();
+    w.leaveDocumentModes();
+    w.savePosition();
+    var parked: Tab.Parked = .of(&w.layout, w.history);
+    parked.position = w.readingPosition();
+    w.history = .init(w.allocator);
+    const tab = w.tab;
+    tab.doc = w.detachDocument(true);
+    tab.parked = parked;
+}
+
+/// Show the shown tab's document, kept in it while another tab was shown
+fn unpark(self: *Tabs) void {
+    const w = self.window();
+    const tab = w.tab;
+    const doc = tab.doc orelse return;
+    tab.doc = null;
+    const parked = tab.parked;
+    tab.parked = null;
+    if (parked) |p| {
+        p.restore(&w.layout);
+        w.history.deinit();
+        w.history = p.history;
+    }
+    w.syncLayoutToggles();
+    w.showDocument(doc, .{ .switched = if (parked) |p| p.position else null });
+    tab.session.setDirty(tab.session.dirty);
+    if (tab.reflow_pending) {
+        tab.reflow_pending = false;
+        tab.session.reflow();
+    }
+}
+
+fn onSelectedPage(view: *c.AdwTabView, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *Tabs = cast(*Tabs, userdata orelse return);
+    const w = self.window();
+    const page = c.adw_tab_view_get_selected_page(view) orelse {
+        // The last tab went to another window
+        if (w.doc != null) self.toStart();
+        return;
+    };
+    const tab = Tab.of(page);
+    if (tab == w.tab) return;
+    // The work on the shown document needs it shown
+    if (self.busy() and w.tab.page != null and w.doc != null) {
+        c.adw_tab_view_set_selected_page(view, w.tab.page);
+        return;
+    }
+    self.adopt(tab, page);
+    self.switchTo(tab);
+}
+
+/// Back to the start page, the shown document kept in its tab, which went elsewhere
+fn toStart(self: *Tabs) void {
+    const w = self.window();
+    self.park();
+    const empty = Tab.create(w) catch return;
+    w.tab = empty;
+    w.showStart(null, null, null);
+}
+
+// ---------------- Moving to other windows ----------------
+
+/// `tab`, dragged here from another window, is this window's now
+fn adopt(self: *Tabs, tab: *Tab, page: *c.AdwTabPage) void {
+    const w = self.window();
+    if (tab.window == w) return;
+    tab.window = w;
+    tab.page = page;
+    self.list.append(w.allocator, tab) catch {};
+    self.syncInhibit();
+}
+
+fn onPageAttached(_: *c.AdwTabView, page: *c.AdwTabPage, _: c_int, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *Tabs = cast(*Tabs, userdata orelse return);
+    self.adopt(Tab.of(page), page);
+}
+
+/// Closed, or dragged to another window: its document parked by then, as another tab
+/// was selected first
+fn onPageDetached(_: *c.AdwTabView, page: *c.AdwTabPage, _: c_int, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *Tabs = cast(*Tabs, userdata orelse return);
+    const tab = Tab.of(page);
+    if (std.mem.findScalar(*Tab, self.list.items, tab)) |i| _ = self.list.orderedRemove(i);
+    if (tab.closing) return;
+    // Should the view not have selected another first
+    if (tab == self.window().tab) {
+        const next = if (c.adw_tab_view_get_selected_page(self.view)) |p| Tab.of(p) else tab;
+        if (next != tab) self.switchTo(next) else self.toStart();
+    }
+    self.syncInhibit();
+}
+
+/// A tab dropped outside the windows opens in a window of its own
+fn onCreateWindow(_: *c.AdwTabView, userdata: ?*anyopaque) callconv(.c) ?*c.AdwTabView {
+    const self: *Tabs = cast(*Tabs, userdata orelse return null);
+    const w = self.window();
+    const app = c.gtk_window_get_application(cast(*c.GtkWindow, w.window));
+    const new = Window.create(w.allocator, w.io, cast(*c.AdwApplication, app)) catch return null;
+    return new.tabs.view;
+}
+
+// ---------------- Closing ----------------
+
+/// Close the shown tab, asking first about unsaved changes; without one, the window
+pub fn closeShown(self: *Tabs) void {
+    const w = self.window();
+    const page = w.tab.page orelse return c.gtk_window_close(cast(*c.GtkWindow, w.window));
+    c.adw_tab_view_close_page(self.view, page);
+}
+
+fn onClosePage(view: *c.AdwTabView, page: *c.AdwTabPage, userdata: ?*anyopaque) callconv(.c) c.gboolean {
+    const self: *Tabs = cast(*Tabs, userdata orelse return 0);
+    const w = self.window();
+    // One at a time
+    if (self.closing_page != null) {
+        c.adw_tab_view_close_page_finish(view, page, 0);
+        return 1;
+    }
+    const tab = Tab.of(page);
+    if (tab.isShown()) w.annotator.finishInlineText();
+    if (tab.hasUnsaved()) {
+        self.closing_page = page;
+        const doc: dialogs.UnsavedDocument = .{ .name = tab.displayName(), .path = tab.session.path };
+        dialogs.promptUnsavedChanges(cast(*c.GtkWidget, w.window), &.{doc}, Tabs, self, onCloseChoice);
+        return 1;
+    }
+    self.finishClose(page);
+    return 1;
+}
+
+fn onCloseChoice(self: *Tabs, choice: dialogs.UnsavedChoice, saving: []const bool) void {
+    const page = self.closing_page orelse return;
+    self.closing_page = null;
+    const tab = Tab.of(page);
+    switch (choice) {
+        .cancel => return c.adw_tab_view_close_page_finish(self.view, page, 0),
+        .discard => {},
+        // Close only if the save succeeded
+        .save => if (saving.len > 0 and saving[0]) {
+            tab.session.save();
+            if (tab.session.dirty) return c.adw_tab_view_close_page_finish(self.view, page, 0);
+        },
+    }
+    self.finishClose(page);
+}
+
+/// `page` goes with its document; the last one's goes back to the start page
+fn finishClose(self: *Tabs, page: *c.AdwTabPage) void {
+    const w = self.window();
+    const tab = Tab.of(page);
+    tab.closing = true;
+    if (c.adw_tab_view_get_n_pages(self.view) == 1) {
+        // Its tab stays the start page's
+        w.backToStart();
+        tab.page = null;
+        c.adw_tab_view_close_page_finish(self.view, page, 1);
+        tab.closing = false;
+        return self.syncInhibit();
+    }
+    if (tab.isShown()) {
+        w.closeDocument(true);
+        // Its neighbour shows in its place
+        if (c.adw_tab_view_select_next_page(self.view) == 0) _ = c.adw_tab_view_select_previous_page(self.view);
+    }
+    tab.page = null;
+    c.adw_tab_view_close_page_finish(self.view, page, 1);
+    tab.destroy();
+    self.syncInhibit();
+}
+
+/// Asks first about the tabs with unsaved changes, all at once
+pub fn onCloseRequest(_: *c.GtkWindow, userdata: ?*anyopaque) callconv(.c) c.gboolean {
+    const self: *Tabs = cast(*Tabs, userdata orelse return 0);
+    const w = self.window();
+    // While the window is whole: its teardown loses the scroll position
+    defer w.savePosition();
+    if (self.force_close) return self.letGo();
+    w.annotator.finishInlineText();
+    self.unsaved.clearRetainingCapacity();
+    var docs: std.ArrayList(dialogs.UnsavedDocument) = .empty;
+    defer docs.deinit(w.allocator);
+    const n: usize = @intCast(c.adw_tab_view_get_n_pages(self.view));
+    for (0..n) |i| {
+        const tab = Tab.of(c.adw_tab_view_get_nth_page(self.view, @intCast(i)).?);
+        if (!tab.hasUnsaved()) continue;
+        self.unsaved.append(w.allocator, tab) catch return 0;
+        docs.append(w.allocator, .{ .name = tab.displayName(), .path = tab.session.path }) catch return 0;
+    }
+    if (docs.items.len == 0) return self.letGo();
+    dialogs.promptUnsavedChanges(cast(*c.GtkWidget, w.window), docs.items, Tabs, self, onWindowCloseChoice);
+    return 1;
+}
+
+fn onWindowCloseChoice(self: *Tabs, choice: dialogs.UnsavedChoice, saving: []const bool) void {
+    const w = self.window();
+    switch (choice) {
+        .cancel => return,
+        .discard => {},
+        .save => for (self.unsaved.items, 0..) |tab, i| {
+            if (i >= saving.len or !saving[i]) continue;
+            tab.session.save();
+            // Stays open on what couldn't be saved
+            if (tab.session.dirty) return self.select(tab);
+        },
+    }
+    self.force_close = true;
+    c.gtk_window_close(cast(*c.GtkWindow, w.window));
+}
+
+/// The window closes: its teardown takes the pages out of the view, before its destroy
+/// handler runs, which isn't a tab closing or leaving. Returns false, to let it close
+fn letGo(self: *Tabs) c.gboolean {
+    self.disconnect();
+    return 0;
+}
+
+/// Out of the tab view's and the progress button's signals
+pub fn disconnect(self: *Tabs) void {
+    _ = c.g_signal_handlers_disconnect_matched(self.view, c.G_SIGNAL_MATCH_DATA, 0, 0, null, null, self);
+    _ = c.g_signal_handlers_disconnect_matched(self.window().progress.widget(), c.G_SIGNAL_MATCH_DATA, 0, 0, null, null, self);
+}
+
+/// Logging out, the desktop names the window with unsaved changes and offers to go back
+/// to it; closing the window still asks about them
+pub fn syncInhibit(self: *Tabs) void {
+    const w = self.window();
+    const app = cast(*c.GtkApplication, c.g_application_get_default() orelse return);
+    var dirty = w.tab.session.dirty;
+    for (self.list.items) |t| dirty = dirty or t.session.dirty;
+    if (dirty and self.inhibit_cookie == 0) {
+        self.inhibit_cookie = c.gtk_application_inhibit(app, cast(*c.GtkWindow, w.window), c.GTK_APPLICATION_INHIBIT_LOGOUT, tr("There are unsaved changes"));
+    } else if (!dirty and self.inhibit_cookie != 0) {
+        c.gtk_application_uninhibit(app, self.inhibit_cookie);
+        self.inhibit_cookie = 0;
+    }
+}

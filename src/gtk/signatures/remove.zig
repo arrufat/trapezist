@@ -61,14 +61,14 @@ fn find(sigs: []const Document.Signature, widget: i32) ?Document.Signature {
 /// times, then opened again
 fn remove(w: *Window) void {
     if (w.removing != null) return;
-    const path = w.session.path orelse return;
+    const path = w.tab.session.path orelse return;
     const self = gpa.create(Removal) catch return;
     self.* = .{ .window = w, .io = w.io, .path = gpa.dupeSentinel(u8, path, 0) catch return gpa.destroy(self) };
-    if (w.session.password) |p| self.password.set(p);
+    if (w.tab.session.password) |p| self.password.set(p);
     // Writing its own file, it mustn't reload as if changed elsewhere
-    w.session.watch(null);
+    w.tab.session.watch(null);
     const thread = std.Thread.spawn(.{}, Removal.run, .{self}) catch {
-        w.session.watch(path);
+        w.tab.session.watch(path);
         self.destroy();
         return w.showDocError(tr("Couldn't save the document"));
     };
@@ -99,14 +99,14 @@ pub const Removal = struct {
         const w = self.window orelse return;
         self.release(true);
         self.result catch |err| {
-            w.session.watch(self.path);
+            w.tab.session.watch(self.path);
             return w.showDocError(switch (err) {
                 error.NotRemovable, error.NoVersionBefore => tr("The version before the signature can't be found in the file"),
                 error.NeedsPassword, error.OpenFailed, error.NotPdf => tr("The file can't be read"),
                 else => tr("Couldn't save the document"),
             });
         };
-        w.session.reload();
+        w.tab.session.reload();
         w.showToast(tr("Signature removed"));
     }
 

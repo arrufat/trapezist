@@ -260,7 +260,7 @@ fn onJumpIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
     std.mem.swap(Search, &search, &self.search);
     const options = self.search_options;
     self.stopSearchScan();
-    w.session.open(path_z);
+    w.tabs.open(path_z, .none);
     if (w.doc == null) return c.G_SOURCE_REMOVE;
     switch (jump) {
         .page => |p| w.jumpTo(p.index, p.y_pt),

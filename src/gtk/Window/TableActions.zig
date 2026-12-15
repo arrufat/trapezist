@@ -96,7 +96,7 @@ pub fn saveContext(self: *TableActions) void {
     const w = self.window();
     if (self.context == null) return;
     var name_buf: [320]u8 = undefined;
-    const stem = std.Io.Dir.path.stem(w.session.path orelse "document.pdf");
+    const stem = std.Io.Dir.path.stem(w.tab.session.path orelse "document.pdf");
     const name = std.fmt.bufPrintSentinel(&name_buf, "{s}-page-{d}-table.csv", .{ stem, self.page + 1 }, 0) catch "table.csv";
     dialogs.showSaveDialog(cast(*c.GtkWindow, w.window), dialogs.fileDialog(tr("Save Table as CSV"), .csv), name.ptr, TableActions, self, onSaveChosen);
 }

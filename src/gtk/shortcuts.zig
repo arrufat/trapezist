@@ -35,10 +35,33 @@ pub fn viewController() *c.GtkEventController {
     return ctrl;
 }
 
+/// For the window, in the capture phase: switching and moving documents, as the page
+/// view's scrolled window takes Ctrl+Page Up and Down to scroll sideways
+pub fn tabsController() *c.GtkEventController {
+    const ctrl = controllerFor(struct {
+        fn wanted(b: keymap.Binding) bool {
+            return switch (b.action) {
+                .next_tab, .prev_tab, .move_tab_left, .move_tab_right => true,
+                else => false,
+            };
+        }
+    }.wanted);
+    c.gtk_event_controller_set_propagation_phase(ctrl, c.GTK_PHASE_CAPTURE);
+    return ctrl;
+}
+
 fn controller(comptime scope: keymap.Scope) *c.GtkEventController {
+    return controllerFor(struct {
+        fn wanted(b: keymap.Binding) bool {
+            return b.scope == scope;
+        }
+    }.wanted);
+}
+
+fn controllerFor(comptime wanted: fn (keymap.Binding) bool) *c.GtkEventController {
     const ctrl = c.gtk_shortcut_controller_new().?;
     const shortcuts = ui.cast(*c.GtkShortcutController, ctrl);
-    inline for (comptime keymap.bindings) |b| if (comptime b.scope == scope) {
+    inline for (comptime keymap.bindings) |b| if (comptime wanted(b)) {
         const trigger = c.gtk_shortcut_trigger_parse_string(b.accel.ptr);
         const action = c.gtk_named_action_new("win." ++ comptime b.action.info().name.?);
         c.gtk_shortcut_controller_add_shortcut(shortcuts, c.gtk_shortcut_new(trigger, action));

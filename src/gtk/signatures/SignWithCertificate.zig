@@ -908,7 +908,7 @@ fn askWhereToSave(job: *Job) void {
     const w = job.window;
     var name_buf: [std.fs.max_path_bytes]u8 = undefined;
     var stem_buf: [256]u8 = undefined;
-    const stem = std.fmt.bufPrintSentinel(&stem_buf, "{s}", .{std.Io.Dir.path.stem(w.session.path orelse "document.pdf")}, 0) catch "document";
+    const stem = std.fmt.bufPrintSentinel(&stem_buf, "{s}", .{std.Io.Dir.path.stem(w.tab.session.path orelse "document.pdf")}, 0) catch "document";
     // Translators: the signed copy's file name, from the document's
     const name = i18n.print(&name_buf, tr("%s-signed.pdf"), .{stem.ptr});
     dialogs.showSaveDialog(ui.cast(*c.GtkWindow, w.window), dialogs.fileDialog(tr("Save Signed Copy"), .pdf), name.ptr, Job, job, onSaveChosen);

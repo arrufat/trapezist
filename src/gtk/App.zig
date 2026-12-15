@@ -82,11 +82,12 @@ fn onOpen(
 ) callconv(.c) void {
     const self: *App = ui.cast(*App, userdata orelse return);
     const count: usize = if (n_files > 0) @intCast(n_files) else 0;
-    for (0..count) |i| {
-        const win = Window.create(self.allocator, self.io, @ptrCast(gapp)) catch |err| {
-            std.log.err("Failed to create viewer window: {}", .{err});
-            continue;
-        };
-        _ = win.session.openGFile(files[i]);
-    }
+    // In tabs of the window last used
+    const active = c.gtk_application_get_active_window(@ptrCast(gapp));
+    const win = (if (active) |a| Window.of(a) else null) orelse Window.create(self.allocator, self.io, @ptrCast(gapp)) catch |err| {
+        std.log.err("Failed to create viewer window: {}", .{err});
+        return;
+    };
+    for (0..count) |i| _ = win.tabs.openGFile(files[i]);
+    if (active) |a| c.gtk_window_present(a);
 }

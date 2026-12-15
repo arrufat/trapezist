@@ -1314,7 +1314,7 @@ fn openCard(self: *StartPage, child: *c.GtkWidget) void {
     const copy = w.allocator.dupeSentinel(u8, path, 0) catch return;
     defer w.allocator.free(copy);
     if (coverOfCard(child)) |cover| if (cover.shown(w.page_zoom.widget)) |picture| w.page_zoom.open(picture.texture, picture.rect);
-    w.session.open(copy);
+    w.tabs.open(copy, .none);
     // Asking for a password, or failed
     if (w.doc == null) w.page_zoom.stop();
 }

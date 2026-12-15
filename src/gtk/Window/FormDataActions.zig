@@ -16,7 +16,7 @@ pub fn exportData(w: *Window) void {
     // With the text being typed in a field
     w.annotator.finishPending();
     var name_buf: [320]u8 = undefined;
-    const stem = std.Io.Dir.path.stem(w.session.path orelse "form.pdf");
+    const stem = std.Io.Dir.path.stem(w.tab.session.path orelse "form.pdf");
     const name = std.fmt.bufPrintSentinel(&name_buf, "{s}.fdf", .{stem}, 0) catch "form.fdf";
     dialogs.showSaveDialog(cast(*c.GtkWindow, w.window), dialogs.fileDialog(tr("Export Form Data"), .form_data), name.ptr, Window, w, onExportChosen);
 }
@@ -25,7 +25,7 @@ fn onExportChosen(w: *Window, dest: [:0]const u8) void {
     const doc = w.doc orelse return;
     const ext = std.Io.Dir.path.extension(dest);
     const format: Document.FormData.Format = if (std.ascii.eqlIgnoreCase(ext, ".xfdf")) .xfdf else .fdf;
-    const pdf_name = std.Io.Dir.path.basename(w.session.path orelse "");
+    const pdf_name = std.Io.Dir.path.basename(w.tab.session.path orelse "");
     const bytes = doc.exportFormData(w.allocator, format, pdf_name) catch return w.showDocError(tr("Couldn't export the form data"));
     defer w.allocator.free(bytes);
     w.showToast(if (ui.writeFile(dest.ptr, bytes)) tr("Form data exported") else tr("Couldn't export the form data"));
