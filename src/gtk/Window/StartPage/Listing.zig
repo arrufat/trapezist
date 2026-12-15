@@ -867,7 +867,7 @@ fn onNavButton(gesture: *c.GtkGestureClick, _: c_int, _: f64, _: f64, data: ?*an
 }
 
 /// A folder holding its first documents' covers stacked, their feet behind its front: on
-/// hover they fan out and the front drops, showing them
+/// hover they fan out and the front tips open toward the viewer
 fn folderPicture(f: *const Folder, w: c_int, h: c_int) *c.GtkWidget {
     const tab_h = 12;
     const pad = 8;
@@ -889,7 +889,7 @@ fn folderPicture(f: *const Folder, w: c_int, h: c_int) *c.GtkWidget {
     c.gtk_overlay_set_child(cast(*c.GtkOverlay, shape), back);
 
     const fan: *Fan = @ptrCast(@alignCast(c.g_malloc0(@sizeOf(Fan)) orelse return shape));
-    fan.* = .{ .shape = shape, .w = w, .h = h, .front = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0) };
+    fan.* = .{ .shape = shape, .w = w, .h = h, .front = c.gtk_drawing_area_new() };
     c.g_object_set_data_full(@ptrCast(shape), FAN_KEY, fan, &Fan.free);
 
     var textures: [4]*c.GdkTexture = undefined;
@@ -908,7 +908,6 @@ fn folderPicture(f: *const Folder, w: c_int, h: c_int) *c.GtkWidget {
     const offset = 4;
     const stack_left = pad + @divTrunc(inner_w - paper_w - offset * @as(c_int, @intCast(@max(n, 1) - 1)), 2);
     fan.front_stacked = if (n == 0) body_h - pad else @divTrunc(body_h * 3, 8);
-    fan.front_fanned = if (n == 0) fan.front_stacked else @divTrunc(body_h, 5);
     // The first in front: added last
     var i = n;
     while (i > 0) {
@@ -929,7 +928,8 @@ fn folderPicture(f: *const Folder, w: c_int, h: c_int) *c.GtkWidget {
         fan.fanned[i] = .{ pad + k * step, top - pad, paper_w, paper_h };
         c.gtk_overlay_add_overlay(cast(*c.GtkOverlay, shape), paper);
     }
-    c.gtk_widget_add_css_class(fan.front, "tpz-folder-front");
+    c.gtk_widget_set_can_target(fan.front, 0);
+    c.gtk_drawing_area_set_draw_func(cast(*c.GtkDrawingArea, fan.front), &Fan.drawFront, fan, null);
     c.gtk_overlay_add_overlay(cast(*c.GtkOverlay, shape), fan.front);
     ui.connect(shape, "get-child-position", &Fan.place, fan);
     if (n > 0) {
@@ -949,8 +949,8 @@ const Fan = struct {
     w: c_int,
     h: c_int,
     front: *c.GtkWidget,
+    /// The front's height, standing
     front_stacked: c_int = 0,
-    front_fanned: c_int = 0,
     n: usize = 0,
     papers: [4]?*c.GtkWidget = @splat(null),
     /// x, y, width, height
@@ -976,8 +976,9 @@ const Fan = struct {
     fn place(_: *c.GtkOverlay, widget: *c.GtkWidget, alloc: *c.GdkRectangle, data: ?*anyopaque) callconv(.c) c.gboolean {
         const self: *Fan = @ptrCast(@alignCast(data orelse return 0));
         if (widget == self.front) {
-            const fh = self.lerp(self.front_stacked, self.front_fanned);
-            alloc.* = .{ .x = 0, .y = self.h - fh, .width = self.w, .height = fh };
+            // Past the folder's sides, which its top edge passes as it nears
+            const m = margin(self.w);
+            alloc.* = .{ .x = -m, .y = 0, .width = self.w + 2 * m, .height = self.h };
             return 1;
         }
         for (self.papers[0..self.n], self.stacked[0..self.n], self.fanned[0..self.n]) |paper, a, b| {
@@ -1009,6 +1010,78 @@ const Fan = struct {
         const self: *Fan = @ptrCast(@alignCast(data orelse return));
         self.t = value;
         c.gtk_widget_queue_allocate(self.shape);
+        c.gtk_widget_queue_draw(self.front);
+    }
+
+    /// Tipped this far open on hover
+    const open_degrees = 58.0;
+    /// The viewer's distance from the folder, in its heights
+    const distance = 1.6;
+
+    /// The front tipped open by `t` on its bottom edge, toward a viewer in front of the
+    /// folder's middle: its top edge comes nearer, so lower and wider. A flat shape, drawn
+    /// in 2D from its projected corners
+    fn drawFront(_: ?*c.GtkDrawingArea, cr: ?*c.cairo_t, _: c_int, h: c_int, data: ?*anyopaque) callconv(.c) void {
+        const self: *Fan = @ptrCast(@alignCast(data orelse return));
+        c.cairo_translate(cr, @floatFromInt(margin(self.w)), 0);
+        const fw: f64 = @floatFromInt(self.w);
+        const fh: f64 = @floatFromInt(h);
+        const tall: f64 = @floatFromInt(self.front_stacked);
+        const theta = std.math.degreesToRadians(open_degrees * self.t);
+        const cx = fw / 2;
+        const cy = fh / 2;
+        const d = distance * fh;
+        const scale = d / (d - tall * @sin(theta));
+        const top = cy + (fh - tall * @cos(theta) - cy) * scale;
+        const half = fw / 2 * scale;
+        const corners = [4][2]f64{ .{ cx - half, top }, .{ cx + half, top }, .{ fw, fh }, .{ 0, fh } };
+        const radii = [4]f64{ 6 * scale, 6 * scale, 8, 8 };
+        const accent = ui.accentColor();
+        // Its shadow on what is behind, above its top edge
+        c.cairo_save(cr);
+        c.cairo_translate(cr, 0, -1.5);
+        quad(cr, corners, radii);
+        c.cairo_set_source_rgba(cr, 0, 0, 0, 0.2);
+        c.cairo_fill(cr);
+        c.cairo_restore(cr);
+        // Lighter as it turns up to the light, most at its top edge, nearest
+        const gradient = c.cairo_pattern_create_linear(0, top, 0, fh);
+        defer c.cairo_pattern_destroy(gradient);
+        for ([2]f64{ 0, 1 }, [2]f64{ 0.3, 0.08 }) |at, most| {
+            const light = most * @sin(theta);
+            c.cairo_pattern_add_color_stop_rgb(gradient, at, accent.red + (1 - accent.red) * light, accent.green + (1 - accent.green) * light, accent.blue + (1 - accent.blue) * light);
+        }
+        quad(cr, corners, radii);
+        c.cairo_set_source(cr, gradient);
+        c.cairo_fill(cr);
+    }
+
+    /// How far past the folder's sides the front may draw
+    fn margin(w: c_int) c_int {
+        return @divTrunc(w, 4);
+    }
+
+    /// The four `corners`, in order, joined by straight edges, each corner rounded by its radius
+    fn quad(cr: ?*c.cairo_t, corners: [4][2]f64, radii: [4]f64) void {
+        for (corners, radii, 0..) |p, r, i| {
+            const prev = corners[(i + 3) % 4];
+            const next = corners[(i + 1) % 4];
+            const in = towards(p, prev, r);
+            const out = towards(p, next, r);
+            if (i == 0) c.cairo_move_to(cr, in[0], in[1]) else c.cairo_line_to(cr, in[0], in[1]);
+            c.cairo_curve_to(cr, p[0], p[1], p[0], p[1], out[0], out[1]);
+        }
+        c.cairo_close_path(cr);
+    }
+
+    /// `r` from `from` toward `target`
+    fn towards(from: [2]f64, target: [2]f64, r: f64) [2]f64 {
+        const dx = target[0] - from[0];
+        const dy = target[1] - from[1];
+        const len = @sqrt(dx * dx + dy * dy);
+        if (len == 0) return from;
+        const k = @min(r, len / 2) / len;
+        return .{ from[0] + dx * k, from[1] + dy * k };
     }
 
     fn onEnter(_: *c.GtkEventControllerMotion, _: f64, _: f64, data: ?*anyopaque) callconv(.c) void {

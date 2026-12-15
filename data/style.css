@@ -50,7 +50,6 @@ textview.tpz-inline-text { outline: 1px dashed alpha(@accent_color, 0.8); outlin
 /* A folder card in the accent colour, as the desktop's folders: its back and tab darker */
 .tpz-folder { border-radius: 0 8px 8px 8px; background-color: shade(@accent_bg_color, 0.78); }
 .tpz-folder-tab { border-radius: 6px 6px 0 0; background-color: shade(@accent_bg_color, 0.78); }
-.tpz-folder-front { border-radius: 6px 6px 8px 8px; background-color: @accent_bg_color; box-shadow: 0 -1px 3px alpha(black, 0.25); }
 .tpz-folder-cover { border-radius: 3px; box-shadow: 0 1px 3px alpha(black, 0.35); }
 .tpz-path-bar { padding: 3px 6px; }
 .tpz-path-bar > button { font-weight: normal; }
