@@ -5338,6 +5338,8 @@ test "a document tells when a certificate signed it, and signing once skips it t
     const before = doc.signedBy(cert) orelse return error.TestExpectedEqual;
     try std.testing.expect(before.date != null);
     try std.testing.expectEqual(null, doc.signedBy(other));
+    try std.testing.expect(try Document.signedByFile(alloc, io, signed, null, cert) != null);
+    try std.testing.expectEqual(null, try Document.signedByFile(alloc, io, path, null, cert));
     try std.testing.expectError(error.SignedAlready, Document.signFile(alloc, io, signed, again, null, cert, signer, .{ .once = true }));
     try std.testing.expectError(error.FileNotFound, std.Io.Dir.accessAbsolute(io, again, .{}));
 }

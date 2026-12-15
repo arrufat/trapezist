@@ -87,7 +87,8 @@ pub const Chosen = struct {
     cert: signing.Certificate,
     reason: [:0]u8,
     location: [:0]u8,
-    /// Skip a file the certificate signed already: one the dialog couldn't say so of
+    /// Skip a file the certificate signed already, as a batch signs each once; a single
+    /// one is signed again, as the dialog said
     once: bool,
 
     /// The dialog's, the certificate taken from it
@@ -96,7 +97,7 @@ pub const Chosen = struct {
         errdefer gpa.free(reason);
         const location = try gpa.dupeSentinel(u8, trimmed(state.location), 0);
         state.cert = null;
-        return .{ .cert = cert, .reason = reason, .location = location, .once = state.openDocument() == null };
+        return .{ .cert = cert, .reason = reason, .location = location, .once = state.subject == .files and state.subject.files > 1 };
     }
 
     pub fn deinit(chosen: Chosen) void {
@@ -164,6 +165,8 @@ const State = struct {
     path: ?[:0]u8 = null,
     /// Unlocked and fit to sign with
     cert: ?signing.Certificate = null,
+    /// Counts the certificates taken, so a check of what an earlier one signed is let go
+    cert_count: u32 = 0,
     /// What signs: the file, or one of the certificates on the cards present, once found
     source: *c.AdwComboRow,
     cards: []signing.pkcs11.Found = &.{},
@@ -173,6 +176,7 @@ const State = struct {
 
     fn dropCert(state: *State) void {
         if (state.cert) |cert| cert.deinit();
+        state.cert_count +%= 1;
         if (state.holder) |h| gpa.free(h);
         state.cert = null;
         state.holder = null;
@@ -461,10 +465,10 @@ fn accept(state: *State, cert: signing.Certificate, remember: [:0]const u8) void
     const info = cert.info(gpa) catch return setStatus(state, tr("The certificate can't be read"), null, true);
     defer info.deinit(gpa);
     if (!describe(state, info)) return;
-    noteSignedBefore(state, cert, info);
     state.holder = gpa.dupeSentinel(u8, info.display_name, 0) catch return;
     state.cert = cert;
     kept = true;
+    noteSignedBefore(state, cert);
     state.showLock();
     settings.setCertificatePath(remember);
     c.adw_alert_dialog_set_response_enabled(state.alert, "sign", 1);
@@ -499,22 +503,85 @@ fn describe(state: *State, info: signing.Info) bool {
     return true;
 }
 
-/// Say so if `cert` signed the document already, unless warned of something else: a
-/// second signature by it is made all the same
-fn noteSignedBefore(state: *State, cert: signing.Certificate, info: signing.Info) void {
-    const doc = state.openDocument() orelse return;
+/// Say so if `cert` signed what's signed already: the document open at once, the files
+/// off the main thread, as each is opened
+fn noteSignedBefore(state: *State, cert: signing.Certificate) void {
+    if (state.openDocument()) |doc| return if (doc.signedBy(cert)) |before| showSignedBefore(state, 1, 1, before);
+    const tools = &state.window.tools;
+    const n = tools.sources.items.len;
+    if (n == 0) return;
+    var check: SignedCheck = .{ .io = state.window.io, .cert = cert.share() catch return, .count = state.cert_count, .of = n };
+    check.files.ensureTotalCapacity(gpa, n) catch return check.deinit();
+    for (tools.sources.items, tools.passwords.items) |path, pw| {
+        const copy = gpa.dupeSentinel(u8, path, 0) catch return check.deinit();
+        const pw_copy = if (pw.nonEmpty()) |p| gpa.dupeSentinel(u8, p, 0) catch {
+            gpa.free(copy);
+            return check.deinit();
+        } else null;
+        check.files.appendAssumeCapacity(.{ .path = copy, .password = pw_copy });
+    }
+    _ = inBackground(state, check);
+}
+
+/// Which of the Tools' files the certificate taken signed already, for `noteSignedBefore`
+const SignedCheck = struct {
+    io: std.Io,
+    /// Shared with the dialog's
+    cert: signing.Certificate,
+    /// The dialog's `cert_count` then
+    count: u32,
+    of: usize,
+    files: std.ArrayList(struct { path: [:0]u8, password: ?[:0]u8 }) = .empty,
+    found: usize = 0,
+    /// When it last signed the one found last
+    before: Document.SignedBefore = .{ .date = null },
+
+    fn run(check: *SignedCheck) void {
+        for (check.files.items) |f| {
+            const before = Document.signedByFile(gpa, check.io, f.path, f.password, check.cert) catch null orelse continue;
+            check.found += 1;
+            check.before = before;
+        }
+    }
+
+    fn done(check: *SignedCheck, state: *State) void {
+        // Another certificate taken meanwhile, or none
+        if (state.cert_count != check.count or state.cert == null or check.found == 0) return;
+        showSignedBefore(state, check.found, check.of, check.before);
+    }
+
+    fn drop(_: *SignedCheck) void {}
+
+    fn deinit(check: *SignedCheck) void {
+        check.cert.deinit();
+        for (check.files.items) |f| {
+            gpa.free(f.path);
+            if (f.password) |p| {
+                std.crypto.secureZero(u8, p);
+                gpa.free(p);
+            }
+        }
+        check.files.deinit(gpa);
+    }
+};
+
+/// Say the certificate signed `found` of the `of` PDFs already, last as `before` says,
+/// unless warned of something else: a single one is signed again all the same, and a
+/// batch skips them
+fn showSignedBefore(state: *State, found: usize, of: usize, before: Document.SignedBefore) void {
     const row = ui.cast(*c.GtkWidget, state.status);
     if (c.gtk_widget_has_css_class(row, "warning") != 0) return;
-    const before = doc.signedBy(cert) orelse return;
     var date_buf: [64]u8 = undefined;
     var buf: [256]u8 = undefined;
     const date = if (before.date) |d| ui.formatDateAs(d, "%x", &date_buf) else null;
-    const subtitle = if (date) |d|
+    const subtitle = if (of > 1)
+        i18n.print(&buf, i18n.trn("Signed %d of the %d PDFs already: it's skipped", "Signed %d of the %d PDFs already: they're skipped", found), .{ @as(c_int, @intCast(found)), @as(c_int, @intCast(of)) }).ptr
+    else if (date) |d|
         // Translators: the date it signed the document
         i18n.print(&buf, tr("Signed this document already, on %s"), .{d.ptr}).ptr
     else
         tr("Signed this document already");
-    setStatus(state, info.name.ptr, subtitle, false);
+    c.adw_action_row_set_subtitle(state.status, subtitle);
     c.gtk_widget_add_css_class(row, "warning");
 }
 

@@ -358,7 +358,7 @@ pub const Certificate = struct {
     }
 
     /// Another reference to the same key and certificates; `deinit` both
-    fn share(self: Certificate) Error!Certificate {
+    pub fn share(self: Certificate) Error!Certificate {
         const chain = if (self.chain) |ch| ssl.X509_chain_up_ref(ch) orelse return error.OutOfMemory else null;
         switch (self.key) {
             .file => |k| _ = ssl.EVP_PKEY_up_ref(k),

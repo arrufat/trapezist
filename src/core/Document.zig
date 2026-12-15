@@ -1433,6 +1433,14 @@ pub fn signedBy(self: *Document, cert: signing.Certificate) ?SignedBefore {
     return self.read(self.root_ctx, Read.signedBy, .{cert}) catch null;
 }
 
+/// `signedBy` of the document at `path_z`, not open
+pub fn signedByFile(allocator: Allocator, io: Io, path_z: [:0]const u8, password_z: ?[:0]const u8, cert: signing.Certificate) OpenError!?SignedBefore {
+    var err_buf: [256]u8 = @splat(0);
+    const doc = try open(allocator, io, path_z, password_z, &err_buf);
+    defer doc.deinit();
+    return doc.signedBy(cert);
+}
+
 pub fn freeSignatures(allocator: Allocator, items: []const Signature) void {
     for (items) |s| s.deinit(allocator);
     allocator.free(items);
