@@ -657,7 +657,7 @@ pub fn compare(self: *Tools) void {
     var chosen: [2]?[:0]const u8 = .{ null, null };
     if (paths.items.len >= 2) {
         chosen = .{ paths.items[0], paths.items[1] };
-        if ((ui.fileModified(paths.items[0]) orelse 0) > (ui.fileModified(paths.items[1]) orelse 0)) std.mem.swap(?[:0]const u8, &chosen[0], &chosen[1]);
+        if ((ui.fileModified(w.io, paths.items[0]) orelse 0) > (ui.fileModified(w.io, paths.items[1]) orelse 0)) std.mem.swap(?[:0]const u8, &chosen[0], &chosen[1]);
     } else if (paths.items.len == 1) {
         chosen[1] = paths.items[0];
     }
@@ -912,7 +912,7 @@ fn startJob(self: *Tools, task: Job.Task, dest: [:0]const u8) !void {
         .sources = sources,
         .dest = dest_copy,
         .passwords = passwords,
-        .before = if (n == 1) ui.fileSize(sources[0]) else null,
+        .before = if (n == 1) ui.fileSize(w.io, sources[0]) else null,
     };
     job.future = try w.io.concurrent(Job.run, .{job});
     self.job = job;
@@ -1012,7 +1012,7 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
             };
             // Reopened here, else a copy to open
             const opened: ?Window.Written = if (same) null else .document;
-            if (rw.kind == .compress) return toastWritten(w, job, compressedSizes(&buf, job.before, ui.fileSize(job.dest)), opened);
+            if (rw.kind == .compress) return toastWritten(w, job, compressedSizes(&buf, job.before, ui.fileSize(w.io, job.dest)), opened);
             toastWritten(w, job, tr(rw.kind.texts().done), opened);
         },
         .merge => toastWritten(w, job, i18n.print(&buf, i18n.trn("Merged %d PDF into %s", "Merged %d PDFs into %s", job.succeeded), .{ ok_c, name }), .document),

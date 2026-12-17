@@ -1274,12 +1274,12 @@ pub fn savePosition(self: *Window) void {
     self.cancelSavePosition();
     const path = self.tab.session.path orelse return;
     const pos = self.readingPosition() orelse return;
-    var changed = recents.moved(self.allocator, path, pos);
+    var changed = recents.moved(self.allocator, self.io, path, pos);
     if (self.pictured_page != pos.page) {
         self.pictured_page = pos.page;
         // The first page is the cover
         if (pos.page == 0)
-            covers.delete(path, .page)
+            covers.delete(self.io, path, .page)
         else
             self.tab.session.drawPicture(.page, pos.page);
         changed = true;
@@ -1902,7 +1902,7 @@ fn printDocument(self: *Window) void {
     const n = doc.pageCount();
     if (n == 0) return;
     const parent = cast(*c.GtkWindow, self.window);
-    if (print.prints_pdf and doc.isPdf()) return print.printPdf(parent, n, self.currentPage(), Window, self, writePagesForPrint, printFailed);
+    if (print.prints_pdf and doc.isPdf()) return print.printPdf(self.io, parent, n, self.currentPage(), Window, self, writePagesForPrint, printFailed);
     print.printDocument(parent, n, Window, self, renderPageForPrint);
 }
 

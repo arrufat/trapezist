@@ -134,7 +134,7 @@ fn onSaveChosen(self: *ImageActions, dest: [:0]const u8) void {
     const w = self.window();
     const img = self.pending orelse return;
     defer self.dropPending();
-    w.showToast(if (ui.writeFile(dest.ptr, img.bytes)) tr("Image saved") else tr("Couldn't save the image"));
+    w.showToast(if (ui.writeFile(w.io, dest, img.bytes)) tr("Image saved") else tr("Couldn't save the image"));
 }
 
 fn dropPending(self: *ImageActions) void {
@@ -160,7 +160,7 @@ pub fn onDragPrepare(source: *c.GtkDragSource, x: f64, y: f64, userdata: ?*anyop
     setDragIcon(source, texture);
 
     const mime: [*:0]const u8 = if (img.format == .jpeg) "image/jpeg" else "image/png";
-    const file = writeDragFile(w.tab.session.path, img, hit.page_index) orelse {
+    const file = writeDragFile(w.io, w.tab.session.path, img, hit.page_index) orelse {
         // No file: offer the extracted bytes
         return c.gdk_content_provider_new_for_bytes(mime, bytes);
     };
@@ -191,14 +191,14 @@ fn setDragIcon(source: *c.GtkDragSource, texture: *c.GdkTexture) void {
 }
 
 /// Write a dragged image to the cache folder, named as Save Image As would
-fn writeDragFile(doc_path: ?[]const u8, img: ExtractedImage, page_index: usize) ?*c.GFile {
+fn writeDragFile(io: std.Io, doc_path: ?[]const u8, img: ExtractedImage, page_index: usize) ?*c.GFile {
     var name_buf: [320]u8 = undefined;
     const name = fileName(&name_buf, doc_path, page_index, img) catch return null;
     var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const dir = std.mem.printSentinel(&path_buf, "{s}/trapezist/images", .{std.mem.span(c.g_get_user_cache_dir())}, 0) catch return null;
-    if (c.g_mkdir_with_parents(dir.ptr, 0o700) != 0) return null;
+    std.Io.Dir.cwd().createDirPath(io, dir) catch return null;
     var file_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const path = std.mem.printSentinel(&file_buf, "{s}/{s}", .{ dir, name }, 0) catch return null;
-    if (c.g_file_set_contents(path.ptr, img.bytes.ptr, @intCast(img.bytes.len), null) == 0) return null;
+    if (!ui.writeFile(io, path, img.bytes)) return null;
     return c.g_file_new_for_path(path.ptr);
 }

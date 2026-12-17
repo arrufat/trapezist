@@ -119,30 +119,28 @@ fn register(path: [:0]const u8, index: c_int) ?[:0]const u8 {
 }
 
 /// `bytes`, a font program, in a file of its own under the user's runtime folder
-fn writeFont(bytes: []const u8) ?[:0]u8 {
-    const dir = c.g_build_filename(c.g_get_user_runtime_dir(), "trapezist-fonts", @as(?*anyopaque, null)) orelse return null;
-    defer c.g_free(dir);
-    if (c.g_mkdir_with_parents(dir, 0o700) != 0) return null;
-    var name_buf: [32]u8 = undefined;
-    const name = std.fmt.bufPrintSentinel(&name_buf, "{x:0>16}.ttf", .{std.hash.Wyhash.hash(0, bytes)}, 0) catch return null;
-    const path = c.g_build_filename(dir, name.ptr, @as(?*anyopaque, null)) orelse return null;
-    defer c.g_free(path);
-    if (c.g_file_test(path, c.G_FILE_TEST_EXISTS) == 0 and
-        c.g_file_set_contents(path, bytes.ptr, @intCast(bytes.len), null) == 0) return null;
-    return gpa.dupeSentinel(u8, std.mem.span(path), 0) catch null;
+fn writeFont(io: std.Io, bytes: []const u8) ?[:0]u8 {
+    var dir_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const dir = std.fmt.bufPrint(&dir_buf, "{s}/trapezist-fonts", .{std.mem.span(c.g_get_user_runtime_dir())}) catch return null;
+    std.Io.Dir.cwd().createDirPath(io, dir) catch return null;
+    var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/{x:0>16}.ttf", .{ dir, std.hash.Wyhash.hash(0, bytes) }, 0) catch return null;
+    const exists = if (std.Io.Dir.cwd().access(io, path, .{})) true else |_| false;
+    if (!exists) std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = bytes }) catch return null;
+    return gpa.dupeSentinel(u8, path, 0) catch null;
 }
 
 /// The families to show `run` in: the same font installed, else its embedded program,
 /// which as a subset may lack even the spaces it claims; then the closest standard font,
 /// as retyping draws what neither has; null if out of memory
-pub fn editorFamilies(allocator: Allocator, run: Document.LineFont) ?[:0]u8 {
+pub fn editorFamilies(allocator: Allocator, io: std.Io, run: Document.LineFont) ?[:0]u8 {
     var list: std.ArrayList(u8) = .empty;
     defer list.deinit(allocator);
     const own = if (find(gpa, run.name)) |installed| own: {
         defer gpa.free(installed.path);
         break :own register(installed.path, installed.index);
     } else if (run.file) |bytes| own: {
-        const path = writeFont(bytes) orelse break :own null;
+        const path = writeFont(io, bytes) orelse break :own null;
         defer gpa.free(path);
         break :own register(path, 0);
     } else null;

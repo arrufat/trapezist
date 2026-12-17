@@ -79,9 +79,9 @@ pub const List = struct {
     }
 
     /// Its cover goes too
-    fn removeAt(self: *List, i: usize) void {
+    fn removeAt(self: *List, io: std.Io, i: usize) void {
         const e = self.items.orderedRemove(i);
-        deletePictures(e.path);
+        deletePictures(io, e.path);
         e.free(self.allocator);
     }
 };
@@ -91,15 +91,15 @@ fn filePath(buf: []u8) ?[:0]const u8 {
 }
 
 /// When the list was last written, by whichever process
-pub fn listVersion() i64 {
+pub fn listVersion(io: std.Io) i64 {
     var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    return covers.modified(filePath(&buf) orelse return 0) orelse 0;
+    return covers.modified(io, filePath(&buf) orelse return 0) orelse 0;
 }
 
 /// Both pictures of `path`
-fn deletePictures(path: []const u8) void {
-    covers.delete(path, .cover);
-    covers.delete(path, .page);
+fn deletePictures(io: std.Io, path: []const u8) void {
+    covers.delete(io, path, .cover);
+    covers.delete(io, path, .page);
 }
 
 fn readInt(kf: *c.GKeyFile, group: [*:0]const u8, key: [*:0]const u8) ?c_int {
@@ -121,13 +121,15 @@ fn dupeZ(allocator: Allocator, text: ?[]const u8) ?[:0]u8 {
 }
 
 /// Empty when there is no file
-pub fn load(allocator: Allocator) List {
+pub fn load(allocator: Allocator, io: std.Io) List {
     var list: List = .{ .allocator = allocator };
     var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const path = filePath(&buf) orelse return list;
+    const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(16 << 20)) catch return list;
+    defer allocator.free(bytes);
     const kf = c.g_key_file_new().?;
     defer c.g_key_file_free(kf);
-    if (c.g_key_file_load_from_file(kf, path.ptr, c.G_KEY_FILE_NONE, null) == 0) return list;
+    if (c.g_key_file_load_from_data(kf, bytes.ptr, bytes.len, c.G_KEY_FILE_NONE, null) == 0) return list;
 
     var n_groups: usize = 0;
     const groups = c.g_key_file_get_groups(kf, &n_groups) orelse return list;
@@ -140,7 +142,7 @@ pub fn load(allocator: Allocator) List {
         if (span.len == 0 or list.find(span) != null) continue;
         // Past the cap, as an older version may have written; the next write drops it
         if (list.items.items.len == max) {
-            deletePictures(span);
+            deletePictures(io, span);
             continue;
         }
         const page = readInt(kf, group, "page") orelse 0;
@@ -173,10 +175,10 @@ pub fn load(allocator: Allocator) List {
     return list;
 }
 
-fn save(list: *const List) void {
+fn save(io: std.Io, list: *const List) void {
     var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const path = filePath(&buf) orelse return;
-    if (!ui.makeParentDir(path)) return;
+    if (!ui.makeParentDir(io, path)) return;
 
     const kf = c.g_key_file_new().?;
     defer c.g_key_file_free(kf);
@@ -194,12 +196,15 @@ fn save(list: *const List) void {
         if (e.annotations) |n| c.g_key_file_set_integer(kf, group.ptr, "annotations", @intCast(n));
         if (e.locked) c.g_key_file_set_boolean(kf, group.ptr, "locked", 1);
     }
-    _ = c.g_key_file_save_to_file(kf, path.ptr, null);
+    var len: usize = 0;
+    const data = c.g_key_file_to_data(kf, &len, null) orelse return;
+    defer c.g_free(data);
+    _ = ui.writeFile(io, path, data[0..len]);
 }
 
 /// Puts `path` first, opened now, and returns where reading stopped in it, if it was there
 pub fn opened(allocator: Allocator, io: std.Io, path: []const u8, page_count: usize, info: Info) ?Position {
-    var list = load(allocator);
+    var list = load(allocator, io);
     defer list.deinit();
     var entry: Entry = .{
         .path = allocator.dupeSentinel(u8, path, 0) catch return null,
@@ -222,40 +227,40 @@ pub fn opened(allocator: Allocator, io: std.Io, path: []const u8, page_count: us
         entry.free(allocator);
         return found;
     };
-    while (list.items.items.len > max) list.removeAt(list.items.items.len - 1);
-    save(&list);
+    while (list.items.items.len > max) list.removeAt(io, list.items.items.len - 1);
+    save(io, &list);
     return found;
 }
 
 /// Remembers where reading stopped in `path`, if it is listed; true if that changed it
-pub fn moved(allocator: Allocator, path: []const u8, position: Position) bool {
-    var list = load(allocator);
+pub fn moved(allocator: Allocator, io: std.Io, path: []const u8, position: Position) bool {
+    var list = load(allocator, io);
     defer list.deinit();
     const i = list.find(path) orelse return false;
     const e = &list.items.items[i];
     if (std.meta.eql(e.position, position)) return false;
     e.position = position;
-    save(&list);
+    save(io, &list);
     return true;
 }
 
 /// Remembers how many annotations `path` has, if it is listed
-pub fn annotated(allocator: Allocator, path: []const u8, annotations: ?u32) void {
-    var list = load(allocator);
+pub fn annotated(allocator: Allocator, io: std.Io, path: []const u8, annotations: ?u32) void {
+    var list = load(allocator, io);
     defer list.deinit();
     const i = list.find(path) orelse return;
     const e = &list.items.items[i];
     if (e.annotations == annotations) return;
     e.annotations = annotations;
-    save(&list);
+    save(io, &list);
 }
 
 pub const Description = struct { path: []const u8, title: ?[]const u8, author: ?[]const u8 };
 
 /// Remembers what each document says it is, as written into it, if it is listed; in one
 /// write
-pub fn described(allocator: Allocator, descriptions: []const Description) void {
-    var list = load(allocator);
+pub fn described(allocator: Allocator, io: std.Io, descriptions: []const Description) void {
+    var list = load(allocator, io);
     defer list.deinit();
     var changed = false;
     for (descriptions) |d| {
@@ -270,26 +275,26 @@ pub fn described(allocator: Allocator, descriptions: []const Description) void {
         e.author = dupeZ(allocator, d.author);
         changed = true;
     }
-    if (changed) save(&list);
+    if (changed) save(io, &list);
 }
 
 /// Remembers that `path` asks for a password, if it is listed; true if that changed it
-pub fn needsPassword(allocator: Allocator, path: []const u8) bool {
-    var list = load(allocator);
+pub fn needsPassword(allocator: Allocator, io: std.Io, path: []const u8) bool {
+    var list = load(allocator, io);
     defer list.deinit();
     const i = list.find(path) orelse return false;
     const e = &list.items.items[i];
     if (e.locked) return false;
     e.locked = true;
-    save(&list);
+    save(io, &list);
     return true;
 }
 
 /// `old`, if listed, was renamed to `new`, keeping where reading stopped
 pub const Move = struct { old: []const u8, new: []const u8 };
 
-pub fn renamed(allocator: Allocator, moves: []const Move) void {
-    var list = load(allocator);
+pub fn renamed(allocator: Allocator, io: std.Io, moves: []const Move) void {
+    var list = load(allocator, io);
     defer list.deinit();
     var changed = false;
     for (moves) |m| {
@@ -300,22 +305,22 @@ pub fn renamed(allocator: Allocator, moves: []const Move) void {
         e.path = path;
         changed = true;
     }
-    if (changed) save(&list);
+    if (changed) save(io, &list);
 }
 
-pub fn remove(allocator: Allocator, path: []const u8) void {
-    removeMany(allocator, &.{path});
+pub fn remove(allocator: Allocator, io: std.Io, path: []const u8) void {
+    removeMany(allocator, io, &.{path});
 }
 
 /// Forget `paths`, in one write
-pub fn removeMany(allocator: Allocator, paths: []const []const u8) void {
-    var list = load(allocator);
+pub fn removeMany(allocator: Allocator, io: std.Io, paths: []const []const u8) void {
+    var list = load(allocator, io);
     defer list.deinit();
     var removed = false;
     for (paths) |path| {
         const i = list.find(path) orelse continue;
-        list.removeAt(i);
+        list.removeAt(io, i);
         removed = true;
     }
-    if (removed) save(&list);
+    if (removed) save(io, &list);
 }

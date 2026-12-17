@@ -351,7 +351,8 @@ fn pictureKept(tab: *Tab) void {
     const pic = cast(*c.GtkPicture, tab.picture orelse return);
     if (c.gtk_picture_get_paintable(pic) != null) return;
     const path = tab.session.path orelse return;
-    const texture = covers.load(path, .page) orelse covers.load(path, .cover) orelse return;
+    const io = tab.window.io;
+    const texture = covers.load(io, path, .page) orelse covers.load(io, path, .cover) orelse return;
     defer c.g_object_unref(texture);
     c.gtk_picture_set_paintable(pic, cast(*c.GdkPaintable, texture));
 }

@@ -76,6 +76,7 @@ var last_settings: ?*c.GtkPrintSettings = null;
 /// and `failed(target, reason)` is called when the printing fails. `target` lives as long
 /// as `parent`.
 pub fn printPdf(
+    io: std.Io,
     parent: *c.GtkWindow,
     page_count: usize,
     current_page: usize,
@@ -86,6 +87,7 @@ pub fn printPdf(
 ) void {
     if (page_count == 0) return;
     const Job = struct {
+        io: std.Io,
         dialog: *c.GtkPrintDialog,
         /// Cleared as the window goes, and `target` with it
         parent: ?*c.GtkWindow,
@@ -93,7 +95,7 @@ pub fn printPdf(
         page_count: usize,
         current_page: usize,
         /// The PDF sent to the printer, removed once sent
-        path: ?[*:0]u8 = null,
+        path: ?[:0]u8 = null,
 
         fn alive(job: *@This()) ?*T {
             return if (job.parent != null) job.target else null;
@@ -101,12 +103,30 @@ pub fn printPdf(
 
         fn deinit(job: *@This()) void {
             if (job.path) |p| {
-                _ = c.g_remove(p);
-                c.g_free(p);
+                std.Io.Dir.deleteFileAbsolute(job.io, p) catch {};
+                gpa.free(p);
             }
             if (job.parent) |p| c.g_object_remove_weak_pointer(ui.cast(*c.GObject, p), @ptrCast(&job.parent));
             c.g_object_unref(job.dialog);
             gpa.destroy(job);
+        }
+
+        fn createTempPath(job: *@This()) ?[:0]u8 {
+            const dir = std.mem.span(c.g_get_tmp_dir());
+            for (0..16) |_| {
+                var rnd: [8]u8 = undefined;
+                job.io.random(&rnd);
+                const hex = std.fmt.bytesToHex(rnd, .lower);
+                const path = std.fmt.allocPrintSentinel(gpa, "{s}{c}trapezist-print-{s}.pdf", .{ dir, std.Io.Dir.path.sep, hex }, 0) catch return null;
+                const file = std.Io.Dir.createFileAbsolute(job.io, path, .{ .exclusive = true }) catch |err| {
+                    gpa.free(path);
+                    if (err == error.PathAlreadyExists) continue;
+                    return null;
+                };
+                file.close(job.io);
+                return path;
+            }
+            return null;
         }
 
         fn onSetup(source: ?*c.GObject, res: ?*c.GAsyncResult, data: ?*anyopaque) callconv(.c) void {
@@ -128,15 +148,14 @@ pub fn printPdf(
             defer gpa.free(pages);
             if (pages.len == 0) return job.deinit();
 
-            const fd = c.g_file_open_tmp("trapezist-print-XXXXXX.pdf", @ptrCast(&job.path), null);
-            if (fd < 0) {
+            const path = job.createTempPath() orelse {
                 failed(t, "Couldn't create a temporary file");
                 return job.deinit();
-            }
-            _ = c.g_close(fd, null);
-            if (!write(t, pages, std.mem.span(job.path.?))) return job.deinit();
+            };
+            job.path = path;
+            if (!write(t, pages, path)) return job.deinit();
 
-            const file = c.g_file_new_for_path(job.path.?);
+            const file = c.g_file_new_for_path(path.ptr);
             defer c.g_object_unref(file);
             c.gtk_print_dialog_print_file(job.dialog, job.parent, setup, file, null, &onPrinted, job);
         }
@@ -154,6 +173,7 @@ pub fn printPdf(
 
     const job = gpa.create(Job) catch return;
     job.* = .{
+        .io = io,
         .dialog = c.gtk_print_dialog_new().?,
         .parent = parent,
         .target = target,

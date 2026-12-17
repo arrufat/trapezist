@@ -32,62 +32,63 @@ fn folder(buf: []u8) ?[:0]const u8 {
 }
 
 /// The picture of `path` kept, if any; the caller owns it
-pub fn load(path: []const u8, picture: Picture) ?*c.GdkTexture {
+pub fn load(io: std.Io, path: []const u8, picture: Picture) ?*c.GdkTexture {
     var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const file = filePath(&buf, path, picture) orelse return null;
-    if (c.g_file_test(file.ptr, c.G_FILE_TEST_EXISTS) == 0) return null;
+    std.Io.Dir.accessAbsolute(io, file, .{}) catch return null;
     return c.gdk_texture_new_from_filename(file.ptr, null);
 }
 
 /// In microseconds since the epoch; null if there is no such file
-pub fn modified(file_path: [:0]const u8) ?i64 {
-    const file = c.g_file_new_for_path(file_path.ptr);
-    defer c.g_object_unref(file);
-    const info = c.g_file_query_info(file, "time::modified,time::modified-usec", c.G_FILE_QUERY_INFO_NONE, null, null) orelse return null;
-    defer c.g_object_unref(info);
-    const time = c.g_file_info_get_modification_date_time(info) orelse return null;
-    defer c.g_date_time_unref(time);
-    return c.g_date_time_to_unix(time) * std.time.us_per_s + c.g_date_time_get_microsecond(time);
+pub fn modified(io: std.Io, file_path: []const u8) ?i64 {
+    const stat = std.Io.Dir.cwd().statFile(io, file_path, .{}) catch return null;
+    return stat.mtime.toMicroseconds();
 }
 
 /// When `path`'s `picture` was last kept; 0 if there is none
-pub fn version(path: []const u8, picture: Picture) i64 {
+pub fn version(io: std.Io, path: []const u8, picture: Picture) i64 {
     var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    return modified(filePath(&buf, path, picture) orelse return 0) orelse 0;
+    return modified(io, filePath(&buf, path, picture) orelse return 0) orelse 0;
 }
 
 /// When any picture was last kept or deleted, by whichever process: they are renamed into
 /// their folder, changing its time
-pub fn dirVersion() i64 {
+pub fn dirVersion(io: std.Io) i64 {
     var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    return modified(folder(&buf) orelse return 0) orelse 0;
+    return modified(io, folder(&buf) orelse return 0) orelse 0;
 }
 
 /// Keep `texture` as a picture of `path`
-pub fn save(path: []const u8, picture: Picture, texture: *c.GdkTexture) void {
+pub fn save(io: std.Io, path: []const u8, picture: Picture, texture: *c.GdkTexture) void {
     var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const file = filePath(&buf, path, picture) orelse return;
-    if (!ui.makeParentDir(file)) return;
+    if (!ui.makeParentDir(io, file)) return;
     // Renamed into place, so that no half-written picture is read, and the folder's time
     // tells of it
     var tmp_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const tmp = std.fmt.bufPrintSentinel(&tmp_buf, "{s}.tmp", .{file}, 0) catch return;
-    if (c.gdk_texture_save_to_png(texture, tmp.ptr) == 0 or c.g_rename(tmp.ptr, file.ptr) != 0) _ = c.g_remove(tmp.ptr);
+    if (c.gdk_texture_save_to_png(texture, tmp.ptr) == 0) {
+        std.Io.Dir.deleteFileAbsolute(io, tmp) catch {};
+        return;
+    }
+    std.Io.Dir.renameAbsolute(tmp, file, io) catch {
+        std.Io.Dir.deleteFileAbsolute(io, tmp) catch {};
+    };
 }
 
 /// The pictures of `old` kept for `new`, as the file was renamed
-pub fn moved(old: []const u8, new: []const u8) void {
+pub fn moved(io: std.Io, old: []const u8, new: []const u8) void {
     for ([_]Picture{ .cover, .page }) |picture| {
         var from_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
         var to_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
         const from = filePath(&from_buf, old, picture) orelse continue;
         const to = filePath(&to_buf, new, picture) orelse continue;
-        _ = c.g_rename(from.ptr, to.ptr);
+        std.Io.Dir.renameAbsolute(from, to, io) catch {};
     }
 }
 
-pub fn delete(path: []const u8, picture: Picture) void {
+pub fn delete(io: std.Io, path: []const u8, picture: Picture) void {
     var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const file = filePath(&buf, path, picture) orelse return;
-    _ = c.g_remove(file.ptr);
+    std.Io.Dir.deleteFileAbsolute(io, file) catch {};
 }

@@ -59,36 +59,32 @@ fn onChosen(source: ?*c.GObject, res: ?*c.GAsyncResult, data: ?*anyopaque) callc
 
 /// A file read to attach; free with `deinit`
 pub const Picked = struct {
+    allocator: std.mem.Allocator,
     name: [:0]const u8,
     mime: ?[*:0]const u8,
     data: []const u8,
 
     /// Null, logged, if it can't be read
-    pub fn load(path: [:0]const u8) ?Picked {
-        var contents: [*c]u8 = null;
-        var len: usize = 0;
-        var err: ?*c.GError = null;
-        if (c.g_file_get_contents(path.ptr, &contents, &len, &err) == 0) {
-            if (err) |e| {
-                std.log.warn("Couldn't read {s}: {s}", .{ path, e.message });
-                c.g_error_free(e);
-            }
+    pub fn load(allocator: std.mem.Allocator, io: std.Io, path: [:0]const u8) ?Picked {
+        const contents = std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .unlimited) catch |err| {
+            std.log.warn("Couldn't read {s}: {s}", .{ path, @errorName(err) });
             return null;
-        }
-        const ctype = c.g_content_type_guess(path.ptr, contents, len, null);
+        };
+        const ctype = c.g_content_type_guess(path.ptr, contents.ptr, contents.len, null);
         defer c.g_free(ctype);
         const base: [*:0]u8 = c.g_path_get_basename(path.ptr);
         return .{
+            .allocator = allocator,
             .name = std.mem.span(base),
             .mime = if (ctype != null) c.g_content_type_get_mime_type(ctype) else null,
-            .data = contents[0..len],
+            .data = contents,
         };
     }
 
     pub fn deinit(p: Picked) void {
         c.g_free(@constCast(p.name.ptr));
         if (p.mime) |m| c.g_free(@constCast(m));
-        c.g_free(@constCast(p.data.ptr));
+        p.allocator.free(p.data);
     }
 };
 

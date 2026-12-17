@@ -28,7 +28,7 @@ fn onExportChosen(w: *Window, dest: [:0]const u8) void {
     const pdf_name = std.Io.Dir.path.basename(w.tab.session.path orelse "");
     const bytes = doc.exportFormData(w.allocator, format, pdf_name) catch return w.showDocError(tr("Couldn't export the form data"));
     defer w.allocator.free(bytes);
-    w.showToast(if (ui.writeFile(dest.ptr, bytes)) tr("Form data exported") else tr("Couldn't export the form data"));
+    w.showToast(if (ui.writeFile(w.io, dest, bytes)) tr("Form data exported") else tr("Couldn't export the form data"));
 }
 
 pub fn importData(w: *Window) void {
@@ -39,18 +39,12 @@ pub fn importData(w: *Window) void {
 
 fn onImportChosen(w: *Window, path: [:0]const u8) void {
     const doc = w.doc orelse return;
-    var contents: [*c]u8 = null;
-    var len: usize = 0;
-    var err: ?*c.GError = null;
-    if (c.g_file_get_contents(path.ptr, &contents, &len, &err) == 0) {
-        if (err) |e| {
-            std.log.warn("Couldn't read {s}: {s}", .{ path, e.message });
-            c.g_error_free(e);
-        }
+    const contents = std.Io.Dir.cwd().readFileAlloc(w.io, path, w.allocator, .limited(64 << 20)) catch |err| {
+        std.log.warn("Couldn't read {s}: {s}", .{ path, @errorName(err) });
         return w.showToast(tr("Couldn't read the file"));
-    }
-    defer c.g_free(contents);
-    const got = doc.importFormData(contents[0..len]) catch return w.showDocError(tr("Couldn't import the form data"));
+    };
+    defer w.allocator.free(contents);
+    const got = doc.importFormData(contents) catch return w.showDocError(tr("Couldn't import the form data"));
     if (got.filled == 0) return w.showToast(tr("No values in the file match this form's fields"));
     var buf: [160]u8 = undefined;
     const n: c_int = @intCast(got.filled);

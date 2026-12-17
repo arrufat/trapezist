@@ -438,11 +438,9 @@ fn unlock(state: *State, password: [:0]const u8, quietly: bool) void {
     // The holder's name, or none
     defer updatePreview(state);
     const path = state.path orelse return;
-    var contents: [*c]u8 = null;
-    var len: usize = 0;
-    if (c.g_file_get_contents(path.ptr, &contents, &len, null) == 0) return setStatus(state, tr("The certificate file can't be read"), null, true);
-    defer c.g_free(contents);
-    const cert = signing.Certificate.open(state.window.io, contents[0..len], password) catch |err| {
+    const contents = std.Io.Dir.cwd().readFileAlloc(state.window.io, path, gpa, .limited(16 << 20)) catch return setStatus(state, tr("The certificate file can't be read"), null, true);
+    defer gpa.free(contents);
+    const cert = signing.Certificate.open(state.window.io, contents, password) catch |err| {
         if (quietly and err == error.WrongPassword) return;
         return setStatus(state, switch (err) {
             error.WrongPassword => tr("Wrong password"),

@@ -342,11 +342,12 @@ pub fn shown(self: *Listing) void {
 /// read now, to sort by
 pub fn setPaths(self: *Listing, paths: []const [:0]const u8) void {
     std.debug.assert(self.source == .recents);
-    const a = self.owner.window().allocator;
+    const w = self.owner.window();
+    const a = w.allocator;
     self.freeStamps();
     for (paths) |p| {
         const key = a.dupe(u8, p) catch continue;
-        self.stamps.put(a, key, ui.fileStamp(p) orelse .{ .modified = 0, .size = 0 }) catch a.free(key);
+        self.stamps.put(a, key, ui.fileStamp(w.io, p) orelse .{ .modified = 0, .size = 0 }) catch a.free(key);
     }
     // Selected as they were, else what takes the first's place, as one is forgotten
     var was = self.selectedPaths(a, false);
@@ -868,7 +869,7 @@ fn onNavButton(gesture: *c.GtkGestureClick, _: c_int, _: f64, _: f64, data: ?*an
 
 /// A folder holding its first documents' covers stacked, their feet behind its front: on
 /// hover they fan out and the front tips open toward the viewer
-fn folderPicture(f: *const Folder, w: c_int, h: c_int) *c.GtkWidget {
+fn folderPicture(io: std.Io, f: *const Folder, w: c_int, h: c_int) *c.GtkWidget {
     const tab_h = 12;
     const pad = 8;
     const body_h = h - tab_h;
@@ -895,7 +896,7 @@ fn folderPicture(f: *const Folder, w: c_int, h: c_int) *c.GtkWidget {
     var textures: [4]*c.GdkTexture = undefined;
     for (f.samples) |sample| {
         const path = sample orelse break;
-        textures[fan.n] = covers.load(path, .cover) orelse continue;
+        textures[fan.n] = covers.load(io, path, .cover) orelse continue;
         fan.n += 1;
     }
     const n = fan.n;
@@ -1263,16 +1264,17 @@ fn onCardBind(_: *c.GtkSignalListItemFactory, obj: *c.GObject, data: ?*anyopaque
 
 /// What the card of `list_item` shows of its document; its cover drawn again if `with_cover`
 fn bindCard(self: *Listing, list_item: *c.GtkListItem, with_cover: bool) void {
+    const io = self.owner.window().io;
     const card = cast(*c.GObject, c.gtk_list_item_get_child(list_item) orelse return);
     const bar = cast(*c.GtkWidget, c.g_object_get_data(card, PROGRESS_KEY));
-    if (self.folderOfItem(list_item)) |f| return bindFolder(card, bar, f);
+    if (self.folderOfItem(list_item)) |f| return bindFolder(io, card, bar, f);
     const row = self.rowOf(c.gtk_list_item_get_item(list_item)) orelse return;
     const size = settings.coverSize();
-    const stamp = if (with_cover) coverStamp(row, size.w, size.h) else null;
+    const stamp = if (with_cover) coverStamp(io, row, size.w, size.h) else null;
     if (with_cover and c.g_object_get_data(card, COVER_STAMP_KEY) != stamp) {
         c.g_object_set_data(card, COVER_STAMP_KEY, stamp);
         const cover_box = cast(*c.GtkOverlay, c.g_object_get_data(card, COVER_BOX_KEY));
-        const made = Cover.forDocument(self.owner.window().allocator, row.path, row.reading_on, row.locked, size.w, size.h);
+        const made = Cover.forDocument(self.owner.window().allocator, io, row.path, row.reading_on, row.locked, size.w, size.h);
         c.gtk_widget_set_valign(made.widget, c.GTK_ALIGN_END);
         // The one before goes with its widget
         c.gtk_overlay_set_child(cover_box, made.widget);
@@ -1296,37 +1298,37 @@ fn bindCard(self: *Listing, list_item: *c.GtkListItem, with_cover: bool) void {
 }
 
 /// Of all a card's picture shows of `row`, at `w` by `h`: never null
-fn coverStamp(row: Row, w: c_int, h: c_int) ?*anyopaque {
+fn coverStamp(io: std.Io, row: Row, w: c_int, h: c_int) ?*anyopaque {
     var hash: std.hash.Wyhash = .init(0);
     hash.update(row.path);
     hash.update(std.mem.asBytes(&[_]c_int{ w, h }));
     hash.update(std.mem.asBytes(&[_]bool{ row.reading_on, row.locked }));
-    hash.update(std.mem.asBytes(&covers.version(row.path, .cover)));
-    if (row.reading_on) hash.update(std.mem.asBytes(&covers.version(row.path, .page)));
+    hash.update(std.mem.asBytes(&covers.version(io, row.path, .cover)));
+    if (row.reading_on) hash.update(std.mem.asBytes(&covers.version(io, row.path, .page)));
     return @ptrFromInt(@as(usize, @truncate(hash.final())) | 1);
 }
 
 /// Of all a folder card's picture shows of `f`, at `w` by `h`: never null, nor a
 /// document's
-fn folderStamp(f: *const Folder, w: c_int, h: c_int) ?*anyopaque {
+fn folderStamp(io: std.Io, f: *const Folder, w: c_int, h: c_int) ?*anyopaque {
     var hash: std.hash.Wyhash = .init(1);
     hash.update(f.path);
     hash.update(std.mem.asBytes(&[_]c_int{ w, h }));
     for (f.samples) |sample| {
         const path = sample orelse break;
         hash.update(path);
-        hash.update(std.mem.asBytes(&covers.version(path, .cover)));
+        hash.update(std.mem.asBytes(&covers.version(io, path, .cover)));
     }
     return @ptrFromInt(@as(usize, @truncate(hash.final())) | 1);
 }
 
-fn bindFolder(card: *c.GObject, bar: *c.GtkWidget, f: *const Folder) void {
+fn bindFolder(io: std.Io, card: *c.GObject, bar: *c.GtkWidget, f: *const Folder) void {
     const size = settings.coverSize();
-    const stamp = folderStamp(f, size.w, size.h);
+    const stamp = folderStamp(io, f, size.w, size.h);
     if (c.g_object_get_data(card, COVER_STAMP_KEY) != stamp) {
         c.g_object_set_data(card, COVER_STAMP_KEY, stamp);
         const cover_box = cast(*c.GtkOverlay, c.g_object_get_data(card, COVER_BOX_KEY));
-        c.gtk_overlay_set_child(cover_box, folderPicture(f, size.w, size.h));
+        c.gtk_overlay_set_child(cover_box, folderPicture(io, f, size.w, size.h));
     }
     c.g_object_set_data(card, COVER_KEY, null);
     c.gtk_widget_set_opacity(bar, 0);

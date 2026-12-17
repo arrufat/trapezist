@@ -118,7 +118,7 @@ fn load(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8, reloadi
     const new_doc = if (previewed) |d| d else Document.openWithLayout(w.allocator, w.io, path_z, password_z, bookLayout(), Document.default_store, &err_buf) catch |err| {
         if (err == Document.OpenError.NeedsPassword and !reloading) {
             // Its card shows it, should it never open
-            if (recents.needsPassword(w.allocator, path_z)) Window.refreshRecents();
+            if (recents.needsPassword(w.allocator, w.io, path_z)) Window.refreshRecents();
             if (self.pending_pw_path) |old| w.allocator.free(old);
             self.pending_pw_path = w.allocator.dupeSentinel(u8, path_z, 0) catch return;
             const body: [*:0]const u8 = if (password_z != null)
@@ -226,7 +226,7 @@ fn onCardIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
 fn updateCard(self: *Session) void {
     self.drawPicture(.cover, 0);
     const w = self.window();
-    if (self.document()) |d| if (self.path) |path| recents.annotated(w.allocator, path, d.annotationCount());
+    if (self.document()) |d| if (self.path) |path| recents.annotated(w.allocator, w.io, path, d.annotationCount());
     Window.refreshRecents();
 }
 
@@ -237,7 +237,7 @@ pub fn drawPicture(self: *Session, picture: covers.Picture, page_index: usize) v
     const pix = d.renderPageTransient(d.root_ctx, page_index, covers.cover_px.w, covers.cover_px.h, false) orelse return;
     const texture = draw.textureFromRgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, true, &Document.freeSamples) orelse return;
     defer draw.unref(texture);
-    covers.save(path, picture, texture);
+    covers.save(self.window().io, path, picture, texture);
 }
 
 fn onPasswordSubmitted(self: *Session, pw: [:0]const u8) void {

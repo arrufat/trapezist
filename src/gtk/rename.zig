@@ -222,7 +222,7 @@ fn update(self: *State) void {
             d.skip = .same;
         } else if (Tabs.find(d.path) != null) {
             d.skip = .open;
-        } else if (taken(d.path, name, &claimed, arena.allocator())) {
+        } else if (taken(self.window.io, d.path, name, &claimed, arena.allocator())) {
             d.skip = .taken;
         }
     }
@@ -231,14 +231,19 @@ fn update(self: *State) void {
 
 /// Whether `name`, for the document at `path`, is another file's in its folder, or one
 /// renamed before it takes it; if not, it is now
-fn taken(path: []const u8, name: []const u8, claimed: *std.StringHashMapUnmanaged(void), arena: std.mem.Allocator) bool {
+fn taken(io: std.Io, path: []const u8, name: []const u8, claimed: *std.StringHashMapUnmanaged(void), arena: std.mem.Allocator) bool {
     const dir = std.Io.Dir.path.dirname(path) orelse "";
     var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const target = std.fmt.bufPrintSentinel(&buf, "{s}{c}{s}", .{ dir, std.Io.Dir.path.sep, name }, 0) catch return true;
-    if (c.g_file_test(target.ptr, c.G_FILE_TEST_EXISTS) != 0 and !std.ascii.eqlIgnoreCase(target, path)) return true;
+    if (exists(io, target) and !std.ascii.eqlIgnoreCase(target, path)) return true;
     const key = std.ascii.allocLowerString(arena, target) catch return true;
     const entry = claimed.getOrPut(arena, key) catch return true;
     return entry.found_existing;
+}
+
+fn exists(io: std.Io, path: []const u8) bool {
+    std.Io.Dir.cwd().access(io, path, .{}) catch return false;
+    return true;
 }
 
 fn showPreview(self: *State) void {
@@ -285,16 +290,16 @@ fn onResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) 
         const name = d.name orelse continue;
         const dir = std.Io.Dir.path.dirname(d.path) orelse continue;
         const target = std.fmt.allocPrintSentinel(a, "{s}{c}{s}", .{ dir, std.Io.Dir.path.sep, name }, 0) catch continue;
-        if (!move(d.path, target)) {
+        if (!move(state.window.io, d.path, target)) {
             a.free(target);
             failed += 1;
             continue;
         }
-        covers.moved(d.path, target);
+        covers.moved(state.window.io, d.path, target);
         collection.renamed(d.path, target);
         moves.append(a, .{ .old = d.path, .new = target }) catch a.free(target);
     }
-    recents.renamed(a, moves.items);
+    recents.renamed(a, state.window.io, moves.items);
     Window.refreshRecents();
     if (failed > 0) {
         var buf: [160]u8 = undefined;
@@ -304,10 +309,12 @@ fn onResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) 
 }
 
 /// Never over another file
-fn move(from: [:0]const u8, to: [:0]const u8) bool {
-    const src = c.g_file_new_for_path(from.ptr);
-    defer c.g_object_unref(src);
-    const dst = c.g_file_new_for_path(to.ptr);
-    defer c.g_object_unref(dst);
-    return c.g_file_move(src, dst, c.G_FILE_COPY_NOFOLLOW_SYMLINKS, null, null, null, null) != 0;
+fn move(io: std.Io, from: [:0]const u8, to: [:0]const u8) bool {
+    const cwd = std.Io.Dir.cwd();
+    if (std.ascii.eqlIgnoreCase(from, to)) {
+        cwd.rename(from, cwd, to, io) catch return false;
+        return true;
+    }
+    cwd.renamePreserve(from, cwd, to, io) catch return false;
+    return true;
 }

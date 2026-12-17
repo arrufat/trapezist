@@ -664,21 +664,21 @@ pub fn deinit(self: *StartPage) void {
 pub fn refresh(self: *StartPage) void {
     const w = self.window();
     // As on most refreshes, the window coming to the front, no file changed
-    const list_version = recents.listVersion();
-    const pictures_version = covers.dirVersion();
+    const list_version = recents.listVersion(w.io);
+    const pictures_version = covers.dirVersion(w.io);
     if (self.listed) |l| {
         var present: [recents.max]bool = undefined;
-        for (l.items.items, 0..) |e, i| present[i] = listable(e);
+        for (l.items.items, 0..) |e, i| present[i] = listable(w.io, e);
         if (filesStamp(list_version, pictures_version, present[0..l.items.items.len]) == self.files_stamp) return self.showSelected();
     }
-    var list = recents.load(w.allocator);
+    var list = recents.load(w.allocator, w.io);
     const entries = list.items.items;
     var present: [recents.max]bool = @splat(false);
     // Of all that the cards and their details show
     var shown: std.hash.Wyhash = .init(0);
     for (entries, 0..) |e, i| {
-        present[i] = listable(e);
-        if (present[i]) shown.update(std.mem.asBytes(&entryStamp(e)));
+        present[i] = listable(w.io, e);
+        if (present[i]) shown.update(std.mem.asBytes(&entryStamp(w.io, e)));
     }
     self.files_stamp = filesStamp(list_version, pictures_version, present[0..entries.len]);
     // Nor, if one did, anything shown
@@ -733,12 +733,13 @@ fn relist(self: *StartPage, sort: bool) void {
     }
 }
 
-fn listable(e: recents.Entry) bool {
-    return c.g_file_test(e.path.ptr, c.G_FILE_TEST_EXISTS) != 0;
+fn listable(io: std.Io, e: recents.Entry) bool {
+    std.Io.Dir.cwd().access(io, e.path, .{}) catch return false;
+    return true;
 }
 
 /// Of all that `e`'s card and details show
-fn entryStamp(e: recents.Entry) u64 {
+fn entryStamp(io: std.Io, e: recents.Entry) u64 {
     var h: std.hash.Wyhash = .init(0);
     h.update(e.path);
     h.update(std.mem.asBytes(&e.page_count));
@@ -753,7 +754,7 @@ fn entryStamp(e: recents.Entry) u64 {
         h.update(std.mem.asBytes(&t.len));
         h.update(t);
     }
-    for ([_]covers.Picture{ .cover, .page }) |picture| h.update(std.mem.asBytes(&covers.version(e.path, picture)));
+    for ([_]covers.Picture{ .cover, .page }) |picture| h.update(std.mem.asBytes(&covers.version(io, e.path, picture)));
     return h.final();
 }
 
@@ -969,7 +970,7 @@ pub fn removeSelected(self: *StartPage) void {
     // Borrowed from the list, which keeps them until the refresh
     var paths = self.selectedPaths(allocator, false);
     defer paths.deinit(allocator);
-    recents.removeMany(allocator, @ptrCast(paths.items));
+    recents.removeMany(allocator, self.window().io, @ptrCast(paths.items));
     Window.refreshRecents();
 }
 

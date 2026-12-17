@@ -219,7 +219,7 @@ pub fn rescan() void {
 pub fn updated(path: []const u8, details: library.Details) void {
     const pos = find(path) orelse return details.deinit(gpa);
     const item = setDetails(pos, details);
-    if (fileStamp(item.path)) |stamp| {
+    if (fileStamp(io, item.path)) |stamp| {
         item.modified = stamp.modified;
         item.size = stamp.size;
     }
@@ -453,7 +453,7 @@ const Scan = struct {
                 // The texture takes the pixels
                 if (draw.textureFromRgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, true, &Document.freeSamples)) |texture| {
                     defer draw.unref(texture);
-                    covers.save(path, .cover, texture);
+                    covers.save(io, path, .cover, texture);
                 }
             }
             self.post(.{ .probed = .{ .path = gpa.dupeSentinel(u8, path, 0) catch {
@@ -469,29 +469,40 @@ const max_depth = 16;
 
 fn walk(scan_: *Scan, folder: [:0]const u8, found: *std.ArrayList(Found), depth: usize) void {
     if (depth > max_depth or scan_.cancelled()) return;
-    const dir = c.g_file_new_for_path(folder.ptr) orelse return;
-    defer c.g_object_unref(dir);
-    const attributes = "standard::name,standard::type,standard::is-hidden,standard::size,time::modified";
-    const children = c.g_file_enumerate_children(dir, attributes, c.G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, null, null) orelse return;
-    defer c.g_object_unref(children);
-    while (c.g_file_enumerator_next_file(children, null, null)) |info| {
-        defer c.g_object_unref(info);
+    var dir = Io.Dir.openDirAbsolute(io, folder, .{ .iterate = true }) catch return;
+    defer dir.close(io);
+    var it = dir.iterate();
+    while (it.next(io) catch null) |entry| {
         if (scan_.cancelled()) return;
-        if (c.g_file_info_get_is_hidden(info) != 0) continue;
-        const name = std.mem.span(c.g_file_info_get_name(info) orelse continue);
+        const name = entry.name;
+        if (name.len == 0 or name[0] == '.') continue;
         var path_buf: [Io.Dir.max_path_bytes]u8 = undefined;
         const path = std.fmt.bufPrintSentinel(&path_buf, "{s}{c}{s}", .{ folder, Io.Dir.path.sep, name }, 0) catch continue;
-        switch (c.g_file_info_get_file_type(info)) {
-            c.G_FILE_TYPE_DIRECTORY => walk(scan_, path, found, depth + 1),
-            c.G_FILE_TYPE_REGULAR => {
+        switch (entry.kind) {
+            .directory => walk(scan_, path, found, depth + 1),
+            .file => {
                 if (!dialogs.isDocumentName(name)) continue;
-                const time = c.g_file_info_get_modification_date_time(info);
-                defer if (time) |t| c.g_date_time_unref(t);
+                const stat = dir.statFile(io, name, .{ .follow_symlinks = false }) catch continue;
                 found.append(gpa, .{
                     .path = gpa.dupeSentinel(u8, path, 0) catch continue,
-                    .modified = if (time) |t| c.g_date_time_to_unix(t) else 0,
-                    .size = @intCast(@max(c.g_file_info_get_size(info), 0)),
+                    .modified = stat.mtime.toSeconds(),
+                    .size = stat.size,
                 }) catch continue;
+            },
+            .unknown => {
+                const stat = dir.statFile(io, name, .{ .follow_symlinks = false }) catch continue;
+                switch (stat.kind) {
+                    .directory => walk(scan_, path, found, depth + 1),
+                    .file => {
+                        if (!dialogs.isDocumentName(name)) continue;
+                        found.append(gpa, .{
+                            .path = gpa.dupeSentinel(u8, path, 0) catch continue,
+                            .modified = stat.mtime.toSeconds(),
+                            .size = stat.size,
+                        }) catch continue;
+                    },
+                    else => {},
+                }
             },
             else => {},
         }
@@ -570,9 +581,11 @@ const cache_version = 2;
 fn loadCache() void {
     var buf: [Io.Dir.max_path_bytes]u8 = undefined;
     const path = cachePath(&buf) orelse return;
+    const bytes = Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(64 << 20)) catch return;
+    defer gpa.free(bytes);
     const kf = c.g_key_file_new().?;
     defer c.g_key_file_free(kf);
-    if (c.g_key_file_load_from_file(kf, path.ptr, c.G_KEY_FILE_NONE, null) == 0) return;
+    if (c.g_key_file_load_from_data(kf, bytes.ptr, bytes.len, c.G_KEY_FILE_NONE, null) == 0) return;
     if (c.g_key_file_get_integer(kf, "Collection", "version", null) != cache_version) return;
     var n_groups: usize = 0;
     const groups = c.g_key_file_get_groups(kf, &n_groups) orelse return;
@@ -629,7 +642,7 @@ fn onSaveIdle(_: ?*anyopaque) callconv(.c) c.gboolean {
 fn saveCache() void {
     var buf: [Io.Dir.max_path_bytes]u8 = undefined;
     const path = cachePath(&buf) orelse return;
-    if (!ui.makeParentDir(path)) return;
+    if (!ui.makeParentDir(io, path)) return;
     const kf = c.g_key_file_new().?;
     defer c.g_key_file_free(kf);
     c.g_key_file_set_integer(kf, "Collection", "version", cache_version);
@@ -653,7 +666,10 @@ fn saveCache() void {
         if (d.writable) c.g_key_file_set_boolean(kf, group.ptr, "writable", 1);
         if (d.signed) c.g_key_file_set_boolean(kf, group.ptr, "signed", 1);
     }
-    _ = c.g_key_file_save_to_file(kf, path.ptr, null);
+    var len: usize = 0;
+    const data = c.g_key_file_to_data(kf, &len, null) orelse return;
+    defer c.g_free(data);
+    _ = ui.writeFile(io, path, data[0..len]);
 }
 
 fn readString(kf: *c.GKeyFile, group: [*:0]const u8, key: [*:0]const u8) ?[:0]u8 {

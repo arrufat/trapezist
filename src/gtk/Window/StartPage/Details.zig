@@ -493,7 +493,8 @@ pub fn show(self: *Details, e: recents.Entry) void {
     c.gtk_widget_set_visible(c.gtk_widget_get_parent(cast(*c.GtkWidget, self.progress)), @intFromBool(progress != null));
 
     // Keep existing property rows when refreshing the same document with unchanged metadata
-    const stamp = entryStamp(e);
+    const io = self.startPage().window().io;
+    const stamp = entryStamp(io, e);
     const same_path = self.shown_path_len == e.path.len and std.mem.eql(u8, self.shown_path[0..self.shown_path_len], e.path);
     if (same_path and self.shown_stamp == stamp) return;
     self.shown_stamp = stamp;
@@ -516,6 +517,7 @@ pub fn show(self: *Details, e: recents.Entry) void {
     } else null;
 
     properties.buildSidebarGroups(
+        io,
         self.props_box,
         self.startPage().window().toast_overlay,
         e.path,
@@ -595,16 +597,16 @@ fn syncTools(self: *Details, total: usize, pdf_count: usize) void {
     }
 }
 
-fn entryStamp(e: recents.Entry) u64 {
+fn entryStamp(io: std.Io, e: recents.Entry) u64 {
     var h = std.hash.Wyhash.init(0);
     h.update(e.path);
     h.update(std.mem.asBytes(&e.opened));
     const annots: u64 = e.annotations orelse std.math.maxInt(u64);
     h.update(std.mem.asBytes(&annots));
-    const file_size: u64 = ui.fileSize(e.path) orelse std.math.maxInt(u64);
+    const file_size: u64 = ui.fileSize(io, e.path) orelse std.math.maxInt(u64);
     h.update(std.mem.asBytes(&file_size));
     // Metadata edits can keep the size
-    const modified: i64 = ui.fileModified(e.path) orelse std.math.minInt(i64);
+    const modified: i64 = ui.fileModified(io, e.path) orelse std.math.minInt(i64);
     h.update(std.mem.asBytes(&modified));
     return h.final();
 }

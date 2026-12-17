@@ -861,7 +861,7 @@ pub fn attachFile(self: *Annotator, page: usize, at: PointPt) void {
 fn attach(self: *Annotator, p: Spot, path: [:0]const u8) void {
     const w = self.window();
     const doc = w.doc orelse return;
-    const file = attachments.Picked.load(path) orelse return w.showToast(tr("Couldn't read the file"));
+    const file = attachments.Picked.load(w.allocator, w.io, path) orelse return w.showToast(tr("Couldn't read the file"));
     defer file.deinit();
     const obj = doc.addAttachmentIcon(p.page, p.at.x, p.at.y, file.name, file.mime, file.data) catch {
         return w.showDocError(tr("Couldn't attach the file"));
@@ -2274,7 +2274,7 @@ fn beginLineEdit(self: *Annotator, x: f64, y: f64) bool {
         runs.deinit(w.allocator);
     }
     for (line_fonts) |f| {
-        const families = fonts.editorFamilies(w.allocator, f) orelse break;
+        const families = fonts.editorFamilies(w.allocator, w.io, f) orelse break;
         runs.append(w.allocator, .{ .start = f.start, .families = families, .bold = f.bold, .italic = f.italic, .small_caps = f.small_caps, .scale = f.scale }) catch {
             w.allocator.free(families);
             break;

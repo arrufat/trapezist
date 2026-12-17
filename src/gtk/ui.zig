@@ -305,37 +305,34 @@ pub fn pageLabel(doc: ?*Document, index: usize, buf: []u8) [:0]const u8 {
     return std.fmt.bufPrintSentinel(buf, "{d}", .{index + 1}, 0) catch "";
 }
 
-/// Write `bytes` to `path`, replacing it; false, logged, if it couldn't be
-pub fn writeFile(path: [*:0]const u8, bytes: []const u8) bool {
-    var err: ?*c.GError = null;
-    if (c.g_file_set_contents(path, bytes.ptr, @intCast(bytes.len), &err) != 0) return true;
-    if (err) |e| {
-        std.log.warn("Couldn't write {s}: {s}", .{ path, e.message });
-        c.g_error_free(e);
-    }
-    return false;
+/// Write `bytes` to `path`, replacing it atomically; false, logged, if it couldn't be
+pub fn writeFile(io: std.Io, path: []const u8, bytes: []const u8) bool {
+    var atomic = std.Io.Dir.cwd().createFileAtomic(io, path, .{ .replace = true }) catch |err| {
+        std.log.warn("Couldn't write {s}: {s}", .{ path, @errorName(err) });
+        return false;
+    };
+    defer atomic.deinit(io);
+    atomic.file.writeStreamingAll(io, bytes) catch |err| {
+        std.log.warn("Couldn't write {s}: {s}", .{ path, @errorName(err) });
+        return false;
+    };
+    atomic.replace(io) catch |err| {
+        std.log.warn("Couldn't write {s}: {s}", .{ path, @errorName(err) });
+        return false;
+    };
+    return true;
 }
 
 /// Bytes
-pub fn fileSize(path: []const u8) ?u64 {
-    var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const path_z = std.fmt.bufPrintSentinel(&path_buf, "{s}", .{path}, 0) catch return null;
-    const file = c.g_file_new_for_path(path_z.ptr) orelse return null;
-    defer c.g_object_unref(file);
-    const info = c.g_file_query_info(file, "standard::size", c.G_FILE_QUERY_INFO_NONE, null, null) orelse return null;
-    defer c.g_object_unref(info);
-    return @intCast(c.g_file_info_get_size(info));
+pub fn fileSize(io: std.Io, path: []const u8) ?u64 {
+    const stat = std.Io.Dir.cwd().statFile(io, path, .{}) catch return null;
+    return stat.size;
 }
 
 /// Unix time of the file's last change
-pub fn fileModified(path: [:0]const u8) ?i64 {
-    const file = c.g_file_new_for_path(path.ptr) orelse return null;
-    defer c.g_object_unref(file);
-    const info = c.g_file_query_info(file, "time::modified", c.G_FILE_QUERY_INFO_NONE, null, null) orelse return null;
-    defer c.g_object_unref(info);
-    const time = c.g_file_info_get_modification_date_time(info) orelse return null;
-    defer c.g_date_time_unref(time);
-    return c.g_date_time_to_unix(time);
+pub fn fileModified(io: std.Io, path: []const u8) ?i64 {
+    const stat = std.Io.Dir.cwd().statFile(io, path, .{}) catch return null;
+    return stat.mtime.toSeconds();
 }
 
 /// Fire-and-forget background tasks; canceled and joined on app exit
@@ -370,11 +367,11 @@ pub fn inBackground(io: std.Io, comptime T: type, ctx: *T, comptime work: fn (*T
     };
 }
 
-/// The folder `path` goes in, made if missing, for the user alone; false if it can't be
-pub fn makeParentDir(path: []const u8) bool {
-    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const dir = std.fmt.bufPrintSentinel(&buf, "{s}", .{std.Io.Dir.path.dirname(path) orelse return false}, 0) catch return false;
-    return c.g_mkdir_with_parents(dir.ptr, 0o700) == 0;
+/// The folder `path` goes in, made if missing; false if it can't be
+pub fn makeParentDir(io: std.Io, path: []const u8) bool {
+    const dir = std.Io.Dir.path.dirname(path) orelse return false;
+    std.Io.Dir.cwd().createDirPath(io, dir) catch return false;
+    return true;
 }
 
 /// A key file's string, owned; null if missing or empty
@@ -393,14 +390,9 @@ pub const FileStamp = struct {
 };
 
 /// The file's last change and size, in one query
-pub fn fileStamp(path: [:0]const u8) ?FileStamp {
-    const file = c.g_file_new_for_path(path.ptr) orelse return null;
-    defer c.g_object_unref(file);
-    const info = c.g_file_query_info(file, "standard::size,time::modified", c.G_FILE_QUERY_INFO_NONE, null, null) orelse return null;
-    defer c.g_object_unref(info);
-    const time = c.g_file_info_get_modification_date_time(info) orelse return null;
-    defer c.g_date_time_unref(time);
-    return .{ .modified = c.g_date_time_to_unix(time), .size = @intCast(@max(c.g_file_info_get_size(info), 0)) };
+pub fn fileStamp(io: std.Io, path: []const u8) ?FileStamp {
+    const stat = std.Io.Dir.cwd().statFile(io, path, .{}) catch return null;
+    return .{ .modified = stat.mtime.toSeconds(), .size = stat.size };
 }
 
 /// NUL-terminated within `path`, which is

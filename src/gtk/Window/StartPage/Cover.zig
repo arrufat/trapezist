@@ -86,10 +86,10 @@ pub const Made = struct {
     cover: ?*Cover,
 };
 
-pub fn forDocument(allocator: std.mem.Allocator, path: []const u8, page: bool, locked: bool, w: c_int, h: c_int) Made {
-    const texture = covers.load(path, .cover);
+pub fn forDocument(allocator: std.mem.Allocator, io: std.Io, path: []const u8, page: bool, locked: bool, w: c_int, h: c_int) Made {
+    const texture = covers.load(io, path, .cover);
     defer if (texture) |t| c.g_object_unref(t);
-    const page_texture = if (page) covers.load(path, .page) else null;
+    const page_texture = if (page) covers.load(io, path, .page) else null;
     defer if (page_texture) |t| c.g_object_unref(t);
     if (texture) |t| {
         const size = fit(t, @floatFromInt(w), @floatFromInt(h)).size;

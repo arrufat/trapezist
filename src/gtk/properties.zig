@@ -78,6 +78,7 @@ pub const SidebarExtra = struct {
 /// Populate `container` with the File property group from the Properties dialog
 /// (Name with Open With, Folder with Open Location, Path with Copy, Size, Last Read, Annotations)
 pub fn buildSidebarGroups(
+    io: std.Io,
     container: *c.GtkBox,
     toasts: *c.AdwToastOverlay,
     path: []const u8,
@@ -88,7 +89,7 @@ pub fn buildSidebarGroups(
     const dir = std.Io.Dir.path.dirname(path) orelse "/";
     actionRow(file, tr("Name"), std.Io.Dir.path.basename(path), path, "adw-external-link-symbolic", tr("Open With…"), &onOpenWith);
     actionRow(file, tr("Folder"), std.Io.Dir.path.basename(dir), path, "folder-open-symbolic", tr("Open File Location"), &onOpenLocation);
-    pathAndSize(toasts, file, path);
+    pathAndSize(io, toasts, file, path);
     if (extra.last_read) |lr| _ = addRow(file, tr("Last Read"), lr);
     if (extra.annotations) |n| if (n > 0) {
         var abuf: [16]u8 = undefined;
@@ -100,9 +101,9 @@ pub fn buildSidebarGroups(
 }
 
 /// The rows the sidebar and the dialog share
-fn pathAndSize(toasts: *c.AdwToastOverlay, g: *c.AdwPreferencesGroup, path: []const u8) void {
+fn pathAndSize(io: std.Io, toasts: *c.AdwToastOverlay, g: *c.AdwPreferencesGroup, path: []const u8) void {
     copyRow(toasts, g, tr("Path"), path, path, tr("Copy Path"), i18n.mark("Path copied"));
-    const size = ui.fileSize(path) orelse return;
+    const size = ui.fileSize(io, path) orelse return;
     const text = c.g_format_size(size);
     defer c.g_free(text);
     _ = addRow(g, tr("Size"), std.mem.span(text));
@@ -185,7 +186,7 @@ pub fn show(
     const dir = std.Io.Dir.path.dirname(path) orelse "/";
     copyRow(state.toasts, file, tr("Name"), std.Io.Dir.path.basename(path), std.Io.Dir.path.basename(path), tr("Copy Name"), i18n.mark("Name copied"));
     copyRow(state.toasts, file, tr("Folder"), std.Io.Dir.path.basename(dir), dir, tr("Copy Folder Path"), i18n.mark("Folder path copied"));
-    pathAndSize(state.toasts, file, path);
+    pathAndSize(doc.io, state.toasts, file, path);
 
     // Fields show when set, all of them when editing
     const content = rows.group(page, tr("Content"), null);
@@ -467,7 +468,7 @@ fn onAttachFile(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
 }
 
 fn onAttachChosen(state: *State, path: [:0]const u8) void {
-    const file = attachments.Picked.load(path) orelse return toast(state, tr("Couldn't read the file"));
+    const file = attachments.Picked.load(state.allocator, state.doc.io, path) orelse return toast(state, tr("Couldn't read the file"));
     defer file.deinit();
     state.doc.addAttachment(file.name, file.mime, file.data) catch return attachmentError(state, tr("Couldn't attach the file"));
     // Once the dialog has given focus back
