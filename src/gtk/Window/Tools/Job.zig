@@ -52,7 +52,7 @@ pub const Task = union(enum) {
 owner: *Tools,
 allocator: std.mem.Allocator,
 io: std.Io,
-thread: std.Thread = undefined,
+future: std.Io.Future(void) = undefined,
 ctx: *mupdf.Ctx,
 task: Task,
 /// Owned
@@ -153,7 +153,7 @@ fn copyDest(job: *const Job, buf: []u8, src: [:0]const u8, suffix: []const u8) ?
 fn eachCopy(job: *Job, suffix: []const u8, what: []const u8, ctx: anytype, comptime write: anytype) void {
     for (job.sources, 0..) |src, i| {
         if (job.canceled()) return;
-        var buf: [std.fs.max_path_bytes]u8 = undefined;
+        var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
         const path = job.copyDest(&buf, src, suffix) orelse {
             job.failed += 1;
             continue;

@@ -86,8 +86,7 @@ pub fn check(self: *Signatures, io: std.Io, path: [:0]const u8, password: ?[:0]c
     self.dropChecking();
     if (self.targets.items.len == 0) return;
     const job = Checking.create(self, io, path, password, opened) catch return;
-    const thread = std.Thread.spawn(.{}, Checking.run, .{job}) catch return job.destroy();
-    thread.detach();
+    ui.spawn(io, Checking.run, .{job}) catch return job.destroy();
     self.checking = job;
 }
 

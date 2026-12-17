@@ -50,7 +50,7 @@ const Job = struct {
     failures: std.ArrayList(Failure) = .empty,
     finished: bool = false,
     idle: c_uint = 0,
-    thread: std.Thread = undefined,
+    future: Io.Future(void) = undefined,
     /// Handed over so far, of `paths`
     done: u32 = 0,
 
@@ -150,7 +150,7 @@ pub fn write(allocator: Allocator, io: Io, paths: []const []const u8, changes: [
     }
     job.* = .{ .allocator = allocator, .io = io, .paths = owned_paths, .changes = owned_changes, .before = before };
     collection.setWriting(.{ .done = 0, .total = @intCast(owned_paths.len) });
-    job.thread = std.Thread.spawn(.{}, Job.run, .{job}) catch {
+    job.future = io.concurrent(Job.run, .{job}) catch {
         collection.setWriting(null);
         job.deinit();
         return;
@@ -192,7 +192,7 @@ fn drain(data: ?*anyopaque) callconv(.c) c.gboolean {
         return 0;
     }
 
-    self.thread.join();
+    self.future.await(self.io);
     collection.setWriting(null);
     Window.refreshRecents();
     if (self.failures.items.len > 0) reportFailures(self.failures.items);

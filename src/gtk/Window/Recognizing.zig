@@ -21,7 +21,7 @@ const gpa = std.heap.c_allocator;
 
 window: ?*Window = null,
 doc: ?*Document = null,
-thread: ?std.Thread = null,
+future: ?std.Io.Future(void) = null,
 /// The thread's MuPDF context
 ctx: ?*mupdf.Ctx = null,
 /// Owned
@@ -43,7 +43,7 @@ failed: bool = false,
 timer: c_uint = 0,
 
 pub fn running(self: *const Recognizing) bool {
-    return self.thread != null;
+    return self.future != null;
 }
 
 /// Read `pages` (owned, taken even on failure) as `opts` says, only inside `area` if set
@@ -66,7 +66,7 @@ pub fn start(self: *Recognizing, w: *Window, pages: []usize, opts: recognize.Opt
         .area = area,
         .changes = doc.content_changes,
     };
-    self.thread = std.Thread.spawn(.{}, run, .{self}) catch {
+    self.future = w.io.concurrent(run, .{self}) catch {
         self.finish();
         return w.showToast(tr("Couldn't recognize the text"));
     };
@@ -88,11 +88,11 @@ pub fn stop(self: *Recognizing, told: bool) void {
     if (told) w.showToast(tr("Stopped recognizing text"));
 }
 
-/// Join the thread and free everything
+/// Wait for the task and free everything
 fn finish(self: *Recognizing) void {
     const w = self.window.?;
-    if (self.thread) |t| t.join();
-    self.thread = null;
+    if (self.future) |*f| f.cancel(w.io);
+    self.future = null;
     if (self.timer != 0) _ = c.g_source_remove(self.timer);
     self.timer = 0;
     w.progress.hide(self);

@@ -20,7 +20,7 @@ path: [:0]u8,
 store: usize,
 on_opened: OnOpened,
 userdata: ?*anyopaque,
-thread: std.Thread = undefined,
+future: std.Io.Future(void) = undefined,
 /// Set on the thread
 doc: ?*Document = null,
 /// The idle that hands `doc` over, set once the thread queued it
@@ -39,13 +39,13 @@ pub fn start(allocator: std.mem.Allocator, io: std.Io, path: []const u8, store: 
         .userdata = userdata,
     };
     errdefer allocator.free(op.path);
-    op.thread = try std.Thread.spawn(.{}, run, .{op});
+    op.future = try io.concurrent(run, .{op});
     return op;
 }
 
-/// Wait for the thread, and close the document without telling
+/// Wait for the task, and close the document without telling
 pub fn cancel(op: *Opener) void {
-    op.thread.join();
+    op.future.cancel(op.io);
     const idle = op.idle.load(.acquire);
     if (idle != 0) _ = c.g_source_remove(idle);
     op.deinit();
@@ -62,7 +62,7 @@ fn run(op: *Opener) void {
 
 fn onOpened(userdata: ?*anyopaque) callconv(.c) void {
     const op: *Opener = @ptrCast(@alignCast(userdata orelse return));
-    op.thread.join();
+    op.future.await(op.io);
     defer op.deinit();
     const doc = op.doc;
     op.doc = null;

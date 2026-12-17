@@ -156,7 +156,7 @@ pub fn show(window: *Window, paths: []const []const u8) void {
     if (unread) if (a.alloc(?library.Details, state.docs.len)) |read| {
         @memset(read, null);
         state.read = read;
-        ui.inBackground(State, state, readUnread, onRead);
+        ui.inBackground(window.io, State, state, readUnread, onRead);
     } else |_| for (state.docs) |*d| {
         d.unread = false;
     };

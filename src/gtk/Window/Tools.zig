@@ -914,7 +914,7 @@ fn startJob(self: *Tools, task: Job.Task, dest: [:0]const u8) !void {
         .passwords = passwords,
         .before = if (n == 1) ui.fileSize(sources[0]) else null,
     };
-    job.thread = try std.Thread.spawn(.{}, Job.run, .{job});
+    job.future = try w.io.concurrent(Job.run, .{job});
     self.job = job;
     // Now the job's, freed as it ends
     self.pending = .merge;
@@ -932,7 +932,7 @@ pub fn deinit(self: *Tools) void {
     if (self.job) |job| {
         job.cancel.store(true, .monotonic);
         _ = job.stop.set();
-        job.thread.join();
+        job.future.cancel(job.io);
         const idle = job.idle.load(.acquire);
         if (idle != 0) _ = c.g_source_remove(idle);
         self.endJob(job);
@@ -964,7 +964,7 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
     const job = cast(*Job, data.?);
     const self = job.owner;
     const w = self.window();
-    job.thread.join();
+    job.future.await(job.io);
     defer w.syncToolActions();
     defer self.endJob(job);
 

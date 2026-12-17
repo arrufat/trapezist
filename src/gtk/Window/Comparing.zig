@@ -76,21 +76,20 @@ const Placed = struct { page: usize, rect: RectPt, change: usize, caret: bool };
 const ChangeState = struct { key: u64, done: bool };
 
 const Job = struct {
-    thread: ?std.Thread = null,
+    future: ?std.Io.Future(void) = null,
     ctx: ?*mupdf.Ctx = null,
     cancel: std.atomic.Value(bool) = .init(false),
-    idle: c.guint = 0,
-    /// Set by the thread
+    idle: std.atomic.Value(c.guint) = .init(0),
+    /// Set by the task
     found: ?Files.Comparison = null,
     opened: ?*Document = null,
     err: ?anyerror = null,
 
     fn join(self: *Job, owner: *Comparing, w: *Window) void {
-        const t = self.thread orelse return;
-        t.join();
-        self.thread = null;
-        if (self.idle != 0) _ = c.g_source_remove(self.idle);
-        self.idle = 0;
+        if (self.future) |*f| f.await(w.io) else return;
+        self.future = null;
+        const idle = self.idle.swap(0, .acquire);
+        if (idle != 0) _ = c.g_source_remove(idle);
         if (self.ctx) |ctx| Document.freeContext(ctx);
         self.ctx = null;
         w.progress.hide(owner);
@@ -98,7 +97,15 @@ const Job = struct {
 
     fn cancelAndDrop(self: *Job, owner: *Comparing, w: *Window) void {
         self.cancel.store(true, .monotonic);
-        self.join(owner, w);
+        if (self.future) |*f| {
+            f.cancel(w.io);
+            self.future = null;
+            const idle = self.idle.swap(0, .acquire);
+            if (idle != 0) _ = c.g_source_remove(idle);
+            if (self.ctx) |ctx| Document.freeContext(ctx);
+            self.ctx = null;
+            w.progress.hide(owner);
+        }
         if (self.found) |*f| f.deinit();
         if (self.opened) |d| d.deinit();
         self.* = .{};
@@ -188,13 +195,13 @@ fn run(self: *Comparing) void {
     if (w.tab.session.password) |pw| self.new_password.set(pw);
     self.job.ctx = Files.newContext(w.io) orelse return self.failed(error.OutOfMemory);
     self.job.cancel.store(false, .monotonic);
-    self.job.thread = std.Thread.spawn(.{}, work, .{self}) catch return self.failed(error.OutOfMemory);
+    self.job.future = w.io.concurrent(work, .{self}) catch return self.failed(error.OutOfMemory);
     w.progress.show(self, tr("Comparing…"), &onStop);
 }
 
-/// On the thread
+/// On the task
 fn work(self: *Comparing) void {
-    defer self.job.idle = c.g_idle_add_once(&onWorked, self);
+    defer self.job.idle.store(c.g_idle_add_once(&onWorked, self), .release);
     const w = self.window();
     const old: Files.Source = .{ .path = self.old_path.?, .password = self.old_password.nonEmpty() };
     const new: Files.Source = .{ .path = self.new_path.?, .password = self.new_password.nonEmpty() };
@@ -218,7 +225,7 @@ fn onStop(data: *anyopaque) void {
 fn onWorked(data: ?*anyopaque) callconv(.c) void {
     const self = cast(*Comparing, data.?);
     const w = self.window();
-    self.job.idle = 0;
+    self.job.idle.store(0, .release);
     self.job.join(self, w);
     if (self.job.err) |err| {
         self.job.err = null;

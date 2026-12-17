@@ -841,7 +841,7 @@ fn showEditable(self: *StartPage, path: []const u8) void {
         .owner = self,
     };
     self.reading = read;
-    ui.inBackground(DetailsRead, read, DetailsRead.run, DetailsRead.done);
+    ui.inBackground(w.io, DetailsRead, read, DetailsRead.run, DetailsRead.done);
 }
 
 fn selectedCount(self: *StartPage) usize {

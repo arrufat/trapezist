@@ -620,13 +620,12 @@ fn inBackground(state: *State, job: anytype) bool {
     };
     task.* = .{ .alert = state.alert, .job = job };
     _ = c.g_object_ref(state.alert);
-    const thread = std.Thread.spawn(.{}, Task.run, .{task}) catch {
+    ui.spawn(state.window.io, Task.run, .{task}) catch {
         task.job.deinit();
         c.g_object_unref(task.alert);
         gpa.destroy(task);
         return false;
     };
-    thread.detach();
     return true;
 }
 

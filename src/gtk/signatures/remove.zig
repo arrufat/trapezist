@@ -64,12 +64,11 @@ fn remove(w: *Window) void {
     if (w.tab.session.password) |p| self.password.set(p);
     // Writing its own file, it mustn't reload as if changed elsewhere
     w.tab.session.watch(null);
-    const thread = std.Thread.spawn(.{}, Removal.run, .{self}) catch {
+    ui.spawn(w.io, Removal.run, .{self}) catch {
         w.tab.session.watch(path);
         self.destroy();
         return w.showDocError(tr("Couldn't save the document"));
     };
-    thread.detach();
     w.removing = self;
     c.gtk_widget_set_sensitive(ui.cast(*c.GtkWidget, w.split_view), 0);
     w.progress.show(self, tr("Removing Signature"), null);

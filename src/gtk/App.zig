@@ -41,6 +41,7 @@ pub fn run(allocator: Allocator, io: Io, argv: [][*:0]u8) u8 {
     };
 
     // The main loop can end with windows still open
+    defer ui.waitBackground(io);
     defer Window.saveAllPositions();
     defer collection.deinit();
 

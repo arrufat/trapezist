@@ -58,12 +58,11 @@ completed: std.ArrayList(CompletedRender) = .empty,
 content_gen: u64 = 0,
 /// A stale render was discarded and its key never delivered (guarded by `mutex`)
 dropped_stale: bool = false,
-idle_scheduled: std.atomic.Value(bool) = .init(false),
-/// Main-loop source of the scheduled notification, removed on deinit
-idle_source: std.atomic.Value(c.guint) = .init(0),
+/// Main-loop source of the scheduled notification, removed on deinit (guarded by `mutex`)
+idle_source: c.guint = 0,
 stopping: bool = false,
 
-threads: []std.Thread = &.{},
+workers: Io.Group = .init,
 
 pub fn init(
     allocator: Allocator,
@@ -85,21 +84,17 @@ pub fn init(
 
     const cpu_count = std.Thread.getCpuCount() catch 4;
     const worker_count = std.math.clamp(cpu_count / 2, 2, 4);
-    self.threads = try allocator.alloc(std.Thread, worker_count);
-    errdefer allocator.free(self.threads);
 
-    var spawned: usize = 0;
     errdefer {
         self.mutex.lockUncancelable(self.io);
         self.stopping = true;
         self.cond.broadcast(self.io);
         self.mutex.unlock(self.io);
-        for (self.threads[0..spawned]) |t| t.join();
+        self.workers.await(self.io) catch {};
     }
 
-    for (self.threads) |*slot| {
-        slot.* = try std.Thread.spawn(.{}, workerMain, .{self});
-        spawned += 1;
+    for (0..worker_count) |_| {
+        try self.workers.concurrent(self.io, workerMain, .{self});
     }
 
     return self;
@@ -112,10 +107,9 @@ pub fn deinit(self: *Renderer) void {
     self.cond.broadcast(self.io);
     self.mutex.unlock(self.io);
 
-    for (self.threads) |t| t.join();
-    self.allocator.free(self.threads);
+    self.workers.await(self.io) catch {};
     // A pending notification could reach a window that is gone
-    if (self.idle_scheduled.load(.acquire)) _ = c.g_source_remove(self.idle_source.load(.acquire));
+    if (self.idle_source != 0) _ = c.g_source_remove(self.idle_source);
 
     for (self.completed.items) |item| {
         item.pixmap.deinit();
@@ -218,11 +212,10 @@ pub fn enqueue(self: *Renderer, key: JobKey, effective_scale: f32, priority: u32
 /// were discarded since the last drain, in which case the caller should re-queue
 /// what is visible (those keys were never delivered).
 pub fn drainCompleted(self: *Renderer, out: *std.ArrayList(CompletedRender)) bool {
-    self.idle_scheduled.store(false, .release);
-
     self.mutex.lockUncancelable(self.io);
     defer self.mutex.unlock(self.io);
 
+    self.idle_source = 0;
     const dropped_stale = self.dropped_stale;
     self.dropped_stale = false;
     if (self.completed.items.len == 0) return dropped_stale;
@@ -271,7 +264,6 @@ fn workerMain(self: *Renderer) void {
         const ck = job.key.cache_key;
         const maybe_pix = self.doc.renderPage(worker_ctx, ck.page_index, job.effective_scale, ck.rotation_deg, ck.dark, job.clip, job.key.target == .view);
 
-        var should_notify = false;
         {
             self.mutex.lockUncancelable(self.io);
             defer self.mutex.unlock(self.io);
@@ -289,19 +281,13 @@ fn workerMain(self: *Renderer) void {
                 } else if (content_gen != self.content_gen) {
                     pix.deinit();
                     self.dropped_stale = true;
-                    should_notify = true;
+                    if (self.idle_source == 0) self.idle_source = c.g_idle_add_once(self.notify_fn, self.notify_userdata);
                 } else {
                     self.completed.append(self.allocator, .{ .key = job.key, .pixmap = pix }) catch {
                         pix.deinit();
                     };
-                    should_notify = true;
+                    if (self.idle_source == 0) self.idle_source = c.g_idle_add_once(self.notify_fn, self.notify_userdata);
                 }
-            }
-        }
-
-        if (should_notify) {
-            if (!self.idle_scheduled.swap(true, .acq_rel)) {
-                self.idle_source.store(c.g_idle_add_once(self.notify_fn, self.notify_userdata), .release);
             }
         }
     }

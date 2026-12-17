@@ -47,7 +47,7 @@ const Lookup = struct {
 
     /// `work` on a thread, then `then` on the main thread
     fn spawn(self: *Lookup, comptime work: fn (*Lookup) void, comptime then: fn (*Lookup) void) void {
-        ui.inBackground(Lookup, self, work, then);
+        ui.inBackground(self.io, Lookup, self, work, then);
     }
 };
 

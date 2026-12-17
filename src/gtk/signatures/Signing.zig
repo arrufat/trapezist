@@ -26,7 +26,7 @@ dest: [:0]u8,
 /// Owned; null for no timestamp
 url: ?[:0]u8,
 own_file: bool,
-thread: ?std.Thread = null,
+future: ?std.Io.Future(void) = null,
 signer: SignError!signing.Prepared = error.SignFailed,
 /// Saved with its placeholder beside `dest`, signed, then moved there
 pending: ?Document.PendingSignature = null,
@@ -76,8 +76,8 @@ fn begin(job: *SignWithCertificate.Job, dest: [:0]const u8) !void {
 }
 
 fn spawn(self: *Signing, comptime f: fn (*Signing) void) !void {
-    if (self.thread) |t| t.join();
-    self.thread = try std.Thread.spawn(.{}, f, .{self});
+    if (self.future) |*prev| prev.await(self.io);
+    self.future = try self.io.concurrent(f, .{self});
 }
 
 /// On a thread: the issuers asked
@@ -191,8 +191,8 @@ pub fn release(self: *Signing, update_ui: bool) void {
 }
 
 fn destroy(self: *Signing) void {
-    // Its thread has queued this, its last step
-    if (self.thread) |t| t.join();
+    // Its task has queued this, its last step
+    if (self.future) |*f| f.await(self.io);
     if (self.signer) |s| signing.releaseSigner(s) else |_| {}
     self.job.deinit();
     if (self.url) |u| gpa.free(u);

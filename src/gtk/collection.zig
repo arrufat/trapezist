@@ -102,7 +102,7 @@ pub fn init(allocator: Allocator, app_io: Io) void {
 pub fn deinit() void {
     if (!started) return;
     if (scan) |s| {
-        s.cancel.store(true, .release);
+        s.cancel.set(io);
         s.finish();
         scan = null;
     }
@@ -154,7 +154,7 @@ pub fn rootOf(dir: []const u8) ?[]const u8 {
 /// `path` is inside `dir`, at any depth
 pub fn under(path: []const u8, dir: []const u8) bool {
     if (dir.len == 0 or !std.mem.startsWith(u8, path, dir) or path.len <= dir.len) return false;
-    return std.fs.path.isSep(path[dir.len]) or std.fs.path.isSep(dir[dir.len - 1]);
+    return Io.Dir.path.isSep(path[dir.len]) or Io.Dir.path.isSep(dir[dir.len - 1]);
 }
 
 pub fn progress() Progress {
@@ -204,7 +204,7 @@ pub fn rescan() void {
     readRoots();
     if (scan) |s| {
         rescan_pending = true;
-        s.cancel.store(true, .release);
+        s.cancel.set(io);
         return;
     }
     scan = Scan.start() catch |e| {
@@ -349,13 +349,13 @@ const Scan = struct {
     folders: [][:0]u8,
     /// Path → when it was last read, and its size then; keys owned
     known: std.StringHashMapUnmanaged(Stamp),
-    cancel: std.atomic.Value(bool) = .init(false),
+    cancel: Io.Event = .unset,
     mutex: Io.Mutex = .init,
     /// Handed over on the main thread
     messages: std.ArrayList(Message) = .empty,
     /// The idle that hands them over, if one is queued
     idle: c_uint = 0,
-    thread: std.Thread = undefined,
+    future: Io.Future(void) = undefined,
     joined: bool = false,
 
     fn start() !*Scan {
@@ -371,13 +371,13 @@ const Scan = struct {
             const key = try gpa.dupe(u8, item.path);
             self.known.putAssumeCapacity(key, .{ .modified = item.modified, .size = item.size });
         }
-        self.thread = try std.Thread.spawn(.{}, run, .{self});
+        self.future = try io.concurrent(run, .{self});
         return self;
     }
 
-    /// Wait for the thread and free all, nothing more handed over
+    /// Wait for the task and free all, nothing more handed over
     fn finish(self: *Scan) void {
-        if (!self.joined) self.thread.join();
+        if (!self.joined) self.future.cancel(io);
         self.mutex.lockUncancelable(io);
         if (self.idle != 0) _ = c.g_source_remove(self.idle);
         self.idle = 0;
@@ -403,7 +403,7 @@ const Scan = struct {
     }
 
     fn cancelled(self: *Scan) bool {
-        return self.cancel.load(.acquire);
+        return self.cancel.isSet();
     }
 
     fn run(self: *Scan) void {
@@ -545,7 +545,7 @@ fn drain(data: ?*anyopaque) callconv(.c) c.gboolean {
     if (!done) return 0;
 
     self.joined = true;
-    self.thread.join();
+    self.future.await(io);
     scan = null;
     self.finish();
     progress_now = .{};
