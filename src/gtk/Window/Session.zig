@@ -194,7 +194,7 @@ fn remember(self: *Session) ?recents.Position {
     var title_buf: [512]u8 = undefined;
     var author_buf: [256]u8 = undefined;
     var format_buf: [64]u8 = undefined;
-    const pos = recents.opened(w.allocator, path, d.pageCount(), .{
+    const pos = recents.opened(w.allocator, w.io, path, d.pageCount(), .{
         .title = d.title(&title_buf),
         .author = d.metadata("info:Author", &author_buf),
         .format = d.metadata("format", &format_buf),

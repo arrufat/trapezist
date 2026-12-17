@@ -17,7 +17,7 @@ pub fn filePath(buf: []u8, path: []const u8, picture: Picture) ?[:0]const u8 {
     var digest: [std.crypto.hash.sha2.Sha256.digest_length]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(path, &digest, .{});
     const hex = std.fmt.bytesToHex(digest[0..8], .lower);
-    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var dir_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const suffix = switch (picture) {
         .cover => "",
         .page => "-page",
@@ -33,7 +33,7 @@ fn folder(buf: []u8) ?[:0]const u8 {
 
 /// The picture of `path` kept, if any; the caller owns it
 pub fn load(path: []const u8, picture: Picture) ?*c.GdkTexture {
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const file = filePath(&buf, path, picture) orelse return null;
     if (c.g_file_test(file.ptr, c.G_FILE_TEST_EXISTS) == 0) return null;
     return c.gdk_texture_new_from_filename(file.ptr, null);
@@ -52,25 +52,25 @@ pub fn modified(file_path: [:0]const u8) ?i64 {
 
 /// When `path`'s `picture` was last kept; 0 if there is none
 pub fn version(path: []const u8, picture: Picture) i64 {
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     return modified(filePath(&buf, path, picture) orelse return 0) orelse 0;
 }
 
 /// When any picture was last kept or deleted, by whichever process: they are renamed into
 /// their folder, changing its time
 pub fn dirVersion() i64 {
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     return modified(folder(&buf) orelse return 0) orelse 0;
 }
 
 /// Keep `texture` as a picture of `path`
 pub fn save(path: []const u8, picture: Picture, texture: *c.GdkTexture) void {
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const file = filePath(&buf, path, picture) orelse return;
     if (!ui.makeParentDir(file)) return;
     // Renamed into place, so that no half-written picture is read, and the folder's time
     // tells of it
-    var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var tmp_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const tmp = std.fmt.bufPrintSentinel(&tmp_buf, "{s}.tmp", .{file}, 0) catch return;
     if (c.gdk_texture_save_to_png(texture, tmp.ptr) == 0 or c.g_rename(tmp.ptr, file.ptr) != 0) _ = c.g_remove(tmp.ptr);
 }
@@ -78,8 +78,8 @@ pub fn save(path: []const u8, picture: Picture, texture: *c.GdkTexture) void {
 /// The pictures of `old` kept for `new`, as the file was renamed
 pub fn moved(old: []const u8, new: []const u8) void {
     for ([_]Picture{ .cover, .page }) |picture| {
-        var from_buf: [std.fs.max_path_bytes]u8 = undefined;
-        var to_buf: [std.fs.max_path_bytes]u8 = undefined;
+        var from_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+        var to_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
         const from = filePath(&from_buf, old, picture) orelse continue;
         const to = filePath(&to_buf, new, picture) orelse continue;
         _ = c.g_rename(from.ptr, to.ptr);
@@ -87,7 +87,7 @@ pub fn moved(old: []const u8, new: []const u8) void {
 }
 
 pub fn delete(path: []const u8, picture: Picture) void {
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const file = filePath(&buf, path, picture) orelse return;
     _ = c.g_remove(file.ptr);
 }

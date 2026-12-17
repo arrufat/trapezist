@@ -2088,7 +2088,7 @@ test "Files.rewrite writes over its own source, leaving nothing beside it" {
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
     try expectWidths(doc, &.{ 100, 200, 300, 400 });
-    var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var tmp_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const tmp = try std.fmt.bufPrintSentinel(&tmp_buf, "{s}.tpz.tmp", .{path}, 0);
     try std.testing.expectError(error.FileNotFound, std.Io.Dir.accessAbsolute(io, tmp, .{}));
 }

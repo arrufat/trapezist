@@ -12,64 +12,65 @@ const Document = @import("core").Document;
 pub const Pad = @import("signatures/Pad.zig");
 
 /// Made if missing
-fn dirPath(buf: []u8) ?[:0]const u8 {
+fn dirPath(io: std.Io, buf: []u8) ?[:0]const u8 {
     const path = std.fmt.bufPrintSentinel(buf, "{s}/trapezist/signatures", .{std.mem.span(c.g_get_user_data_dir())}, 0) catch return null;
-    if (c.g_mkdir_with_parents(path.ptr, 0o700) != 0) return null;
+    std.Io.Dir.cwd().createDirPath(io, path) catch return null;
     return path;
 }
 
 /// Named for the time, so names sort by age
-pub fn newPath(buf: []u8) ?[:0]const u8 {
-    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const dir = dirPath(&dir_buf) orelse return null;
-    return std.fmt.bufPrintSentinel(buf, "{s}/{d}.png", .{ dir, c.g_get_real_time() }, 0) catch null;
+pub fn newPath(io: std.Io, buf: []u8) ?[:0]const u8 {
+    var dir_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const dir = dirPath(io, &dir_buf) orelse return null;
+    return std.fmt.bufPrintSentinel(buf, "{s}/{d}.png", .{ dir, std.Io.Clock.real.now(io).toMicroseconds() }, 0) catch null;
 }
 
 /// In the order the user set, with any added since first, newest first; free with
 /// `freeList`
-pub fn list(allocator: std.mem.Allocator) [][:0]u8 {
-    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const dir_path = dirPath(&dir_buf) orelse return &.{};
-    const dir = c.g_dir_open(dir_path.ptr, 0, null) orelse return &.{};
-    defer c.g_dir_close(dir);
+pub fn list(allocator: std.mem.Allocator, io: std.Io) [][:0]u8 {
+    var dir_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const dir_path = dirPath(io, &dir_buf) orelse return &.{};
+    var dir = std.Io.Dir.openDirAbsolute(io, dir_path, .{ .iterate = true }) catch return &.{};
+    defer dir.close(io);
     var paths: std.ArrayList([:0]u8) = .empty;
-    while (c.g_dir_read_name(dir)) |name_ptr| {
-        const name = std.mem.span(name_ptr);
-        if (!std.mem.endsWith(u8, name, ".png")) continue;
-        const path = std.fmt.allocPrintSentinel(allocator, "{s}/{s}", .{ dir_path, name }, 0) catch continue;
+    var it = dir.iterate();
+    while (it.next(io) catch null) |entry| {
+        if (!std.mem.endsWith(u8, entry.name, ".png")) continue;
+        const path = std.fmt.allocPrintSentinel(allocator, "{s}/{s}", .{ dir_path, entry.name }, 0) catch continue;
         paths.append(allocator, path) catch allocator.free(path);
     }
     const items = paths.toOwnedSlice(allocator) catch {
         freeList(allocator, paths.items);
         return &.{};
     };
-    var order_buf: [std.fs.max_path_bytes]u8 = undefined;
-    var text: [*c]u8 = null;
-    var len: usize = 0;
-    if (orderPath(&order_buf)) |order| _ = c.g_file_get_contents(order.ptr, &text, &len, null);
-    defer c.g_free(text);
-    std.mem.sort([:0]u8, items, Order{ .text = if (text) |t| t[0..len] else "" }, Order.lessThan);
+    var order_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const text = if (orderPath(io, &order_buf)) |order|
+        std.Io.Dir.cwd().readFileAlloc(io, order, allocator, .limited(1 << 20)) catch null
+    else
+        null;
+    defer if (text) |t| allocator.free(t);
+    std.mem.sort([:0]u8, items, Order{ .text = text orelse "" }, Order.lessThan);
     return items;
 }
 
 /// The file keeping the order, one signature's file name a line
-fn orderPath(buf: []u8) ?[:0]const u8 {
-    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const dir = dirPath(&dir_buf) orelse return null;
+fn orderPath(io: std.Io, buf: []u8) ?[:0]const u8 {
+    var dir_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const dir = dirPath(io, &dir_buf) orelse return null;
     return std.fmt.bufPrintSentinel(buf, "{s}/order", .{dir}, 0) catch null;
 }
 
 /// Keep `paths` in this order; names deleted since just drop out of it
-pub fn setOrder(paths: []const [:0]const u8) void {
-    var order_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const order = orderPath(&order_buf) orelse return;
+pub fn setOrder(io: std.Io, paths: []const [:0]const u8) void {
+    var order_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const order = orderPath(io, &order_buf) orelse return;
     var text: std.ArrayList(u8) = .empty;
     defer text.deinit(std.heap.c_allocator);
     for (paths) |p| {
-        text.appendSlice(std.heap.c_allocator, std.fs.path.basename(p)) catch return;
+        text.appendSlice(std.heap.c_allocator, std.Io.Dir.path.basename(p)) catch return;
         text.append(std.heap.c_allocator, '\n') catch return;
     }
-    _ = c.g_file_set_contents(order.ptr, text.items.ptr, @intCast(text.items.len), null);
+    std.Io.Dir.cwd().writeFile(io, .{ .sub_path = order, .data = text.items }) catch {};
 }
 
 const Order = struct {
@@ -78,7 +79,7 @@ const Order = struct {
 
     /// Where `path` is in the order, or null for one added since
     fn rank(o: Order, path: []const u8) ?usize {
-        const name = std.fs.path.basename(path);
+        const name = std.Io.Dir.path.basename(path);
         var lines = std.mem.splitScalar(u8, o.text, '\n');
         var i: usize = 0;
         while (lines.next()) |line| : (i += 1) if (std.mem.eql(u8, line, name)) return i;
@@ -120,8 +121,8 @@ test "a dropped signature lands beside the one it is dropped on" {
 }
 
 /// Move the signature at `from` in `list`'s order to `to`
-fn move(allocator: std.mem.Allocator, from: usize, to: usize) void {
-    const paths = list(allocator);
+fn move(allocator: std.mem.Allocator, io: std.Io, from: usize, to: usize) void {
+    const paths = list(allocator, io);
     defer freeList(allocator, paths);
     if (from >= paths.len or to >= paths.len or from == to) return;
     const moving = paths[from];
@@ -131,7 +132,7 @@ fn move(allocator: std.mem.Allocator, from: usize, to: usize) void {
         std.mem.copyBackwards([:0]u8, paths[to + 1 .. from + 1], paths[to..from]);
     }
     paths[to] = moving;
-    setOrder(paths);
+    setOrder(io, paths);
 }
 
 fn newerFirst(_: void, a: [:0]u8, b: [:0]u8) bool {
@@ -146,7 +147,7 @@ pub fn freeList(allocator: std.mem.Allocator, paths: []const [:0]u8) void {
 }
 
 /// Keys out the white background of a scan or photo, and crops to the ink
-pub fn import(src: [:0]const u8) bool {
+pub fn import(io: std.Io, src: [:0]const u8) bool {
     const file = c.g_file_new_for_path(src.ptr) orelse return false;
     defer c.g_object_unref(file);
     const texture = c.gdk_texture_new_from_file(file, null) orelse return false;
@@ -175,8 +176,8 @@ pub fn import(src: [:0]const u8) bool {
     c.cairo_paint(cr);
     c.cairo_destroy(cr);
 
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const dest = newPath(&buf) orelse return false;
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const dest = newPath(io, &buf) orelse return false;
     return c.cairo_surface_write_to_png(out, dest.ptr) == c.CAIRO_STATUS_SUCCESS;
 }
 
@@ -226,6 +227,7 @@ test "keyOutWhite clears white, keeps ink and boxes it" {
 
 const Manager = struct {
     allocator: std.mem.Allocator,
+    io: std.Io,
     dialog: *c.AdwDialog,
     group: *c.AdwPreferencesGroup,
     rows: std.ArrayList(*c.GtkWidget) = .empty,
@@ -243,7 +245,7 @@ fn moveButton(m: *Manager, row: *c.AdwActionRow, from: usize, to: usize, icon: [
 fn onMoveClicked(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const m = ui.cast(*Manager, data.?);
     const packed_places = @intFromPtr(c.g_object_get_data(ui.cast(*c.GObject, btn), INDEX_KEY));
-    move(m.allocator, (packed_places >> 16) - 1, (packed_places & 0xffff) - 1);
+    move(m.allocator, m.io, (packed_places >> 16) - 1, (packed_places & 0xffff) - 1);
     refresh(m);
 }
 
@@ -277,12 +279,12 @@ fn onDrop(target: *c.GtkDropTarget, value: *const c.GValue, _: f64, y: f64, data
     const row = c.gtk_event_controller_get_widget(ui.cast(*c.GtkEventController, target)) orelse return 0;
     const from: usize = c.g_value_get_uint(value);
     const after = y > @as(f64, @floatFromInt(c.gtk_widget_get_height(row))) / 2;
-    move(m.allocator, from, dropIndex(from, rowIndex(row), after));
+    move(m.allocator, m.io, from, dropIndex(from, rowIndex(row), after));
     _ = c.g_idle_add_once(&refreshLater, m);
     return 1;
 }
 
-pub fn showManager(allocator: std.mem.Allocator, parent: *c.GtkWidget) ?*c.AdwDialog {
+pub fn showManager(allocator: std.mem.Allocator, io: std.Io, parent: *c.GtkWidget) ?*c.AdwDialog {
     const m = allocator.create(Manager) catch return null;
     const page = ui.cast(*c.AdwPreferencesPage, c.adw_preferences_page_new());
     const group = rows.group(page, tr("Signatures"), null);
@@ -297,7 +299,7 @@ pub fn showManager(allocator: std.mem.Allocator, parent: *c.GtkWidget) ?*c.AdwDi
 
     const dialog = ui.pageDialog(tr("Manage Signatures"), &.{c.adw_header_bar_new()}, page, 440);
 
-    m.* = .{ .allocator = allocator, .dialog = dialog, .group = group };
+    m.* = .{ .allocator = allocator, .io = io, .dialog = dialog, .group = group };
     refresh(m);
     ui.connect(draw_btn, "clicked", &onDraw, m);
     ui.connect(import_btn, "clicked", &onImport, m);
@@ -309,7 +311,7 @@ pub fn showManager(allocator: std.mem.Allocator, parent: *c.GtkWidget) ?*c.AdwDi
 fn refresh(m: *Manager) void {
     for (m.rows.items) |row| c.adw_preferences_group_remove(m.group, row);
     m.rows.clearRetainingCapacity();
-    const paths = list(m.allocator);
+    const paths = list(m.allocator, m.io);
     defer freeList(m.allocator, paths);
     c.adw_preferences_group_set_description(m.group, if (paths.len == 0) tr("Draw a signature or import a picture of one") else null);
     for (paths, 0..) |path, i| {
@@ -482,15 +484,13 @@ pub fn thumbnail(path: [:0]const u8, w: c_int, h: c_int) *c.GtkWidget {
 fn onDelete(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const m = ui.cast(*Manager, data.?);
     const path: [*:0]const u8 = @ptrCast(c.g_object_get_data(ui.cast(*c.GObject, btn), PATH_KEY) orelse return);
-    const file = c.g_file_new_for_path(path) orelse return;
-    defer c.g_object_unref(file);
-    _ = c.g_file_delete(file, null, null);
+    std.Io.Dir.deleteFileAbsolute(m.io, std.mem.span(path)) catch {};
     refresh(m);
 }
 
 fn onDraw(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const m = ui.cast(*Manager, data.?);
-    Pad.show(m.allocator, ui.cast(*c.GtkWidget, m.dialog), Manager, m, refresh);
+    Pad.show(m.allocator, m.io, ui.cast(*c.GtkWidget, m.dialog), Manager, m, refresh);
 }
 
 fn onImport(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
@@ -500,7 +500,7 @@ fn onImport(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
 }
 
 fn onImportChosen(m: *Manager, path: [:0]const u8) void {
-    if (!import(path)) return dialogs.showMessage(ui.cast(*c.GtkWidget, m.dialog), tr("Couldn't Import the Picture"), tr("The picture is unreadable or blank."));
+    if (!import(m.io, path)) return dialogs.showMessage(ui.cast(*c.GtkWidget, m.dialog), tr("Couldn't Import the Picture"), tr("The picture is unreadable or blank."));
     refresh(m);
 }
 

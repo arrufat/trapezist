@@ -479,8 +479,8 @@ fn walk(scan_: *Scan, folder: [:0]const u8, found: *std.ArrayList(Found), depth:
         if (scan_.cancelled()) return;
         if (c.g_file_info_get_is_hidden(info) != 0) continue;
         const name = std.mem.span(c.g_file_info_get_name(info) orelse continue);
-        var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-        const path = std.fmt.bufPrintSentinel(&path_buf, "{s}{c}{s}", .{ folder, std.fs.path.sep, name }, 0) catch continue;
+        var path_buf: [Io.Dir.max_path_bytes]u8 = undefined;
+        const path = std.fmt.bufPrintSentinel(&path_buf, "{s}{c}{s}", .{ folder, Io.Dir.path.sep, name }, 0) catch continue;
         switch (c.g_file_info_get_file_type(info)) {
             c.G_FILE_TYPE_DIRECTORY => walk(scan_, path, found, depth + 1),
             c.G_FILE_TYPE_REGULAR => {
@@ -568,7 +568,7 @@ fn cachePath(buf: []u8) ?[:0]const u8 {
 const cache_version = 2;
 
 fn loadCache() void {
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    var buf: [Io.Dir.max_path_bytes]u8 = undefined;
     const path = cachePath(&buf) orelse return;
     const kf = c.g_key_file_new().?;
     defer c.g_key_file_free(kf);
@@ -627,7 +627,7 @@ fn onSaveIdle(_: ?*anyopaque) callconv(.c) c.gboolean {
 }
 
 fn saveCache() void {
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    var buf: [Io.Dir.max_path_bytes]u8 = undefined;
     const path = cachePath(&buf) orelse return;
     if (!ui.makeParentDir(path)) return;
     const kf = c.g_key_file_new().?;

@@ -43,7 +43,7 @@ edit_path: ?[:0]u8 = null,
 edit_values: [edited_fields.len]?[:0]u8 = @splat(null),
 edit_signed: bool = false,
 /// Path and metadata stamp currently rendered in `props_box`, to avoid tearing it down on focus refresh
-shown_path: [std.fs.max_path_bytes]u8 = undefined,
+shown_path: [std.Io.Dir.max_path_bytes]u8 = undefined,
 shown_path_len: usize = 0,
 shown_stamp: u64 = 0,
 open_btn: *c.GtkWidget,
@@ -536,8 +536,8 @@ pub fn showFolder(self: *Details, f: *const Listing.Folder) void {
     c.gtk_label_set_text(self.tools_heading, heading.ptr);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.tools_heading), 1);
     self.syncTools(f.count, f.pdfs);
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const name = std.fmt.bufPrintSentinel(&buf, "{s}", .{std.fs.path.basename(f.path)}, 0) catch "";
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const name = std.fmt.bufPrintSentinel(&buf, "{s}", .{std.Io.Dir.path.basename(f.path)}, 0) catch "";
     c.gtk_label_set_text(self.folder_title, name.ptr);
     const location = dialogs.folderForDisplay(&buf, f.path) orelse "";
     c.gtk_label_set_text(self.folder_location, location.ptr);

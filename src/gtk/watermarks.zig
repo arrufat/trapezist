@@ -489,7 +489,7 @@ fn updatePreview(state: *State) void {
     if (state.files.len > 1) {
         // The end of the path, so ended as it is
         const path = state.files[at.file].path;
-        const name = std.fs.path.basename(path);
+        const name = std.Io.Dir.path.basename(path);
         c.gtk_label_set_text(ui.cast(*c.GtkLabel, pv.name), path[path.len - name.len ..].ptr);
     }
     var buf: [64]u8 = undefined;

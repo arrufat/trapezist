@@ -65,6 +65,7 @@ pub const Event = union(enum) {
 };
 
 allocator: Allocator,
+io: std.Io,
 root: *c.GtkWidget,
 /// The window adds its main menu button here
 header: *c.AdwHeaderBar,
@@ -122,8 +123,8 @@ surface_scale: f64 = 1.0,
 active_page: usize = 0,
 /// Thumbnails are scrolling to follow the current page, not by hand
 thumb_following: bool = false,
-/// When the thumbnails were last scrolled by hand
-thumb_scrolled_at: i64 = 0,
+/// When the thumbnails were last scrolled by hand (awake clock, µs)
+thumb_scrolled_at: ?i64 = null,
 visible: bool = false,
 
 const OutlineTarget = struct {
@@ -154,6 +155,7 @@ pub fn emit(self: *Sidebar, event: Event) void {
 /// `details`, if any, is the first tab, for a start page sidebar
 pub fn create(
     allocator: Allocator,
+    io: std.Io,
     thumbs: *ui.TextureCache,
     details: ?*c.GtkWidget,
     on_event: *const fn (userdata: ?*anyopaque, event: Event) void,
@@ -257,6 +259,7 @@ pub fn create(
 
     self.* = .{
         .allocator = allocator,
+        .io = io,
         .root = cast(*c.GtkWidget, toolbar_view),
         .header = header,
         .toolbar_view = toolbar_view,
@@ -533,7 +536,7 @@ pub fn setActivePage(self: *Sidebar, page_index: usize) void {
 /// Keep the current page's thumbnail in view, unless just scrolled by hand
 fn followPage(self: *Sidebar) void {
     if (!self.tabShown(.pages)) return;
-    if (c.g_get_monotonic_time() - self.thumb_scrolled_at < THUMB_FOLLOW_PAUSE_US) return;
+    if (self.thumb_scrolled_at) |at| if (std.Io.Clock.awake.now(self.io).toMicroseconds() - at < THUMB_FOLLOW_PAUSE_US) return;
     const rects = self.thumb_layout.page_rects;
     if (self.active_page >= rects.len) return;
     const r = rects[self.active_page];
@@ -1307,7 +1310,7 @@ fn onThumbResize(userdata: ?*anyopaque, width: c_int, height: c_int) void {
 
 fn onThumbScroll(userdata: ?*anyopaque, _: f64, _: f64) void {
     const self: *Sidebar = cast(*Sidebar, userdata orelse return);
-    if (!self.thumb_following) self.thumb_scrolled_at = c.g_get_monotonic_time();
+    if (!self.thumb_following) self.thumb_scrolled_at = std.Io.Clock.awake.now(self.io).toMicroseconds();
     self.scheduleVisibleThumbnails();
 }
 

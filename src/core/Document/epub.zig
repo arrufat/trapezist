@@ -65,7 +65,7 @@ pub const WriteError = archive.Error || xml_edit.Error;
 
 /// `values` into the package of the book at `path`, the rest of it kept as it was
 pub fn write(allocator: Allocator, io: std.Io, fz: *mupdf.Context, path: [:0]const u8, values: Written) WriteError!void {
-    var entry_name: [std.fs.max_path_bytes]u8 = undefined;
+    var entry_name: [std.Io.Dir.max_path_bytes]u8 = undefined;
     var opf_name: [:0]const u8 = undefined;
     // Read, and the archive closed before it's written again
     var opf = read: {
@@ -173,7 +173,7 @@ const Package = struct {
     fn open(fz: *mupdf.Context, path: [:0]const u8) ?Package {
         const zip = mupdf.call(fz, .fz_open_archive, .{path.ptr}) catch return null;
         errdefer mc.fz_drop_archive(fz, zip);
-        var name_buf: [std.fs.max_path_bytes]u8 = undefined;
+        var name_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
         const name = packageName(fz, zip, &name_buf) orelse return null;
         const opf = xml.parseEntry(fz, zip, name.ptr) orelse return null;
         return .{ .zip = zip, .opf = opf };

@@ -14,9 +14,9 @@ pub const domain = "trapezist";
 /// installed and as bundled
 pub fn init(io: std.Io) void {
     _ = c.setlocale(c.LC_ALL, "");
-    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var dir_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const len = std.process.executableDirPath(io, &dir_buf) catch return;
-    var locale_buf: [std.fs.max_path_bytes + 32]u8 = undefined;
+    var locale_buf: [std.Io.Dir.max_path_bytes + 32]u8 = undefined;
     const locale_dir = std.fmt.bufPrintSentinel(&locale_buf, "{s}/../share/locale", .{dir_buf[0..len]}, 0) catch return;
     _ = c.bindtextdomain(domain, locale_dir.ptr);
     _ = c.bind_textdomain_codeset(domain, "UTF-8");

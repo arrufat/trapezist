@@ -212,13 +212,13 @@ fn update(self: *State) void {
             d.skip = .reading;
             continue;
         }
-        const ext = std.fs.path.extension(d.path);
+        const ext = std.Io.Dir.path.extension(d.path);
         d.name = if (d.details) |det| library.fileName(a, pattern, det, ext) catch null else null;
         const name = d.name orelse {
             d.skip = .no_title;
             continue;
         };
-        if (std.mem.eql(u8, name, std.fs.path.basename(d.path))) {
+        if (std.mem.eql(u8, name, std.Io.Dir.path.basename(d.path))) {
             d.skip = .same;
         } else if (Tabs.find(d.path) != null) {
             d.skip = .open;
@@ -232,9 +232,9 @@ fn update(self: *State) void {
 /// Whether `name`, for the document at `path`, is another file's in its folder, or one
 /// renamed before it takes it; if not, it is now
 fn taken(path: []const u8, name: []const u8, claimed: *std.StringHashMapUnmanaged(void), arena: std.mem.Allocator) bool {
-    const dir = std.fs.path.dirname(path) orelse "";
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const target = std.fmt.bufPrintSentinel(&buf, "{s}{c}{s}", .{ dir, std.fs.path.sep, name }, 0) catch return true;
+    const dir = std.Io.Dir.path.dirname(path) orelse "";
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const target = std.fmt.bufPrintSentinel(&buf, "{s}{c}{s}", .{ dir, std.Io.Dir.path.sep, name }, 0) catch return true;
     if (c.g_file_test(target.ptr, c.G_FILE_TEST_EXISTS) != 0 and !std.ascii.eqlIgnoreCase(target, path)) return true;
     const key = std.ascii.allocLowerString(arena, target) catch return true;
     const entry = claimed.getOrPut(arena, key) catch return true;
@@ -244,9 +244,9 @@ fn taken(path: []const u8, name: []const u8, claimed: *std.StringHashMapUnmanage
 fn showPreview(self: *State) void {
     var renamed: usize = 0;
     for (self.docs, self.rows) |d, row| {
-        const old = std.fs.path.basename(d.path);
-        var buf: [std.fs.max_path_bytes]u8 = undefined;
-        var old_buf: [std.fs.max_path_bytes]u8 = undefined;
+        const old = std.Io.Dir.path.basename(d.path);
+        var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+        var old_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
         const old_z = std.fmt.bufPrintSentinel(&old_buf, "{s}", .{old}, 0) catch "";
         if (d.skip) |skip| {
             c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), old_z.ptr);
@@ -283,8 +283,8 @@ fn onResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) 
     for (state.docs) |d| {
         if (d.skip != null) continue;
         const name = d.name orelse continue;
-        const dir = std.fs.path.dirname(d.path) orelse continue;
-        const target = std.fmt.allocPrintSentinel(a, "{s}{c}{s}", .{ dir, std.fs.path.sep, name }, 0) catch continue;
+        const dir = std.Io.Dir.path.dirname(d.path) orelse continue;
+        const target = std.fmt.allocPrintSentinel(a, "{s}{c}{s}", .{ dir, std.Io.Dir.path.sep, name }, 0) catch continue;
         if (!move(d.path, target)) {
             a.free(target);
             failed += 1;

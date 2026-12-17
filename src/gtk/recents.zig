@@ -92,7 +92,7 @@ fn filePath(buf: []u8) ?[:0]const u8 {
 
 /// When the list was last written, by whichever process
 pub fn listVersion() i64 {
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     return covers.modified(filePath(&buf) orelse return 0) orelse 0;
 }
 
@@ -123,7 +123,7 @@ fn dupeZ(allocator: Allocator, text: ?[]const u8) ?[:0]u8 {
 /// Empty when there is no file
 pub fn load(allocator: Allocator) List {
     var list: List = .{ .allocator = allocator };
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const path = filePath(&buf) orelse return list;
     const kf = c.g_key_file_new().?;
     defer c.g_key_file_free(kf);
@@ -174,7 +174,7 @@ pub fn load(allocator: Allocator) List {
 }
 
 fn save(list: *const List) void {
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const path = filePath(&buf) orelse return;
     if (!ui.makeParentDir(path)) return;
 
@@ -198,7 +198,7 @@ fn save(list: *const List) void {
 }
 
 /// Puts `path` first, opened now, and returns where reading stopped in it, if it was there
-pub fn opened(allocator: Allocator, path: []const u8, page_count: usize, info: Info) ?Position {
+pub fn opened(allocator: Allocator, io: std.Io, path: []const u8, page_count: usize, info: Info) ?Position {
     var list = load(allocator);
     defer list.deinit();
     var entry: Entry = .{
@@ -208,7 +208,7 @@ pub fn opened(allocator: Allocator, path: []const u8, page_count: usize, info: I
         .title = dupeZ(allocator, info.title),
         .author = dupeZ(allocator, info.author),
         .format = dupeZ(allocator, info.format),
-        .opened = @divTrunc(c.g_get_real_time(), std.time.us_per_s),
+        .opened = std.Io.Clock.real.now(io).toSeconds(),
         .locked = info.locked,
     };
     var found: ?Position = null;

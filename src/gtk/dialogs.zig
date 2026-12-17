@@ -447,7 +447,7 @@ const document_types = [_]FileType{
 
 /// Named as a document the app opens, by its extension
 pub fn isDocumentName(name: []const u8) bool {
-    const ext = std.fs.path.extension(name);
+    const ext = std.Io.Dir.path.extension(name);
     if (ext.len < 2) return false;
     for (document_types) |t| {
         if (std.ascii.eqlIgnoreCase(ext[1..], std.mem.span(t[1].?))) return true;

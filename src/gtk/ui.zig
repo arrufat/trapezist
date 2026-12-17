@@ -9,20 +9,21 @@ const Document = @import("core").Document;
 
 /// A turn of main-thread work in an idle callback, which yields to the UI once `over`
 pub const Slice = struct {
-    deadline: i64,
+    io: std.Io,
+    deadline: std.Io.Timestamp,
 
     /// For work the UI waits on as it's typed, as a search
-    pub fn short() Slice {
-        return .{ .deadline = c.g_get_monotonic_time() + 8_000 };
+    pub fn short(io: std.Io) Slice {
+        return .{ .io = io, .deadline = std.Io.Clock.awake.now(io).addDuration(.fromMilliseconds(8)) };
     }
 
     /// For work behind a progress banner, as an export
-    pub fn long() Slice {
-        return .{ .deadline = c.g_get_monotonic_time() + 30_000 };
+    pub fn long(io: std.Io) Slice {
+        return .{ .io = io, .deadline = std.Io.Clock.awake.now(io).addDuration(.fromMilliseconds(30)) };
     }
 
     pub fn over(self: Slice) bool {
-        return c.g_get_monotonic_time() >= self.deadline;
+        return std.Io.Clock.awake.now(self.io).compare(.gte, self.deadline);
     }
 };
 
@@ -317,7 +318,7 @@ pub fn writeFile(path: [*:0]const u8, bytes: []const u8) bool {
 
 /// Bytes
 pub fn fileSize(path: []const u8) ?u64 {
-    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const path_z = std.fmt.bufPrintSentinel(&path_buf, "{s}", .{path}, 0) catch return null;
     const file = c.g_file_new_for_path(path_z.ptr) orelse return null;
     defer c.g_object_unref(file);
@@ -371,8 +372,8 @@ pub fn inBackground(io: std.Io, comptime T: type, ctx: *T, comptime work: fn (*T
 
 /// The folder `path` goes in, made if missing, for the user alone; false if it can't be
 pub fn makeParentDir(path: []const u8) bool {
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const dir = std.fmt.bufPrintSentinel(&buf, "{s}", .{std.fs.path.dirname(path) orelse return false}, 0) catch return false;
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const dir = std.fmt.bufPrintSentinel(&buf, "{s}", .{std.Io.Dir.path.dirname(path) orelse return false}, 0) catch return false;
     return c.g_mkdir_with_parents(dir.ptr, 0o700) == 0;
 }
 
@@ -404,7 +405,7 @@ pub fn fileStamp(path: [:0]const u8) ?FileStamp {
 
 /// NUL-terminated within `path`, which is
 pub fn basename(path: [:0]const u8) [:0]const u8 {
-    const name = std.fs.path.basename(path);
+    const name = std.Io.Dir.path.basename(path);
     return path[path.len - name.len ..];
 }
 

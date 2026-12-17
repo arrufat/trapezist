@@ -194,10 +194,10 @@ fn setDragIcon(source: *c.GtkDragSource, texture: *c.GdkTexture) void {
 fn writeDragFile(doc_path: ?[]const u8, img: ExtractedImage, page_index: usize) ?*c.GFile {
     var name_buf: [320]u8 = undefined;
     const name = fileName(&name_buf, doc_path, page_index, img) catch return null;
-    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const dir = std.mem.printSentinel(&path_buf, "{s}/trapezist/images", .{std.mem.span(c.g_get_user_cache_dir())}, 0) catch return null;
     if (c.g_mkdir_with_parents(dir.ptr, 0o700) != 0) return null;
-    var file_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var file_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const path = std.mem.printSentinel(&file_buf, "{s}/{s}", .{ dir, name }, 0) catch return null;
     if (c.g_file_set_contents(path.ptr, img.bytes.ptr, @intCast(img.bytes.len), null) == 0) return null;
     return c.g_file_new_for_path(path.ptr);

@@ -49,7 +49,7 @@ pub const Job = struct {
 
     /// How it signs and shows, its details written in `buf`
     pub fn options(job: *const Job, buf: []u8) Document.SignOptions {
-        const shown = signOptions(job.appearance, job.image_path, job.ink, details(job.holder, job.chosen.reason, job.chosen.location, buf));
+        const shown = signOptions(job.appearance, job.image_path, job.ink, details(job.window.io, job.holder, job.chosen.reason, job.chosen.location, buf));
         var opts = job.chosen.options();
         opts.image_path = shown.image_path;
         opts.show_name = shown.show_name;
@@ -404,7 +404,7 @@ fn updatePreview(state: *State) void {
     if (!(size.x > 0)) return;
     var text_buf: [1024]u8 = undefined;
     const holder: [:0]const u8 = state.holder orelse std.mem.span(tr("Your Name"));
-    const text = details(holder, trimmed(state.reason), trimmed(state.location), &text_buf);
+    const text = details(state.window.io, holder, trimmed(state.reason), trimmed(state.location), &text_buf);
     // Sharp on a screen of twice the density
     const scale = 2.0 * preview_width / size.x;
     const pix = doc.signaturePreview(size, signOptions(state.appearance, state.image, settings.current.signature_ink, text), holder, scale, 0) orelse return;
@@ -478,7 +478,7 @@ fn describe(state: *State, info: signing.Info) bool {
     // As the user's locale writes dates
     const until = ui.formatDateAs(info.not_after, "%x", &until_buf) orelse "";
     var buf: [512]u8 = undefined;
-    const now = @divTrunc(c.g_get_real_time(), std.time.us_per_s);
+    const now = std.Io.Clock.real.now(state.window.io).toSeconds();
     const problem: ?[*:0]const u8 = if (!info.for_signing)
         tr("This certificate isn't for signing")
     else if (now > info.not_after)
@@ -912,7 +912,7 @@ pub fn preview(job: *const Job, size: core.geometry.PointPt, scale: f32, rotatio
 
 fn askWhereToSave(job: *Job) void {
     const w = job.window;
-    var name_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var name_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     var stem_buf: [256]u8 = undefined;
     const stem = std.fmt.bufPrintSentinel(&stem_buf, "{s}", .{std.Io.Dir.path.stem(w.tab.session.path orelse "document.pdf")}, 0) catch "document";
     // Translators: the signed copy's file name, from the document's
@@ -934,12 +934,12 @@ fn onSaveChosen(job: *Job, path: ?[:0]const u8) void {
 }
 
 /// The lines beside the signature: who, when, why and where
-fn details(holder: [:0]const u8, reason: []const u8, location: []const u8, buf: []u8) [:0]const u8 {
+fn details(io: std.Io, holder: [:0]const u8, reason: []const u8, location: []const u8, buf: []u8) [:0]const u8 {
     var w: std.Io.Writer = .fixed(buf[0 .. buf.len - 1]);
     var line: [512]u8 = undefined;
     w.writeAll(i18n.print(&line, tr("Digitally signed by %s"), .{holder.ptr})) catch {};
     var when_buf: [128]u8 = undefined;
-    if (ui.formatDateAs(@divTrunc(c.g_get_real_time(), std.time.us_per_s), "%x %X", &when_buf)) |when| {
+    if (ui.formatDateAs(std.Io.Clock.real.now(io).toSeconds(), "%x %X", &when_buf)) |when| {
         // Translators: when the document was signed
         w.print("\n{s}", .{i18n.print(&line, tr("Date: %s"), .{when.ptr})}) catch {};
     }
@@ -972,7 +972,7 @@ fn handwrittenRow(state: *State, group: *c.AdwPreferencesGroup) void {
     c.adw_preferences_group_add(group, ui.cast(*c.GtkWidget, row));
     state.image_button = button;
     state.image_row = ui.cast(*c.GtkWidget, row);
-    const saved = signatures.list(gpa);
+    const saved = signatures.list(gpa, state.window.io);
     defer signatures.freeList(gpa, saved);
     setImage(state, if (saved.len > 0) saved[0] else null);
 }
@@ -996,7 +996,7 @@ fn setImage(state: *State, path: ?[:0]const u8) void {
 fn createPopover(button: ?*c.GtkMenuButton, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 6);
-    const saved = signatures.list(gpa);
+    const saved = signatures.list(gpa, state.window.io);
     defer signatures.freeList(gpa, saved);
     if (saved.len > 0) c.gtk_box_append(ui.cast(*c.GtkBox, box), signatures.pickerButtons(saved, &onPicked, state));
     const manage = c.gtk_button_new_with_mnemonic(tr("_Manage Signatures…"));
@@ -1025,10 +1025,10 @@ fn onPicked(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
 fn onManageClicked(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     if (state.image_button) |b| c.gtk_menu_button_popdown(b);
-    const manager = signatures.showManager(gpa, ui.cast(*c.GtkWidget, state.alert)) orelse return;
+    const manager = signatures.showManager(gpa, state.window.io, ui.cast(*c.GtkWidget, state.alert)) orelse return;
     // The dialog, and the state with it, lives until the manager closes
     _ = c.g_object_ref(state.alert);
-    const saved = signatures.list(gpa);
+    const saved = signatures.list(gpa, state.window.io);
     defer signatures.freeList(gpa, saved);
     if (state.newest_seen) |n| gpa.free(n);
     state.newest_seen = if (saved.len > 0) gpa.dupeSentinel(u8, saved[0], 0) catch null else null;
@@ -1040,7 +1040,7 @@ fn onManagerClosed(_: *c.AdwDialog, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     defer c.g_object_unref(state.alert);
     if (state.closed) return;
-    const saved = signatures.list(gpa);
+    const saved = signatures.list(gpa, state.window.io);
     defer signatures.freeList(gpa, saved);
     const kept = if (state.image) |img| for (saved) |p| {
         if (std.mem.eql(u8, p, img)) break true;

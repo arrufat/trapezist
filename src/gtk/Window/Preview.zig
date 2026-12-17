@@ -252,7 +252,7 @@ fn onJumpIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
     self.jump = null;
     const w = self.window();
     const path = self.path orelse return c.G_SOURCE_REMOVE;
-    var buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+    var buf: [std.Io.Dir.max_path_bytes + 1]u8 = undefined;
     const path_z = std.fmt.bufPrintSentinel(&buf, "{s}", .{path}, 0) catch return c.G_SOURCE_REMOVE;
     // Kept from the preview, which lets go of the document and its search
     var search: Search = .init(w.allocator);
@@ -345,7 +345,7 @@ fn onSearchIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
         self.search_idle = 0;
         return c.G_SOURCE_REMOVE;
     };
-    const slice: ui.Slice = .short();
+    const slice: ui.Slice = .short(self.window().io);
     while (self.search.isRunning()) {
         const before = self.search.matches.items.len;
         if (self.search.stepPage(doc)) |idx| self.sidebar.searchInserted(idx, self.search.matches.items.len - before);

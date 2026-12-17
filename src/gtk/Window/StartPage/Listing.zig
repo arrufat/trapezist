@@ -652,8 +652,8 @@ const under = collection.under;
 
 fn childOf(path: []const u8, dir: []const u8) ?[]const u8 {
     if (!under(path, dir)) return null;
-    const start = if (std.fs.path.isSep(dir[dir.len - 1])) dir.len else dir.len + 1;
-    const sep = std.mem.findAnyPos(u8, path, start, std.fs.path.sep_str ++ "/") orelse return null;
+    const start = if (std.Io.Dir.path.isSep(dir[dir.len - 1])) dir.len else dir.len + 1;
+    const sep = std.mem.findAnyPos(u8, path, start, std.Io.Dir.path.sep_str ++ "/") orelse return null;
     return path[0..sep];
 }
 
@@ -667,7 +667,7 @@ fn listFolders(self: *Listing) void {
             const child: []const u8 = if (h) |dir|
                 childOf(item.path, dir) orelse continue
             else
-                collection.rootOf(std.fs.path.dirname(item.path) orelse continue) orelse continue;
+                collection.rootOf(std.Io.Dir.path.dirname(item.path) orelse continue) orelse continue;
             const row = self.rowAt(item.path) orelse continue;
             if (!row.passes(self.owner.filter)) continue;
             const folder = for (self.folders.items) |*f| {
@@ -688,7 +688,7 @@ fn listFolders(self: *Listing) void {
         }
         std.mem.sort(Folder, self.folders.items, {}, struct {
             fn lessThan(_: void, x: Folder, y: Folder) bool {
-                return orderText(std.fs.path.basename(x.path), std.fs.path.basename(y.path)) == .lt;
+                return orderText(std.Io.Dir.path.basename(x.path), std.Io.Dir.path.basename(y.path)) == .lt;
             }
         }.lessThan);
     }
@@ -747,7 +747,7 @@ pub fn goUp(self: *Listing) void {
     } else false;
     // Above a library folder, the library folders, if several
     if (is_root and roots.len < 2) return;
-    self.goTo(if (is_root) null else std.fs.path.dirname(h));
+    self.goTo(if (is_root) null else std.Io.Dir.path.dirname(h));
 }
 
 /// The folder browsed before, or after, going back
@@ -806,12 +806,12 @@ fn syncPathBar(self: *Listing) void {
     while (true) {
         const path = h[0..end];
         const last = end == h.len;
-        var buf: [std.fs.max_path_bytes]u8 = undefined;
+        var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
         if (path.len > root.len or roots.len > 1) self.addSeparator();
-        const name = std.fmt.bufPrintSentinel(&buf, "{s}", .{std.fs.path.basename(path)}, 0) catch return;
+        const name = std.fmt.bufPrintSentinel(&buf, "{s}", .{std.Io.Dir.path.basename(path)}, 0) catch return;
         self.addCrumb(name.ptr, path, last);
         if (last) break;
-        end = std.mem.findAnyPos(u8, h, end + 1, std.fs.path.sep_str ++ "/") orelse h.len;
+        end = std.mem.findAnyPos(u8, h, end + 1, std.Io.Dir.path.sep_str ++ "/") orelse h.len;
     }
 }
 
@@ -826,7 +826,7 @@ fn addCrumb(self: *Listing, name: [*:0]const u8, path: []const u8, current: bool
     const btn = c.gtk_button_new_with_label(name);
     c.gtk_widget_add_css_class(btn, "flat");
     if (current) c.gtk_widget_add_css_class(btn, "heading");
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{path}, 0) catch return;
     c.g_object_set_data_full(cast(*c.GObject, btn), "tpz-path", c.g_strdup(z.ptr), &c.g_free);
     ui.connect(btn, "clicked", &onCrumb, self);
@@ -1108,7 +1108,7 @@ fn matchItem(obj: ?*anyopaque, data: ?*anyopaque) callconv(.c) c.gboolean {
     if (self.browsing()) {
         const flat_now = self.flattened();
         const in = if (self.here()) |h|
-            (if (flat_now) under(row.path, h) else std.mem.eql(u8, std.fs.path.dirname(row.path) orelse "", h))
+            (if (flat_now) under(row.path, h) else std.mem.eql(u8, std.Io.Dir.path.dirname(row.path) orelse "", h))
         else
             flat_now;
         if (!in) return 0;
@@ -1330,8 +1330,8 @@ fn bindFolder(card: *c.GObject, bar: *c.GtkWidget, f: *const Folder) void {
     }
     c.g_object_set_data(card, COVER_KEY, null);
     c.gtk_widget_set_opacity(bar, 0);
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const name = std.fmt.bufPrintSentinel(&buf, "{s}", .{std.fs.path.basename(f.path)}, 0) catch "";
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const name = std.fmt.bufPrintSentinel(&buf, "{s}", .{std.Io.Dir.path.basename(f.path)}, 0) catch "";
     c.gtk_label_set_text(cast(*c.GtkLabel, c.g_object_get_data(card, TITLE_KEY)), name.ptr);
     var count_buf: [64]u8 = undefined;
     const count = i18n.print(&count_buf, i18n.trn("%d document", "%d documents", f.count), .{@as(c_int, @intCast(f.count))});
@@ -1473,7 +1473,7 @@ fn Cell(comptime column: Column) type {
 fn bindCellAs(self: *Listing, list_item: *c.GtkListItem, column: Column) void {
     const child = cast(*c.GObject, c.gtk_list_item_get_child(list_item) orelse return);
     const label = cast(*c.GtkLabel, c.g_object_get_data(child, LABEL_KEY) orelse @as(*anyopaque, @ptrCast(child)));
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, label), null);
     const folder = self.folderOfItem(list_item);
     if (c.g_object_get_data(child, ICON_KEY)) |icon| {
@@ -1482,7 +1482,7 @@ fn bindCellAs(self: *Listing, list_item: *c.GtkListItem, column: Column) void {
     }
     if (folder) |f| {
         const text: [:0]const u8 = switch (column) {
-            .title => std.fmt.bufPrintSentinel(&buf, "{s}", .{std.fs.path.basename(f.path)}, 0) catch "",
+            .title => std.fmt.bufPrintSentinel(&buf, "{s}", .{std.Io.Dir.path.basename(f.path)}, 0) catch "",
             .format => std.mem.span(tr("Folder")),
             .size => i18n.print(&buf, i18n.trn("%d document", "%d documents", f.count), .{@as(c_int, @intCast(f.count))}),
             else => "",
@@ -1503,7 +1503,7 @@ fn bindCellAs(self: *Listing, list_item: *c.GtkListItem, column: Column) void {
         .folder => folderName(row.path, &buf),
     };
     c.gtk_label_set_text(label, text.ptr);
-    if (column == .folder) c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, label), std.fmt.bufPrintSentinel(&buf, "{s}", .{std.fs.path.dirname(row.path) orelse ""}, 0) catch "");
+    if (column == .folder) c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, label), std.fmt.bufPrintSentinel(&buf, "{s}", .{std.Io.Dir.path.dirname(row.path) orelse ""}, 0) catch "");
 }
 
 fn sizeText(size: u64, buf: []u8) [:0]const u8 {
@@ -1525,10 +1525,10 @@ fn whenText(seconds: i64, buf: []u8) [:0]const u8 {
 /// Its folder: within a library folder, from there, as "papers/2024", or that folder's own
 /// name; else from the home folder, as "~/…"
 fn folderName(path: []const u8, buf: []u8) [:0]const u8 {
-    const dir = std.fs.path.dirname(path) orelse return "";
+    const dir = std.Io.Dir.path.dirname(path) orelse return "";
     if (collection.rootOf(dir)) |root| {
         const rest = std.mem.trimStart(u8, dir[root.len..], "/\\");
-        const name = if (rest.len > 0) rest else std.fs.path.basename(root);
+        const name = if (rest.len > 0) rest else std.Io.Dir.path.basename(root);
         return std.fmt.bufPrintSentinel(buf, "{s}", .{name}, 0) catch "";
     }
     return dialogs.folderForDisplay(buf, path) orelse "";

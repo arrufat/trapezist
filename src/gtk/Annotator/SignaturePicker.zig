@@ -7,7 +7,7 @@ const Annotator = @import("../Annotator.zig");
 
 /// Newest first; null if there are none
 pub fn create(allocator: std.mem.Allocator, annotator: *Annotator) ?*c.GtkWidget {
-    const paths = signatures.list(allocator);
+    const paths = signatures.list(allocator, annotator.window().io);
     defer signatures.freeList(allocator, paths);
     if (paths.len == 0) return null;
     return signatures.pickerButtons(paths, &onClicked, annotator);

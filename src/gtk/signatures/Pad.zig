@@ -17,6 +17,7 @@ const LINE_WIDTH = 2.5;
 const SCALE = 3.0;
 
 allocator: std.mem.Allocator,
+io: std.Io,
 dialog: *c.AdwDialog,
 area: *c.GtkWidget,
 save_btn: *c.GtkWidget,
@@ -31,6 +32,7 @@ saved: *const fn (*anyopaque) void,
 /// Saving closes it and calls `onSaved`
 pub fn show(
     allocator: std.mem.Allocator,
+    io: std.Io,
     parent: *c.GtkWidget,
     comptime T: type,
     target: *T,
@@ -78,6 +80,7 @@ pub fn show(
 
     self.* = .{
         .allocator = allocator,
+        .io = io,
         .dialog = dialog,
         .area = area,
         .save_btn = save,
@@ -201,7 +204,7 @@ fn write(self: *const Pad) bool {
     self.stroke(cr);
     c.cairo_surface_flush(surface);
 
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const path = signatures.newPath(&buf) orelse return false;
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = signatures.newPath(self.io, &buf) orelse return false;
     return c.cairo_surface_write_to_png(surface, path.ptr) == c.CAIRO_STATUS_SUCCESS;
 }

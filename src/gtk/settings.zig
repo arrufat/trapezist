@@ -42,13 +42,13 @@ pub const Settings = struct {
     /// for the user's
     ocr_language: [32]u8 = @splat(0),
     /// The PKCS#12 file last signed with, NUL-terminated; empty for none
-    certificate_path: [std.fs.max_path_bytes]u8 = @splat(0),
+    certificate_path: [std.Io.Dir.max_path_bytes]u8 = @splat(0),
     /// Certificate signatures are timestamped
     timestamp_signatures: bool = true,
     /// Where; empty for `default_timestamp_server`
     timestamp_server: [256]u8 = @splat(0),
     /// The PKCS#11 module smart cards are reached through; empty for the system's
-    smart_card_module: [std.fs.max_path_bytes]u8 = @splat(0),
+    smart_card_module: [std.Io.Dir.max_path_bytes]u8 = @splat(0),
     /// What a certificate signature last showed
     signature_appearance: SignatureAppearance = .full,
     /// The colour handwritten signatures are put in; null for as drawn
@@ -336,11 +336,13 @@ pub var current: Settings = .{};
 /// Null without the schema, as in a build run from elsewhere: then the defaults hold,
 /// and changes last until the app quits
 var gsettings: ?*c.GSettings = null;
+var app_io: std.Io = undefined;
 
 const schema_id = "io.arrufat.trapezist";
 
 /// Before any window
 pub fn load(io: std.Io) void {
+    app_io = io;
     defer Document.setAnnotAuthor(annotAuthor());
     const s = open(io) orelse return;
     gsettings = s;
@@ -352,8 +354,8 @@ pub fn load(io: std.Io) void {
 /// as installed and bundled, then the system's
 fn open(io: std.Io) ?*c.GSettings {
     const system = c.g_settings_schema_source_get_default();
-    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
-    var path_buf: [std.fs.max_path_bytes + 32]u8 = undefined;
+    var dir_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    var path_buf: [std.Io.Dir.max_path_bytes + 32]u8 = undefined;
     const own: ?*c.GSettingsSchemaSource = blk: {
         const len = std.process.executableDirPath(io, &dir_buf) catch break :blk null;
         const dir = std.fmt.bufPrintSentinel(&path_buf, "{s}/../share/trapezist", .{dir_buf[0..len]}, 0) catch break :blk null;
@@ -366,7 +368,7 @@ fn open(io: std.Io) ?*c.GSettings {
     // The registry keeps what uninstalling leaves behind, so a file as elsewhere
     const backend: ?*c.GSettingsBackend = if (builtin.os.tag == .windows) blk: {
         const dir = std.fmt.bufPrintSentinel(&path_buf, "{s}/trapezist", .{std.mem.span(c.g_get_user_config_dir())}, 0) catch return null;
-        _ = c.g_mkdir_with_parents(dir.ptr, 0o700);
+        std.Io.Dir.cwd().createDirPath(io, dir) catch {};
         const file = std.fmt.bufPrintSentinel(&dir_buf, "{s}/settings.ini", .{dir}, 0) catch return null;
         break :blk c.g_keyfile_settings_backend_new(file.ptr, "/io/arrufat/trapezist/", "General");
     } else null;
@@ -575,7 +577,7 @@ fn showFolders() void {
         const row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
         c.adw_preferences_row_set_use_markup(ui.cast(*c.AdwPreferencesRow, row), 0);
         const name = std.Io.Dir.path.basename(folder);
-        var buf: [std.fs.max_path_bytes]u8 = undefined;
+        var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
         const title = std.fmt.bufPrintSentinel(&buf, "{s}", .{if (name.len > 0) name else folder}, 0) catch continue;
         c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), title.ptr);
         c.adw_action_row_set_subtitle(row, folder.ptr);
@@ -658,7 +660,7 @@ fn onChooseModule(button: *c.GtkButton, row: ?*anyopaque) callconv(.c) void {
     // Where it is, else where the system keeps them
     const folder = if (smartCardModule()) |m| std.Io.Dir.path.dirname(m) else if (builtin.os.tag == .linux) "/usr/lib/pkcs11" else null;
     if (folder) |f| {
-        var buf: [std.fs.max_path_bytes]u8 = undefined;
+        var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
         if (std.fmt.bufPrintSentinel(&buf, "{s}", .{f}, 0)) |z| {
             const file = c.g_file_new_for_path(z.ptr);
             defer c.g_object_unref(file);
@@ -684,7 +686,7 @@ fn onClearModule(_: *c.GtkButton, row: ?*anyopaque) callconv(.c) void {
 }
 
 fn onManageSignatures(row: *c.AdwActionRow, _: ?*anyopaque) callconv(.c) void {
-    _ = signatures.showManager(std.heap.c_allocator, ui.cast(*c.GtkWidget, row));
+    _ = signatures.showManager(std.heap.c_allocator, app_io, ui.cast(*c.GtkWidget, row));
 }
 
 fn onAuthorApplied(row: *c.AdwEntryRow, _: ?*anyopaque) callconv(.c) void {

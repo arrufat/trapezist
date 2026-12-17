@@ -95,7 +95,7 @@ fn onIdle(data: ?*anyopaque) callconv(.c) c.gboolean {
     const doc = self.doc.?;
     const handle = self.handle orelse return c.G_SOURCE_REMOVE;
 
-    const slice: ui.Slice = .long();
+    const slice: ui.Slice = .long(w.io);
     const count = self.pages.len;
     while (self.next < count) {
         doc.exportPage(handle, self.pages[self.next]) catch return self.fail();

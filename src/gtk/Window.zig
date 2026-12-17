@@ -239,7 +239,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     const toast_overlay: *c.AdwToastOverlay = cast(*c.AdwToastOverlay, c.adw_toast_overlay_new());
     const split_view: *c.AdwOverlaySplitView = cast(*c.AdwOverlaySplitView, c.adw_overlay_split_view_new());
 
-    const sidebar = try Sidebar.create(allocator, &self.thumbs, null, &onSidebarEvent, self);
+    const sidebar = try Sidebar.create(allocator, io, &self.thumbs, null, &onSidebarEvent, self);
     errdefer sidebar.deinit();
     const sidebar_stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
     _ = c.gtk_stack_add_named(sidebar_stack, sidebar.root, "document");
@@ -375,7 +375,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         // The tab bar too, for a button with the overview
         .{ .max_width_sp = 500.0, .hide = &.{ cast(*c.GtkWidget, page_box), cast(*c.GtkWidget, tabs.bar) }, .show = &.{tabs.button} },
     });
-    const preview_sidebar = try Sidebar.create(allocator, &self.preview.thumbs, start_page.details.root, &Preview.onSidebarEvent, &self.preview);
+    const preview_sidebar = try Sidebar.create(allocator, io, &self.preview.thumbs, start_page.details.root, &Preview.onSidebarEvent, &self.preview);
     _ = c.gtk_stack_add_named(sidebar_stack, preview_sidebar.root, "start");
     // The main menu in the start page's sidebar, as in the document's
     c.adw_header_bar_pack_end(preview_sidebar.header, cast(*c.GtkWidget, start_menu_btn));
@@ -758,7 +758,7 @@ pub fn backToStart(self: *Window) void {
     if (self.doc == null) return;
     self.comparing.stop();
     // Drawn while the document is open, to shrink into its card
-    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const path: ?[]const u8 = if (self.tab.session.path) |p| blk: {
         @memcpy(path_buf[0..p.len], p);
         break :blk path_buf[0..p.len];
@@ -1845,7 +1845,7 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
         .add_bookmark => self.bookmarks.addAtView(),
         .add_bookmark_here => if (self.bookmark_point) |p| self.bookmarks.add(p.page, p.y_pt),
         .rename_bookmark, .move_bookmark_up, .move_bookmark_down, .indent_bookmark, .outdent_bookmark, .delete_bookmark => self.bookmarks.run(action),
-        .manage_signatures => _ = signatures.showManager(self.allocator, cast(*c.GtkWidget, self.window)),
+        .manage_signatures => _ = signatures.showManager(self.allocator, self.io, cast(*c.GtkWidget, self.window)),
         .sign_with_certificate => if (self.context_point) |p| SignWithCertificate.show(self, p.page, p.at),
         .remove_signature => if (self.context_signature) |obj| remove_signature.ask(self, obj),
         .sign_document => self.tools.sign(),

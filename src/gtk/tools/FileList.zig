@@ -104,8 +104,8 @@ fn rebuild(self: *FileList) void {
         const row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
         c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), ui.basename(path).ptr);
         c.adw_preferences_row_set_use_markup(ui.cast(*c.AdwPreferencesRow, row), 0);
-        if (std.fs.path.dirname(path)) |dir| {
-            var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+        if (std.Io.Dir.path.dirname(path)) |dir| {
+            var dir_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
             if (std.fmt.bufPrintSentinel(&dir_buf, "{s}", .{dir}, 0)) |dir_z| {
                 c.adw_action_row_set_subtitle(row, dir_z.ptr);
             } else |_| {}

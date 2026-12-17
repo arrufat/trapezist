@@ -212,7 +212,7 @@ pub fn progress(self: *const FullText) Progress {
 
 fn onIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *FullText = @ptrCast(@alignCast(userdata orelse return c.G_SOURCE_REMOVE));
-    const slice: ui.Slice = .short();
+    const slice: ui.Slice = .short(self.io);
     const query = self.query orelse "";
     // Told once a slice, however many documents it got done
     var updated = false;

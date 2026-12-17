@@ -85,9 +85,9 @@ pub fn buildSidebarGroups(
 ) void {
     const file = ui.cast(*c.AdwPreferencesGroup, c.adw_preferences_group_new());
     c.adw_preferences_group_set_title(file, tr("File"));
-    const dir = std.fs.path.dirname(path) orelse "/";
-    actionRow(file, tr("Name"), std.fs.path.basename(path), path, "adw-external-link-symbolic", tr("Open With…"), &onOpenWith);
-    actionRow(file, tr("Folder"), std.fs.path.basename(dir), path, "folder-open-symbolic", tr("Open File Location"), &onOpenLocation);
+    const dir = std.Io.Dir.path.dirname(path) orelse "/";
+    actionRow(file, tr("Name"), std.Io.Dir.path.basename(path), path, "adw-external-link-symbolic", tr("Open With…"), &onOpenWith);
+    actionRow(file, tr("Folder"), std.Io.Dir.path.basename(dir), path, "folder-open-symbolic", tr("Open File Location"), &onOpenLocation);
     pathAndSize(toasts, file, path);
     if (extra.last_read) |lr| _ = addRow(file, tr("Last Read"), lr);
     if (extra.annotations) |n| if (n > 0) {
@@ -182,9 +182,9 @@ pub fn show(
         c.gtk_box_append(ui.cast(*c.GtkBox, actions), btn);
     }
     c.adw_preferences_group_set_header_suffix(file, actions);
-    const dir = std.fs.path.dirname(path) orelse "/";
-    copyRow(state.toasts, file, tr("Name"), std.fs.path.basename(path), std.fs.path.basename(path), tr("Copy Name"), i18n.mark("Name copied"));
-    copyRow(state.toasts, file, tr("Folder"), std.fs.path.basename(dir), dir, tr("Copy Folder Path"), i18n.mark("Folder path copied"));
+    const dir = std.Io.Dir.path.dirname(path) orelse "/";
+    copyRow(state.toasts, file, tr("Name"), std.Io.Dir.path.basename(path), std.Io.Dir.path.basename(path), tr("Copy Name"), i18n.mark("Name copied"));
+    copyRow(state.toasts, file, tr("Folder"), std.Io.Dir.path.basename(dir), dir, tr("Copy Folder Path"), i18n.mark("Folder path copied"));
     pathAndSize(state.toasts, file, path);
 
     // Fields show when set, all of them when editing

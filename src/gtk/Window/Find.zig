@@ -173,7 +173,7 @@ fn onIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
         return c.G_SOURCE_REMOVE;
     };
 
-    const slice: ui.Slice = .short();
+    const slice: ui.Slice = .short(w.io);
     var found = false;
     while (self.search.isRunning()) {
         const before = self.search.matches.items.len;

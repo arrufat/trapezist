@@ -50,7 +50,7 @@ const MIN_FONT_PT = 6.0;
 const MAX_FONT_PT = 300.0;
 
 /// How long after one edit a like one still joins its undo step
-const EDIT_MERGE_US = 2_000_000;
+const EDIT_MERGE_US = 2 * std.time.us_per_s;
 
 /// Strokes this close (pt) to a drawing in progress join it
 const INK_GROUP_PROXIMITY_PT: f32 = 80.0;
@@ -581,12 +581,12 @@ fn joinsLastEdit(self: *Annotator, kind: EditKind, annot: AnnotRef) bool {
     const now = doc.undoState();
     return last.kind == kind and last.annot.eql(annot) and
         now.current == now.steps and now.current == last.undo.current and now.steps == last.undo.steps and
-        c.g_get_monotonic_time() - last.time_us < EDIT_MERGE_US;
+        std.Io.Clock.awake.now(self.window().io).toMicroseconds() - last.time_us < EDIT_MERGE_US;
 }
 
 fn noteEdit(self: *Annotator, kind: EditKind, annot: AnnotRef) void {
     const doc = self.window().doc orelse return;
-    self.last_edit = .{ .kind = kind, .annot = annot, .undo = doc.undoState(), .time_us = c.g_get_monotonic_time() };
+    self.last_edit = .{ .kind = kind, .annot = annot, .undo = doc.undoState(), .time_us = std.Io.Clock.awake.now(self.window().io).toMicroseconds() };
 }
 
 /// Call `edit(doc, page, obj_num, args..., merge)` on annotation `ref`, joining a like

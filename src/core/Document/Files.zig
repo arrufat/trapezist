@@ -14,7 +14,7 @@ const Compare = @import("Compare.zig");
 /// was, and the file written may be the one read. Named its own, so a write stopped but
 /// still going doesn't meet the next one.
 pub const Beside = struct {
-    buf: [std.fs.max_path_bytes]u8 = undefined,
+    buf: [Io.Dir.max_path_bytes]u8 = undefined,
     len: usize = 0,
 
     pub fn init(io: Io, dest: []const u8) error{NameTooLong}!Beside {
@@ -452,7 +452,7 @@ pub fn rewriteAll(io: Io, ctx: *mupdf.Ctx, sources: []const Source, dest: [:0]co
     var opts = given;
     var out: Outcome = .{};
     for (sources) |src| {
-        var buf: [std.fs.max_path_bytes]u8 = undefined;
+        var buf: [Io.Dir.max_path_bytes]u8 = undefined;
         const path = destFor(&buf, sources.len == 1, dest, "{s}-{s}.pdf", .{ Io.Dir.path.stem(src.path), suffix }) orelse {
             out.failed += 1;
             continue;
@@ -502,7 +502,7 @@ pub fn split(allocator: Allocator, io: Io, ctx: *mupdf.Ctx, src: [:0]const u8, p
         };
         defer allocator.free(pages);
         for (pages, start..) |*p, i| p.* = i;
-        var buf: [std.fs.max_path_bytes]u8 = undefined;
+        var buf: [Io.Dir.max_path_bytes]u8 = undefined;
         const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}-{s}-{d:0>[4]}.pdf", .{ dest, stem, label, part + 1, digits }, 0) catch {
             out.failed += 1;
             continue;
@@ -518,7 +518,7 @@ pub fn convertAll(allocator: Allocator, io: Io, ctx: *mupdf.Ctx, sources: []cons
     var out: Outcome = .{};
     for (sources) |src| {
         const stem = Io.Dir.path.stem(src);
-        var buf: [std.fs.max_path_bytes]u8 = undefined;
+        var buf: [Io.Dir.max_path_bytes]u8 = undefined;
         const path = (if (to.format.perPage())
             to.format.pagePath(&buf, dest, stem, page_count) catch null
         else
