@@ -659,7 +659,7 @@ pub fn parseFormData(self: Read, allocator: Allocator, bytes: []const u8) Error!
 
 /// The signed signature fields, in field order, with `checking` each checked, the file's
 /// DSS read for it; empty if not a PDF. Free with `Document.freeSignatures`.
-pub fn signatures(self: Read, allocator: Allocator, checking: ?signing.CheckOptions) Error![]Document.Signature {
+pub fn signatures(self: Read, allocator: Allocator, io: std.Io, checking: ?signing.CheckOptions) Error![]Document.Signature {
     const pdf = self.pdf orelse return &.{};
     var dss: signing.Stored = .{};
     defer dss.deinit(allocator);
@@ -671,6 +671,7 @@ pub fn signatures(self: Read, allocator: Allocator, checking: ?signing.CheckOpti
     const Collect = struct {
         read: Read,
         allocator: Allocator,
+        io: std.Io,
         opts: ?signing.CheckOptions,
         list: std.ArrayList(Document.Signature) = .empty,
         versions: std.ArrayList(c_int) = .empty,
@@ -680,14 +681,14 @@ pub fn signatures(self: Read, allocator: Allocator, checking: ?signing.CheckOpti
             try c.list.ensureUnusedCapacity(c.allocator, 1);
             try c.versions.ensureUnusedCapacity(c.allocator, 1);
             try c.fields.ensureUnusedCapacity(c.allocator, 1);
-            const sig = try c.read.signature(c.allocator, p, field, c.opts);
+            const sig = try c.read.signature(c.allocator, c.io, p, field, c.opts);
             c.list.appendAssumeCapacity(sig);
             c.versions.appendAssumeCapacity(try c.read.versionOf(p, field));
             c.fields.appendAssumeCapacity(field);
             return false;
         }
     };
-    var collect: Collect = .{ .read = self, .allocator = allocator, .opts = opts };
+    var collect: Collect = .{ .read = self, .allocator = allocator, .io = io, .opts = opts };
     defer collect.versions.deinit(allocator);
     defer collect.fields.deinit(allocator);
     errdefer {
@@ -878,7 +879,7 @@ pub fn isSigned(self: Read) Error!bool {
 }
 
 /// The signed signature `field`, checked if `checking`
-fn signature(self: Read, allocator: Allocator, pdf: *mc.pdf_document, field: *mupdf.Obj, checking: ?signing.CheckOptions) Error!Document.Signature {
+fn signature(self: Read, allocator: Allocator, io: std.Io, pdf: *mc.pdf_document, field: *mupdf.Obj, checking: ?signing.CheckOptions) Error!Document.Signature {
     const fz = self.fz;
     const kids = try mupdf.get(fz, field, "Kids");
     const v = try mupdf.get(fz, field, "V");
@@ -898,7 +899,7 @@ fn signature(self: Read, allocator: Allocator, pdf: *mc.pdf_document, field: *mu
         sig.widget = mc.pdf_to_num(fz, w);
         sig.page = try self.widgetPage(pdf, w);
     }
-    if (checking) |opts| sig.check = self.checkSignature(allocator, pdf, field, opts) catch |e| switch (e) {
+    if (checking) |opts| sig.check = self.checkSignature(allocator, io, pdf, field, opts) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         // Damaged, or of a kind not checked, as adbe.pkcs7.sha1's
         else => null,
@@ -940,13 +941,13 @@ fn slotOf(self: Read, field: *mupdf.Obj) Error!?Document.SignatureSlot {
     return .{ .start = n[1], .end = n[2], .tail_end = n[2] + n[3] };
 }
 
-fn checkSignature(self: Read, allocator: Allocator, pdf: *mc.pdf_document, field: *mupdf.Obj, opts: signing.CheckOptions) (Error || signing.Error)!?signing.Check {
+fn checkSignature(self: Read, allocator: Allocator, io: std.Io, pdf: *mc.pdf_document, field: *mupdf.Obj, opts: signing.CheckOptions) (Error || signing.Error)!?signing.Check {
     if (comptime !signing.available) return null;
     const der = try self.signatureContents(pdf, field) orelse return null;
     defer mc.fz_free(self.fz, der.ptr);
     const in = (try self.call(.pdf_signature_hash_bytes, .{ pdf, field })) orelse return null;
     defer mc.fz_drop_stream(self.fz, in);
-    return try signing.check(allocator, self.fz, der, in, opts);
+    return try signing.check(allocator, io, self.fz, der, in, opts);
 }
 
 /// Checks document scripts, the open action, and field and annotation actions

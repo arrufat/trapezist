@@ -291,7 +291,7 @@ fn unlockSources(self: *Tools, then: *const fn (*Tools) void) void {
 
 fn unlockFrom(self: *Tools, index: usize) void {
     for (self.sources.items[index..], self.passwords.items[index..], index..) |path, pw, i| {
-        if (pw.len > 0 or !needsPassword(path)) continue;
+        if (pw.len > 0 or !needsPassword(self.window().io, path)) continue;
         self.unlocking = i;
         var buf: [256]u8 = undefined;
         const body = i18n.print(&buf, tr("Enter the password to open %s."), .{ui.basename(path).ptr});
@@ -300,8 +300,8 @@ fn unlockFrom(self: *Tools, index: usize) void {
     self.after_unlock(self);
 }
 
-fn needsPassword(path: [:0]const u8) bool {
-    const ctx = Document.Files.newContext() orelse return false;
+fn needsPassword(io: std.Io, path: [:0]const u8) bool {
+    const ctx = Document.Files.newContext(io) orelse return false;
     defer Document.freeContext(ctx);
     const info = Document.Files.inspect(ctx, path) orelse return false;
     return info.needs_password;
@@ -309,7 +309,7 @@ fn needsPassword(path: [:0]const u8) bool {
 
 fn onSourcePassword(self: *Tools, pw: [:0]const u8) void {
     const index = self.unlocking;
-    const ctx = Document.Files.newContext() orelse return self.forget();
+    const ctx = Document.Files.newContext(self.window().io) orelse return self.forget();
     defer Document.freeContext(ctx);
     _ = Document.Files.pageCount(ctx, self.sources.items[index], pw) catch {
         self.forget();
@@ -618,7 +618,7 @@ pub fn split(self: *Tools) void {
 fn showSplit(self: *Tools) void {
     const w = self.window();
     const path = self.sources.items[0];
-    const ctx = Document.Files.newContext() orelse {
+    const ctx = Document.Files.newContext(w.io) orelse {
         self.forget();
         return w.showToast(tr("Couldn't open the PDF"));
     };
@@ -737,7 +737,7 @@ pub fn exportDocuments(self: *Tools) void {
     var own: ?tools.convert.Format = null;
     var page_count: usize = 1;
     // Pages to pick from, and the format kept, as for an open document
-    if (self.sources.items.len == 1) if (Document.Files.newContext()) |ctx| {
+    if (self.sources.items.len == 1) if (Document.Files.newContext(self.window().io)) |ctx| {
         defer Document.freeContext(ctx);
         if (Document.Files.inspect(ctx, self.sources.items[0])) |info| {
             if (info.is_pdf) own = .pdf;
@@ -860,7 +860,7 @@ fn start(self: *Tools, task: Job.Task, dest: [:0]const u8) void {
 fn startJob(self: *Tools, task: Job.Task, dest: [:0]const u8) !void {
     const w = self.window();
     const a = w.allocator;
-    const ctx = Document.Files.newContext() orelse return error.OutOfMemory;
+    const ctx = Document.Files.newContext(w.io) orelse return error.OutOfMemory;
     errdefer Document.freeContext(ctx);
     const job = try a.create(Job);
     errdefer a.destroy(job);

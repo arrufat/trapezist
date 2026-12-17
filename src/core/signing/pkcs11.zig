@@ -172,19 +172,19 @@ const Lib = if (builtin.os.tag == .windows) struct {
     }
 } else std.DynLib;
 
-var modules_mutex: mupdf.Mutex = .{};
+var modules_mutex: std.Io.Mutex = .init;
 var modules: [4]?*Module = @splat(null);
 
 /// The module at `path`, or the first of `default_modules` that loads if null
-pub fn load(path: ?[]const u8) Error!*Module {
-    if (path) |p| return loadOne(p);
-    for (default_modules) |p| return loadOne(p) catch continue;
+pub fn load(io: std.Io, path: ?[]const u8) Error!*Module {
+    if (path) |p| return loadOne(io, p);
+    for (default_modules) |p| return loadOne(io, p) catch continue;
     return error.NoModule;
 }
 
-fn loadOne(path: []const u8) Error!*Module {
-    modules_mutex.lock();
-    defer modules_mutex.unlock();
+fn loadOne(io: std.Io, path: []const u8) Error!*Module {
+    modules_mutex.lockUncancelable(io);
+    defer modules_mutex.unlock(io);
     for (modules) |slot| if (slot) |m| if (std.mem.eql(u8, m.path, path)) return m;
     const free = for (&modules) |*slot| {
         if (slot.* == null) break slot;
@@ -362,11 +362,12 @@ pub const Key = struct {
     always_authenticate: bool,
     /// Kept only for a key that asks for it before each signature; zeroed when freed
     pin: ?[]u8,
-    mutex: mupdf.Mutex = .{},
+    io: std.Io,
+    mutex: std.Io.Mutex = .init,
     refs: std.atomic.Value(u32) = .init(1),
 
     /// Logs in to `found`'s card with `pin`, null for its keypad or none
-    pub fn open(found: *const Found, algorithm: Algorithm, pin: ?[]const u8) Error!*Key {
+    pub fn open(io: std.Io, found: *const Found, algorithm: Algorithm, pin: ?[]const u8) Error!*Key {
         const m = found.module;
         if (found.pin_locked) return error.PinLocked;
         var session: Ulong = 0;
@@ -398,6 +399,7 @@ pub const Key = struct {
             .algorithm = algorithm,
             .always_authenticate = always,
             .pin = if (always and pin != null) try gpa.dupe(u8, pin.?) else null,
+            .io = io,
         };
         return key;
     }
@@ -419,8 +421,8 @@ pub const Key = struct {
 
     /// The card's signature of `input`, an RSA DigestInfo or an ECDSA digest; caller frees
     pub fn sign(key: *Key, allocator: Allocator, input: []const u8) Error![]u8 {
-        key.mutex.lock();
-        defer key.mutex.unlock();
+        key.mutex.lockUncancelable(key.io);
+        defer key.mutex.unlock(key.io);
         const m = key.module;
         const in_len = std.math.cast(Ulong, input.len) orelse return error.TokenFailed;
         var mech: Mechanism = .{ .mechanism = switch (key.algorithm) {

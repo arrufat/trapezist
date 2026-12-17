@@ -186,7 +186,7 @@ fn writeTextPdf(io: std.Io, path: []const u8, page_texts: []const []const u8) !v
 
 test "search scans from the anchor, keeps matches sorted, and refines" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = @import("Document/tests.zig").tmpPath("trapezist_search_test.pdf");
@@ -254,7 +254,7 @@ test "search scans from the anchor, keeps matches sorted, and refines" {
 
 test "whole words, regexps and accents" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = @import("Document/tests.zig").tmpPath("trapezist_search_regex_test.pdf");
@@ -307,7 +307,7 @@ test "whole words, regexps and accents" {
 
 test "textAt finds lines of text, not blank page" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = @import("Document/tests.zig").tmpPath("trapezist_text_at_test.pdf");

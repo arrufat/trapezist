@@ -442,7 +442,7 @@ fn unlock(state: *State, password: [:0]const u8, quietly: bool) void {
     var len: usize = 0;
     if (c.g_file_get_contents(path.ptr, &contents, &len, null) == 0) return setStatus(state, tr("The certificate file can't be read"), null, true);
     defer c.g_free(contents);
-    const cert = signing.Certificate.open(contents[0..len], password) catch |err| {
+    const cert = signing.Certificate.open(state.window.io, contents[0..len], password) catch |err| {
         if (quietly and err == error.WrongPassword) return;
         return setStatus(state, switch (err) {
             error.WrongPassword => tr("Wrong password"),
@@ -632,11 +632,12 @@ fn inBackground(state: *State, job: anytype) bool {
 
 /// Looking for the cards present, for `findCards`
 const CardSearch = struct {
+    io: std.Io,
     module: ?[:0]u8,
     found: []signing.pkcs11.Found = &.{},
 
     fn run(search: *CardSearch) void {
-        search.found = signing.cardCertificates(gpa, search.module) catch &.{};
+        search.found = signing.cardCertificates(gpa, search.io, search.module) catch &.{};
     }
 
     fn done(search: *CardSearch, state: *State) void {
@@ -654,7 +655,7 @@ const CardSearch = struct {
 
 fn findCards(state: *State) void {
     const module = if (settings.smartCardModule()) |m| gpa.dupeSentinel(u8, m, 0) catch return else null;
-    _ = inBackground(state, CardSearch{ .module = module });
+    _ = inBackground(state, CardSearch{ .io = state.window.io, .module = module });
 }
 
 /// Offer `found`, owned, beside the file, choosing the card last signed with if it's in
@@ -734,18 +735,19 @@ fn unlockCard(state: *State, found: *const signing.pkcs11.Found, pin: ?[]const u
     state.dropCert();
     updatePreview(state);
     const pin_copy = if (pin) |p| gpa.dupe(u8, p) catch return else null;
-    if (inBackground(state, CardUnlock{ .found = found, .pin = pin_copy })) setUnlocking(state, true);
+    if (inBackground(state, CardUnlock{ .io = state.window.io, .found = found, .pin = pin_copy })) setUnlocking(state, true);
 }
 
 /// Logging in to a card, for `unlockCard`
 const CardUnlock = struct {
+    io: std.Io,
     /// In the state, kept with it
     found: *const signing.pkcs11.Found,
     pin: ?[]u8 = null,
     result: signing.CardError!signing.Certificate = error.TokenFailed,
 
     fn run(job: *CardUnlock) void {
-        job.result = signing.Certificate.openCard(job.found, job.pin);
+        job.result = signing.Certificate.openCard(job.io, job.found, job.pin);
     }
 
     fn done(job: *CardUnlock, state: *State) void {

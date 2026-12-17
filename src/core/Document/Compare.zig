@@ -72,7 +72,7 @@ pub fn compare(
     labels: Labels,
     cancel: diff.Cancel,
 ) Error!Summary {
-    var comparison = try analyze(std.heap.c_allocator, ctx, old, new, cancel);
+    var comparison = try analyze(std.heap.c_allocator, io, ctx, old, new, cancel);
     defer comparison.deinit();
     const summary = comparison.summary();
     if (!summary.identical()) try comparison.writeReport(io, ctx, old, new, dest_path_z, labels, cancel);
@@ -268,22 +268,24 @@ fn rectPt(r: mc.fz_rect) geometry.RectPt {
 }
 
 /// Compare the words of `old` and `new`. On any thread, with its own `ctx`.
-pub fn analyze(allocator: Allocator, ctx: *mupdf.Ctx, old: Files.Source, new: Files.Source, cancel: diff.Cancel) Error!Comparison {
+pub fn analyze(allocator: Allocator, io: Io, ctx: *mupdf.Ctx, old: Files.Source, new: Files.Source, cancel: diff.Cancel) Error!Comparison {
     if (diff.isCanceled(cancel)) return error.Canceled;
 
-    // The new version is read on another thread meanwhile
+    // The new version is read concurrently meanwhile
     const worker = mupdf.Ctx.clone(ctx);
     defer if (worker) |w| w.deinit();
-    var reader: Reader = .{ .allocator = allocator, .ctx = worker orelse ctx, .file = new, .cancel = cancel };
-    errdefer reader.words.deinit(allocator);
-    const thread: ?std.Thread = if (worker != null) std.Thread.spawn(.{}, Reader.run, .{&reader}) catch null else null;
+    var new_words: WordList = .{};
+    errdefer new_words.deinit(allocator);
+    var new_future = if (worker) |w| io.concurrent(readWords, .{ allocator, mupdf.context(w), new, &new_words, cancel }) catch null else null;
+    defer if (new_future) |*f| {
+        _ = f.cancel(io) catch {};
+    };
     var old_words: WordList = .{};
     errdefer old_words.deinit(allocator);
     const old_read = readWords(allocator, mupdf.context(ctx), old, &old_words, cancel);
-    if (thread) |t| t.join() else reader.run();
+    const new_read = if (new_future) |*f| f.await(io) else readWords(allocator, mupdf.context(ctx), new, &new_words, cancel);
     try old_read;
-    if (reader.err) |e| return e;
-    const new_words = &reader.words;
+    try new_read;
 
     if (old_words.words.items.len == 0 or new_words.words.items.len == 0) return error.NoText;
     const runs = try diff.diff(allocator, old_words.hashes.items, new_words.hashes.items, cancel);
@@ -294,8 +296,8 @@ pub fn analyze(allocator: Allocator, ctx: *mupdf.Ctx, old: Files.Source, new: Fi
     errdefer allocator.free(changes);
     const sheets = try diff.pairPages(allocator, runs, old_words.pages.items, new_words.pages.items, old_words.page_count, new_words.page_count);
     errdefer allocator.free(sheets);
-    const anchors = try findAnchors(allocator, runs, &old_words, new_words);
-    return .{ .allocator = allocator, .words = .{ old_words, new_words.* }, .changes = changes, .sheets = sheets, .anchors = anchors };
+    const anchors = try findAnchors(allocator, runs, &old_words, &new_words);
+    return .{ .allocator = allocator, .words = .{ old_words, new_words }, .changes = changes, .sheets = sheets, .anchors = anchors };
 }
 
 /// The first word of each line of unchanged words, kept only when it's further on in both
@@ -344,22 +346,6 @@ fn wordSpot(list: *const WordList, w: usize) Spot {
 fn further(before: Spot, after: Spot) bool {
     return after.page > before.page or (after.page == before.page and after.y > before.y + 1);
 }
-
-/// Reads one version on a thread of its own
-const Reader = struct {
-    allocator: Allocator,
-    ctx: *mupdf.Ctx,
-    file: Files.Source,
-    cancel: diff.Cancel,
-    words: WordList = .{},
-    err: ?Error = null,
-
-    fn run(r: *Reader) void {
-        readWords(r.allocator, mupdf.context(r.ctx), r.file, &r.words, r.cancel) catch |e| {
-            r.err = e;
-        };
-    }
-};
 
 // ---- Words ----
 

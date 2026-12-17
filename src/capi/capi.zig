@@ -14,6 +14,9 @@ comptime {
     if (@import("builtin").abi.isAndroid()) _ = @import("jni.zig");
 }
 
+/// C callers manage their own threads; `global_single_threaded` supports thread-safe
+/// `Io.Mutex`, `Io.Condition`, file I/O, clocks, and `random` without installing process-wide
+/// signal handlers or spawning a hidden thread pool inside a host runtime (Android/iOS/WASI).
 fn io() std.Io {
     return std.Io.Threaded.global_single_threaded.io();
 }
@@ -1123,7 +1126,7 @@ fn rewriteFailed(ctx: *mupdf.Ctx, e: anyerror, err: []u8) Status {
 pub export fn tpz_rewrite(src: [*:0]const u8, password: ?[*:0]const u8, dst: [*:0]const u8, options: ?*const RewriteOptions, err: ?[*]u8, err_len: usize) Status {
     const buf = errBuf(err, err_len);
     const opts = rewriteOptions(if (options) |o| o.* else .{}) orelse return .invalid_argument;
-    const ctx = Document.Files.newContext() orelse return .out_of_memory;
+    const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
     defer ctx.deinit();
     const pw: ?[:0]const u8 = if (password) |p| std.mem.span(p) else null;
     Document.Files.rewrite(io(), ctx, std.mem.span(src), std.mem.span(dst), pw, opts) catch |e| return rewriteFailed(ctx, e, buf);
@@ -1145,7 +1148,7 @@ pub export fn tpz_rewrite_memory(
     const buf = errBuf(err, err_len);
     const d = data orelse return .invalid_argument;
     const opts = rewriteOptions(if (options) |o| o.* else .{}) orelse return .invalid_argument;
-    const ctx = Document.Files.newContext() orelse return .out_of_memory;
+    const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
     defer ctx.deinit();
     const pw: ?[:0]const u8 = if (password) |p| std.mem.span(p) else null;
     const bytes = Document.Files.rewriteMemory(ctx, d[0..len], pw, opts) catch |e| return rewriteFailed(ctx, e, buf);
@@ -1263,9 +1266,9 @@ test "C API opens, measures, renders and saves a PDF" {
     const tests = @import("core").testing;
     const src_path = tests.tmpPath("trapezist_capi_test_src.pdf");
     const dst_path = tests.tmpPath("trapezist_capi_test_dst.pdf");
-    try tests.writeBlankPdf(io(), src_path, 2);
-    defer std.Io.Dir.deleteFileAbsolute(io(), src_path) catch {};
-    defer std.Io.Dir.deleteFileAbsolute(io(), dst_path) catch {};
+    try tests.writeBlankPdf(std.testing.io, src_path, 2);
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, src_path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, dst_path) catch {};
 
     var err_buf: [256]u8 = undefined;
     var doc: ?*Document = null;
@@ -1338,9 +1341,9 @@ test "C API opens, measures, renders and saves a PDF" {
 test "C API opens from memory and saves to memory, appending the changes" {
     const tests = @import("core").testing;
     const path = tests.tmpPath("trapezist_capi_memory.pdf");
-    try tests.writeBlankPdf(io(), path, 2);
-    defer std.Io.Dir.deleteFileAbsolute(io(), path) catch {};
-    const file = try std.Io.Dir.cwd().readFileAlloc(io(), path, std.testing.allocator, .unlimited);
+    try tests.writeBlankPdf(std.testing.io, path, 2);
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, path) catch {};
+    const file = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, std.testing.allocator, .unlimited);
     defer std.testing.allocator.free(file);
 
     // The document takes a malloc copy, as the web passes it
@@ -1406,12 +1409,12 @@ test "C API opens a protected PDF only with its password" {
     const tests = @import("core").testing;
     const plain = tests.tmpPath("trapezist_capi_plain.pdf");
     const locked = tests.tmpPath("trapezist_capi_locked.pdf");
-    try tests.writeBlankPdf(io(), plain, 1);
-    defer std.Io.Dir.deleteFileAbsolute(io(), plain) catch {};
-    defer std.Io.Dir.deleteFileAbsolute(io(), locked) catch {};
-    const ctx = Document.Files.newContext() orelse return error.NoContext;
+    try tests.writeBlankPdf(std.testing.io, plain, 1);
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, plain) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, locked) catch {};
+    const ctx = Document.Files.newContext(std.testing.io) orelse return error.NoContext;
     defer ctx.deinit();
-    try Document.Files.rewrite(io(), ctx, plain, locked, null, .{ .encryption = .{ .protect = .{ .user_password = "s\u{e9}same" } } });
+    try Document.Files.rewrite(std.testing.io, ctx, plain, locked, null, .{ .encryption = .{ .protect = .{ .user_password = "s\u{e9}same" } } });
 
     var doc: ?*Document = null;
     try std.testing.expectEqual(Status.needs_password, tpz_open(locked.ptr, null, &doc, null, 0));
@@ -1426,8 +1429,8 @@ test "C API opens a protected PDF only with its password" {
 test "C API reads the outline and page labels into one block each" {
     const tests = @import("core").testing;
     const path = tests.tmpPath("trapezist_capi_outline.pdf");
-    defer std.Io.Dir.deleteFileAbsolute(io(), path) catch {};
-    try tests.writePdf(io(), path, &.{
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, path) catch {};
+    try tests.writePdf(std.testing.io, path, &.{
         "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R /PageLabels << /Nums [0 << /S /r >> 2 << /S /D >>] >> >>",
         "<< /Type /Pages /Kids [ 3 0 R 4 0 R 5 0 R ] /Count 3 >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
@@ -1496,8 +1499,8 @@ test "C API reads the outline and page labels into one block each" {
 
     // A document without either
     const blank = tests.tmpPath("trapezist_capi_no_outline.pdf");
-    defer std.Io.Dir.deleteFileAbsolute(io(), blank) catch {};
-    try tests.writeBlankPdf(io(), blank, 1);
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, blank) catch {};
+    try tests.writeBlankPdf(std.testing.io, blank, 1);
     var plain: ?*Document = null;
     try std.testing.expectEqual(Status.ok, tpz_open(blank.ptr, null, &plain, &err_buf, err_buf.len));
     defer tpz_close(plain);
@@ -1511,8 +1514,8 @@ test "C API reads the outline and page labels into one block each" {
 test "C API lists a page's links, within the document and out of it" {
     const tests = @import("core").testing;
     const path = tests.tmpPath("trapezist_capi_links.pdf");
-    defer std.Io.Dir.deleteFileAbsolute(io(), path) catch {};
-    try tests.writePdf(io(), path, &.{
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, path) catch {};
+    try tests.writePdf(std.testing.io, path, &.{
         "<< /Type /Catalog /Pages 2 0 R >>",
         "<< /Type /Pages /Kids [ 3 0 R 4 0 R ] /Count 2 >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [ 5 0 R 6 0 R ] >>",
@@ -1555,10 +1558,10 @@ test "C API lists a page's links, within the document and out of it" {
 test "C API searches a page, across lines, with flags" {
     const tests = @import("core").testing;
     const path = tests.tmpPath("trapezist_capi_search.pdf");
-    defer std.Io.Dir.deleteFileAbsolute(io(), path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, path) catch {};
     // WinAnsi 0xE9 is "é"; the second line starts 20 points below the first
     const text = "BT /F1 14 Tf 72 700 Td (alpha beta caf\xe9) Tj 0 -20 Td (beta gamma) Tj ET";
-    try tests.writePdf(io(), path, &.{
+    try tests.writePdf(std.testing.io, path, &.{
         "<< /Type /Catalog /Pages 2 0 R >>",
         "<< /Type /Pages /Kids [ 3 0 R 5 0 R ] /Count 2 >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 6 0 R >> >> /Contents 4 0 R >>",
@@ -1631,10 +1634,10 @@ test "C API searches a page, across lines, with flags" {
 test "C API selects a word, then the page, and copies the text" {
     const tests = @import("core").testing;
     const path = tests.tmpPath("trapezist_capi_select.pdf");
-    defer std.Io.Dir.deleteFileAbsolute(io(), path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, path) catch {};
     // Two lines, the first 92 points down to its baseline, the second 20 below
     const text = "BT /F1 14 Tf 72 700 Td (alpha beta gamma) Tj 0 -20 Td (delta) Tj ET";
-    try tests.writePdf(io(), path, &.{
+    try tests.writePdf(std.testing.io, path, &.{
         "<< /Type /Catalog /Pages 2 0 R >>",
         "<< /Type /Pages /Kids [ 3 0 R ] /Count 1 >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
@@ -1693,10 +1696,10 @@ test "C API selects a word, then the page, and copies the text" {
 test "C API finds a place again by its words" {
     const tests = @import("core").testing;
     const path = tests.tmpPath("trapezist_capi_place.pdf");
-    defer std.Io.Dir.deleteFileAbsolute(io(), path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, path) catch {};
     const first = "BT /F1 14 Tf 72 700 Td (one two three four five six seven) Tj ET";
     const second = "BT /F1 14 Tf 72 700 Td (alpha beta) Tj 0 -300 Td (gamma delta epsilon zeta eta theta iota) Tj ET";
-    try tests.writePdf(io(), path, &.{
+    try tests.writePdf(std.testing.io, path, &.{
         "<< /Type /Catalog /Pages 2 0 R >>",
         "<< /Type /Pages /Kids [ 3 0 R 5 0 R ] /Count 2 >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 4 0 R >>",
@@ -1739,8 +1742,8 @@ test "C API finds a place again by its words" {
 test "C API fills a form's text field and checks its checkbox" {
     const tests = @import("core").testing;
     const path = tests.tmpPath("trapezist_capi_form.pdf");
-    defer std.Io.Dir.deleteFileAbsolute(io(), path) catch {};
-    try tests.writePdf(io(), path, &.{
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, path) catch {};
+    try tests.writePdf(std.testing.io, path, &.{
         "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R] /DA (/Helv 0 Tf 0 g) >> >>",
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R 5 0 R] >>",
@@ -1781,15 +1784,15 @@ test "C API adds a signature, then moves and scales it" {
     const tests = @import("core").testing;
     const pdf_path = tests.tmpPath("trapezist_capi_signature.pdf");
     const img_path = tests.tmpPath("trapezist_capi_signature.ppm");
-    try tests.writeBlankPdf(io(), pdf_path, 1);
-    defer std.Io.Dir.deleteFileAbsolute(io(), pdf_path) catch {};
+    try tests.writeBlankPdf(std.testing.io, pdf_path, 1);
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, pdf_path) catch {};
     // 200 x 100 pixels of black
     var ppm: std.ArrayList(u8) = .empty;
     defer ppm.deinit(std.testing.allocator);
     try ppm.appendSlice(std.testing.allocator, "P6\n200 100\n255\n");
     try ppm.appendNTimes(std.testing.allocator, 0, 200 * 100 * 3);
-    try std.Io.Dir.cwd().writeFile(io(), .{ .sub_path = img_path, .data = ppm.items });
-    defer std.Io.Dir.deleteFileAbsolute(io(), img_path) catch {};
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = img_path, .data = ppm.items });
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, img_path) catch {};
 
     var doc: ?*Document = null;
     try std.testing.expectEqual(Status.ok, tpz_open(pdf_path.ptr, null, &doc, null, 0));
@@ -1830,9 +1833,9 @@ test "C API marks text up, changes it, undoes, redoes, deletes and saves it" {
     const tests = @import("core").testing;
     const src_path = tests.tmpPath("trapezist_capi_annots_src.pdf");
     const dst_path = tests.tmpPath("trapezist_capi_annots_dst.pdf");
-    try tests.writeBlankPdf(io(), src_path, 2);
-    defer std.Io.Dir.deleteFileAbsolute(io(), src_path) catch {};
-    defer std.Io.Dir.deleteFileAbsolute(io(), dst_path) catch {};
+    try tests.writeBlankPdf(std.testing.io, src_path, 2);
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, src_path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, dst_path) catch {};
 
     var doc: ?*Document = null;
     try std.testing.expectEqual(Status.ok, tpz_open(src_path.ptr, null, &doc, null, 0));
@@ -2002,17 +2005,17 @@ test "C API deletes, moves, rotates, inserts and extracts pages, each undone in 
     const more_path = tests.tmpPath("trapezist_capi_pages_more.pdf");
     const out_path = tests.tmpPath("trapezist_capi_pages_out.pdf");
     // Told apart by their widths: 100, 200, 300
-    try tests.writePdf(io(), src_path, &.{
+    try tests.writePdf(std.testing.io, src_path, &.{
         "<< /Type /Catalog /Pages 2 0 R >>",
         "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 500] >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 500] >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 500] >>",
     });
-    defer std.Io.Dir.deleteFileAbsolute(io(), src_path) catch {};
-    try tests.writeBlankPdf(io(), more_path, 2);
-    defer std.Io.Dir.deleteFileAbsolute(io(), more_path) catch {};
-    defer std.Io.Dir.deleteFileAbsolute(io(), out_path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, src_path) catch {};
+    try tests.writeBlankPdf(std.testing.io, more_path, 2);
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, more_path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, out_path) catch {};
 
     var doc: ?*Document = null;
     try std.testing.expectEqual(Status.ok, tpz_open(src_path.ptr, null, &doc, null, 0));
@@ -2079,7 +2082,7 @@ test "C API deletes, moves, rotates, inserts and extracts pages, each undone in 
     try std.testing.expectEqualSlices(f32, &.{ 300, 100 }, widths(out.?, &buf));
 
     // The same from and to memory
-    const more = try std.Io.Dir.cwd().readFileAlloc(io(), more_path, std.testing.allocator, .unlimited);
+    const more = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, more_path, std.testing.allocator, .unlimited);
     defer std.testing.allocator.free(more);
     try std.testing.expectEqual(Status.invalid_argument, tpz_insert_memory(d, 0, more.ptr, 0, &inserted));
     try std.testing.expectEqual(Status.edit_failed, tpz_insert_memory(d, 0, "not a PDF", 9, &inserted));
@@ -2102,13 +2105,13 @@ test "C API deletes, moves, rotates, inserts and extracts pages, each undone in 
 test "C API saves incrementally twice without losing the first save" {
     const tests = @import("core").testing;
     const path = tests.tmpPath("trapezist_capi_twice.pdf");
-    try tests.writePdf(io(), path, &.{
+    try tests.writePdf(std.testing.io, path, &.{
         "<< /Type /Catalog /Pages 2 0 R >>",
         "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 500] >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 500] >>",
     });
-    defer std.Io.Dir.deleteFileAbsolute(io(), path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, path) catch {};
 
     var doc: ?*Document = null;
     try std.testing.expectEqual(Status.ok, tpz_open(path.ptr, null, &doc, null, 0));
@@ -2135,10 +2138,10 @@ test "C API rewrites a PDF: protected, unprotected, and compressed in memory" {
     const src = tests.tmpPath("trapezist_capi_rewrite_src.pdf");
     const locked = tests.tmpPath("trapezist_capi_rewrite_locked.pdf");
     const open_again = tests.tmpPath("trapezist_capi_rewrite_open.pdf");
-    try tests.writeBlankPdf(io(), src, 2);
-    defer std.Io.Dir.deleteFileAbsolute(io(), src) catch {};
-    defer std.Io.Dir.deleteFileAbsolute(io(), locked) catch {};
-    defer std.Io.Dir.deleteFileAbsolute(io(), open_again) catch {};
+    try tests.writeBlankPdf(std.testing.io, src, 2);
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, src) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, locked) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, open_again) catch {};
     var err: [256]u8 = undefined;
 
     try std.testing.expectEqual(Status.invalid_argument, tpz_rewrite(src.ptr, null, locked.ptr, &.{ .compress = 9 }, &err, err.len));
@@ -2158,7 +2161,7 @@ test "C API rewrites a PDF: protected, unprotected, and compressed in memory" {
     tpz_close(doc);
 
     // From and to memory, opened from what came back
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(io(), src, std.testing.allocator, .unlimited);
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, src, std.testing.allocator, .unlimited);
     defer std.testing.allocator.free(bytes);
     var out: ?[*]u8 = null;
     var out_len: usize = 0;
@@ -2172,8 +2175,8 @@ test "C API rewrites a PDF: protected, unprotected, and compressed in memory" {
 test "C API draws shapes, stamps a picture, and marks, applies and redacts at once" {
     const tests = @import("core").testing;
     const path = tests.tmpPath("trapezist_capi_shapes.pdf");
-    try tests.writeBlankPdf(io(), path, 2);
-    defer std.Io.Dir.deleteFileAbsolute(io(), path) catch {};
+    try tests.writeBlankPdf(std.testing.io, path, 2);
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, path) catch {};
     var doc: ?*Document = null;
     try std.testing.expectEqual(Status.ok, tpz_open(path.ptr, null, &doc, null, 0));
     defer tpz_close(doc);
@@ -2222,8 +2225,8 @@ test "C API draws shapes, stamps a picture, and marks, applies and redacts at on
 test "C API crops pages in from the edges and back, writes metadata, and lists no layers" {
     const tests = @import("core").testing;
     const path = tests.tmpPath("trapezist_capi_crop.pdf");
-    try tests.writeBlankPdf(io(), path, 2);
-    defer std.Io.Dir.deleteFileAbsolute(io(), path) catch {};
+    try tests.writeBlankPdf(std.testing.io, path, 2);
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, path) catch {};
     var doc: ?*Document = null;
     try std.testing.expectEqual(Status.ok, tpz_open(path.ptr, null, &doc, null, 0));
     defer tpz_close(doc);

@@ -153,8 +153,8 @@ pub const MAX_PASSWORD = 127;
 
 /// Standalone context for document-independent work on another thread, such as
 /// `rewrite`; free with `freeContext`
-pub fn newContext() ?*mupdf.Ctx {
-    return mupdf.Ctx.init(0);
+pub fn newContext(io: Io) ?*mupdf.Ctx {
+    return mupdf.Ctx.init(io, 0);
 }
 
 /// As `rewrite`, on any thread; read failures with `mupdf.caughtMessage`. Written beside

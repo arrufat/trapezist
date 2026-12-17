@@ -28,7 +28,7 @@ var languages: []const [:0]const u8 = &.{};
 
 /// Whether this build reads text, and where Tesseract's languages are; once, at startup
 pub fn probe(io: std.Io) void {
-    const ctx = core.mupdf.Ctx.init(0) orelse return;
+    const ctx = core.mupdf.Ctx.init(io, 0) orelse return;
     defer ctx.deinit();
     if (!ocr.available(ctx)) return;
     const dir = ocr.dataDir(io) orelse return;

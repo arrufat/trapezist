@@ -226,7 +226,7 @@ fn deflate(allocator: Allocator, data: []const u8) Error!?[]u8 {
 /// fonts, compressed already
 fn compressible(name: []const u8) bool {
     if (std.mem.eql(u8, name, "mimetype")) return false;
-    const ext = std.fs.path.extension(name);
+    const ext = Io.Dir.path.extension(name);
     inline for (.{ ".xml", ".opf", ".ncx", ".html", ".xhtml", ".htm", ".css", ".svg", ".txt", ".js" }) |e| {
         if (std.ascii.eqlIgnoreCase(ext, e)) return true;
     }
@@ -285,7 +285,7 @@ test "a dos time" {
 test "entries not replaced are copied as they were, those replaced deflated and read back" {
     const tests = @import("tests.zig");
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     const path = tests.tmpPath("trapezist_archive_rewrite_test.zip");
     try tests.writeZip(io, path, &.{
         .{ "mimetype", "application/epub+zip" },
@@ -317,7 +317,7 @@ test "entries not replaced are copied as they were, those replaced deflated and 
     const png_record = before[first + local_len + "a.opf".len + "<old/>".len ..][0 .. local_len + "b.png".len + "not really a picture".len];
     try std.testing.expect(std.mem.find(u8, after[0..after_len], png_record) != null);
 
-    const ctx = mupdf.Ctx.init(0) orelse return error.OutOfMemory;
+    const ctx = mupdf.Ctx.init(io, 0) orelse return error.OutOfMemory;
     defer ctx.deinit();
     const archive = try mupdf.call(ctx.fz, .fz_open_archive, .{path.ptr});
     defer mc.fz_drop_archive(ctx.fz, archive);

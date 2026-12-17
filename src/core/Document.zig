@@ -497,29 +497,18 @@ const PageTables = struct {
     }
 };
 
-/// The document and its lock, recursive because calls within an undo step relock it
+/// The document and its lock
 const Doc = struct {
     fz: *mc.fz_document,
-    mutex: mupdf.Mutex = .{},
-    /// Holding thread (0 for none) and recursion depth
-    owner: std.atomic.Value(std.Thread.Id) = .init(0),
-    depth: u32 = 0,
+    io: Io,
+    mutex: Io.Mutex = .init,
 
     fn lock(d: *Doc) void {
-        const me = std.Thread.getCurrentId();
-        // Only this thread can have set the owner to itself
-        if (d.owner.load(.monotonic) != me) {
-            d.mutex.lock();
-            d.owner.store(me, .monotonic);
-        }
-        d.depth += 1;
+        d.mutex.lockUncancelable(d.io);
     }
 
     fn unlock(d: *Doc) void {
-        d.depth -= 1;
-        if (d.depth > 0) return;
-        d.owner.store(0, .monotonic);
-        d.mutex.unlock();
+        d.mutex.unlock(d.io);
     }
 
     fn pdf(d: *const Doc, fz: *mc.fz_context) ?*mc.pdf_document {
@@ -640,7 +629,7 @@ fn openFor(
     err_buf: []u8,
     use: Use,
 ) OpenError!*Document {
-    const root_ctx = mupdf.Ctx.init(store) orelse {
+    const root_ctx = mupdf.Ctx.init(io, store) orelse {
         if (source == .memory) std.c.free(source.memory.data);
         return error.ContextInitFailed;
     };
@@ -665,7 +654,7 @@ fn openFor(
         .allocator = allocator,
         .io = io,
         .root_ctx = root_ctx,
-        .doc = .{ .fz = info.doc },
+        .doc = .{ .fz = info.doc, .io = io },
         .display_lists = .{ .allocator = allocator, .io = io },
         .page_sizes = tables.sizes,
         .page_links = tables.links,
@@ -1112,7 +1101,7 @@ pub fn addTextLayers(self: *Document, texts: []const TextLayer) !void {
 pub fn recognizePage(self: *Document, allocator: Allocator, worker_ctx: *mupdf.Ctx, page_index: usize, opts: ocr.Options) !ocr.Page {
     const dl = self.acquireDisplayList(worker_ctx, page_index) orelse return error.RenderFailed;
     defer mupdf.dropDisplayList(worker_ctx, dl);
-    return ocr.recognize(allocator, worker_ctx, dl, opts);
+    return ocr.recognize(allocator, self.io, worker_ctx, dl, opts);
 }
 
 /// Take the text Recognize Text laid over `pages` off them; one undo step, if any had
@@ -1240,7 +1229,7 @@ pub fn removeLatestSignatureFile(allocator: Allocator, io: Io, src_path_z: [:0]c
     };
     defer allocator.free(bytes);
 
-    const ctx = mupdf.Ctx.init(0) orelse return error.ContextInitFailed;
+    const ctx = mupdf.Ctx.init(io, 0) orelse return error.ContextInitFailed;
     defer ctx.deinit();
     const fz = mupdf.context(ctx);
 
@@ -1443,7 +1432,7 @@ pub fn listSignatures(self: *Document, allocator: Allocator) ![]Signature {
 
 /// Null for none checked; the file's own DSS is read for `checking.stored`
 fn readSignatures(self: *Document, allocator: Allocator, checking: ?signing.CheckOptions) ![]Signature {
-    return self.read(self.root_ctx, Read.signatures, .{ allocator, checking }) catch |e| switch (e) {
+    return self.read(self.root_ctx, Read.signatures, .{ allocator, self.io, checking }) catch |e| switch (e) {
         error.OutOfMemory => e,
         error.MuPdf => self.fail(error.SignaturesFailed),
     };
@@ -1474,8 +1463,7 @@ pub fn signedBy(self: *Document, cert: signing.Certificate) ?SignedBefore {
 /// `signedBy` of the document at `path_z`, not open
 pub fn signedByFile(allocator: Allocator, io: Io, path_z: [:0]const u8, password_z: ?[:0]const u8, cert: signing.Certificate) OpenError!?SignedBefore {
     _ = allocator;
-    _ = io;
-    const ctx = mupdf.Ctx.init(0) orelse return error.ContextInitFailed;
+    const ctx = mupdf.Ctx.init(io, 0) orelse return error.ContextInitFailed;
     defer ctx.deinit();
     const fz = mupdf.context(ctx);
     const pdf = (mupdf.call(fz, .pdf_open_document, .{path_z.ptr}) catch return error.OpenFailed) orelse return error.OpenFailed;

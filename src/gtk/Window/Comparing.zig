@@ -186,7 +186,7 @@ fn run(self: *Comparing) void {
     };
     self.new_password.clear();
     if (w.tab.session.password) |pw| self.new_password.set(pw);
-    self.job.ctx = Files.newContext() orelse return self.failed(error.OutOfMemory);
+    self.job.ctx = Files.newContext(w.io) orelse return self.failed(error.OutOfMemory);
     self.job.cancel.store(false, .monotonic);
     self.job.thread = std.Thread.spawn(.{}, work, .{self}) catch return self.failed(error.OutOfMemory);
     w.progress.show(self, tr("Comparing…"), &onStop);
@@ -198,7 +198,7 @@ fn work(self: *Comparing) void {
     const w = self.window();
     const old: Files.Source = .{ .path = self.old_path.?, .password = self.old_password.nonEmpty() };
     const new: Files.Source = .{ .path = self.new_path.?, .password = self.new_password.nonEmpty() };
-    self.job.found = Files.analyze(gpa, self.job.ctx.?, old, new, &self.job.cancel) catch |err| {
+    self.job.found = Files.analyze(gpa, w.io, self.job.ctx.?, old, new, &self.job.cancel) catch |err| {
         self.job.err = err;
         return;
     };

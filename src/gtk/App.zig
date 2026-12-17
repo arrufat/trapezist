@@ -69,7 +69,7 @@ fn onStartup(gapp: *c.GApplication, userdata: ?*anyopaque) callconv(.c) void {
     recognize.probe(self.io);
     var lists_buf: [1024]u8 = undefined;
     if (std.fmt.bufPrint(&lists_buf, "{s}/trapezist/trusted-lists", .{std.mem.span(c.g_get_user_cache_dir())})) |dir| {
-        signing.trusted_lists.setCacheDir(dir);
+        signing.trusted_lists.setCacheDir(self.io, dir);
     } else |_| {}
     shortcuts.setAppAccels(ui.cast(*c.GtkApplication, gapp));
 }

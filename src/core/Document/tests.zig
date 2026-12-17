@@ -20,7 +20,7 @@ const SelectionRect = Document.SelectionRect;
 /// testing allocator
 pub fn tmpPath(comptime name: []const u8) [:0]const u8 {
     const dir = if (std.c.getenv("TMPDIR") orelse std.c.getenv("TEMP")) |d| std.mem.span(d) else "/tmp";
-    return std.fs.path.joinZ(std.heap.page_allocator, &.{ dir, name }) catch @panic("OOM");
+    return std.Io.Dir.path.joinZ(std.heap.page_allocator, &.{ dir, name }) catch @panic("OOM");
 }
 
 test "Matrix rotates and scales about a point" {
@@ -34,7 +34,7 @@ test "Matrix rotates and scales about a point" {
 
 test "mupdf_shim safely handles missing file without aborting" {
     var err_buf: [256]u8 = @splat(0);
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     const res = Document.open(std.testing.allocator, io, "/nonexistent/tpz_test_missing.pdf", null, &err_buf);
     try std.testing.expectError(Document.OpenError.OpenFailed, res);
     // MuPDF's message is passed on
@@ -44,7 +44,7 @@ test "mupdf_shim safely handles missing file without aborting" {
 
 test "mupdf annotations create, update, move, delete, save and reload" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const src_path = tmpPath("trapezist_annot_test_src.pdf");
@@ -213,7 +213,7 @@ test "mupdf annotations create, update, move, delete, save and reload" {
 
 test "title and page labels come from the PDF, or are absent" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     // Three pages labelled i, ii, 1, and a title padded with spaces
@@ -259,7 +259,7 @@ test "title and page labels come from the PDF, or are absent" {
 
 test "pages are numbered from a page on, undoably, and the range read back" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_numbering_test.pdf");
@@ -295,7 +295,7 @@ test "pages are numbered from a page on, undoably, and the range read back" {
 
 test "links are added over text, to a page or a web address, undoably" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_add_link_test.pdf");
@@ -481,7 +481,7 @@ pub fn writeZip(io: std.Io, path: []const u8, entries: []const ZipEntry) !void {
 
 test "FreeText is measured in the standard font MuPDF draws it in" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
     const path = tmpPath("trapezist_free_text_size_test.pdf");
     try writeBlankPdf(io, path, 1);
@@ -501,7 +501,7 @@ test "FreeText is measured in the standard font MuPDF draws it in" {
 
 test "PDF-only calls on another document fail with NotPdf" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_not_pdf_test.epub");
@@ -519,7 +519,7 @@ test "PDF-only calls on another document fail with NotPdf" {
 
 test "an EPUB's title is read whole, which MuPDF's isn't" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
     var buf: [256]u8 = undefined;
 
@@ -539,7 +539,7 @@ test "an EPUB's title is read whole, which MuPDF's isn't" {
 
 test "an image is found under a point, and extracted at its own size" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_image_test.pdf");
@@ -566,7 +566,7 @@ test "an image is found under a point, and extracted at its own size" {
 
 test "an embedded JPEG is extracted byte for byte" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     // A 2×2 red JPEG
@@ -585,7 +585,7 @@ test "an embedded JPEG is extracted byte for byte" {
 
 test "metadata can be set, even without an Info dictionary" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_metadata_test.pdf");
@@ -612,7 +612,7 @@ test "metadata can be set, even without an Info dictionary" {
 
 test "saving changes updates the modification date, unless it was set by hand" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
     var buf: [256]u8 = undefined;
 
@@ -715,7 +715,7 @@ test "xmp.updateDates rewrites element, attribute, custom prefix, and missing Mo
 
 test "saving updates XMP ModifyDate and MetadataDate in the same incremental save" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const old_xmp =
@@ -796,7 +796,7 @@ test "saving updates XMP ModifyDate and MetadataDate in the same incremental sav
 
 test "fonts are listed from pages and their forms, once each" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_fonts_test.pdf");
@@ -840,7 +840,7 @@ test "fonts are listed from pages and their forms, once each" {
 
 test "JavaScript is found in field actions" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_js_test.pdf");
@@ -867,7 +867,7 @@ test "JavaScript is found in field actions" {
 
 test "dark mode recolours pages as UI colours are" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_dark_test.pdf");
@@ -901,7 +901,7 @@ test "dark mode recolours pages as UI colours are" {
 
 test "an annotation hidden for editing is left out of rendering" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_hidden_test.pdf");
@@ -933,7 +933,7 @@ test "an annotation hidden for editing is left out of rendering" {
 
 test "text under the pointer follows edits and undo" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_stext_test.pdf");
@@ -951,7 +951,7 @@ test "text under the pointer follows edits and undo" {
 
 test "undo and redo tell which page they changed" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_undo_pages_test.pdf");
@@ -979,7 +979,7 @@ test "undo and redo tell which page they changed" {
 
 test "every change is told to on_change, once" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_on_change_test.pdf");
@@ -1024,7 +1024,7 @@ test "every change is told to on_change, once" {
 
 test "an area of a page renders alone, at the scale asked, cut to the page" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_area_test.pdf");
@@ -1060,7 +1060,7 @@ test "an area of a page renders alone, at the scale asked, cut to the page" {
 
 test "a box over prose holds no table" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_prose_box_test.pdf");
@@ -1083,7 +1083,7 @@ test "a box over prose holds no table" {
 
 test "tables on a page come out cell by cell, as CSV, tab-separated text and HTML" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_tables_test.pdf");
@@ -1151,7 +1151,7 @@ test "tables on a page come out cell by cell, as CSV, tab-separated text and HTM
 
 test "a redaction mark from another tool gets its overlay text as its /DA and /Q ask" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_redact_da_test.pdf");
@@ -1189,7 +1189,7 @@ test "a redaction mark from another tool gets its overlay text as its /DA and /Q
 
 test "a redaction mark from another tool with /Repeat fills its area with copies of its text" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_redact_repeat_test.pdf");
@@ -1246,7 +1246,7 @@ test "a redaction mark from another tool with /Repeat fills its area with copies
 
 test "redaction marks remove what lies under them once applied, undoably, and saving drops it" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const src_path = tmpPath("trapezist_redact_test_src.pdf");
@@ -1358,7 +1358,7 @@ test "redaction marks remove what lies under them once applied, undoably, and sa
 
 test "a line of page text is found, and replaced alone, as one undo step" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_replace_test.pdf");
@@ -1435,7 +1435,7 @@ test "a line of page text is found, and replaced alone, as one undo step" {
 
 test "a line in two fonts is retyped in both, a new word in the font of the one before" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_retype_fonts_test.pdf");
@@ -1476,7 +1476,7 @@ test "a line in two fonts is retyped in both, a new word in the font of the one 
 
 test "of two objects of one font, the one giving its letters widths is retyped in" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_retype_split_font_test.pdf");
@@ -1522,7 +1522,7 @@ test "LaTeX's abbreviated serif font names are taken for serif" {
 
 test "a letter typed within a ligature breaks it up, each letter as wide as its own glyph" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_retype_ligature_test.pdf");
@@ -1556,7 +1556,7 @@ test "a letter typed within a ligature breaks it up, each letter as wide as its 
 
 test "a ligature of three letters, kept whole, is drawn once in its own glyph" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_retype_ffi_test.pdf");
@@ -1589,7 +1589,7 @@ test "a ligature of three letters, kept whole, is drawn once in its own glyph" {
 
 test "a paragraph is found with how it wraps, and retyped wrapping the same way" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_paragraph_test.pdf");
@@ -1649,7 +1649,7 @@ test "a paragraph is found with how it wraps, and retyped wrapping the same way"
 
 test "a justified paragraph is retyped justified, its last line flush left" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_paragraph_justify_test.pdf");
@@ -1700,7 +1700,7 @@ fn pageObjAt(doc: *Document, index: usize, path: [*:0]const u8) !*mc.pdf_obj {
 
 test "a line in an embedded subset is retyped in it, with only missing letters from another font" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     // MuPDF embeds the font it draws watermarks in; the copy keeps only the glyphs used
@@ -1753,7 +1753,7 @@ test "a line in an embedded subset is retyped in it, with only missing letters f
 
 test "annotations move to another page, and are copied and pasted within and across documents" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_clip_test.pdf");
@@ -1815,7 +1815,7 @@ test "annotations move to another page, and are copied and pasted within and acr
 
 test "a selection snaps to the word or the line around a point" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_snap_test.pdf");
@@ -1881,7 +1881,7 @@ fn expectWidths(doc: *const Document, widths: []const f32) !void {
 
 test "pages are moved, deleted, rotated and inserted, each undoably, and saved" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_pages_test.pdf");
@@ -1956,7 +1956,7 @@ test "pages are moved, deleted, rotated and inserted, each undoably, and saved" 
 
 test "pages are extracted to a new PDF, leaving the document as it was" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_extract_test.pdf");
@@ -1979,7 +1979,7 @@ test "pages are extracted to a new PDF, leaving the document as it was" {
 
 test "Files.merge and Files.extractPages operate on PDFs on disk" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const src_a = tmpPath("trapezist_merge_a.pdf");
@@ -1992,7 +1992,7 @@ test "Files.merge and Files.extractPages operate on PDFs on disk" {
     defer std.Io.Dir.deleteFileAbsolute(io, merged) catch {};
     defer std.Io.Dir.deleteFileAbsolute(io, split) catch {};
 
-    const ctx = Document.Files.newContext().?;
+    const ctx = Document.Files.newContext(io).?;
     defer Document.freeContext(ctx);
 
     try std.testing.expectEqual(@as(usize, 4), try Document.Files.pageCount(ctx, src_a, null));
@@ -2011,7 +2011,7 @@ test "Files.merge and Files.extractPages operate on PDFs on disk" {
 
 test "Files.merge opens each protected PDF with its own password" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const plain = tmpPath("trapezist_merge_plain.pdf");
@@ -2022,7 +2022,7 @@ test "Files.merge opens each protected PDF with its own password" {
     defer std.Io.Dir.deleteFileAbsolute(io, locked) catch {};
     defer std.Io.Dir.deleteFileAbsolute(io, merged) catch {};
 
-    const ctx = Document.Files.newContext().?;
+    const ctx = Document.Files.newContext(io).?;
     defer Document.freeContext(ctx);
     try Document.Files.rewrite(io, ctx, plain, locked, null, .{ .encryption = .{ .protect = .{ .user_password = "secret" } } });
 
@@ -2047,17 +2047,17 @@ test "Files.merge opens each protected PDF with its own password" {
 
 test "Files.split writes parts named to sort into a folder" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const src = tmpPath("trapezist_split_src.pdf");
-    const folder = std.fs.path.dirname(src).?;
+    const folder = std.Io.Dir.path.dirname(src).?;
     const first = tmpPath("trapezist_split_src-part-1.pdf");
     const second = tmpPath("trapezist_split_src-part-2.pdf");
     try writePagesPdf(io, src);
     defer for ([_][:0]const u8{ src, first, second }) |f| std.Io.Dir.deleteFileAbsolute(io, f) catch {};
 
-    const ctx = Document.Files.newContext().?;
+    const ctx = Document.Files.newContext(io).?;
     defer Document.freeContext(ctx);
     const dest = try alloc.dupeSentinel(u8, folder, 0);
     defer alloc.free(dest);
@@ -2074,14 +2074,14 @@ test "Files.split writes parts named to sort into a folder" {
 
 test "Files.rewrite writes over its own source, leaving nothing beside it" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_rewrite_self.pdf");
     try writePagesPdf(io, path);
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
 
-    const ctx = Document.Files.newContext().?;
+    const ctx = Document.Files.newContext(io).?;
     defer Document.freeContext(ctx);
     try Document.Files.rewrite(io, ctx, path, path, null, .{});
 
@@ -2174,7 +2174,7 @@ test "a place in a book is found again once its text is laid out larger, even ov
     for (0..400) |i| try html.print(allocator, "<p>Paragraph {d} tells of the river number {d} and the town of {d} beside it.</p>", .{ i, i * 7, i * 13 });
     try html.appendSlice(allocator, "</body></html>");
     try tmp.dir.writeFile(io, .{ .sub_path = "book.html", .data = html.items });
-    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const dir_len = try tmp.dir.realPath(io, &path_buf);
     const path = try std.fmt.allocPrintSentinel(allocator, "{s}/book.html", .{path_buf[0..dir_len]}, 0);
     defer allocator.free(path);
@@ -2208,7 +2208,7 @@ test "a place in a book is found again once its text is laid out larger, even ov
 
 test "form fields are listed with the page's annotations, and filled in" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_form_test.pdf");
@@ -2248,7 +2248,7 @@ test "form fields are listed with the page's annotations, and filled in" {
 
 test "form fields are added, named, filled, given properties, undone and saved" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_add_field_test.pdf");
@@ -2321,7 +2321,7 @@ test "form fields are added, named, filled, given properties, undone and saved" 
 
 test "a drop-down is added, given entries, filled, and loses a value no longer offered" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_add_dropdown_test.pdf");
@@ -2372,7 +2372,7 @@ test "a drop-down is added, given entries, filled, and loses a value no longer o
 
 test "radio buttons are grouped, each with a value of its own, and chosen one at a time" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_add_radio_test.pdf");
@@ -2431,7 +2431,7 @@ test "radio buttons are grouped, each with a value of its own, and chosen one at
 
 test "a pasted field takes the next free name and starts empty" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_paste_field_test.pdf");
@@ -2505,7 +2505,7 @@ test "a pasted field takes the next free name and starts empty" {
 
 test "a pasted field's name is free among fields the form doesn't list" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     // As some programs write forms: fields on the pages, none in an AcroForm
@@ -2533,7 +2533,7 @@ test "a pasted field's name is free among fields the form doesn't list" {
 
 test "a field on two pages shows its new value on both" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_shared_field_test.pdf");
@@ -2559,7 +2559,7 @@ test "a field on two pages shows its new value on both" {
 
 test "a field moved to another page stays in the form, and a radio button in its group" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_move_field_test.pdf");
@@ -2589,7 +2589,7 @@ test "a field moved to another page stays in the form, and a radio button in its
 
 test "a copied field keeps what it takes from its parent, though named itself" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_copy_inherited_field_test.pdf");
@@ -2623,7 +2623,7 @@ fn repeat(comptime s: []const u8, comptime n: usize) []const u8 {
 
 test "a pasted field's name counts up without overflowing or splitting a letter" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     // 104 bytes: "a", 'é' (2 bytes) 50 times, "bcd"; cut at 100 bytes it would split
@@ -2655,7 +2655,7 @@ test "a pasted field's name counts up without overflowing or splitting a letter"
 
 test "a choice field on two pages loses its value on both when no longer offered" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_shared_choice_test.pdf");
@@ -2687,7 +2687,7 @@ test "a choice field on two pages loses its value on both when no longer offered
 
 test "form data with fields sharing a name goes out without them clashing" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_duplicate_field_names_test.pdf");
@@ -2717,7 +2717,7 @@ test "form data with fields sharing a name goes out without them clashing" {
 
 test "imported form data is drawn on pages never shown, and saved so" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_import_unshown_test.pdf");
@@ -2769,7 +2769,7 @@ test "imported form data is drawn on pages never shown, and saved so" {
 
 test "form data goes out as FDF and XFDF and fills the form back in" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_form_data_test.pdf");
@@ -2849,7 +2849,7 @@ test "form data goes out as FDF and XFDF and fills the form back in" {
 
 test "a choice field lists what it shows and what it stores, and takes a value" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_choice_test.pdf");
@@ -2891,7 +2891,7 @@ test "a choice field lists what it shows and what it stores, and takes a value" 
 
 test "signatures say who signed, when and why, and whether the file grew since" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     // One signed over the first 10 bytes only, one never signed
@@ -2921,7 +2921,7 @@ test "signatures say who signed, when and why, and whether the file grew since" 
 
 test "a radio button refreshes the pages its group spans" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_radio_test.pdf");
@@ -2952,7 +2952,7 @@ test "a radio button refreshes the pages its group spans" {
 
 test "annotations and form fields are listed together, bottom to top as /Annots has them" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     // Stamps under and over a field
@@ -2986,7 +2986,7 @@ fn expectMarked(doc: *Document, page_index: usize, expected: []const []const u8)
 
 test "a highlight is listed with the text it marks, its colour and its kind" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_marked_text_test.pdf");
@@ -3043,7 +3043,7 @@ test "a highlight is listed with the text it marks, its colour and its kind" {
 
 test "a note is put on a page, kept on it, and given new text" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_note_test.pdf");
@@ -3074,7 +3074,7 @@ test "a note is put on a page, kept on it, and given new text" {
 
 test "a note is answered, and its replies go with it" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_reply_test.pdf");
@@ -3115,7 +3115,7 @@ test "a note is answered, and its replies go with it" {
 
 test "shapes are drawn, moved, resized and restyled" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_shape_test.pdf");
@@ -3158,7 +3158,7 @@ test "shapes are drawn, moved, resized and restyled" {
 
 test "polygons are drawn, and a rectangle turned becomes one, keeping its replies" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_polygon_test.pdf");
@@ -3192,7 +3192,7 @@ test "polygons are drawn, and a rectangle turned becomes one, keeping its replie
 
 test "a caret marks where text goes, and says what" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_caret_test.pdf");
@@ -3217,7 +3217,7 @@ test "a caret marks where text goes, and says what" {
 
 test "an image is put on a page as a stamp, scaled down to fit and kept on the page" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const pdf_path = tmpPath("trapezist_stamp_test.pdf");
@@ -3261,7 +3261,7 @@ test "an image is put on a page as a stamp, scaled down to fit and kept on the p
 
 test "compress writes a copy of the file and leaves the open document alone" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const src_path = tmpPath("trapezist_compress_test_src.pdf");
@@ -3306,7 +3306,7 @@ test "compress writes a copy of the file and leaves the open document alone" {
 
 test "a signature is put on a page as a stamp named Signature" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const pdf_path = tmpPath("trapezist_signature_stamp_test.pdf");
@@ -3330,7 +3330,7 @@ test "a signature is put on a page as a stamp named Signature" {
 
 test "a picture turns about its centre, keeps its size when moved, and turns back" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const pdf_path = tmpPath("trapezist_turn_stamp_test.pdf");
@@ -3374,7 +3374,7 @@ test "a picture turns about its centre, keeps its size when moved, and turns bac
 
 test "protecting asks for the password to open, and removing it takes it away" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const src_path = tmpPath("trapezist_protect_test_src.pdf");
@@ -3428,7 +3428,7 @@ test "protecting asks for the password to open, and removing it takes it away" {
 test "compressing to grayscale turns the page's colors gray" {
     if (!mupdf.can_recolor) return error.SkipZigTest;
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const src_path = tmpPath("trapezist_gray_test_src.pdf");
@@ -3466,7 +3466,7 @@ test "compressing to grayscale turns the page's colors gray" {
 
 test "exporting writes each page as an image, and the text as text" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const src_path = tmpPath("trapezist_export_test.pdf");
@@ -3523,7 +3523,7 @@ test "exporting writes each page as an image, and the text as text" {
 
 test "cropping trims the pages to what is drawn on them, and undoing brings them back" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_crop_test.pdf");
@@ -3591,7 +3591,7 @@ test "cropping trims the pages to what is drawn on them, and undoing brings them
 
 test "repairing a broken file writes a whole one" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const src_path = tmpPath("trapezist_repair_test_src.pdf");
@@ -3625,7 +3625,7 @@ test "repairing a broken file writes a whole one" {
 
 test "repairing redraws form fields that have a value but no appearance" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const src_path = tmpPath("trapezist_redraw_test_src.pdf");
@@ -3650,7 +3650,7 @@ test "repairing redraws form fields that have a value but no appearance" {
 
 test "flattening draws the annotations into the page, where they are no longer annotations" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const src_path = tmpPath("trapezist_flatten_test_src.pdf");
@@ -3682,7 +3682,7 @@ test "flattening draws the annotations into the page, where they are no longer a
 
 test "bookmarks are written as one undo step each, keeping what else an item holds" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     const bookmarks = @import("../bookmarks.zig");
     var err_buf: [256]u8 = @splat(0);
 
@@ -3777,7 +3777,7 @@ test "a book is laid out without its own stylesheets when asked" {
     for (0..100) |i| try html.print(allocator, "<p>Paragraph {d} of the book.</p>", .{i});
     try html.appendSlice(allocator, "</body></html>");
     try tmp.dir.writeFile(io, .{ .sub_path = "styled.html", .data = html.items });
-    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const dir_len = try tmp.dir.realPath(io, &path_buf);
     const path = try std.fmt.allocPrintSentinel(allocator, "{s}/styled.html", .{path_buf[0..dir_len]}, 0);
     defer allocator.free(path);
@@ -3792,7 +3792,7 @@ test "a book is laid out without its own stylesheets when asked" {
 
 test "attached files are listed, from the document and its pages, and read back" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_attachments_test.pdf");
@@ -3853,7 +3853,7 @@ test "attached files are listed, from the document and its pages, and read back"
 
 test "files are attached to the document or a page, numbered apart, and removed, undoably" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_attach_edit_test.pdf");
@@ -3908,7 +3908,7 @@ test "files are attached to the document or a page, numbered apart, and removed,
 
 test "watermarks and Bates numbers are drawn into pages as shown, undoably" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_marks_test.pdf");
@@ -3967,7 +3967,7 @@ test "watermarks and Bates numbers are drawn into pages as shown, undoably" {
 
 test "a rewritten copy gets Bates numbers on every page, and tells its page count" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const src = tmpPath("trapezist_marks_src.pdf");
@@ -3984,7 +3984,7 @@ test "a rewritten copy gets Bates numbers on every page, and tells its page coun
     var marks: Document.Files.Marks = .{ .mark = .{ .size = 12, .place = .bottom_right }, .bates = .{ .start = 7, .digits = 4 } };
     marks.setText("X-");
     var count: usize = 0;
-    const ctx = Document.Files.newContext().?;
+    const ctx = Document.Files.newContext(io).?;
     defer Document.freeContext(ctx);
     try Document.Files.rewrite(io, ctx, src, dst, null, .{ .marks = marks, .page_count = &count });
     try std.testing.expectEqual(2, count);
@@ -4014,7 +4014,7 @@ test "a rewritten copy gets Bates numbers on every page, and tells its page coun
 
 test "pages laid out four to a sheet land in rows from the top left, turned as shown" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const src = tmpPath("trapezist_nup_src.pdf");
@@ -4034,7 +4034,7 @@ test "pages laid out four to a sheet land in rows from the top left, turned as s
     // Numbers in each page's middle, to find them by
     var marks: Document.Files.Marks = .{ .mark = .{ .size = 40, .place = .center }, .bates = .{ .start = 1, .digits = 1 } };
     marks.setText("Number");
-    const ctx = Document.Files.newContext().?;
+    const ctx = Document.Files.newContext(io).?;
     defer Document.freeContext(ctx);
     try Document.Files.rewrite(io, ctx, src, dst, null, .{ .marks = marks, .impose = .{ .n_up = .{ .per_sheet = 4, .margin = 10, .borders = true } } });
 
@@ -4218,7 +4218,7 @@ test "a poster takes the fewest sheets, turned if that takes fewer" {
 
 test "cutting a PDF splits upright and rotated pages in order with overlap and RTL" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const src = tmpPath("trapezist_cut_src.pdf");
@@ -4245,7 +4245,7 @@ test "cutting a PDF splits upright and rotated pages in order with overlap and R
     defer std.Io.Dir.deleteFileAbsolute(io, dst) catch {};
     defer std.Io.Dir.deleteFileAbsolute(io, dst_rtl) catch {};
 
-    const ctx = Document.Files.newContext().?;
+    const ctx = Document.Files.newContext(io).?;
     defer Document.freeContext(ctx);
     try Document.Files.rewrite(io, ctx, src, dst, null, .{
         .cut = .{ .grid = .{ 2, 2 }, .overlap = 20 },
@@ -4295,7 +4295,7 @@ test "cutting a PDF splits upright and rotated pages in order with overlap and R
 
 test "cut pages keep bookmarks leading to them, and annotations on their piece" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
     const src = tmpPath("trapezist_cut_links_src.pdf");
     const dst = tmpPath("trapezist_cut_links_dst.pdf");
@@ -4312,7 +4312,7 @@ test "cut pages keep bookmarks leading to them, and annotations on their piece" 
     defer std.Io.Dir.deleteFileAbsolute(io, src) catch {};
     defer std.Io.Dir.deleteFileAbsolute(io, dst) catch {};
 
-    const ctx = Document.Files.newContext().?;
+    const ctx = Document.Files.newContext(io).?;
     defer Document.freeContext(ctx);
     try Document.Files.rewrite(io, ctx, src, dst, null, .{ .cut = .{} });
 
@@ -4329,7 +4329,7 @@ test "cut pages keep bookmarks leading to them, and annotations on their piece" 
 
 test "a poster prints each part of the page on its own sheet, labelled" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
     const src = tmpPath("trapezist_poster_src.pdf");
     const dst = tmpPath("trapezist_poster_dst.pdf");
@@ -4346,7 +4346,7 @@ test "a poster prints each part of the page on its own sheet, labelled" {
     defer std.Io.Dir.deleteFileAbsolute(io, src) catch {};
     defer std.Io.Dir.deleteFileAbsolute(io, dst) catch {};
 
-    const ctx = Document.Files.newContext().?;
+    const ctx = Document.Files.newContext(io).?;
     defer Document.freeContext(ctx);
     try Document.Files.rewrite(io, ctx, src, dst, null, .{ .impose = .{ .poster = .{ .scale = 2, .margin = 28.35, .overlap = 28.35 } } });
 
@@ -4414,7 +4414,7 @@ fn pageIsBlank(doc: *Document, page: usize) !bool {
 
 test "recognized text is laid over the page unseen, found, selected and copied where it was read" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
     const path = tmpPath("trapezist_text_layer_test.pdf");
     try writeBlankPdf(io, path, 1);
@@ -4455,7 +4455,7 @@ test "recognized text is laid over the page unseen, found, selected and copied w
 
 test "recognized text read again replaces the old, and can be taken off, saved too" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
     const path = tmpPath("trapezist_text_layer_remove_test.pdf");
     const out_path = tmpPath("trapezist_text_layer_removed_test.pdf");
@@ -4497,7 +4497,7 @@ test "recognized text read again replaces the old, and can be taken off, saved t
 
 test "recognized text in an area keeps the rest of the page's, and comes off alone" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
     const path = tmpPath("trapezist_text_layer_area_test.pdf");
     try writeBlankPdf(io, path, 1);
@@ -4551,7 +4551,7 @@ test "recognized text in an area keeps the rest of the page's, and comes off alo
 
 test "recognized text is retyped unseen in its layer, the rest of it kept" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
     const path = tmpPath("trapezist_text_layer_retype_test.pdf");
     try writeBlankPdf(io, path, 1);
@@ -4590,7 +4590,7 @@ test "recognized text is retyped unseen in its layer, the rest of it kept" {
 
 test "a scanned page is read, and its words found where they show" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
     if (!Document.ocr.built_in) return error.SkipZigTest;
     const data_dir = Document.ocr.dataDir(io) orelse return error.SkipZigTest;
@@ -4673,7 +4673,7 @@ test "a scanned page is read, and its words found where they show" {
 
 test "Files.compare marks replacements, insertions, and removed pages with annotations and outline" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const old_path = tmpPath("trapezist_compare_old.pdf");
@@ -4712,7 +4712,7 @@ test "Files.compare marks replacements, insertions, and removed pages with annot
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
     });
 
-    const ctx = Document.Files.newContext() orelse return error.OutOfMemory;
+    const ctx = Document.Files.newContext(io) orelse return error.OutOfMemory;
     defer Document.freeContext(ctx);
 
     try std.testing.expectError(error.OpenFailed, Document.Files.compare(io, ctx, .{ .path = tmpPath("trapezist_does_not_exist.pdf") }, .{ .path = new_path }, out_path, .{}, null));
@@ -4757,7 +4757,7 @@ test "Files.compare marks replacements, insertions, and removed pages with annot
 
 test "Files.analyze places changes, follows unchanged text across pages, and ignores annotations" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
 
     const old_path = tmpPath("trapezist_analyze_old.pdf");
     const new_path = tmpPath("trapezist_analyze_new.pdf");
@@ -4789,9 +4789,9 @@ test "Files.analyze places changes, follows unchanged text across pages, and ign
         std.fmt.comptimePrint("<< /Type /XObject /Subtype /Form /BBox [0 0 200 20] /Resources << /Font << /F1 5 0 R >> >> /Length {d} >> stream\n{s}\nendstream", .{ note.len, note }),
     });
 
-    const ctx = Document.Files.newContext() orelse return error.OutOfMemory;
+    const ctx = Document.Files.newContext(io) orelse return error.OutOfMemory;
     defer Document.freeContext(ctx);
-    var cmp = try Document.Files.analyze(alloc, ctx, .{ .path = old_path }, .{ .path = new_path }, null);
+    var cmp = try Document.Files.analyze(alloc, io, ctx, .{ .path = old_path }, .{ .path = new_path }, null);
     defer cmp.deinit();
 
     // The cover, "eta" deleted, "nu" inserted; the note's words aren't a change
@@ -4840,7 +4840,7 @@ test "Files.analyze places changes, follows unchanged text across pages, and ign
 
 test "Files.compare joins hyphenated words across line breaks and honors custom Labels" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
 
     const hyph_path = tmpPath("trapezist_compare_hyph.pdf");
@@ -4866,7 +4866,7 @@ test "Files.compare joins hyphenated words across line breaks and honors custom 
         });
     }
 
-    const ctx = Document.Files.newContext() orelse return error.OutOfMemory;
+    const ctx = Document.Files.newContext(io) orelse return error.OutOfMemory;
     defer Document.freeContext(ctx);
 
     const same = try Document.Files.compare(io, ctx, .{ .path = hyph_path }, .{ .path = flat_path }, out_path, .{}, null);
@@ -4898,7 +4898,7 @@ fn testCertificate() !signing.Certificate {
     defer leaf.deinit();
     const file = try signing.TestPki.p12(leaf, &.{}, "secret", 0, true);
     defer std.testing.allocator.free(file);
-    return signing.Certificate.open(file, "secret");
+    return signing.Certificate.open(std.testing.io, file, "secret");
 }
 
 /// A signature in a saved file: its CMS, the bytes its /ByteRange covers, its /SubFilter
@@ -4918,7 +4918,7 @@ const SignedPart = struct {
 fn signedParts(alloc: std.mem.Allocator, io: std.Io, path: [:0]const u8) ![]SignedPart {
     const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, alloc, .limited(16 * 1024 * 1024));
     defer alloc.free(bytes);
-    const ctx = mupdf.Ctx.init(0) orelse return error.OutOfMemory;
+    const ctx = mupdf.Ctx.init(std.testing.io, 0) orelse return error.OutOfMemory;
     defer ctx.deinit();
     const fz = mupdf.context(ctx);
     const pdf = (try mupdf.call(fz, .pdf_open_document, .{path.ptr})) orelse return error.TestUnexpectedResult;
@@ -4959,7 +4959,7 @@ fn freeSignedParts(alloc: std.mem.Allocator, parts: []SignedPart) void {
 test "signing with a certificate saves a PAdES signature over the file, and a second keeps the first" {
     if (comptime !signing.available) return error.SkipZigTest;
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
     const path = tmpPath("trapezist_sign_test.pdf");
     const once = tmpPath("trapezist_sign_test_once.pdf");
@@ -5022,7 +5022,7 @@ test "signing with a certificate saves a PAdES signature over the file, and a se
 
 test "a field added on a page stored turned is drawn upright, in the box as shown" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
     const path = tmpPath("trapezist_field_rotated_test.pdf");
     const saved = tmpPath("trapezist_field_rotated_test_saved.pdf");
@@ -5050,7 +5050,7 @@ test "a field added on a page stored turned is drawn upright, in the box as show
 test "a signature on a page stored turned is drawn upright where it was put" {
     if (comptime !signing.available) return error.SkipZigTest;
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
     const path = tmpPath("trapezist_sign_rotated_test.pdf");
     const signed = tmpPath("trapezist_sign_rotated_test_signed.pdf");
@@ -5092,7 +5092,7 @@ test "a signature on a page stored turned is drawn upright where it was put" {
 test "a signature is checked: intact until a byte it covers changes, and by whose certificate" {
     if (comptime !signing.available) return error.SkipZigTest;
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
     const path = tmpPath("trapezist_check_sig_test.pdf");
     const signed = tmpPath("trapezist_check_sig_test_signed.pdf");
@@ -5133,7 +5133,7 @@ test "a signature is checked: intact until a byte it covers changes, and by whos
 
 test "a signature's preview is drawn at the size of its box" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
     const path = tmpPath("trapezist_sig_preview_test.pdf");
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
@@ -5159,7 +5159,7 @@ test "a signature's preview is drawn at the size of its box" {
 
 test "a signature shows the handwritten signature, the details, or both, each alone filling the box" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
     // A red square as the handwritten signature, taken from a PDF as a PNG
     const pdf_path = tmpPath("trapezist_sig_modes_image.pdf");
@@ -5216,7 +5216,7 @@ test "a handwritten signature takes another ink and keeps its transparency" {
     try std.testing.expectEqualSlices(u8, &.{ 13, 30, 70, 128, 0, 0, 0, 0 }, &two);
 
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
     const pdf_path = tmpPath("trapezist_ink_test.pdf");
     try writeBlankPdf(io, pdf_path, 1);
@@ -5263,7 +5263,7 @@ test "a handwritten signature takes another ink and keeps its transparency" {
 test "an invisible signature shows on no page and checks as any other" {
     if (comptime !signing.available) return error.SkipZigTest;
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
     const path = tmpPath("trapezist_invisible_sig_test.pdf");
     const signed = tmpPath("trapezist_invisible_sig_test_signed.pdf");
@@ -5296,7 +5296,7 @@ test "an invisible signature shows on no page and checks as any other" {
 test "a file is signed into a copy, and signed again keeps the first signature" {
     if (comptime !signing.available) return error.SkipZigTest;
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
     const path = tmpPath("trapezist_sign_file_test.pdf");
     const signed = tmpPath("trapezist_sign_file_test-signed.pdf");
@@ -5327,7 +5327,7 @@ test "a file is signed into a copy, and signed again keeps the first signature" 
 test "a document tells when a certificate signed it, and signing once skips it then" {
     if (comptime !signing.available) return error.SkipZigTest;
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
     const path = tmpPath("trapezist_signed_by_test.pdf");
     const signed = tmpPath("trapezist_signed_by_test-signed.pdf");
@@ -5356,7 +5356,7 @@ test "a document tells when a certificate signed it, and signing once skips it t
 test "only the latest signature is removed, going back to the file before it" {
     if (comptime !signing.available) return error.SkipZigTest;
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
     const path = tmpPath("trapezist_unsign_test.pdf");
     const signed = tmpPath("trapezist_unsign_test-signed.pdf");
@@ -5401,7 +5401,7 @@ test "only the latest signature is removed, going back to the file before it" {
 test "a signature in the file as first saved isn't removable" {
     if (comptime !signing.available) return error.SkipZigTest;
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
     const path = tmpPath("trapezist_unsign_first_test.pdf");
     const signed = tmpPath("trapezist_unsign_first_test-signed.pdf");
@@ -5433,7 +5433,7 @@ test "a signature in the file as first saved isn't removable" {
 test "a signed field isn't deleted, as its signature covers it" {
     if (comptime !signing.available) return error.SkipZigTest;
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
     const path = tmpPath("trapezist_signed_field_delete_test.pdf");
     const signed = tmpPath("trapezist_signed_field_delete_test-signed.pdf");
@@ -5455,7 +5455,7 @@ test "a signed field isn't deleted, as its signature covers it" {
 test "signing fills a signature field the document has, once" {
     if (comptime !signing.available) return error.SkipZigTest;
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
     const path = tmpPath("trapezist_sign_field_test.pdf");
     const signed = tmpPath("trapezist_sign_field_test_signed.pdf");
@@ -5494,7 +5494,7 @@ test "signing fills a signature field the document has, once" {
 test "a signature field added for someone to sign reads as one, and as signed once signed" {
     if (comptime !signing.available) return error.SkipZigTest;
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
     const path = tmpPath("trapezist_add_sig_field_test.pdf");
     const asked = tmpPath("trapezist_add_sig_field_test_asked.pdf");
@@ -5532,7 +5532,7 @@ test "a signature field added for someone to sign reads as one, and as signed on
 test "signing a repaired document writes it whole, unless that would break its signatures" {
     if (comptime !signing.available) return error.SkipZigTest;
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
     const path = tmpPath("trapezist_sign_repair_test.pdf");
     const signed = tmpPath("trapezist_sign_repair_test_signed.pdf");
@@ -5586,7 +5586,7 @@ test "signing a repaired document writes it whole, unless that would break its s
 test "a signature saved with a placeholder is made after, timestamped or not, and intact" {
     if (comptime !signing.available) return error.SkipZigTest;
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
     const path = tmpPath("trapezist_sign_later.pdf");
     const signed = tmpPath("trapezist_sign_later_signed.pdf");
@@ -5632,7 +5632,7 @@ test "a signature saved with a placeholder is made after, timestamped or not, an
 test "a signature stopped leaves no file, though made" {
     if (comptime !signing.available) return error.SkipZigTest;
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
     const path = tmpPath("trapezist_sign_stopped.pdf");
     const signed = tmpPath("trapezist_sign_stopped_signed.pdf");
@@ -5648,16 +5648,16 @@ test "a signature stopped leaves no file, though made" {
     try std.testing.expectError(error.SignFailed, doc.signWithCertificate(0, .invisible, cert, .{ .stop = &stop }, signed));
     try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().statFile(io, signed, .{}));
     // Nor the copy saved beside it, whatever its name
-    var dir = try std.Io.Dir.openDirAbsolute(io, std.fs.path.dirname(signed).?, .{ .iterate = true });
+    var dir = try std.Io.Dir.openDirAbsolute(io, std.Io.Dir.path.dirname(signed).?, .{ .iterate = true });
     defer dir.close(io);
     var it = dir.iterate();
-    while (try it.next(io)) |entry| try std.testing.expect(!std.mem.startsWith(u8, entry.name, std.fs.path.basename(signed)));
+    while (try it.next(io)) |entry| try std.testing.expect(!std.mem.startsWith(u8, entry.name, std.Io.Dir.path.basename(signed)));
 }
 
 test "an issuer the file's DSS keeps makes its signatures' chains, read once for all" {
     if (comptime !signing.available) return error.SkipZigTest;
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
     const path = tmpPath("trapezist_dss.pdf");
     const once = tmpPath("trapezist_dss_once.pdf");
@@ -5667,7 +5667,7 @@ test "an issuer the file's DSS keeps makes its signatures' chains, read once for
 
     const root = try signing.TestPki.issue("DSS Document Root CA", null, "critical,keyCertSign,cRLSign", true);
     defer root.deinit();
-    try signing.trustForTesting(root.cert);
+    try signing.trustForTesting(io, root.cert);
     const middle = try signing.TestPki.issue("DSS Document Intermediate CA", root, "critical,keyCertSign,cRLSign", true);
     defer middle.deinit();
     const leaf = try signing.TestPki.issue("Test Signer", middle, "critical,digitalSignature,nonRepudiation", false);
@@ -5675,7 +5675,7 @@ test "an issuer the file's DSS keeps makes its signatures' chains, read once for
     // Its issuer not carried in the signatures
     const file = try signing.TestPki.p12(leaf, &.{}, "secret", 0, true);
     defer alloc.free(file);
-    const cert = try signing.Certificate.open(file, "secret");
+    const cert = try signing.Certificate.open(std.testing.io, file, "secret");
     defer cert.deinit();
     const signer = try Document.prepareSigner(io, cert);
     defer signing.releaseSigner(signer);

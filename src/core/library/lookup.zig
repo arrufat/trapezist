@@ -37,7 +37,7 @@ pub fn lookUp(allocator: Allocator, io: std.Io, fetch: http.Fetch, id: Identifie
     defer allocator.free(body);
     return switch (source.kind) {
         .doi => parseCrossref(allocator, body),
-        .arxiv => parseArxiv(allocator, body),
+        .arxiv => parseArxiv(allocator, io, body),
     };
 }
 
@@ -112,8 +112,8 @@ pub fn parseCrossref(allocator: Allocator, json: []const u8) Error!Details {
 }
 
 /// arXiv's Atom feed for one paper: https://info.arxiv.org/help/api/user-manual.html
-pub fn parseArxiv(allocator: Allocator, xml: []const u8) Error!Details {
-    const ctx = mupdf.Ctx.init(1024 * 1024) orelse return error.OutOfMemory;
+pub fn parseArxiv(allocator: Allocator, io: std.Io, xml: []const u8) Error!Details {
+    const ctx = mupdf.Ctx.init(io, 1024 * 1024) orelse return error.OutOfMemory;
     defer ctx.deinit();
     const fz = ctx.fz;
     // Namespace prefixes are dropped: arxiv:journal_ref is journal_ref
@@ -253,7 +253,7 @@ test "arXiv's feed gives the title, authors, year and categories" {
         \\  </entry>
         \\</feed>
     ;
-    const d = try parseArxiv(a, xml);
+    const d = try parseArxiv(a, std.testing.io, xml);
     defer d.deinit(a);
     try std.testing.expectEqualStrings("Attention Is All You Need", d.title.?);
     try std.testing.expectEqualStrings("Ashish Vaswani, Noam Shazeer", d.author.?);
@@ -266,7 +266,7 @@ test "arXiv's feed gives the title, authors, year and categories" {
         \\<id>http://arxiv.org/api/errors#incorrect_id_format_for_1234</id><title>Error</title>
         \\</entry></feed>
     ;
-    try std.testing.expectError(error.NotFound, parseArxiv(a, unknown));
+    try std.testing.expectError(error.NotFound, parseArxiv(a, std.testing.io, unknown));
 }
 
 test "a lookup asks Crossref for a DOI and arXiv for its own DOIs" {

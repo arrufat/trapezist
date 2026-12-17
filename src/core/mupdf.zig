@@ -444,35 +444,6 @@ pub const AnnotsInOrder = struct {
     }
 };
 
-/// Lock for MuPDF callbacks, which get no `Io` for an `Io.Mutex`: a pthread mutex, an SRW
-/// lock on Windows, or nothing on WASI, which has one thread. Needs no deinit
-pub const Mutex = struct {
-    impl: Impl = .{},
-
-    const windows = std.os.windows;
-    const Impl = switch (builtin.os.tag) {
-        .windows => windows.SRWLOCK,
-        .wasi => struct {},
-        else => std.c.pthread_mutex_t,
-    };
-
-    pub fn lock(m: *Mutex) void {
-        switch (builtin.os.tag) {
-            .windows => windows.ntdll.RtlAcquireSRWLockExclusive(&m.impl),
-            .wasi => {},
-            else => _ = std.c.pthread_mutex_lock(&m.impl),
-        }
-    }
-
-    pub fn unlock(m: *Mutex) void {
-        switch (builtin.os.tag) {
-            .windows => windows.ntdll.RtlReleaseSRWLockExclusive(&m.impl),
-            .wasi => {},
-            else => _ = std.c.pthread_mutex_unlock(&m.impl),
-        }
-    }
-};
-
 /// A MuPDF context for one thread. The root owns the locks shared with its clones
 /// (allocation, resource store, glyphs)
 pub const Ctx = struct {
@@ -481,17 +452,18 @@ pub const Ctx = struct {
     locks: ?*Locks,
 
     const Locks = struct {
-        mutexes: [c.FZ_LOCK_MAX]Mutex = @splat(.{}),
+        io: std.Io,
+        mutexes: [c.FZ_LOCK_MAX]std.Io.Mutex = @splat(.init),
         fz: c.fz_locks_context = undefined,
 
         fn lock(user: ?*anyopaque, i: c_int) callconv(.c) void {
             const locks: *Locks = @ptrCast(@alignCast(user));
-            locks.mutexes[@intCast(i)].lock();
+            locks.mutexes[@intCast(i)].lockUncancelable(locks.io);
         }
 
         fn unlock(user: ?*anyopaque, i: c_int) callconv(.c) void {
             const locks: *Locks = @ptrCast(@alignCast(user));
-            locks.mutexes[@intCast(i)].unlock();
+            locks.mutexes[@intCast(i)].unlock(locks.io);
         }
     };
 
@@ -509,9 +481,9 @@ pub const Ctx = struct {
 
     /// A root context for all document types, its store capped at `max_store` bytes (0 for
     /// MuPDF's default). Free with `deinit`
-    pub fn init(max_store: usize) ?*Ctx {
+    pub fn init(io: std.Io, max_store: usize) ?*Ctx {
         const locks = gpa.create(Locks) catch return null;
-        locks.* = .{};
+        locks.* = .{ .io = io };
         locks.fz = .{ .user = locks, .lock = Locks.lock, .unlock = Locks.unlock };
         const store = if (max_store > 0) max_store else c.FZ_STORE_DEFAULT;
         const fz = c.fz_new_context_imp(null, &locks.fz, store, version) orelse {

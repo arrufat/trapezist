@@ -233,7 +233,7 @@ pub fn writeRead(allocator: Allocator, io: Io, path: [:0]const u8, changes: []co
         @field(after, name) = null;
     }
     after.year = null;
-    const ctx = mupdf.Ctx.init(probe_store) orelse return error.OutOfMemory;
+    const ctx = mupdf.Ctx.init(io, probe_store) orelse return error.OutOfMemory;
     defer ctx.deinit();
     try readArchived(allocator, ctx.fz, path, kind, &after);
     return after;
@@ -287,7 +287,7 @@ fn readArchived(allocator: Allocator, fz: *mupdf.Context, path: [:0]const u8, ki
 
 /// `changes` into an EPUB or a CBZ, the archive written again beside it and moved over it
 fn writeArchived(allocator: Allocator, io: Io, path: [:0]const u8, kind: Archived, changes: []const Change) WriteError!void {
-    const ctx = mupdf.Ctx.init(probe_store) orelse return error.OutOfMemory;
+    const ctx = mupdf.Ctx.init(io, probe_store) orelse return error.OutOfMemory;
     defer ctx.deinit();
     var d: Details = .{};
     defer d.deinit(allocator);
@@ -641,7 +641,7 @@ test "a year is read from a date as written" {
 
 test "a PDF's details are probed, written back into it and read again" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     const path = tests.tmpPath("trapezist_library_pdf_test.pdf");
     const content = "BT /F1 12 Tf 72 700 Td (doi:10.1234/abcd.5678) Tj ET";
     var buf: [128]u8 = undefined;
@@ -701,7 +701,7 @@ test "a PDF's details are probed, written back into it and read again" {
 
 test "writing to a signed PDF appends to it, leaving the signed bytes as they were" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     const path = tests.tmpPath("trapezist_library_signed_test.pdf");
     try tests.writePdf(io, path, &.{
         "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /SigFlags 3 >> >>",
@@ -732,7 +732,7 @@ test "writing to a signed PDF appends to it, leaving the signed bytes as they we
 
 test "an EPUB's details come from its package, every author and subject" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     const path = tests.tmpPath("trapezist_library_epub_test.epub");
     try tests.writeEpub(io, path,
         \\<dc:title>Ç'est la vie</dc:title><dc:creator> Anna Müller </dc:creator><dc:creator>Ben Ng</dc:creator>
@@ -751,7 +751,7 @@ test "an EPUB's details come from its package, every author and subject" {
 
 test "an EPUB's details are written into its package, the rest of the book kept" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     const path = tests.tmpPath("trapezist_library_epub_write_test.epub");
     try tests.writeEpub(io, path,
         \\<dc:title>Old</dc:title><dc:creator>A</dc:creator><dc:creator>B</dc:creator><dc:subject>Fiction</dc:subject><dc:date>1999</dc:date>
@@ -797,7 +797,7 @@ test "an EPUB's details are written into its package, the rest of the book kept"
 
 test "what a write returns is what probing the file says after it" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     const path = tests.tmpPath("trapezist_library_write_read_test.epub");
     try tests.writeEpub(io, path,
         \\<dc:title>Old</dc:title><dc:creator>A</dc:creator><dc:date>1999</dc:date>
@@ -827,7 +827,7 @@ test "what a write returns is what probing the file says after it" {
 
 test "a comic's details are written into its ComicInfo.xml, made if missing" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     const path = tests.tmpPath("trapezist_library_comic_write_test.cbz");
     const png = "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0aIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\x0d\x0a\x2d\xb4\x00\x00\x00\x00IEND\xaeB`\x82";
     try tests.writeZip(io, path, &.{.{ "001.png", png }});
@@ -859,7 +859,7 @@ test "a comic's details are written into its ComicInfo.xml, made if missing" {
 
 test "a comic's details come from its ComicInfo.xml" {
     const alloc = std.testing.allocator;
-    const io = std.Io.Threaded.global_single_threaded.io();
+    const io = std.testing.io;
     const path = tests.tmpPath("trapezist_library_comic_test.cbz");
     // A 1×1 PNG
     const png = "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0aIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\x0d\x0a\x2d\xb4\x00\x00\x00\x00IEND\xaeB`\x82";

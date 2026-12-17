@@ -30,11 +30,11 @@ pub fn territoryOf(country: []const u8) ?usize {
     return null;
 }
 
-var lock: mupdf.Mutex = .{};
+var lock: std.Io.Mutex = .init;
 /// Held while the list of lists is fetched, so it is fetched once
-var lotl_lock: mupdf.Mutex = .{};
+var lotl_lock: std.Io.Mutex = .init;
 /// Held while a territory loads, so another thread asking for it waits
-var territory_locks: [territories.len]mupdf.Mutex = @splat(.{});
+var territory_locks: [territories.len]std.Io.Mutex = @splat(.init);
 /// Territories loaded, or tried, this process
 var tried: std.StaticBitSet(territories.len) = .empty;
 /// Where each territory's list is, from the list of lists once it was read this process
@@ -43,9 +43,9 @@ var dir_buf: [1024]u8 = undefined;
 var dir_len: usize = 0;
 
 /// Keep fetched lists in `dir`; none are kept until set
-pub fn setCacheDir(dir: []const u8) void {
-    lock.lock();
-    defer lock.unlock();
+pub fn setCacheDir(io: std.Io, dir: []const u8) void {
+    lock.lockUncancelable(io);
+    defer lock.unlock(io);
     if (dir.len > dir_buf.len) return;
     @memcpy(dir_buf[0..dir.len], dir);
     dir_len = dir.len;
@@ -54,35 +54,35 @@ pub fn setCacheDir(dir: []const u8) void {
 /// `territory`'s authorities, PEM, to `on_pem`: cached if fresh, else fetched, else
 /// cached stale. Once a process; waits while another thread loads it.
 pub fn load(allocator: Allocator, fz: *mc.fz_context, online: Online, territory: usize, on_pem: anytype) @typeInfo(@TypeOf(on_pem)).@"fn".return_type.? {
-    territory_locks[territory].lock();
-    defer territory_locks[territory].unlock();
+    const io = online.io;
+    territory_locks[territory].lock(io) catch return;
+    defer territory_locks[territory].unlock(io);
 
     var local_dir: [dir_buf.len]u8 = undefined;
     var local_len: usize = 0;
     {
-        lock.lock();
-        defer lock.unlock();
+        lock.lockUncancelable(io);
+        defer lock.unlock(io);
         if (tried.isSet(territory)) return;
         local_len = dir_len;
         @memcpy(local_dir[0..local_len], dir_buf[0..local_len]);
     }
 
-    const io = online.io;
     var path_buf: [dir_buf.len + 16]u8 = undefined;
     const path = if (local_len > 0) std.fmt.bufPrint(&path_buf, "{s}/eu-{s}.pem", .{ local_dir[0..local_len], territories[territory] }) catch unreachable else null;
     if (path) |p| if (fresh(io, p)) if (read(io, allocator, p)) |pem| {
         defer allocator.free(pem);
-        try on_pem(pem);
-        markTried(territory);
+        try on_pem(io, pem);
+        markTried(io, territory);
         return;
     };
     if (fetch(allocator, fz, online, territory)) |got| {
         if (got) |pem| {
             defer allocator.free(pem);
             if (path) |p| keep(io, p, pem);
-            try on_pem(pem);
+            try on_pem(io, pem);
         }
-        markTried(territory);
+        markTried(io, territory);
         return;
     } else |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
@@ -91,15 +91,15 @@ pub fn load(allocator: Allocator, fz: *mc.fz_context, online: Online, territory:
     }
     if (path) |p| if (read(io, allocator, p)) |pem| {
         defer allocator.free(pem);
-        try on_pem(pem);
+        try on_pem(io, pem);
     };
-    markTried(territory);
+    markTried(io, territory);
 }
 
 /// `territory` loaded, or tried: not again this process
-fn markTried(territory: usize) void {
-    lock.lock();
-    defer lock.unlock();
+fn markTried(io: std.Io, territory: usize) void {
+    lock.lockUncancelable(io);
+    defer lock.unlock(io);
     tried.set(territory);
 }
 
@@ -121,8 +121,8 @@ fn keep(io: std.Io, path: []const u8, pem: []const u8) void {
 
 fn fetch(allocator: Allocator, fz: *mc.fz_context, online: Online, territory: usize) !?[]u8 {
     const url = blk: {
-        lotl_lock.lock();
-        defer lotl_lock.unlock();
+        try lotl_lock.lock(online.io);
+        defer lotl_lock.unlock(online.io);
         if (list_urls == null) {
             const lotl = try online.fetch(online.io, allocator, lotl_url, null);
             defer allocator.free(lotl);
@@ -239,7 +239,7 @@ pub fn testLists(allocator: Allocator, url: []const u8, b64: []const u8) !struct
 }
 
 test "a list's granted qualified authorities are read, each as PEM" {
-    const ctx = mupdf.Ctx.init(0) orelse return error.OutOfMemory;
+    const ctx = mupdf.Ctx.init(std.testing.io, 0) orelse return error.OutOfMemory;
     defer ctx.deinit();
     const fz = mupdf.context(ctx);
     const b64 = "QUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJD";

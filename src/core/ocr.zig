@@ -119,10 +119,10 @@ pub fn languages(allocator: Allocator, io: Io, data_dir: []const u8) ![][:0]u8 {
 }
 
 /// MuPDF's Tesseract hands Leptonica one allocator for the whole process
-var one_at_a_time: mupdf.Mutex = .{};
+var one_at_a_time: Io.Mutex = .init;
 
 /// Read the text `dl` shows, on a worker's context; waits for any other page being read
-pub fn recognize(allocator: Allocator, ctx: *mupdf.Ctx, dl: *mc.fz_display_list, opts: Options) !Page {
+pub fn recognize(allocator: Allocator, io: Io, ctx: *mupdf.Ctx, dl: *mc.fz_display_list, opts: Options) !Page {
     if (comptime !built_in) return error.Unsupported;
     if (opts.cancel) |flag| if (flag.load(.monotonic)) return error.Canceled;
     const fz = mupdf.context(ctx);
@@ -153,8 +153,8 @@ pub fn recognize(allocator: Allocator, ctx: *mupdf.Ctx, dl: *mc.fz_display_list,
     const dev = try mupdf.call(fz, .fz_new_ocr_device, .{ target, ctm, area, 0, opts.language.ptr, opts.data_dir.ptr, &progress, cancel });
     defer mc.fz_drop_device(fz, dev);
     const run = blk: {
-        one_at_a_time.lock();
-        defer one_at_a_time.unlock();
+        one_at_a_time.lock(io) catch return error.Canceled;
+        defer one_at_a_time.unlock(io);
         if (opts.cancel) |flag| if (flag.load(.monotonic)) return error.Canceled;
         break :blk runDevice(fz, dl, dev, target, ctm, mc.fz_transform_rect(area, ctm));
     };
@@ -289,7 +289,7 @@ test "words level with each other make a line, one further left starts the next"
 }
 
 test "a span read through tpz_text_span_info is the one MuPDF made" {
-    const ctx = mupdf.Ctx.init(0) orelse return error.OutOfMemory;
+    const ctx = mupdf.Ctx.init(std.testing.io, 0) orelse return error.OutOfMemory;
     defer ctx.deinit();
     const fz = mupdf.context(ctx);
     const font = try mupdf.call(fz, .fz_new_base14_font, .{"Courier"});
