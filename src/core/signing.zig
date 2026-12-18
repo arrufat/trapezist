@@ -288,7 +288,7 @@ pub const Certificate = struct {
 
     /// From the bytes of a PKCS#12 file; an empty `password` also tries none at all, as
     /// files exported without one may have either
-    pub fn open(io: std.Io, bytes: []const u8, password: [:0]const u8) Error!Certificate {
+    pub fn open(bytes: []const u8, password: [:0]const u8) Error!Certificate {
         if (comptime !available) return error.Unavailable;
         defer ssl.ERR_clear_error();
         var p: [*c]const u8 = bytes.ptr;
@@ -308,7 +308,7 @@ pub const Certificate = struct {
         var chain: ?*X509Stack = null;
         if (ssl.PKCS12_parse(p12, pass, &key, &leaf, &chain) != 1) {
             // Older exports encrypt with RC2 or single DES, which only the legacy provider has
-            if (!loadLegacy(io) or ssl.PKCS12_parse(p12, pass, &key, &leaf, &chain) != 1) return error.Unreadable;
+            if (!loadLegacy() or ssl.PKCS12_parse(p12, pass, &key, &leaf, &chain) != 1) return error.Unreadable;
         }
         errdefer if (key) |k| ssl.EVP_PKEY_free(k);
         errdefer if (leaf) |l| ssl.X509_free(l);
@@ -594,7 +594,7 @@ pub const Stored = struct {
 
 /// Check `der`, a detached CMS signature, against what `in` reads: MuPDF's stream over a
 /// signature's byte range, read through, not into memory
-pub fn check(allocator: Allocator, io: std.Io, fz: *mc.fz_context, der: []const u8, in: *mc.fz_stream, opts: CheckOptions) Error!Check {
+pub fn check(allocator: Allocator, fz: *mc.fz_context, der: []const u8, in: *mc.fz_stream, opts: CheckOptions) Error!Check {
     if (comptime !available) return error.Unavailable;
     defer ssl.ERR_clear_error();
     // Read up to its own length: the rest of the field is padding
@@ -602,7 +602,7 @@ pub fn check(allocator: Allocator, io: std.Io, fz: *mc.fz_context, der: []const 
     defer ssl.CMS_ContentInfo_free(cms);
 
     var reader: StreamBio = .{ .fz = fz, .in = in };
-    const bio = try reader.open(io);
+    const bio = try reader.open();
     defer _ = ssl.BIO_free(bio);
     const verified = ssl.CMS_verify(cms, null, null, bio, null, ssl.CMS_BINARY | ssl.CMS_NO_SIGNER_CERT_VERIFY) == 1;
     const intact = verified and !reader.failed;
@@ -613,7 +613,7 @@ pub fn check(allocator: Allocator, io: std.Io, fz: *mc.fz_context, der: []const 
     const info = try certInfo(allocator, leaf);
     errdefer info.deinit(allocator);
     const si = firstSignerInfo(cms).?;
-    const stamp = try timestampOf(allocator, io, si);
+    const stamp = try timestampOf(allocator, si);
     errdefer if (stamp) |t| allocator.free(t.server);
     const at = if (stamp) |t| if (t.holds) t.time else null else null;
     const untrusted = certs orelse try stack.new();
@@ -622,7 +622,7 @@ pub fn check(allocator: Allocator, io: std.Io, fz: *mc.fz_context, der: []const 
         _ = ssl.X509_up_ref(x);
         stack.push(untrusted, x) catch {};
     };
-    const checked = try trustOf(io, leaf, untrusted, at);
+    const checked = try trustOf(leaf, untrusted, at);
     var trust = checked.trust;
     var chain = checked.chain;
     defer if (chain) |ch| stack.freeX509s(ch);
@@ -630,7 +630,7 @@ pub fn check(allocator: Allocator, io: std.Io, fz: *mc.fz_context, der: []const 
         if (chain) |ch| if (try trustListed(allocator, fz, online, ch)) {
             stack.freeX509s(ch);
             chain = null;
-            const rechecked = try trustOf(io, leaf, untrusted, at);
+            const rechecked = try trustOf(leaf, untrusted, at);
             trust = rechecked.trust;
             chain = rechecked.chain;
         };
@@ -672,10 +672,10 @@ const TrustCheck = struct { trust: Trust, chain: ?*X509Stack };
 
 /// Whether `leaf` leads to a trusted root, through `certs`, and is in its time at `at`,
 /// seconds since 1970, else now, together with the chain built; caller frees `chain`
-fn trustOf(io: std.Io, leaf: *X509, certs: ?*X509Stack, at: ?i64) Error!TrustCheck {
+fn trustOf(leaf: *X509, certs: ?*X509Stack, at: ?i64) Error!TrustCheck {
     const ctx = ssl.X509_STORE_CTX_new() orelse return error.OutOfMemory;
     defer ssl.X509_STORE_CTX_free(ctx);
-    if (ssl.X509_STORE_CTX_init(ctx, try trustStore(io), leaf, certs) != 1) return error.OutOfMemory;
+    if (ssl.X509_STORE_CTX_init(ctx, try trustStore(), leaf, certs) != 1) return error.OutOfMemory;
     if (at) |t| ssl.X509_VERIFY_PARAM_set_time(ssl.X509_STORE_CTX_get0_param(ctx), @intCast(t));
     const trust: Trust = if (ssl.X509_verify_cert(ctx) == 1) .trusted else switch (ssl.X509_STORE_CTX_get_error(ctx)) {
         ssl.X509_V_ERR_CERT_HAS_EXPIRED => .expired,
@@ -710,8 +710,8 @@ fn trustListed(allocator: Allocator, fz: *mc.fz_context, online: Online, chain: 
 }
 
 /// Trust the authorities in `pem`, for `trusted_lists.load`
-fn addToTrustStore(io: std.Io, pem: []const u8) Error!void {
-    try addCerts(try trustStore(io), pem);
+fn addToTrustStore(pem: []const u8) Error!void {
+    try addCerts(try trustStore(), pem);
 }
 
 // ---- Revocation: OCSP (RFC 6960) and CRLs, kept in the signature as Acrobat does ----
@@ -752,7 +752,7 @@ const Archive = struct {
 /// The revocation status of `cert`'s chain, asked online, as an archive to keep; null if
 /// no issuer answers. Adds the issuers found to `cert`'s chain.
 fn keepRevocation(allocator: Allocator, online: Online, cert: *Certificate) SignerError!struct { archive: ?[]u8, failed: bool } {
-    const chain = try chainOf(online.io, cert.leaf, cert.chain);
+    const chain = try chainOf(cert.leaf, cert.chain);
     defer stack.freeX509s(chain);
     try carryIssuers(cert, chain);
     var owned: std.ArrayList([]u8) = .empty;
@@ -811,10 +811,10 @@ fn carryIssuers(cert: *Certificate, chain: *X509Stack) Error!void {
 
 /// `leaf` and its issuers as far as they're found, trusted or not; free with
 /// `stack.freeX509s`
-fn chainOf(io: std.Io, leaf: *X509, untrusted: ?*X509Stack) Error!*X509Stack {
+fn chainOf(leaf: *X509, untrusted: ?*X509Stack) Error!*X509Stack {
     const ctx = ssl.X509_STORE_CTX_new() orelse return error.OutOfMemory;
     defer ssl.X509_STORE_CTX_free(ctx);
-    if (ssl.X509_STORE_CTX_init(ctx, try trustStore(io), leaf, untrusted) != 1) return error.OutOfMemory;
+    if (ssl.X509_STORE_CTX_init(ctx, try trustStore(), leaf, untrusted) != 1) return error.OutOfMemory;
     _ = ssl.X509_verify_cert(ctx);
     ssl.ERR_clear_error();
     return ssl.X509_STORE_CTX_get1_chain(ctx) orelse error.OutOfMemory;
@@ -1313,7 +1313,7 @@ fn ownDer(allocator: Allocator, out: [*c]u8, len: c_int, comptime fail: anytype)
 }
 
 /// The timestamp of signature `si`; null if it has none, or one that can't be read
-fn timestampOf(allocator: Allocator, io: std.Io, si: *ssl.CMS_SignerInfo) Error!?Timestamp {
+fn timestampOf(allocator: Allocator, si: *ssl.CMS_SignerInfo) Error!?Timestamp {
     const i = ssl.CMS_unsigned_get_attr_by_NID(si, ssl.NID_id_smime_aa_timeStampToken, -1);
     if (i < 0) return null;
     const value = ssl.X509_ATTRIBUTE_get0_type(ssl.CMS_unsigned_get_attr(si, i), 0) orelse return null;
@@ -1327,7 +1327,7 @@ fn timestampOf(allocator: Allocator, io: std.Io, si: *ssl.CMS_SignerInfo) Error!
     return .{
         .time = epochSeconds(ssl.TS_TST_INFO_get_time(tst)),
         .server = try serverName(allocator, token),
-        .holds = try tokenHolds(io, token, tst, si),
+        .holds = try tokenHolds(token, tst, si),
     };
 }
 
@@ -1343,7 +1343,7 @@ fn serverName(allocator: Allocator, token: *ssl.PKCS7) Error![:0]u8 {
 }
 
 /// Whether `token` is intact over the value of signature `si` and signed by a trusted server
-fn tokenHolds(io: std.Io, token: *ssl.PKCS7, tst: *ssl.TS_TST_INFO, si: *ssl.CMS_SignerInfo) Error!bool {
+fn tokenHolds(token: *ssl.PKCS7, tst: *ssl.TS_TST_INFO, si: *ssl.CMS_SignerInfo) Error!bool {
     var obj: ?*const ssl.ASN1_OBJECT = null;
     ssl.X509_ALGOR_get0(&obj, null, null, ssl.TS_MSG_IMPRINT_get_algo(ssl.TS_TST_INFO_get_msg_imprint(tst)));
     const md = ssl.EVP_get_digestbyobj(obj) orelse return false;
@@ -1352,7 +1352,7 @@ fn tokenHolds(io: std.Io, token: *ssl.PKCS7, tst: *ssl.TS_TST_INFO, si: *ssl.CMS
     var len: c_uint = 0;
     if (ssl.EVP_Digest(value.ptr, value.len, &digest, &len, md, null) != 1) return false;
 
-    const store = try trustStore(io);
+    const store = try trustStore();
     const ctx = ssl.TS_VERIFY_CTX_new() orelse return error.OutOfMemory;
     defer ssl.TS_VERIFY_CTX_free(ctx);
     // The context frees both
@@ -1371,24 +1371,25 @@ fn tokenHolds(io: std.Io, token: *ssl.PKCS7, tst: *ssl.TS_TST_INFO, si: *ssl.CMS
     return ssl.TS_RESP_verify_token(ctx, token) == 1;
 }
 
-var trust_lock: std.Io.Mutex = .init;
-var trust_store: ?*ssl.X509_STORE = null;
-var stream_method: ?*ssl.BIO_METHOD = null;
+// Made once a process, the first to publish one keeping it: a thread that raced it frees
+// its own
+var trust_store: std.atomic.Value(?*ssl.X509_STORE) = .init(null);
+var stream_method: std.atomic.Value(?*ssl.BIO_METHOD) = .init(null);
 
 /// What signatures are trusted by: the system's roots, for any purpose, as OpenSSL finds
 /// them, and the EU Trusted Lists' authorities fetched, which are mostly not roots. Kept
 /// for the process's life.
-fn trustStore(io: std.Io) Error!*ssl.X509_STORE {
-    trust_lock.lockUncancelable(io);
-    defer trust_lock.unlock(io);
-    if (trust_store) |s| return s;
+fn trustStore() Error!*ssl.X509_STORE {
+    if (trust_store.load(.acquire)) |s| return s;
     const s = ssl.X509_STORE_new() orelse return error.OutOfMemory;
-    errdefer ssl.X509_STORE_free(s);
     // Without system roots nothing is trusted, which checking then says
     _ = ssl.X509_STORE_set_default_paths(s);
     // A chain may end at a listed authority
     _ = ssl.X509_STORE_set_flags(s, ssl.X509_V_FLAG_PARTIAL_CHAIN);
-    trust_store = s;
+    if (trust_store.cmpxchgStrong(null, s, .acq_rel, .acquire)) |other| {
+        ssl.X509_STORE_free(s);
+        return other.?;
+    }
     return s;
 }
 
@@ -1411,8 +1412,8 @@ fn addCerts(store: *ssl.X509_STORE, pem: []const u8) Error!void {
 }
 
 /// Trust `x` as a root, beside the system's
-pub fn trustForTesting(io: std.Io, x: *X509) Error!void {
-    if (ssl.X509_STORE_add_cert(try trustStore(io), x) != 1) return error.OutOfMemory;
+pub fn trustForTesting(x: *X509) Error!void {
+    if (ssl.X509_STORE_add_cert(try trustStore(), x) != 1) return error.OutOfMemory;
 }
 
 /// An OpenSSL source reading a MuPDF stream
@@ -1422,20 +1423,21 @@ const StreamBio = struct {
     /// MuPDF couldn't read all of it
     failed: bool = false,
 
-    fn open(self: *StreamBio, io: std.Io) Error!*ssl.BIO {
-        const bio = ssl.BIO_new(try method(io)) orelse return error.OutOfMemory;
+    fn open(self: *StreamBio) Error!*ssl.BIO {
+        const bio = ssl.BIO_new(try method()) orelse return error.OutOfMemory;
         ssl.BIO_set_data(bio, self);
         ssl.BIO_set_init(bio, 1);
         return bio;
     }
 
-    fn method(io: std.Io) Error!*ssl.BIO_METHOD {
-        trust_lock.lockUncancelable(io);
-        defer trust_lock.unlock(io);
-        if (stream_method) |m| return m;
+    fn method() Error!*ssl.BIO_METHOD {
+        if (stream_method.load(.acquire)) |m| return m;
         const m = ssl.BIO_meth_new(ssl.BIO_get_new_index() | ssl.BIO_TYPE_SOURCE_SINK, "fz_stream") orelse return error.OutOfMemory;
         _ = ssl.BIO_meth_set_read_ex(m, read);
-        stream_method = m;
+        if (stream_method.cmpxchgStrong(null, m, .acq_rel, .acquire)) |other| {
+            ssl.BIO_meth_free(m);
+            return other.?;
+        }
         return m;
     }
 
@@ -1817,16 +1819,21 @@ const stack = struct {
     }
 };
 
-var legacy_state: enum { unloaded, loaded, missing } = .unloaded;
+const LegacyState = enum(u8) { unloaded, loaded, missing };
+var legacy_state: std.atomic.Value(LegacyState) = .init(.unloaded);
 
 /// Load OpenSSL's legacy provider once a process; false if it isn't installed
-fn loadLegacy(io: std.Io) bool {
-    trust_lock.lockUncancelable(io);
-    defer trust_lock.unlock(io);
-    if (legacy_state == .unloaded) {
-        legacy_state = if (ssl.OSSL_PROVIDER_try_load(null, "legacy", 1) != null) .loaded else .missing;
+fn loadLegacy() bool {
+    const state = legacy_state.load(.acquire);
+    if (state != .unloaded) return state == .loaded;
+    // Providers count their loads, so a thread that raced another unloads its own
+    const provider = ssl.OSSL_PROVIDER_try_load(null, "legacy", 1);
+    const mine: LegacyState = if (provider != null) .loaded else .missing;
+    if (legacy_state.cmpxchgStrong(.unloaded, mine, .acq_rel, .acquire)) |other| {
+        if (provider) |p| _ = ssl.OSSL_PROVIDER_unload(p);
+        return other == .loaded;
     }
-    return legacy_state == .loaded;
+    return mine == .loaded;
 }
 
 // ---- Tests ----
@@ -2004,11 +2011,11 @@ test "a PKCS#12 file opens with its password, and says whose it is" {
     const file = try TestPki.p12(leaf, &.{}, "secret", 0, true);
     defer std.testing.allocator.free(file);
 
-    try std.testing.expectError(error.WrongPassword, Certificate.open(std.testing.io, file, "wrong"));
-    try std.testing.expectError(error.WrongPassword, Certificate.open(std.testing.io, file, ""));
-    try std.testing.expectError(error.NotPkcs12, Certificate.open(std.testing.io, "%PDF-1.7 not a certificate", "secret"));
+    try std.testing.expectError(error.WrongPassword, Certificate.open(file, "wrong"));
+    try std.testing.expectError(error.WrongPassword, Certificate.open(file, ""));
+    try std.testing.expectError(error.NotPkcs12, Certificate.open("%PDF-1.7 not a certificate", "secret"));
 
-    const cert = try Certificate.open(std.testing.io, file, "secret");
+    const cert = try Certificate.open(file, "secret");
     defer cert.deinit();
     const info = try cert.info(std.testing.allocator);
     defer info.deinit(std.testing.allocator);
@@ -2025,7 +2032,7 @@ test "a certificate with given name and surnames apart is shown by them" {
     defer leaf.deinit();
     const file = try TestPki.p12(leaf, &.{}, "secret", 0, true);
     defer std.testing.allocator.free(file);
-    const cert = try Certificate.open(std.testing.io, file, "secret");
+    const cert = try Certificate.open(file, "secret");
     defer cert.deinit();
     const info = try cert.info(std.testing.allocator);
     defer info.deinit(std.testing.allocator);
@@ -2045,7 +2052,7 @@ test "a PKCS#12 file without a password opens with an empty one" {
     defer leaf.deinit();
     const file = try TestPki.p12(leaf, &.{}, "", 0, true);
     defer std.testing.allocator.free(file);
-    const cert = try Certificate.open(std.testing.io, file, "");
+    const cert = try Certificate.open(file, "");
     cert.deinit();
 }
 
@@ -2055,7 +2062,7 @@ test "a PKCS#12 file of certificates alone has no key to sign with" {
     defer leaf.deinit();
     const file = try TestPki.p12(leaf, &.{}, "secret", 0, false);
     defer std.testing.allocator.free(file);
-    try std.testing.expectError(error.NoKey, Certificate.open(std.testing.io, file, "secret"));
+    try std.testing.expectError(error.NoKey, Certificate.open(file, "secret"));
 }
 
 test "a certificate only for encryption isn't for signing" {
@@ -2064,7 +2071,7 @@ test "a certificate only for encryption isn't for signing" {
     defer leaf.deinit();
     const file = try TestPki.p12(leaf, &.{}, "secret", 0, true);
     defer std.testing.allocator.free(file);
-    const cert = try Certificate.open(std.testing.io, file, "secret");
+    const cert = try Certificate.open(file, "secret");
     defer cert.deinit();
     const info = try cert.info(std.testing.allocator);
     defer info.deinit(std.testing.allocator);
@@ -2073,12 +2080,12 @@ test "a certificate only for encryption isn't for signing" {
 
 test "an older PKCS#12 file, encrypted with RC2, opens through the legacy provider" {
     if (comptime !available) return error.SkipZigTest;
-    if (!loadLegacy(std.testing.io)) return error.SkipZigTest;
+    if (!loadLegacy()) return error.SkipZigTest;
     const leaf = try TestPki.issue("Test", null, "digitalSignature", false);
     defer leaf.deinit();
     const file = TestPki.p12(leaf, &.{}, "secret", ssl.NID_pbe_WithSHA1And40BitRC2_CBC, true) catch return error.SkipZigTest;
     defer std.testing.allocator.free(file);
-    const cert = try Certificate.open(std.testing.io, file, "secret");
+    const cert = try Certificate.open(file, "secret");
     cert.deinit();
 }
 
@@ -2086,14 +2093,14 @@ test "an older PKCS#12 file, encrypted with RC2, opens through the legacy provid
 fn checkOver(fz: *mc.fz_context, sig: []const u8, data: []const u8) !Check {
     const stm = try mupdf.call(fz, .fz_open_memory, .{ data.ptr, data.len });
     defer mc.fz_drop_stream(fz, stm);
-    return check(std.testing.allocator, std.testing.io, fz, sig, stm, .{});
+    return check(std.testing.allocator, fz, sig, stm, .{});
 }
 
 /// As `checkOver`, as `opts` says
 fn checkOverWith(fz: *mc.fz_context, sig: []const u8, data: []const u8, opts: CheckOptions) !Check {
     const stm = try mupdf.call(fz, .fz_open_memory, .{ data.ptr, data.len });
     defer mc.fz_drop_stream(fz, stm);
-    return check(std.testing.allocator, std.testing.io, fz, sig, stm, opts);
+    return check(std.testing.allocator, fz, sig, stm, opts);
 }
 
 /// A signature by `leaf`, issued by `issuers`, over `data`
@@ -2105,7 +2112,7 @@ fn testSignature(leaf: TestPki.Issued, issuers: []const *X509, data: []const u8)
 fn testSignatureWith(leaf: TestPki.Issued, issuers: []const *X509, opts: TestSigning, data: []const u8) ![]u8 {
     const file = try TestPki.p12(leaf, issuers, "secret", 0, true);
     defer std.testing.allocator.free(file);
-    const cert = try Certificate.open(std.testing.io, file, "secret");
+    const cert = try Certificate.open(file, "secret");
     defer cert.deinit();
     return testSign(cert, opts, data, null);
 }
@@ -2242,7 +2249,7 @@ test "a timestamp says when a signature was made, so its certificate is judged t
     try TestPki.forTimestamping(server, root);
     const leaf = try TestPki.issue("Test Signer", root, "critical,digitalSignature,nonRepudiation", false);
     defer leaf.deinit();
-    try trustForTesting(std.testing.io, root.cert);
+    try trustForTesting(root.cert);
     TestNet.server = server;
     defer TestNet.server = null;
 
@@ -2310,7 +2317,7 @@ test "a signature is made without its timestamp when the server fails, which the
     defer leaf.deinit();
     const file = try TestPki.p12(leaf, &.{}, "secret", 0, true);
     defer std.testing.allocator.free(file);
-    const cert = try Certificate.open(std.testing.io, file, "secret");
+    const cert = try Certificate.open(file, "secret");
     defer cert.deinit();
     var failed = false;
     const sig = try testSign(cert, .{ .online = .{ .io = std.testing.io, .fetch = TestNet.down }, .url = TestNet.tsa_url }, data, &failed);
@@ -2336,7 +2343,7 @@ const RevocationPki = struct {
         errdefer leaf.deinit();
         try TestPki.backdate(leaf, root, 3 * std.time.s_per_day);
         try TestPki.withIssuerUrls(leaf, root, ocsp, crl);
-        try trustForTesting(std.testing.io, root.cert);
+        try trustForTesting(root.cert);
         TestNet.ocsp_signer = root;
         return .{ .root = root, .leaf = leaf };
     }
@@ -2578,7 +2585,7 @@ test "a signature's certificate is trusted through its issuers, while in its tim
     defer leaf.deinit();
     const sig = try testSignature(leaf, &.{ ca.cert, root.cert }, data);
     defer std.testing.allocator.free(sig);
-    try trustForTesting(std.testing.io, root.cert);
+    try trustForTesting(root.cert);
     const trusted = try checkOver(fz, sig, data);
     defer trusted.deinit(std.testing.allocator);
     try std.testing.expectEqual(Trust.trusted, trusted.trust);
@@ -2608,7 +2615,7 @@ test "a signature is trusted through an issuing authority trusted on its own, as
     // The signature carries its root, which isn't trusted
     const sig = try testSignature(leaf, &.{ ca.cert, root.cert }, data);
     defer std.testing.allocator.free(sig);
-    try trustForTesting(std.testing.io, ca.cert);
+    try trustForTesting(ca.cert);
     const result = try checkOver(fz, sig, data);
     defer result.deinit(std.testing.allocator);
     try std.testing.expectEqual(Trust.trusted, result.trust);
@@ -2673,7 +2680,7 @@ test "a signature signs what it reads, as PAdES, with the issuers" {
     defer leaf.deinit();
     const file = try TestPki.p12(leaf, &.{root.cert}, "secret", 0, true);
     defer std.testing.allocator.free(file);
-    const cert = try Certificate.open(std.testing.io, file, "secret");
+    const cert = try Certificate.open(file, "secret");
     defer cert.deinit();
 
     // More than one read's worth
@@ -2709,7 +2716,7 @@ test "MuPDF's signer names the holder for the signature's appearance" {
     defer leaf.deinit();
     const file = try TestPki.p12(leaf, &.{}, "secret", 0, true);
     defer std.testing.allocator.free(file);
-    const cert = try Certificate.open(std.testing.io, file, "secret");
+    const cert = try Certificate.open(file, "secret");
     defer cert.deinit();
     const ctx = mupdf.Ctx.init(std.testing.io, 0) orelse return error.OutOfMemory;
     defer ctx.deinit();

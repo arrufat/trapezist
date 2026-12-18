@@ -72,7 +72,7 @@ pub fn load(allocator: Allocator, fz: *mc.fz_context, online: Online, territory:
     const path = if (local_len > 0) std.fmt.bufPrint(&path_buf, "{s}/eu-{s}.pem", .{ local_dir[0..local_len], territories[territory] }) catch unreachable else null;
     if (path) |p| if (fresh(io, p)) if (read(io, allocator, p)) |pem| {
         defer allocator.free(pem);
-        try on_pem(io, pem);
+        try on_pem(pem);
         markTried(io, territory);
         return;
     };
@@ -80,7 +80,7 @@ pub fn load(allocator: Allocator, fz: *mc.fz_context, online: Online, territory:
         if (got) |pem| {
             defer allocator.free(pem);
             if (path) |p| keep(io, p, pem);
-            try on_pem(io, pem);
+            try on_pem(pem);
         }
         markTried(io, territory);
         return;
@@ -91,7 +91,7 @@ pub fn load(allocator: Allocator, fz: *mc.fz_context, online: Online, territory:
     }
     if (path) |p| if (read(io, allocator, p)) |pem| {
         defer allocator.free(pem);
-        try on_pem(io, pem);
+        try on_pem(pem);
     };
     markTried(io, territory);
 }

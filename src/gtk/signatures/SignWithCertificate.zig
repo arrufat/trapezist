@@ -440,7 +440,7 @@ fn unlock(state: *State, password: [:0]const u8, quietly: bool) void {
     const path = state.path orelse return;
     const contents = std.Io.Dir.cwd().readFileAlloc(state.window.io, path, gpa, .limited(16 << 20)) catch return setStatus(state, tr("The certificate file can't be read"), null, true);
     defer gpa.free(contents);
-    const cert = signing.Certificate.open(state.window.io, contents, password) catch |err| {
+    const cert = signing.Certificate.open(contents, password) catch |err| {
         if (quietly and err == error.WrongPassword) return;
         return setStatus(state, switch (err) {
             error.WrongPassword => tr("Wrong password"),

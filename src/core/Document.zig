@@ -1443,7 +1443,7 @@ pub fn listSignatures(self: *Document, allocator: Allocator) ![]Signature {
 
 /// Null for none checked; the file's own DSS is read for `checking.stored`
 fn readSignatures(self: *Document, allocator: Allocator, checking: ?signing.CheckOptions) ![]Signature {
-    return self.read(self.root_ctx, Read.signatures, .{ allocator, self.io, checking }) catch |e| switch (e) {
+    return self.read(self.root_ctx, Read.signatures, .{ allocator, checking }) catch |e| switch (e) {
         error.OutOfMemory => e,
         error.MuPdf => self.fail(error.SignaturesFailed),
     };

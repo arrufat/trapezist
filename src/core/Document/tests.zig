@@ -4898,7 +4898,7 @@ fn testCertificate() !signing.Certificate {
     defer leaf.deinit();
     const file = try signing.TestPki.p12(leaf, &.{}, "secret", 0, true);
     defer std.testing.allocator.free(file);
-    return signing.Certificate.open(std.testing.io, file, "secret");
+    return signing.Certificate.open(file, "secret");
 }
 
 /// A signature in a saved file: its CMS, the bytes its /ByteRange covers, its /SubFilter
@@ -5667,7 +5667,7 @@ test "an issuer the file's DSS keeps makes its signatures' chains, read once for
 
     const root = try signing.TestPki.issue("DSS Document Root CA", null, "critical,keyCertSign,cRLSign", true);
     defer root.deinit();
-    try signing.trustForTesting(io, root.cert);
+    try signing.trustForTesting(root.cert);
     const middle = try signing.TestPki.issue("DSS Document Intermediate CA", root, "critical,keyCertSign,cRLSign", true);
     defer middle.deinit();
     const leaf = try signing.TestPki.issue("Test Signer", middle, "critical,digitalSignature,nonRepudiation", false);
@@ -5675,7 +5675,7 @@ test "an issuer the file's DSS keeps makes its signatures' chains, read once for
     // Its issuer not carried in the signatures
     const file = try signing.TestPki.p12(leaf, &.{}, "secret", 0, true);
     defer alloc.free(file);
-    const cert = try signing.Certificate.open(std.testing.io, file, "secret");
+    const cert = try signing.Certificate.open(file, "secret");
     defer cert.deinit();
     const signer = try Document.prepareSigner(io, cert);
     defer signing.releaseSigner(signer);
