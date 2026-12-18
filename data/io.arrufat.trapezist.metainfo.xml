@@ -66,6 +66,21 @@
   </branding>
 
   <releases>
+    <release version="0.5.0" date="2026-12-19">
+      <description>
+        <p>Sign with certificates and smart cards, open documents in tabs, and keep a library of your documents.</p>
+        <ul>
+          <li>Sign PDFs with certificate files or smart cards, with timestamps and long-term validation</li>
+          <li>Check signatures against the EU Trusted Lists, and remove the latest signature</li>
+          <li>Place handwritten and certificate signatures on the page, and manage them in Preferences</li>
+          <li>Open documents in tabs, and move a tab to a window of its own</li>
+          <li>A collection of every document in your library folders, browsed folder by folder</li>
+          <li>Edit documents' details, fill them from a DOI or arXiv identifier, and rename files from them</li>
+          <li>Download OCR languages when needed, also in the Flatpak</li>
+          <li>Uses much less memory with several documents and tabs open</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.4.0" date="2026-12-12">
       <description>
         <p>Compare PDFs, recognize text on scanned pages, and build and fill forms.</p>
