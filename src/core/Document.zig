@@ -497,18 +497,29 @@ const PageTables = struct {
     }
 };
 
-/// The document and its lock
+/// The document and its lock, recursive because calls within an undo step relock it
 const Doc = struct {
     fz: *mc.fz_document,
-    io: Io,
     mutex: Io.Mutex = .init,
+    /// Holding thread (0 for none) and recursion depth
+    owner: std.atomic.Value(std.Thread.Id) = .init(0),
+    depth: u32 = 0,
 
-    fn lock(d: *Doc) void {
-        d.mutex.lockUncancelable(d.io);
+    fn lock(d: *Doc, io: Io) void {
+        const me = std.Thread.getCurrentId();
+        // Only this thread can have set the owner to itself
+        if (d.owner.load(.monotonic) != me) {
+            d.mutex.lockUncancelable(io);
+            d.owner.store(me, .monotonic);
+        }
+        d.depth += 1;
     }
 
-    fn unlock(d: *Doc) void {
-        d.mutex.unlock(d.io);
+    fn unlock(d: *Doc, io: Io) void {
+        d.depth -= 1;
+        if (d.depth > 0) return;
+        d.owner.store(0, .monotonic);
+        d.mutex.unlock(io);
     }
 
     fn pdf(d: *const Doc, fz: *mc.fz_context) ?*mc.pdf_document {
@@ -654,7 +665,7 @@ fn openFor(
         .allocator = allocator,
         .io = io,
         .root_ctx = root_ctx,
-        .doc = .{ .fz = info.doc, .io = io },
+        .doc = .{ .fz = info.doc },
         .display_lists = .{ .allocator = allocator, .io = io },
         .page_sizes = tables.sizes,
         .page_links = tables.links,
@@ -688,8 +699,8 @@ fn fail(self: *Document, err: anytype) @TypeOf(err) {
 
 /// Run `f` as undo step `name`, or merged into the last one; abandoned on failure
 fn editStep(self: *Document, name: [*:0]const u8, merge: bool, err: anytype, comptime f: anytype, args: anytype) (@TypeOf(err) || error{NotPdf})!EditResult(f) {
-    self.doc.lock();
-    defer self.doc.unlock();
+    self.doc.lock(self.io);
+    defer self.doc.unlock(self.io);
     const fz = mupdf.context(self.root_ctx);
     const ed = try self.editor();
     const pdf = ed.pdf;
@@ -722,8 +733,8 @@ fn needPdf(self: *Document) error{NotPdf}!*mc.pdf_document {
 /// `f(fz, pdf, args...)` under the document lock; on failure, keeps the message and
 /// returns `err`
 fn withPdf(self: *Document, err: anytype, comptime f: anytype, args: anytype) (@TypeOf(err) || error{NotPdf})!void {
-    self.doc.lock();
-    defer self.doc.unlock();
+    self.doc.lock(self.io);
+    defer self.doc.unlock(self.io);
     const pdf = try self.needPdf();
     @call(.auto, f, .{ mupdf.context(self.root_ctx), pdf } ++ args) catch return self.fail(err);
 }
@@ -749,8 +760,8 @@ fn readerOf(ctx: *mupdf.Ctx, doc: *mc.fz_document) Read {
 
 /// `f(reader, args...)` under the document lock
 fn read(self: *Document, ctx: *mupdf.Ctx, comptime f: anytype, args: anytype) @typeInfo(@TypeOf(f)).@"fn".return_type.? {
-    self.doc.lock();
-    defer self.doc.unlock();
+    self.doc.lock(self.io);
+    defer self.doc.unlock(self.io);
     return @call(.auto, f, .{self.reader(ctx)} ++ args);
 }
 
@@ -832,8 +843,8 @@ pub fn title(self: *Document, buf: []u8) ?[]const u8 {
 /// `key` is "info:Author"…
 pub fn setMetadata(self: *Document, key: [*:0]const u8, value: [:0]const u8) !void {
     {
-        self.doc.lock();
-        defer self.doc.unlock();
+        self.doc.lock(self.io);
+        defer self.doc.unlock(self.io);
         mupdf.call(mupdf.context(self.root_ctx), .fz_set_metadata, .{ self.doc.fz, key, value.ptr }) catch return error.MetadataFailed;
     }
     if (std.mem.eql(u8, std.mem.span(key), "info:ModDate")) self.mod_date_set = true;
@@ -914,8 +925,8 @@ fn freeOutline(allocator: Allocator, items: []const OutlineItem) void {
 /// Load and cache the document's Table of Contents (main thread).
 pub fn getOutline(self: *Document) []const OutlineItem {
     if (self.outline) |cached| return cached;
-    self.doc.lock();
-    defer self.doc.unlock();
+    self.doc.lock(self.io);
+    defer self.doc.unlock(self.io);
     self.outline = self.readOutline() catch &.{};
     return self.outline.?;
 }
@@ -1118,8 +1129,8 @@ pub fn removeTextLayers(self: *Document, pages: []const usize) !usize {
 
 /// Whether Recognize Text laid text over any of `pages`
 pub fn hasTextLayers(self: *Document, pages: []const usize) !bool {
-    self.doc.lock();
-    defer self.doc.unlock();
+    self.doc.lock(self.io);
+    defer self.doc.unlock(self.io);
     const ed = try self.editor();
     for (pages) |p| if (ed.hasTextLayer(p) catch return self.fail(error.PagesFailed)) return true;
     return false;
@@ -1140,8 +1151,8 @@ pub fn removeTextLayerIn(self: *Document, page: usize, area: SelectionRect) !boo
 /// Whether text Recognize Text laid over page `page` shows inside `area`
 pub fn hasTextLayerIn(self: *Document, page: usize, area: SelectionRect) !bool {
     if (!self.isPdf() or page >= self.pageCount()) return false;
-    self.doc.lock();
-    defer self.doc.unlock();
+    self.doc.lock(self.io);
+    defer self.doc.unlock(self.io);
     const ed = try self.editor();
     return ed.hasTextLayerIn(page, area) catch return self.fail(error.PagesFailed);
 }
@@ -1149,8 +1160,8 @@ pub fn hasTextLayerIn(self: *Document, page: usize, area: SelectionRect) !bool {
 /// Whether any page has text Recognize Text laid over it
 pub fn hasAnyTextLayer(self: *Document) !bool {
     if (!self.isPdf()) return false;
-    self.doc.lock();
-    defer self.doc.unlock();
+    self.doc.lock(self.io);
+    defer self.doc.unlock(self.io);
     const ed = try self.editor();
     for (0..self.pageCount()) |p| if (ed.hasTextLayer(p) catch return self.fail(error.PagesFailed)) return true;
     return false;
@@ -1480,8 +1491,8 @@ pub fn freeSignatures(allocator: Allocator, items: []const Signature) void {
 /// As clicking its check box; only rendering changes
 pub fn toggleLayer(self: *Document, index: usize) !void {
     {
-        self.doc.lock();
-        defer self.doc.unlock();
+        self.doc.lock(self.io);
+        defer self.doc.unlock(self.io);
         const pdf = try self.needPdf();
         mupdf.call(mupdf.context(self.root_ctx), .pdf_toggle_layer_config_ui, .{ pdf, @as(c_int, @intCast(index)) }) catch return error.LayerFailed;
     }
@@ -2215,8 +2226,8 @@ pub fn isEncrypted(self: *Document) bool {
 }
 
 pub fn hasUnsavedChanges(self: *Document) bool {
-    self.doc.lock();
-    defer self.doc.unlock();
+    self.doc.lock(self.io);
+    defer self.doc.unlock(self.io);
     const pdf = self.doc.pdf(self.root_ctx.fz) orelse return false;
     return mc.pdf_has_unsaved_changes(mupdf.context(self.root_ctx), pdf) != 0;
 }
@@ -2227,8 +2238,8 @@ pub fn isSigned(self: *Document) bool {
 }
 
 pub fn canSaveIncrementally(self: *Document) bool {
-    self.doc.lock();
-    defer self.doc.unlock();
+    self.doc.lock(self.io);
+    defer self.doc.unlock(self.io);
     const pdf = self.doc.pdf(self.root_ctx.fz) orelse return false;
     return (mupdf.call(mupdf.context(self.root_ctx), .pdf_can_be_saved_incrementally, .{pdf}) catch 0) != 0;
 }
@@ -2341,8 +2352,8 @@ pub const UndoState = struct { current: c_int, steps: c_int };
 
 pub fn undoState(self: *Document) UndoState {
     var st: UndoState = .{ .current = 0, .steps = 0 };
-    self.doc.lock();
-    defer self.doc.unlock();
+    self.doc.lock(self.io);
+    defer self.doc.unlock(self.io);
     const pdf = self.doc.pdf(self.root_ctx.fz) orelse return st;
     st.current = mc.pdf_undoredo_state(mupdf.context(self.root_ctx), pdf, &st.steps);
     return st;
@@ -2418,8 +2429,8 @@ fn undoStep(fz: *mc.fz_context, pdf: *mc.pdf_document, redo_it: bool) mupdf.Erro
 }
 
 fn recountPages(self: *Document) mupdf.Error!usize {
-    self.doc.lock();
-    defer self.doc.unlock();
+    self.doc.lock(self.io);
+    defer self.doc.unlock(self.io);
     return @intCast(try mupdf.call(mupdf.context(self.root_ctx), .fz_count_pages, .{self.doc.fz}));
 }
 
@@ -2536,8 +2547,8 @@ fn refreshPages(self: *Document, map: ?[]?usize, turned: []const usize) Allocato
 
     const count: c_int = @intCast(self.recountPages() catch self.pageCount());
     const tables = blk: {
-        self.doc.lock();
-        defer self.doc.unlock();
+        self.doc.lock(self.io);
+        defer self.doc.unlock(self.io);
         break :blk PageTables.load(self.allocator, self.reader(self.root_ctx), count, false, .reading);
     } catch |err| switch (err) {
         error.OutOfMemory => {
@@ -2799,8 +2810,8 @@ pub fn cropPagesTo(self: *Document, pages: []const usize, boxes: []const ?geomet
 
 /// Owned
 pub fn croppedPages(self: *Document, allocator: std.mem.Allocator) ![]bool {
-    self.doc.lock();
-    defer self.doc.unlock();
+    self.doc.lock(self.io);
+    defer self.doc.unlock(self.io);
     const ed = try self.editor();
     const cropped = try allocator.alloc(bool, self.pageCount());
     errdefer allocator.free(cropped);
@@ -2813,8 +2824,8 @@ pub fn contentBox(self: *Document, page: usize) !?geometry.RectPt {
     if (page >= self.pageCount()) return error.NoSuchPage;
     const fz = mupdf.context(self.root_ctx);
     const area = blk: {
-        self.doc.lock();
-        defer self.doc.unlock();
+        self.doc.lock(self.io);
+        defer self.doc.unlock(self.io);
         break :blk (try self.editor()).pageArea(page) catch return self.fail(error.PagesFailed);
     };
     const dl = self.displayList(self.root_ctx, page, false) orelse return self.fail(error.PagesFailed);
@@ -3475,8 +3486,8 @@ pub fn moveAnnotToPage(self: *Document, src_page: usize, obj_num: i32, dst_page:
 
 /// One-page PDF for the clipboard, pasteable into any document. Caller owns it.
 pub fn copyAnnot(self: *Document, allocator: Allocator, page_index: usize, obj_num: i32) ![]u8 {
-    self.doc.lock();
-    defer self.doc.unlock();
+    self.doc.lock(self.io);
+    defer self.doc.unlock(self.io);
     return (try self.editor()).clipAnnot(allocator, page_index, obj_num) catch |e| switch (e) {
         error.OutOfMemory => e,
         error.MuPdf => self.fail(error.CopyFailed),
@@ -3485,8 +3496,8 @@ pub fn copyAnnot(self: *Document, allocator: Allocator, page_index: usize, obj_n
 
 /// Unhides the previous one
 fn hideAnnot(self: *Document, annot: ?AnnotRef) void {
-    self.doc.lock();
-    defer self.doc.unlock();
+    self.doc.lock(self.io);
+    defer self.doc.unlock(self.io);
     self.unhideAnnot();
     const a = annot orelse return;
     const r = self.reader(self.root_ctx);
@@ -3829,8 +3840,8 @@ pub fn signPrepared(self: *Document, page_index: usize, target: SignTarget, cert
     // The signature locks fields on other pages too
     if (opts.lock_fields) self.editedAll() else self.edited(page_index);
     defer {
-        self.doc.lock();
-        defer self.doc.unlock();
+        self.doc.lock(self.io);
+        defer self.doc.unlock(self.io);
         if (self.needPdf()) |pdf| pdf.disallow_new_increments = 0 else |_| {}
     }
     self.save(dest_path_z, incremental) catch |e| return keepOom(e, error.SaveFailed);
@@ -3940,8 +3951,8 @@ fn touchModDate(self: *Document) void {
     if (!self.mod_date_set) self.setDate("info:ModDate", now) catch {};
     const modified = self.date("info:ModDate") orelse now;
 
-    self.doc.lock();
-    defer self.doc.unlock();
+    self.doc.lock(self.io);
+    defer self.doc.unlock(self.io);
     const fz = mupdf.context(self.root_ctx);
     const pdf = self.needPdf() catch return;
     // Folded into the last undo step, never one of its own, nor turning the journal on
@@ -3981,8 +3992,8 @@ pub fn exportBegin(self: *Document, path_z: [:0]const u8, to: Files.Conversion) 
 
 /// Includes annotations
 pub fn exportPage(self: *Document, ex: Export, page_index: usize) !void {
-    self.doc.lock();
-    defer self.doc.unlock();
+    self.doc.lock(self.io);
+    defer self.doc.unlock(self.io);
     ex.page(mupdf.context(self.root_ctx), self.doc.fz, page_index) catch return self.fail(error.ExportFailed);
 }
 
