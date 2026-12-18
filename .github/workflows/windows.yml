@@ -39,14 +39,48 @@ jobs:
           pacboy: >-
             gtk4:p
             libadwaita:p
-            libmupdf:p
             openssl:p
             pkgconf:p
             librsvg:p
             adwaita-icon-theme:p
+            gcc:p
+            tesseract-ocr:p
+            leptonica:p
+          install: >-
+            make
+            curl
+            tar
 
       # Uses build.zig.zon's minimum_zig_version
       - uses: mlugg/setup-zig@v2
+
+      # Build MuPDF with Tesseract OCR enabled (MSYS2's libmupdf omits it)
+      - name: Build MuPDF with Tesseract
+        run: |
+          set -euo pipefail
+          curl -fsSL -o mupdf-1.28.7-source.tar.gz https://mupdf.com/downloads/archive/mupdf-1.28.7-source.tar.gz
+          echo "4052527c5064dc15033f8c2d842665afd409be520c9f52945ef703e5dec9d3ea  mupdf-1.28.7-source.tar.gz" | sha256sum -c -
+          tar xf mupdf-1.28.7-source.tar.gz
+          cd mupdf-1.28.7-source
+          make -j"$(nproc)" build=release shared=yes prefix=/ucrt64 \
+            USE_SYSTEM_FREETYPE=yes USE_SYSTEM_HARFBUZZ=yes USE_SYSTEM_ZLIB=yes \
+            USE_SYSTEM_LIBJPEG=yes USE_SYSTEM_BROTLI=yes \
+            HAVE_LEPTONICA=yes HAVE_TESSERACT=yes \
+            install-libs
+          install -d /ucrt64/lib/pkgconfig
+          cat > /ucrt64/lib/pkgconfig/mupdf.pc <<'EOF'
+          prefix=/ucrt64
+          libdir=${prefix}/lib
+          includedir=${prefix}/include
+
+          Name: mupdf
+          Description: MuPDF
+          Version: 1.28.7
+          Libs: -L${libdir} -lmupdf
+          Cflags: -I${includedir}
+          EOF
+          cd ..
+          rm -rf mupdf-1.28.7-source mupdf-1.28.7-source.tar.gz
 
       # Zig ignores libX.dll.a and would link static libX.a; as X.lib it finds the import library first
       - name: Name the import libraries for Zig
