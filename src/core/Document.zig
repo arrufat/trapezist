@@ -497,28 +497,16 @@ const PageTables = struct {
     }
 };
 
-/// The document and its lock, recursive because calls within an undo step relock it
+/// The document and its lock
 const Doc = struct {
     fz: *mc.fz_document,
     mutex: Io.Mutex = .init,
-    /// Holding thread (0 for none) and recursion depth
-    owner: std.atomic.Value(std.Thread.Id) = .init(0),
-    depth: u32 = 0,
 
     fn lock(d: *Doc, io: Io) void {
-        const me = std.Thread.getCurrentId();
-        // Only this thread can have set the owner to itself
-        if (d.owner.load(.monotonic) != me) {
-            d.mutex.lockUncancelable(io);
-            d.owner.store(me, .monotonic);
-        }
-        d.depth += 1;
+        d.mutex.lockUncancelable(io);
     }
 
     fn unlock(d: *Doc, io: Io) void {
-        d.depth -= 1;
-        if (d.depth > 0) return;
-        d.owner.store(0, .monotonic);
         d.mutex.unlock(io);
     }
 
