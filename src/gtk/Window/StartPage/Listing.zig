@@ -75,8 +75,9 @@ pub const Row = struct {
 source: Source,
 /// Set in `connect`
 owner: *StartPage = undefined,
-/// Children: "items", "empty"
+/// Holds `stack`; a GtkOverlay so its layout manager re-presents popovers that resize
 root: *c.GtkWidget,
+/// Children: "items", "empty"
 stack: *c.GtkStack,
 /// "covers", "list", "no-matches", inside "items"
 layouts: *c.GtkStack,
@@ -216,9 +217,12 @@ pub fn create(source: Source) Listing {
     _ = c.gtk_stack_add_named(stack, items_box, "items");
     _ = c.gtk_stack_add_named(stack, cast(*c.GtkWidget, empty), "empty");
 
+    const root = c.gtk_overlay_new().?;
+    c.gtk_overlay_set_child(cast(*c.GtkOverlay, root), cast(*c.GtkWidget, stack));
+
     return .{
         .source = source,
-        .root = cast(*c.GtkWidget, stack),
+        .root = root,
         .stack = stack,
         .layouts = layouts,
         .banner = cast(*c.AdwBanner, banner),
