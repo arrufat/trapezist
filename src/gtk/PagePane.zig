@@ -16,7 +16,7 @@ const draw = @import("draw.zig");
 const ui = @import("ui.zig");
 const cast = ui.cast;
 
-const CACHE_BYTES: usize = 128 * 1024 * 1024;
+const CACHE_BYTES: usize = 48 * 1024 * 1024;
 /// Pages rendered beyond those on screen, each way
 const PREFETCH_PAGES: usize = 2;
 
@@ -74,7 +74,7 @@ pub fn create(allocator: std.mem.Allocator, io: std.Io, doc: *Document, dark: bo
     _ = c.g_object_ref_sink(self.root);
     errdefer c.g_object_unref(self.root);
     try self.layout.setPages(doc.page_sizes);
-    self.renderer = try Renderer.init(allocator, io, doc, &onRenderedIdle, self);
+    self.renderer = try Renderer.init(allocator, io, doc, 2, &onRenderedIdle, self);
     return self;
 }
 

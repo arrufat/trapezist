@@ -5709,3 +5709,68 @@ test "an issuer the file's DSS keeps makes its signatures' chains, read once for
     defer Document.freeSignatures(alloc, after);
     for (after) |sig| try std.testing.expectEqual(signing.Trust.trusted, sig.check.?.trust);
 }
+
+test "shrinkMemory drops transient caches while keeping rendering and undo working" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    var err_buf: [256]u8 = @splat(0);
+    const path = tmpPath("trapezist_shrink_memory.pdf");
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    try writeBlankPdf(io, path, 2);
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    const ctx = doc.cloneContext() orelse return error.OutOfMemory;
+    defer Document.freeContext(ctx);
+    const before = doc.renderPage(ctx, 0, 1.0, 0, false, null, true) orelse return error.RenderFailed;
+    defer before.deinit();
+    _ = try doc.addNote(0, 72, 72, .{ 1.0, 0.9, 0.2 }, "kept note");
+    try std.testing.expect(doc.canUndo());
+
+    doc.shrinkMemory();
+
+    const after = doc.renderPage(ctx, 0, 1.0, 0, false, null, true) orelse return error.RenderFailed;
+    defer after.deinit();
+    try std.testing.expectEqual(before.width, after.width);
+    try std.testing.expectEqual(before.height, after.height);
+    try std.testing.expect(doc.canUndo());
+    _ = try doc.undo();
+    try std.testing.expect(!doc.canUndo());
+}
+
+test "hasAnyTextLayer cache tracks add, undo, redo, and remove" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    var err_buf: [256]u8 = @splat(0);
+    const path = tmpPath("trapezist_text_layer_cache.pdf");
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    try writeBlankPdf(io, path, 2);
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    try std.testing.expectEqual(@as(?bool, null), doc.has_text_layer);
+    try std.testing.expect(!try doc.hasAnyTextLayer());
+    try std.testing.expectEqual(@as(?bool, false), doc.has_text_layer);
+
+    const words = [_]Document.ocr.Word{
+        .{ .box = .{ .x0 = 72, .y0 = 100, .x1 = 120, .y1 = 120 }, .text = &.{ 'H', 'i' } },
+    };
+    const lines = [_]Document.ocr.Line{.{ .box = .{ .x0 = 72, .y0 = 100, .x1 = 120, .y1 = 120 }, .words = &words }};
+    try doc.addTextLayers(&.{.{ .page_index = 0, .lines = &lines }});
+    try std.testing.expectEqual(@as(?bool, true), doc.has_text_layer);
+    try std.testing.expect(try doc.hasAnyTextLayer());
+
+    _ = try doc.undo();
+    try std.testing.expectEqual(@as(?bool, null), doc.has_text_layer);
+    try std.testing.expect(!try doc.hasAnyTextLayer());
+
+    _ = try doc.redo();
+    try std.testing.expectEqual(@as(?bool, null), doc.has_text_layer);
+    try std.testing.expect(try doc.hasAnyTextLayer());
+
+    _ = try doc.removeTextLayers(&.{0});
+    try std.testing.expectEqual(@as(?bool, null), doc.has_text_layer);
+    try std.testing.expect(!try doc.hasAnyTextLayer());
+}

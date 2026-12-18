@@ -678,11 +678,11 @@ fn review(self: *Tools) void {
     if (w.doc != null) if (w.tab.session.path) |open_path| if (std.mem.eql(u8, open_path, new)) {
         return w.comparing.start(old, self.passwordOf(0));
     };
-    const target = if (w.doc == null) w else Window.create(w.allocator, w.io, cast(*c.AdwApplication, c.gtk_window_get_application(self.parentWindow()))) catch {
-        return w.showToast(tr("Couldn't open the PDF"));
-    };
+    const new_win = if (w.doc != null) w.tabs.newWindow() orelse return w.showToast(tr("Couldn't open the PDF")) else null;
+    const target = new_win orelse w;
     target.comparing.expect(old, self.passwordOf(0), new);
     target.tab.session.openUnlocked(new, self.passwordOf(1));
+    if (new_win) |nw| nw.reveal();
 }
 
 /// Write the report of comparing `old` with `new`, the open document
@@ -1028,11 +1028,10 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
                 const body = i18n.print(&buf, tr("The text of “%s” and “%s” is the same. No report was saved."), names);
                 return dialogs.showMessage(self.parent(), tr("No Differences"), body.ptr);
             }
-            const target = if (w.doc != null)
-                Window.create(w.allocator, w.io, cast(*c.AdwApplication, c.gtk_window_get_application(self.parentWindow()))) catch w
-            else
-                w;
+            const new_win = if (w.doc != null) w.tabs.newWindow() else null;
+            const target = new_win orelse w;
             target.tab.session.open(job.dest);
+            if (new_win) |nw| nw.reveal();
             const total = job.compare_summary.totalChanges();
             if (total == 0) {
                 // Pages added or removed without text

@@ -20,7 +20,7 @@ const cast = ui.cast;
 
 /// How long the selection stays on a card before its document opens
 const SETTLE_MS = 200;
-const THUMB_CACHE_BYTES = 64 * 1024 * 1024;
+const THUMB_CACHE_BYTES = 16 * 1024 * 1024;
 
 sidebar: *Sidebar,
 thumbs: ui.TextureCache,
@@ -169,7 +169,7 @@ fn onOpened(userdata: ?*anyopaque, path: [:0]const u8, opened: ?*Document) void 
 
 fn show(self: *Preview, doc: *Document, path: [:0]const u8) void {
     const w = self.window();
-    const renderer = Renderer.init(w.allocator, w.io, doc, &onRenderedIdle, self) catch {
+    const renderer = Renderer.init(w.allocator, w.io, doc, 1, &onRenderedIdle, self) catch {
         doc.deinit();
         return;
     };
@@ -198,7 +198,10 @@ fn close(self: *Preview, update_ui: bool) void {
     if (self.renderer) |r| r.deinit();
     self.renderer = null;
     self.thumbs.clear();
-    if (self.doc) |d| d.deinit();
+    if (self.doc) |d| {
+        d.deinit();
+        ui.trimHeap();
+    }
     self.doc = null;
     if (self.path) |p| allocator.free(p);
     self.path = null;

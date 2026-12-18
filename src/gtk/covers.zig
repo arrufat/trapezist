@@ -51,6 +51,14 @@ pub fn version(io: std.Io, path: []const u8, picture: Picture) i64 {
     return modified(io, filePath(&buf, path, picture) orelse return 0) orelse 0;
 }
 
+/// Whether `path`'s cached `picture` already exists and is at least as new as `path`
+pub fn isFresh(io: std.Io, path: []const u8, picture: Picture) bool {
+    const pic_mtime = version(io, path, picture);
+    if (pic_mtime == 0) return false;
+    const doc_mtime = modified(io, path) orelse return false;
+    return pic_mtime >= doc_mtime;
+}
+
 /// When any picture was last kept or deleted, by whichever process: they are renamed into
 /// their folder, changing its time
 pub fn dirVersion(io: std.Io) i64 {

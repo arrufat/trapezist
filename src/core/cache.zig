@@ -111,6 +111,21 @@ pub fn PageCache(comptime Handle: type, comptime releaseFn: fn (Handle) void) ty
             self.entries = moved;
         }
 
+        /// Drop every entry whose `scale_key` is not `keep`, freeing its handle
+        pub fn dropOtherScales(self: *Self, keep: u32) void {
+            var i: usize = 0;
+            while (i < self.entries.count()) {
+                if (self.entries.keys()[i].scale_key != keep) self.removeAt(i) else i += 1;
+            }
+        }
+
+        fn removeAt(self: *Self, i: usize) void {
+            const removed = self.entries.values()[i];
+            releaseFn(removed.handle);
+            self.used_bytes -= removed.byte_size;
+            self.entries.swapRemoveAt(i);
+        }
+
         /// Whether `key` has an up-to-date rendering; if not, it should be (re-)rendered.
         pub fn hasFresh(self: *const Self, key: CacheKey) bool {
             const entry = self.entries.getPtr(key) orelse return false;
@@ -182,10 +197,7 @@ pub fn PageCache(comptime Handle: type, comptime releaseFn: fn (Handle) void) ty
                         return a.last_used < b.last_used;
                     }
                 }.lessThan).?;
-                const removed = vals[oldest_idx];
-                releaseFn(removed.handle);
-                self.used_bytes -= removed.byte_size;
-                self.entries.swapRemoveAt(oldest_idx);
+                self.removeAt(oldest_idx);
             }
         }
     };
@@ -304,4 +316,21 @@ test "PageCache remapPages moves renderings with their pages, stale, and drops t
     cache.remapPages(null);
     try std.testing.expectEqual(@as(usize, 0), cache.entries.count());
     try std.testing.expectEqual(@as(usize, 3), test_freed_count);
+}
+
+test "PageCache dropOtherScales frees non-matching scales and keeps matching entries" {
+    test_freed_count = 0;
+    const Cache = PageCache(usize, mockRelease);
+    var cache = Cache.init(std.testing.allocator, 1000);
+    defer cache.deinit();
+    try cache.put(.{ .page_index = 0, .scale_key = 100 }, 1, 10);
+    try cache.put(.{ .page_index = 1, .scale_key = 200 }, 2, 20);
+    try cache.put(.{ .page_index = 2, .scale_key = 100 }, 3, 30);
+
+    cache.dropOtherScales(100);
+    try std.testing.expectEqual(@as(usize, 1), test_freed_count);
+    try std.testing.expectEqual(@as(usize, 40), cache.used_bytes);
+    try std.testing.expectEqual(@as(?usize, 1), cache.get(.{ .page_index = 0, .scale_key = 100 }));
+    try std.testing.expectEqual(@as(?usize, null), cache.get(.{ .page_index = 1, .scale_key = 200 }));
+    try std.testing.expectEqual(@as(?usize, 3), cache.get(.{ .page_index = 2, .scale_key = 100 }));
 }

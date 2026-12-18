@@ -64,10 +64,12 @@ stopping: bool = false,
 
 workers: Io.Group = .init,
 
+/// Rendering on half the CPUs, at least two, but no more than `max_workers`
 pub fn init(
     allocator: Allocator,
     io: Io,
     doc: *Document,
+    max_workers: usize,
     notify_fn: NotifyFn,
     notify_userdata: ?*anyopaque,
 ) !*Renderer {
@@ -83,7 +85,7 @@ pub fn init(
     };
 
     const cpu_count = std.Thread.getCpuCount() catch 4;
-    const worker_count = std.math.clamp(cpu_count / 2, 2, 4);
+    const worker_count = @min(max_workers, @max(cpu_count / 2, 2));
 
     errdefer {
         self.mutex.lockUncancelable(self.io);

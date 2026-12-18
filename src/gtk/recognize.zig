@@ -32,9 +32,7 @@ var cache_dir: ?[:0]const u8 = null;
 pub fn probe(io: std.Io) void {
     app_io = io;
     cache_dir = std.fmt.bufPrintSentinel(&cache_dir_buf, "{s}/trapezist/tessdata", .{std.mem.span(c.g_get_user_cache_dir())}, 0) catch null;
-    const ctx = core.mupdf.Ctx.init(io, 0) orelse return;
-    defer ctx.deinit();
-    engine_available = ocr.available(ctx);
+    engine_available = ocr.engineAvailable();
 }
 
 /// Text can be read: MuPDF has Tesseract built in (languages can be downloaded on demand)

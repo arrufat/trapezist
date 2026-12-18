@@ -72,6 +72,9 @@ pub const Progress = struct {
 var gpa: Allocator = undefined;
 var io: Io = undefined;
 var started = false;
+var cache_loaded = false;
+/// `roots` were read from the settings
+var roots_read = false;
 var items: std.ArrayList(Item) = .empty;
 /// Path → position in `items`
 var positions: std.StringHashMapUnmanaged(u32) = .empty;
@@ -89,13 +92,24 @@ var roots: [][:0]u8 = &.{};
 /// The idle that saves the cache, if one is queued
 var save_source: c_uint = 0;
 
-/// Before any window; lists what was found last time
+/// Before any window; what was found last time is read once the collection is used
 pub fn init(allocator: Allocator, app_io: Io) void {
     gpa = allocator;
     io = app_io;
     started = true;
+}
+
+pub fn isLoaded() bool {
+    return cache_loaded;
+}
+
+/// The library folders and what was found last time, read once
+pub fn ensureLoaded() void {
+    if (!started or cache_loaded) return;
+    cache_loaded = true;
     readRoots();
     loadCache();
+    if (items.items.len > 0) tell(.{ .splice = .{ .pos = 0, .removed = 0, .added = @intCast(items.items.len) } });
 }
 
 /// Stop scanning, and keep what was found
@@ -117,6 +131,8 @@ pub fn deinit() void {
     listeners.deinit(gpa);
     if (roots.len > 0) settings.freeFolders(gpa, roots);
     roots = &.{};
+    roots_read = false;
+    cache_loaded = false;
     started = false;
 }
 
@@ -136,16 +152,18 @@ pub fn get(path: []const u8) ?*const Item {
 fn readRoots() void {
     if (roots.len > 0) settings.freeFolders(gpa, roots);
     roots = settings.libraryFolders(gpa) catch &.{};
+    roots_read = true;
 }
 
 /// The library folders, as last scanned or read
 pub fn libraryRoots() []const [:0]const u8 {
+    if (started and !roots_read) readRoots();
     return roots;
 }
 
 /// The library folder `dir` is in, or is
 pub fn rootOf(dir: []const u8) ?[]const u8 {
-    for (roots) |root| {
+    for (libraryRoots()) |root| {
         if (std.mem.eql(u8, dir, root) or under(dir, root)) return root;
     }
     return null;
@@ -200,6 +218,7 @@ pub fn ensureScanned() void {
 /// Walk the folders again, for new, changed and gone documents
 pub fn rescan() void {
     if (!started) return;
+    ensureLoaded();
     scanned = true;
     readRoots();
     if (scan) |s| {
@@ -217,6 +236,7 @@ pub fn rescan() void {
 
 /// `path`'s details, written into it: listed so at once, without waiting for a scan
 pub fn updated(path: []const u8, details: library.Details) void {
+    if (!cache_loaded) return details.deinit(gpa);
     const pos = find(path) orelse return details.deinit(gpa);
     const item = setDetails(pos, details);
     if (fileStamp(io, item.path)) |stamp| {
@@ -229,6 +249,7 @@ pub fn updated(path: []const u8, details: library.Details) void {
 
 /// `old` moved to `new`, by the app: listed under its new name with what it said
 pub fn renamed(old: []const u8, new: []const u8) void {
+    if (!cache_loaded) return;
     const pos = find(old) orelse return;
     const item = &items.items[pos];
     const path = gpa.dupeSentinel(u8, new, 0) catch return;
@@ -548,6 +569,7 @@ fn drain(data: ?*anyopaque) callconv(.c) c.gboolean {
     self.finish();
     progress_now = .{};
     saveCache();
+    ui.trimHeap();
     tell(.progress);
     if (rescan_pending) {
         rescan_pending = false;

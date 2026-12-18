@@ -409,6 +409,8 @@ last_error: [256]u8 = @splat(0),
 on_change: ?ChangeListener = null,
 /// Bumped on content or page changes, so in-flight work can detect it is stale
 content_changes: u64 = 0,
+/// Cached result of `hasAnyTextLayer`; null until scanned or after relevant edits
+has_text_layer: ?bool = null,
 
 pub const OpenError = error{
     ContextInitFailed,
@@ -430,7 +432,7 @@ pub fn open(
 }
 
 /// How much MuPDF may keep of fonts, images and display lists, unless told otherwise
-pub const default_store = 256 * 1024 * 1024;
+pub const default_store = 64 * 1024 * 1024;
 
 /// Books' typeface, over their own; in the C API's TPZ_BOOK_FONT_* order
 pub const BookFont = enum(u8) {
@@ -799,6 +801,18 @@ fn notify(self: *Document, change: Change) void {
     if (self.on_change) |l| l.func(l.context, change);
 }
 
+/// Drop what is cached of the pages and MuPDF's resources and glyphs, keeping the document
+/// and its undo history open
+pub fn shrinkMemory(self: *Document) void {
+    self.dropStext(null);
+    self.display_lists.drop(self.root_ctx, null);
+    self.dropPreviewedImage();
+    self.doc.lock(self.io);
+    defer self.doc.unlock(self.io);
+    mc.fz_empty_store(self.root_ctx.fz);
+    mc.fz_purge_glyph_cache(self.root_ctx.fz);
+}
+
 pub fn deinit(self: *Document) void {
     self.dropStext(null);
     self.dropSteps(0);
@@ -1090,6 +1104,7 @@ pub fn addTextLayers(self: *Document, texts: []const TextLayer) !void {
     if (texts.len == 0) return error.InvalidArgument;
     for (texts) |l| if (l.page_index >= self.pageCount()) return error.InvalidArgument;
     try self.editStep("Recognize Text", false, error.MarkFailed, Edit.addTextLayers, .{texts});
+    self.has_text_layer = true;
     for (texts) |l| self.invalidatePage(l.page_index);
     self.noteStep(.any, null, &.{});
     self.notify(.all_pages);
@@ -1109,6 +1124,7 @@ pub fn removeTextLayers(self: *Document, pages: []const usize) !usize {
     for (pages) |p| if (p >= self.pageCount()) return error.InvalidArgument;
     if (!try self.hasTextLayers(pages)) return 0;
     const n = try self.editStep("Remove Recognized Text", false, error.MarkFailed, Edit.removeTextLayers, .{pages});
+    self.has_text_layer = null;
     for (pages) |p| self.invalidatePage(p);
     self.noteStep(.any, null, &.{});
     self.notify(.all_pages);
@@ -1130,6 +1146,7 @@ pub fn removeTextLayerIn(self: *Document, page: usize, area: SelectionRect) !boo
     if (page >= self.pageCount()) return error.InvalidArgument;
     if (!try self.hasTextLayerIn(page, area)) return false;
     _ = try self.editStep("Remove Recognized Text", false, error.MarkFailed, Edit.removeTextLayerIn, .{ page, area });
+    self.has_text_layer = null;
     self.invalidatePage(page);
     self.noteStep(.any, null, &.{});
     self.notify(.all_pages);
@@ -1148,10 +1165,15 @@ pub fn hasTextLayerIn(self: *Document, page: usize, area: SelectionRect) !bool {
 /// Whether any page has text Recognize Text laid over it
 pub fn hasAnyTextLayer(self: *Document) !bool {
     if (!self.isPdf()) return false;
+    if (self.has_text_layer) |cached| return cached;
     self.doc.lock(self.io);
     defer self.doc.unlock(self.io);
     const ed = try self.editor();
-    for (0..self.pageCount()) |p| if (ed.hasTextLayer(p) catch return self.fail(error.PagesFailed)) return true;
+    for (0..self.pageCount()) |p| if (ed.hasTextLayer(p) catch return self.fail(error.PagesFailed)) {
+        self.has_text_layer = true;
+        return true;
+    };
+    self.has_text_layer = false;
     return false;
 }
 
@@ -2400,6 +2422,7 @@ fn replay(self: *Document, step: Step, map: ?[]?usize, redo_it: bool) !Changed {
         return e;
     };
     self.undo_pos = self.undoState().current;
+    self.has_text_layer = null;
     try self.invalidate(step.changed, map, step.turned);
     self.notifyStep(step.changed);
     return step.changed;
@@ -2688,6 +2711,7 @@ fn pagesChanged(self: *Document, map: ?[]?usize, turned: []const usize) Allocato
         if (map) |m| self.allocator.free(m);
         self.noteStep(.pages, null, &.{});
     }
+    self.has_text_layer = null;
     try self.refreshPages(copy, turned);
     self.notify(.layout);
 }

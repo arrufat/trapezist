@@ -33,6 +33,8 @@ monitor: ?*dialogs.FileMonitor = null,
 dirty: bool = false,
 /// Pending `updateCard`
 card_idle: c.guint = 0,
+/// Re-render the cover even if its cached PNG is newer than the file on disk
+card_force_cover: bool = false,
 
 fn tab(self: *Session) *Tab {
     return @alignCast(@fieldParentPtr("session", self));
@@ -125,6 +127,8 @@ fn load(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8, reloadi
                 tr("Incorrect password. Try again.")
             else
                 tr("Enter the password to open this document.");
+            if (c.gtk_widget_get_visible(cast(*c.GtkWidget, w.window)) == 0)
+                c.gtk_window_present(cast(*c.GtkWindow, w.window));
             dialogs.promptPasswordCancelable(cast(*c.GtkWidget, w.window), body, Session, self, onPasswordSubmitted, onPasswordCancelled);
             return;
         }
@@ -206,12 +210,13 @@ fn remember(self: *Session) ?recents.Position {
         _ = c.gtk_recent_manager_add_item(c.gtk_recent_manager_get_default(), uri);
     }
     // Start pages show it first once its cover is drawn
-    self.updateCardSoon();
+    self.updateCardSoon(false);
     return pos;
 }
 
 /// Once the pages on screen are drawn, as a save may have changed the first page
-fn updateCardSoon(self: *Session) void {
+fn updateCardSoon(self: *Session, force_cover: bool) void {
+    self.card_force_cover = self.card_force_cover or force_cover;
     if (self.card_idle == 0) self.card_idle = c.g_idle_add_full(c.G_PRIORITY_LOW, &onCardIdle, self, null);
 }
 
@@ -224,8 +229,12 @@ fn onCardIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
 
 /// The start page card's cover and annotation count, as saved
 fn updateCard(self: *Session) void {
-    self.drawPicture(.cover, 0);
+    const force = self.card_force_cover;
+    self.card_force_cover = false;
     const w = self.window();
+    if (force or (self.path != null and !covers.isFresh(w.io, self.path.?, .cover))) {
+        self.drawPicture(.cover, 0);
+    }
     if (self.document()) |d| if (self.path) |path| recents.annotated(w.allocator, w.io, path, d.annotationCount());
     Window.refreshRecents();
 }
@@ -353,7 +362,7 @@ pub fn save(self: *Session) void {
             return;
         };
         self.setDirty(false);
-        self.updateCardSoon();
+        self.updateCardSoon(true);
         if (!self.shown()) return;
         w.comparing.refresh();
         // Signatures from before now cover less of the file
@@ -370,7 +379,7 @@ pub fn save(self: *Session) void {
     if (self.shown()) resume_monitor = false;
     self.setDirty(false);
     self.reload();
-    self.updateCardSoon();
+    self.updateCardSoon(true);
 }
 
 pub fn saveAs(self: *Session) void {

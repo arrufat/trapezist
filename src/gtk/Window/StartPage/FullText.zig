@@ -17,10 +17,14 @@ const ui = @import("../../ui.zig");
 const STORE_BYTES = 8 * 1024 * 1024;
 /// Finished searches kept per document, for the queries typed before
 const PAST_MAX = 16;
+/// Documents kept open, the latest with matches, for the query to be refined
+const MAX_OPEN_DOCS = 8;
 
 const Entry = struct {
     path: [:0]u8,
     doc: ?*Document = null,
+    /// When it last found matches, by `use_tick`: the oldest is closed first
+    last_used: u64 = 0,
     /// Couldn't be opened, as with a password
     failed: bool = false,
     search: Search,
@@ -36,8 +40,13 @@ const Entry = struct {
         for (self.past.items) |*s| s.deinit();
         self.past.deinit(allocator);
         self.search.deinit();
-        if (self.doc) |d| d.deinit();
+        self.closeDoc();
         allocator.free(self.path);
+    }
+
+    fn closeDoc(self: *Entry) void {
+        if (self.doc) |d| d.deinit();
+        self.doc = null;
     }
 };
 
@@ -49,6 +58,7 @@ query: ?[:0]u8 = null,
 options: Search.Options = .{},
 /// The first entry not searched yet
 next: usize = 0,
+use_tick: u64 = 0,
 idle: c.guint = 0,
 /// The query isn't a valid regular expression
 invalid: bool = false,
@@ -73,6 +83,7 @@ pub fn deinit(self: *FullText) void {
 /// Stop, and close the documents
 pub fn clear(self: *FullText) void {
     self.stop();
+    if (self.entries.items.len > 0) ui.trimHeap();
     for (self.entries.items) |*e| e.deinit(self.allocator);
     self.entries.clearRetainingCapacity();
     if (self.query) |q| self.allocator.free(q);
@@ -253,11 +264,33 @@ fn onIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
             if (slice.over()) return @intFromBool(c.G_SOURCE_CONTINUE);
         }
         e.done = true;
+        if (e.search.matches.items.len == 0) {
+            e.closeDoc();
+        } else {
+            self.use_tick += 1;
+            e.last_used = self.use_tick;
+            if (e.doc) |d| d.shrinkMemory();
+            self.evictOldDocs(e);
+        }
         updated = true;
     }
     self.idle = 0;
     updated = true;
     return c.G_SOURCE_REMOVE;
+}
+
+/// Close the oldest document but `keep` when more than `MAX_OPEN_DOCS` are open; one
+/// opens at a time, so that is enough
+fn evictOldDocs(self: *FullText, keep: *const Entry) void {
+    var open_count: usize = 0;
+    var oldest: ?*Entry = null;
+    for (self.entries.items) |*entry| {
+        if (entry.doc == null) continue;
+        open_count += 1;
+        if (entry == keep) continue;
+        if (oldest == null or entry.last_used < oldest.?.last_used) oldest = entry;
+    }
+    if (open_count > MAX_OPEN_DOCS) if (oldest) |o| o.closeDoc();
 }
 
 /// Open the document at `path` on a thread, for `onOpened`

@@ -113,6 +113,7 @@ stamps: std.StringHashMapUnmanaged(ui.FileStamp) = .empty,
 recount_source: c_uint = 0,
 /// Set while the column headers are set to show the start page's sort
 syncing_sort: bool = false,
+columns_built: bool = false,
 connected: bool = false,
 /// The folder browsed, owned; null in the library folder, or among them if several
 folder: ?[:0]u8 = null,
@@ -154,20 +155,20 @@ pub fn create(source: Source) Listing {
     const parts = c.g_list_store_new(c.g_list_model_get_type()).?;
     c.g_list_store_append(parts, folder_store);
     c.g_list_store_append(parts, sorted);
+    c.g_object_unref(folder_store);
+    c.g_object_unref(sorted);
     const flat = cast(*c.GListModel, c.gtk_flatten_list_model_new(cast(*c.GListModel, parts)).?);
     _ = c.g_object_ref(flat);
     const selection = c.gtk_multi_selection_new(flat).?;
 
     const grid_factory = c.gtk_signal_list_item_factory_new().?;
-    _ = c.g_object_ref(selection);
-    const grid = cast(*c.GtkGridView, c.gtk_grid_view_new(cast(*c.GtkSelectionModel, selection), grid_factory));
+    const grid = cast(*c.GtkGridView, c.gtk_grid_view_new(null, grid_factory));
     c.gtk_grid_view_set_max_columns(grid, 24);
     c.gtk_grid_view_set_enable_rubberband(grid, 1);
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, grid), "tpz-collection");
     const grid_scrolled = scrolledFor(cast(*c.GtkWidget, grid));
 
-    _ = c.g_object_ref(selection);
-    const columns = cast(*c.GtkColumnView, c.gtk_column_view_new(cast(*c.GtkSelectionModel, selection)));
+    const columns = cast(*c.GtkColumnView, c.gtk_column_view_new(null));
     c.gtk_column_view_set_enable_rubberband(columns, 1);
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, columns), "data-table");
     const list_scrolled = scrolledFor(cast(*c.GtkWidget, columns));
@@ -275,6 +276,20 @@ pub fn connect(self: *Listing, owner: *StartPage) void {
         c.gtk_widget_add_controller(view, keys);
     }
 
+    const nav = c.gtk_gesture_click_new().?;
+    c.gtk_gesture_single_set_button(cast(*c.GtkGestureSingle, nav), 0);
+    ui.connect(nav, "pressed", &onNavButton, self);
+    c.gtk_widget_add_controller(self.root, cast(*c.GtkEventController, nav));
+
+    if (self.source == .collection) collection.subscribe(.{ .on_event = &onEvent, .data = self });
+    self.connected = true;
+    if (self.source == .collection and collection.isLoaded()) self.reload();
+    self.applyLayout();
+}
+
+fn ensureColumns(self: *Listing) void {
+    if (self.columns_built) return;
+    self.columns_built = true;
     inline for (comptime std.enums.values(Column), 0..) |col, i| {
         const factory = c.gtk_signal_list_item_factory_new().?;
         ui.connect(factory, "setup", if (col == .title) &onTitleCellSetup else &onCellSetup, self);
@@ -295,16 +310,16 @@ pub fn connect(self: *Listing, owner: *StartPage) void {
         c.g_object_unref(column);
     }
     ui.connect(c.gtk_column_view_get_sorter(self.columns), "changed", &onColumnSort, self);
+}
 
-    const nav = c.gtk_gesture_click_new().?;
-    c.gtk_gesture_single_set_button(cast(*c.GtkGestureSingle, nav), 0);
-    ui.connect(nav, "pressed", &onNavButton, self);
-    c.gtk_widget_add_controller(self.root, cast(*c.GtkEventController, nav));
-
-    if (self.source == .collection) collection.subscribe(.{ .on_event = &onEvent, .data = self });
-    self.connected = true;
-    if (self.source == .collection) self.reload();
-    self.applyLayout();
+fn syncViewModel(self: *Listing) void {
+    const is_list = self.layout() == .list;
+    if (is_list) self.ensureColumns();
+    const model = cast(*c.GtkSelectionModel, self.selection);
+    const grid_model: ?*c.GtkSelectionModel = if (is_list) null else model;
+    const cols_model: ?*c.GtkSelectionModel = if (is_list) model else null;
+    if (c.gtk_grid_view_get_model(self.grid) != grid_model) c.gtk_grid_view_set_model(self.grid, grid_model);
+    if (c.gtk_column_view_get_model(self.columns) != cols_model) c.gtk_column_view_set_model(self.columns, cols_model);
 }
 
 pub fn deinit(self: *Listing) void {
@@ -316,6 +331,7 @@ pub fn deinit(self: *Listing) void {
     self.freeStamps();
     c.g_object_unref(self.filter);
     c.g_object_unref(self.sorter);
+    c.g_object_unref(self.selection);
     c.g_object_unref(self.visible);
     self.freeFolders();
     self.folders.deinit(a);
@@ -334,7 +350,7 @@ fn freeStamps(self: *Listing) void {
     self.stamps.clearAndFree(a);
 }
 
-/// The collection shows: scanned if not yet
+/// The collection shows: loaded and scanned if not yet
 pub fn shown(self: *Listing) void {
     if (self.source == .collection) collection.ensureScanned();
     self.syncState();
@@ -342,16 +358,16 @@ pub fn shown(self: *Listing) void {
 
 // ---- What is listed ----
 
-/// The recent documents to list, borrowed, newest first; their files' times and sizes are
-/// read now, to sort by
-pub fn setPaths(self: *Listing, paths: []const [:0]const u8) void {
+/// The recent documents to list, borrowed, newest first, with their files' times and sizes
+/// to sort by
+pub fn setPaths(self: *Listing, paths: []const [:0]const u8, file_stamps: []const ui.FileStamp) void {
     std.debug.assert(self.source == .recents);
     const w = self.owner.window();
     const a = w.allocator;
     self.freeStamps();
-    for (paths) |p| {
+    for (paths, file_stamps) |p, s| {
         const key = a.dupe(u8, p) catch continue;
-        self.stamps.put(a, key, ui.fileStamp(w.io, p) orelse .{ .modified = 0, .size = 0 }) catch a.free(key);
+        self.stamps.put(a, key, s) catch a.free(key);
     }
     // Selected as they were, else what takes the first's place, as one is forgotten
     var was = self.selectedPaths(a, false);
@@ -537,6 +553,7 @@ fn syncMatches(self: *Listing) void {
     const listed = c.g_list_model_get_n_items(cast(*c.GListModel, self.store)) > 0;
     // Searching the text, more may come
     const pending = self.source == .recents and self.owner.searchingText() and self.owner.full_text.running();
+    self.syncViewModel();
     const name: [*:0]const u8 = if (n == 0 and listed and !pending) "no-matches" else switch (self.layout()) {
         .covers => "covers",
         .list => "list",
@@ -602,7 +619,7 @@ pub fn resort(self: *Listing) void {
     self.relist(true);
 }
 
-fn relist(self: *Listing, sort: bool) void {
+pub fn relist(self: *Listing, sort: bool) void {
     if (self.recount_source != 0) {
         _ = c.g_source_remove(self.recount_source);
         self.recount_source = 0;
@@ -1557,6 +1574,7 @@ fn onColumnSort(sorter: *c.GtkSorter, _: c.GtkSorterChange, data: ?*anyopaque) c
 
 /// The header of the start page's sort shows it
 fn syncColumnSort(self: *Listing) void {
+    if (!self.columns_built) return;
     self.syncing_sort = true;
     defer self.syncing_sort = false;
     const sort = self.owner.sort;

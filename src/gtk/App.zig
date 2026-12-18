@@ -77,9 +77,10 @@ fn onStartup(gapp: *c.GApplication, userdata: ?*anyopaque) callconv(.c) void {
 
 fn onActivate(gapp: *c.GApplication, userdata: ?*anyopaque) callconv(.c) void {
     const self: *App = ui.cast(*App, userdata orelse return);
-    _ = Window.create(self.allocator, self.io, @ptrCast(gapp)) catch |err| {
-        std.log.err("Failed to create viewer window: {}", .{err});
+    const win = Window.create(self.allocator, self.io, @ptrCast(gapp)) catch |err| {
+        return std.log.err("Failed to create viewer window: {}", .{err});
     };
+    win.reveal();
 }
 
 fn onOpen(
@@ -93,7 +94,8 @@ fn onOpen(
     const count: usize = if (n_files > 0) @intCast(n_files) else 0;
     // In tabs of the window last used
     const active = c.gtk_application_get_active_window(@ptrCast(gapp));
-    const win = (if (active) |a| Window.of(a) else null) orelse Window.create(self.allocator, self.io, @ptrCast(gapp)) catch |err| {
+    const existing = if (active) |a| Window.of(a) else null;
+    const win = existing orelse Window.create(self.allocator, self.io, @ptrCast(gapp)) catch |err| {
         std.log.err("Failed to create viewer window: {}", .{err});
         return;
     };
@@ -105,5 +107,5 @@ fn onOpen(
         if (win.tabs.findOpen(path) == null) opened_here = true;
         win.tabs.open(path, .none);
     }
-    if (opened_here) if (active) |a| c.gtk_window_present(a);
+    if (existing == null) win.reveal() else if (opened_here) c.gtk_window_present(active.?);
 }

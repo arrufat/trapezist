@@ -186,7 +186,8 @@ fn target(self: *PageZoom) ?struct { rect: c.graphene_rect_t, page: bool } {
             return .{ .rect = shown.rect, .page = shown.page };
         },
         .to_grid => {
-            const rect = self.window().page_grid.pageRectIn(self.grid_page, self.widget) orelse return null;
+            const pg = self.window().page_grid orelse return null;
+            const rect = pg.pageRectIn(self.grid_page, self.widget) orelse return null;
             return .{ .rect = rect, .page = false };
         },
     }

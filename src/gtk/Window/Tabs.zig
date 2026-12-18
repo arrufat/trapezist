@@ -363,8 +363,29 @@ fn capture(self: *Tabs, tab: *Tab) void {
     const pic = tab.picture orelse return;
     // Not drawn yet, as tabs opening with the window: it would be pictured blank
     if (self.frame() <= self.shown_frame) return;
-    const live = c.gtk_widget_paintable_new(cast(*c.GtkWidget, w.stack));
+    const stack_w = cast(*c.GtkWidget, w.stack);
+    const vw = c.gtk_widget_get_width(stack_w);
+    const vh = c.gtk_widget_get_height(stack_w);
+    if (vw <= 0 or vh <= 0) return;
+    const live = c.gtk_widget_paintable_new(stack_w);
     defer c.g_object_unref(live);
+    if (c.gtk_widget_get_native(stack_w)) |native| if (c.gtk_native_get_renderer(native)) |renderer| {
+        const max_side: f64 = 400.0;
+        const scale = @min(1.0, max_side / @as(f64, @floatFromInt(@max(vw, vh))));
+        const tw: f64 = @max(1.0, @round(@as(f64, @floatFromInt(vw)) * scale));
+        const th: f64 = @max(1.0, @round(@as(f64, @floatFromInt(vh)) * scale));
+        const snap = c.gtk_snapshot_new().?;
+        c.gdk_paintable_snapshot(live, snap, tw, th);
+        if (c.gtk_snapshot_free_to_node(snap)) |node| {
+            defer c.gsk_render_node_unref(node);
+            const vp: c.graphene_rect_t = .{ .origin = .{ .x = 0, .y = 0 }, .size = .{ .width = @floatCast(tw), .height = @floatCast(th) } };
+            if (c.gsk_renderer_render_texture(renderer, node, &vp)) |tex| {
+                defer c.g_object_unref(tex);
+                c.gtk_picture_set_paintable(cast(*c.GtkPicture, pic), cast(*c.GdkPaintable, tex));
+                return;
+            }
+        }
+    };
     const image = c.gdk_paintable_get_current_image(live);
     defer c.g_object_unref(image);
     c.gtk_picture_set_paintable(cast(*c.GtkPicture, pic), image);
@@ -437,13 +458,16 @@ fn park(self: *Tabs) void {
     w.history = .init(w.allocator);
     const tab = w.tab;
     tab.doc = w.detachDocument(true);
+    if (tab.doc) |d| d.shrinkMemory();
     tab.parked = parked;
+    ui.trimHeap();
 }
 
 /// Show the shown tab's document, kept in it while another tab was shown
 fn unpark(self: *Tabs) void {
     const w = self.window();
     const tab = w.tab;
+    if (tab.picture) |pic| c.gtk_picture_set_paintable(cast(*c.GtkPicture, pic), null);
     const doc = tab.doc orelse {
         if (tab.isRecents()) w.showStart(null, null, null);
         return;
@@ -538,9 +562,11 @@ pub fn moveToNewWindow(self: *Tabs, page: *c.AdwTabPage) void {
     if (c.adw_tab_view_get_n_pages(self.view) < 2) return;
     const new = self.newWindow() orelse return;
     c.adw_tab_view_transfer_page(self.view, page, new.tabs.view, 0);
+    c.gtk_window_present(cast(*c.GtkWindow, new.window));
 }
 
-fn newWindow(self: *Tabs) ?*Window {
+/// Hidden, for `Window.reveal`
+pub fn newWindow(self: *Tabs) ?*Window {
     const w = self.window();
     const app = c.gtk_window_get_application(cast(*c.GtkWindow, w.window));
     return Window.create(w.allocator, w.io, cast(*c.AdwApplication, app)) catch null;
@@ -549,7 +575,7 @@ fn newWindow(self: *Tabs) ?*Window {
 /// A window of its own, for the recent documents
 pub fn openWindow(self: *Tabs) void {
     const new = self.newWindow() orelse return;
-    c.gtk_window_present(cast(*c.GtkWindow, new.window));
+    new.reveal();
 }
 
 /// A tab dropped outside the windows opens in a window of its own

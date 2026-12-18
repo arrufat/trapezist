@@ -89,7 +89,7 @@ pub const Probe = struct {
 };
 
 /// What MuPDF may keep while probing: a page or two is laid out and drawn
-const probe_store = 32 * 1024 * 1024;
+const probe_store = 8 * 1024 * 1024;
 
 pub const ProbeError = error{ OpenFailed, OutOfMemory };
 

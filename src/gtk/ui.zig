@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const c = @import("c");
 const i18n = @import("i18n.zig");
 const tr = i18n.tr;
@@ -421,6 +422,8 @@ pub const FileStamp = struct {
     /// Unix seconds
     modified: i64,
     size: u64,
+
+    pub const none: FileStamp = .{ .modified = 0, .size = 0 };
 };
 
 /// The file's last change and size, in one query
@@ -451,6 +454,24 @@ pub fn accentColor() c.GdkRGBA {
 pub fn formatDate(seconds: i64, out: []u8) ?[:0]const u8 {
     // Translators: a date and time as g_date_time_format() takes it, here "20 May 2025, 13:02"
     return formatDateAs(seconds, tr("%-e %B %Y, %H:%M"), out);
+}
+
+var trim_source: c.guint = 0;
+
+/// Have glibc give freed heap back to the OS, as after closing a document or a scan: once
+/// idle, however many ask before then
+pub fn trimHeap() void {
+    if (comptime !(builtin.os.tag == .linux and builtin.abi.isGnu())) return;
+    if (trim_source == 0) trim_source = c.g_idle_add_full(c.G_PRIORITY_LOW, &onTrimIdle, null, null);
+}
+
+fn onTrimIdle(_: ?*anyopaque) callconv(.c) c.gboolean {
+    trim_source = 0;
+    const Glibc = struct {
+        extern "c" fn malloc_trim(pad: usize) c_int;
+    };
+    _ = Glibc.malloc_trim(0);
+    return c.G_SOURCE_REMOVE;
 }
 
 /// Unix `seconds` in the local time zone, written as g_date_time_format()'s `format` says

@@ -52,10 +52,12 @@ pub const Options = struct {
     area: ?Rect = null,
 };
 
-/// Whether MuPDF was built with Tesseract: without, it has the device but it fails
-pub fn available(ctx: *mupdf.Ctx) bool {
+/// Whether MuPDF was built with Tesseract: without, it has the device but it fails. Probed
+/// in a bare context, without a store, locks or document handlers
+pub fn engineAvailable() bool {
     if (comptime !built_in) return false;
-    const fz = mupdf.context(ctx);
+    const fz = mc.fz_new_context_imp(null, null, 1, mupdf.version) orelse return false;
+    defer mc.fz_drop_context(fz);
     const target = mupdf.call(fz, .fz_new_device_of_size, .{@as(c_int, @sizeOf(mc.fz_device))}) catch return false;
     defer mc.fz_drop_device(fz, target);
     const area: Rect = .{ .x0 = 0, .y0 = 0, .x1 = 1, .y1 = 1 };

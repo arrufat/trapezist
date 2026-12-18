@@ -237,6 +237,12 @@ pub fn close(self: *PageGrid) void {
     self.layout.clear();
     self.labels.clear();
     self.selected.resize(self.allocator, 0, false) catch {};
+    if (self.window.sidebar.visible and self.window.sidebar.thumb_layout.pageCount() > 0) {
+        self.window.thumbs.dropOtherScales(self.window.sidebar.thumb_layout.scaleKey(self.window.sidebar.surface_scale));
+    } else {
+        self.window.thumbs.clear();
+    }
+    ui.trimHeap();
 }
 
 /// Relayout, keeping the same pages selected; the caller requests renders

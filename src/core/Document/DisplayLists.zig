@@ -8,7 +8,7 @@ const Io = std.Io;
 const mc = @import("mupdf_c");
 const mupdf = @import("../mupdf.zig");
 
-const max = 32;
+const max = 12;
 
 const Entry = struct {
     page_index: usize,

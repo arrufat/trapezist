@@ -97,6 +97,10 @@ files_stamp: u64 = 0,
 has_listable: bool = false,
 /// Per entry of `listed`: its document was there as listed
 present: [recents.max]bool = @splat(false),
+/// Per entry of `listed`: file timestamp and size from the last refresh
+stamps: [recents.max]ui.FileStamp = @splat(.none),
+/// What the collection, not shown, is to do once it is: listed again and its cards bound
+collection_pending: enum { none, refilter, resort } = .refilter,
 filter: Filter = .all,
 sort: Sort = .recent,
 /// The selected document's details, while being read
@@ -340,6 +344,11 @@ fn showView(self: *StartPage) void {
         .collection => {
             c.gtk_stack_set_visible_child_name(self.root, "collection");
             self.collection.shown();
+            if (self.collection_pending != .none) {
+                self.collection.relist(self.collection_pending == .resort);
+                self.collection_pending = .none;
+                self.collection.rebindAll();
+            }
         },
         .recents => c.gtk_stack_set_visible_child_name(self.root, if (self.has_listable) "recents" else "none"),
     }
@@ -674,11 +683,15 @@ pub fn refresh(self: *StartPage) void {
     var list = recents.load(w.allocator, w.io);
     const entries = list.items.items;
     var present: [recents.max]bool = @splat(false);
+    var stamps: [recents.max]ui.FileStamp = @splat(.none);
     // Of all that the cards and their details show
     var shown: std.hash.Wyhash = .init(0);
     for (entries, 0..) |e, i| {
-        present[i] = ui.exists(w.io, e.path);
-        if (present[i]) shown.update(std.mem.asBytes(&entryStamp(w.io, e)));
+        if (ui.fileStamp(w.io, e.path)) |s| {
+            present[i] = true;
+            stamps[i] = s;
+            shown.update(std.mem.asBytes(&entryStamp(w.io, e)));
+        }
     }
     self.files_stamp = filesStamp(list_version, pictures_version, present[0..entries.len]);
     // Nor, if one did, anything shown
@@ -691,6 +704,7 @@ pub fn refresh(self: *StartPage) void {
     self.listed_stamp = stamp;
     if (self.listed) |*old| old.deinit();
     self.present = present;
+    self.stamps = stamps;
     self.listed = list;
     self.listed_at.clearRetainingCapacity();
     for (entries, 0..) |e, i| self.listed_at.put(w.allocator, e.path, @intCast(i)) catch {};
@@ -705,16 +719,32 @@ fn listRecents(self: *StartPage) void {
     const a = self.window().allocator;
     var paths: std.ArrayList([:0]const u8) = .empty;
     defer paths.deinit(a);
-    for (list.items.items, self.present[0..list.items.items.len]) |e, present| {
-        if (present) paths.append(a, e.path) catch {};
+    var stamps: std.ArrayList(ui.FileStamp) = .empty;
+    defer stamps.deinit(a);
+    for (list.items.items, self.present[0..list.items.items.len], self.stamps[0..list.items.items.len]) |e, present, s| {
+        if (present) {
+            paths.append(a, e.path) catch {};
+            stamps.append(a, s) catch {};
+        }
     }
-    self.recents_list.setPaths(paths.items);
-    self.collection.rebindAll();
+    self.recents_list.setPaths(paths.items, stamps.items);
+    if (self.view == .collection) {
+        self.collection.rebindAll();
+    } else if (self.collection_pending == .none) {
+        self.collection_pending = .refilter;
+    }
 }
 
 /// Filtered and searched again, as the controls say, and sorted if `sort`
 fn relist(self: *StartPage, sort: bool) void {
-    for ([_]*Listing{ &self.recents_list, &self.collection }) |l| if (sort) l.resort() else l.refilter();
+    if (sort) self.recents_list.resort() else self.recents_list.refilter();
+    if (self.view == .collection) {
+        if (sort) self.collection.resort() else self.collection.refilter();
+    } else if (sort) {
+        self.collection_pending = .resort;
+    } else if (self.collection_pending == .none) {
+        self.collection_pending = .refilter;
+    }
     // Nothing named so: the recent documents' text may hold it
     const query = if (self.search_mode == .name) self.typed() else "";
     c.gtk_widget_set_visible(self.recents_list.search_content_btn, @intFromBool(query.len > 0));
