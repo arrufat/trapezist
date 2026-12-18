@@ -9,6 +9,7 @@ finish-args:
   - --socket=fallback-x11
   - --socket=wayland
   - --device=dri
+  - --share=network
 # No filesystem access: files go through the file chooser and document portals
 
 modules:
@@ -20,6 +21,7 @@ modules:
         make -j"$FLATPAK_BUILDER_N_JOBS" build=release shared=yes prefix=/app
         USE_SYSTEM_FREETYPE=yes USE_SYSTEM_HARFBUZZ=yes USE_SYSTEM_ZLIB=yes
         USE_SYSTEM_LIBJPEG=yes USE_SYSTEM_BROTLI=yes
+        HAVE_LEPTONICA=yes HAVE_TESSERACT=yes
         install-libs
       # MuPDF installs no pkg-config file
       - |
