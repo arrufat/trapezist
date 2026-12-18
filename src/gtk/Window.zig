@@ -1788,7 +1788,11 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
             const win = cast(*c.GtkWindow, self.window);
             if (c.gtk_window_is_fullscreen(win) != 0) c.gtk_window_unfullscreen(win) else c.gtk_window_fullscreen(win);
         },
-        .toggle_chrome => self.setChromeVisible(!self.chrome_visible),
+        .toggle_chrome => {
+            const next = !self.chrome_visible;
+            self.setChromeVisible(next);
+            if (!next) self.showToast(tr("Press Ctrl+H to show the header bar"));
+        },
         .toggle_sidebar => {
             // notify::show-sidebar forwards visibility to the sidebar
             const shown = c.adw_overlay_split_view_get_show_sidebar(self.split_view) != 0;

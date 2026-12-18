@@ -147,16 +147,12 @@ pub fn primaryMenuButton(
 pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
     const root = c.g_menu_new().?;
     defer c.g_object_unref(root);
+    // File actions
     appendSection(root, &.{
         .{ i18n.mark("_Save"), "win.save" },
         .{ i18n.mark("Save _As…"), "win.save-as" },
         .{ i18n.mark("_Print…"), "win.print" },
-        .{ i18n.mark("_Close"), "win.close-document" },
-    });
-    // Only for forms
-    appendHiddenSection(root, &.{
-        .{ i18n.mark("_Export Form Data…"), "win.export-form-data" },
-        .{ i18n.mark("_Import Form Data…"), "win.import-form-data" },
+        .{ i18n.mark("P_roperties"), "win.properties" },
     });
     // Organize Pages for PDFs, or book text controls
     const slot = c.g_menu_new().?;
@@ -164,6 +160,12 @@ pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
     appendOrganize(slot);
     c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, slot));
     appendToolsSubmenu(root, .document);
+    // Only for forms
+    appendHiddenSection(root, &.{
+        .{ i18n.mark("_Export Form Data…"), "win.export-form-data" },
+        .{ i18n.mark("_Import Form Data…"), "win.import-form-data" },
+    });
+    // Zoom & rotate
     appendButtons(root, &.{
         .{ i18n.mark("Zoom Out"), "win.zoom-out", "zoom-out-symbolic" },
         .{ i18n.mark("Actual Size"), "win.zoom-reset", "zoom-original-symbolic" },
@@ -173,26 +175,25 @@ pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
         .{ i18n.mark("Fit _Width"), "win.fit-width" },
         .{ i18n.mark("Fit _Page"), "win.fit-page" },
     });
+    appendButtons(root, &.{
+        .{ i18n.mark("Rotate Left"), "win.rotate-ccw", "object-rotate-left-symbolic" },
+        .{ i18n.mark("Rotate Right"), "win.rotate-cw", "object-rotate-right-symbolic" },
+    });
+    // Layout & reading view
     appendSection(root, &.{
         .{ i18n.mark("_Continuous"), "win.continuous" },
         .{ i18n.mark("_Dual Page"), "win.dual-page" },
         .{ i18n.mark("_Odd Pages Left"), "win.odd-left" },
         .{ i18n.mark("Right _to Left"), "win.rtl" },
-    });
-    appendSection(root, &.{
         .{ i18n.mark("Dark _Reading Mode"), "win.dark-mode" },
         .{ i18n.mark("Highlight _Links"), "win.highlight-links" },
-    });
-    appendButtons(root, &.{
-        .{ i18n.mark("Rotate Left"), "win.rotate-ccw", "object-rotate-left-symbolic" },
-        .{ i18n.mark("Rotate Right"), "win.rotate-cw", "object-rotate-right-symbolic" },
     });
     appendSection(root, &.{
         .{ i18n.mark("Hide _Header Bar"), "win.toggle-chrome" },
         .{ i18n.mark("_Fullscreen"), "win.fullscreen" },
     });
     appendSection(root, &.{
-        .{ i18n.mark("P_roperties"), "win.properties" },
+        .{ i18n.mark("_Close"), "win.close-document" },
     });
     const btn = menuButton(root, "view-more-symbolic", tr("Document Menu"));
     const obj = ui.cast(*c.GObject, btn);
