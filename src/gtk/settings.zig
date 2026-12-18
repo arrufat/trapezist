@@ -722,6 +722,14 @@ fn showDownloadedLanguages() void {
         defer c.g_free(size_text);
         c.adw_action_row_set_subtitle(row, size_text);
 
+        const update_btn = ui.iconButton("view-refresh-symbolic", tr("Update Language"), &.{"flat"});
+        c.gtk_widget_set_valign(update_btn, c.GTK_ALIGN_CENTER);
+        c.adw_action_row_add_suffix(row, update_btn);
+        const upd_dup = c.g_strdup(code.ptr);
+        c.g_object_set_data_full(ui.cast(*c.GObject, update_btn), "tpz-lang", upd_dup, &c.g_free);
+        c.g_object_set_data(ui.cast(*c.GObject, update_btn), "tpz-row", row);
+        ui.connect(update_btn, "clicked", &onUpdateLanguage, null);
+
         const remove = ui.iconButton("user-trash-symbolic", tr("Remove Language"), &.{"flat"});
         c.gtk_widget_set_valign(remove, c.GTK_ALIGN_CENTER);
         c.adw_action_row_add_suffix(row, remove);
@@ -739,6 +747,133 @@ fn onLangsGroupGone(_: *c.GtkWidget, _: ?*anyopaque) callconv(.c) void {
     downloaded_langs_group = null;
     clear_all_langs_btn = null;
     lang_rows.clearAndFree(std.heap.c_allocator);
+}
+
+const LangUpdate = struct {
+    done: std.atomic.Value(bool) = .init(false),
+    failed: std.atomic.Value(bool) = .init(false),
+    orphaned: std.atomic.Value(bool) = .init(false),
+    progress: ocr.Progress = .{},
+    code: [:0]u8,
+    dir: [:0]u8,
+
+    fn run(self: *LangUpdate) void {
+        ocr.downloadLanguageWithProgress(std.heap.c_allocator, app_io, self.code, self.dir, &self.progress) catch |err| {
+            std.log.warn("Couldn't update OCR language {s}: {s}", .{ self.code, @errorName(err) });
+            self.failed.store(true, .release);
+        };
+        if (self.orphaned.swap(true, .acq_rel)) {
+            std.heap.c_allocator.free(self.code);
+            std.heap.c_allocator.free(self.dir);
+            std.heap.c_allocator.destroy(self);
+            return;
+        }
+        self.done.store(true, .release);
+    }
+};
+
+const LangUpdatePoll = struct {
+    job: *LangUpdate,
+    row: *c.AdwActionRow,
+    btn: *c.GtkWidget,
+    poll_id: c.guint = 0,
+};
+
+fn onLangUpdatePoll(data: ?*anyopaque) callconv(.c) c.gboolean {
+    const a = std.heap.c_allocator;
+    const poll = ui.cast(*LangUpdatePoll, data.?);
+    if (!poll.job.done.load(.acquire)) {
+        if (downloaded_langs_group != null) {
+            const received = poll.job.progress.received.load(.acquire);
+            const total = poll.job.progress.total.load(.acquire);
+            if (total > 0) {
+                const rec_s = c.g_format_size(received);
+                defer c.g_free(rec_s);
+                const tot_s = c.g_format_size(total);
+                defer c.g_free(tot_s);
+                const msg = c.g_strdup_printf(tr("Updating… %s / %s"), rec_s, tot_s);
+                defer c.g_free(msg);
+                c.adw_action_row_set_subtitle(poll.row, msg);
+            }
+        }
+        return 1;
+    }
+
+    const failed = poll.job.failed.load(.acquire);
+    const code = poll.job.code;
+    const dir = poll.job.dir;
+    defer {
+        a.free(code);
+        a.free(dir);
+        a.destroy(poll.job);
+        c.g_object_unref(poll.row);
+        c.g_object_unref(poll.btn);
+        a.destroy(poll);
+    }
+
+    if (downloaded_langs_group == null) return 0;
+    c.gtk_widget_set_sensitive(poll.btn, 1);
+    if (failed) {
+        c.adw_action_row_set_subtitle(poll.row, tr("Update failed"));
+    } else {
+        var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+        const size: u64 = blk: {
+            const p = std.fmt.bufPrint(&path_buf, "{s}/{s}.traineddata", .{ dir, code }) catch break :blk 0;
+            const stat = std.Io.Dir.cwd().statFile(app_io, p, .{}) catch break :blk 0;
+            break :blk stat.size;
+        };
+        const size_text = c.g_format_size(size);
+        defer c.g_free(size_text);
+        c.adw_action_row_set_subtitle(poll.row, size_text);
+    }
+    return 0;
+}
+
+fn onUpdateLanguage(btn: *c.GtkButton, _: ?*anyopaque) callconv(.c) void {
+    const a = std.heap.c_allocator;
+    const dir = recognize.cacheDir() orelse return;
+    const btn_obj = ui.cast(*c.GObject, btn);
+    const raw = c.g_object_get_data(btn_obj, "tpz-lang") orelse return;
+    const row_ptr = c.g_object_get_data(btn_obj, "tpz-row") orelse return;
+    const code = std.mem.span(@as([*:0]const u8, @ptrCast(raw)));
+    const row = ui.cast(*c.AdwActionRow, row_ptr);
+    const btn_w = ui.cast(*c.GtkWidget, btn);
+
+    const code_dup = a.dupeSentinel(u8, code, 0) catch return;
+    const dir_dup = a.dupeSentinel(u8, dir, 0) catch {
+        a.free(code_dup);
+        return;
+    };
+    const job = a.create(LangUpdate) catch {
+        a.free(code_dup);
+        a.free(dir_dup);
+        return;
+    };
+    job.* = .{ .code = code_dup, .dir = dir_dup };
+    const poll = a.create(LangUpdatePoll) catch {
+        a.free(code_dup);
+        a.free(dir_dup);
+        a.destroy(job);
+        return;
+    };
+    _ = c.g_object_ref(row);
+    _ = c.g_object_ref(btn_w);
+    poll.* = .{ .job = job, .row = row, .btn = btn_w };
+
+    const thread = std.Thread.spawn(.{}, LangUpdate.run, .{job}) catch {
+        c.g_object_unref(row);
+        c.g_object_unref(btn_w);
+        a.free(code_dup);
+        a.free(dir_dup);
+        a.destroy(job);
+        a.destroy(poll);
+        return;
+    };
+    thread.detach();
+
+    c.gtk_widget_set_sensitive(btn_w, 0);
+    c.adw_action_row_set_subtitle(row, tr("Updating…"));
+    poll.poll_id = c.g_timeout_add(100, &onLangUpdatePoll, poll);
 }
 
 fn onRemoveLanguage(btn: *c.GtkButton, _: ?*anyopaque) callconv(.c) void {

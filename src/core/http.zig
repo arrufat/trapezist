@@ -16,17 +16,25 @@ pub const Fetch = *const fn (io: std.Io, allocator: Allocator, url: []const u8, 
 /// details are far smaller
 pub const max_bytes: usize = 16 * 1024 * 1024;
 
+/// Tracks download progress across a worker thread and UI polling thread
+pub const Progress = struct {
+    received: std.atomic.Value(u64) = .init(0),
+    total: std.atomic.Value(u64) = .init(0),
+};
+
 /// Collects a response, failing once it passes `limit`
 const CappedWriter = struct {
     allocator: Allocator,
     list: std.ArrayList(u8) = .empty,
     limit: usize,
+    progress: ?*Progress = null,
     interface: std.Io.Writer,
 
-    fn init(allocator: Allocator, limit: usize, buf: []u8) CappedWriter {
+    fn init(allocator: Allocator, limit: usize, buf: []u8, progress: ?*Progress) CappedWriter {
         return .{
             .allocator = allocator,
             .limit = limit,
+            .progress = progress,
             .interface = .{ .vtable = &.{ .drain = drain }, .buffer = buf },
         };
     }
@@ -54,6 +62,7 @@ const CappedWriter = struct {
             self.list.appendSliceAssumeCapacity(last);
             written += last.len;
         }
+        if (self.progress) |p| p.received.store(self.list.items.len, .release);
         return written;
     }
 };
@@ -63,22 +72,48 @@ pub fn fetch(io: std.Io, allocator: Allocator, url: []const u8, post: ?Post) any
 }
 
 pub fn fetchToLimit(io: std.Io, allocator: Allocator, url: []const u8, post: ?Post, limit: usize) anyerror![]u8 {
+    return fetchToLimitWithProgress(io, allocator, url, post, limit, null);
+}
+
+pub fn fetchToLimitWithProgress(io: std.Io, allocator: Allocator, url: []const u8, post: ?Post, limit: usize, progress: ?*Progress) anyerror![]u8 {
     var client: std.http.Client = .{ .allocator = allocator, .io = io };
     defer client.deinit();
-    var buf: [4096]u8 = undefined;
-    var out: CappedWriter = .init(allocator, limit, &buf);
+    var buf: [16 * 1024]u8 = undefined;
+    var out: CappedWriter = .init(allocator, limit, &buf, progress);
     defer out.deinit();
-    const headers = [_]std.http.Header{.{ .name = "Content-Type", .value = if (post) |p| p.content_type else "" }};
-    const result = try client.fetch(.{
-        .location = .{ .url = url },
-        .method = if (post != null) .POST else .GET,
-        .payload = if (post) |p| p.body else null,
-        .extra_headers = if (post != null) &headers else &.{},
-        // Who asks, and nothing of the user
+
+    // Fast path for non-progress or POST requests
+    if (progress == null or post != null) {
+        const headers = [_]std.http.Header{.{ .name = "Content-Type", .value = if (post) |p| p.content_type else "" }};
+        const result = try client.fetch(.{
+            .location = .{ .url = url },
+            .method = if (post != null) .POST else .GET,
+            .payload = if (post) |p| p.body else null,
+            .extra_headers = if (post != null) &headers else &.{},
+            // Who asks, and nothing of the user
+            .headers = .{ .user_agent = .{ .override = user_agent } },
+            .response_writer = &out.interface,
+        });
+        if (result.status != .ok) return error.HttpFailed;
+        try out.interface.flush();
+        return out.list.toOwnedSlice(allocator);
+    }
+
+    const uri = try std.Uri.parse(url);
+    var req = try client.request(.GET, uri, .{
         .headers = .{ .user_agent = .{ .override = user_agent } },
-        .response_writer = &out.interface,
     });
-    if (result.status != .ok) return error.HttpFailed;
+    defer req.deinit();
+    try req.sendBodiless();
+    var redirect_buf: [8 * 1024]u8 = undefined;
+    var response = try req.receiveHead(&redirect_buf);
+    if (response.head.status != .ok) return error.HttpFailed;
+    if (response.head.content_length) |len| progress.?.total.store(len, .release);
+
+    var transfer_buf: [16 * 1024]u8 = undefined;
+    const reader = response.reader(&transfer_buf);
+    _ = try reader.streamRemaining(&out.interface);
     try out.interface.flush();
+    progress.?.received.store(out.list.items.len, .release);
     return out.list.toOwnedSlice(allocator);
 }

@@ -144,11 +144,12 @@ const Download = struct {
     failed: std.atomic.Value(bool) = .init(false),
     canceled: std.atomic.Value(bool) = .init(false),
     orphaned: std.atomic.Value(bool) = .init(false),
+    progress: ocr.Progress = .{},
     code: [:0]const u8,
     dest: [:0]const u8,
 
     fn run(self: *Download) void {
-        ocr.downloadLanguage(std.heap.c_allocator, app_io, self.code, self.dest) catch |err| {
+        ocr.downloadLanguageWithProgress(std.heap.c_allocator, app_io, self.code, self.dest, &self.progress) catch |err| {
             std.log.warn("Couldn't download OCR language {s}: {s}", .{ self.code, @errorName(err) });
             self.failed.store(true, .release);
         };
@@ -168,6 +169,7 @@ const State = struct {
     pages: PagePicker,
     skip_text: *c.AdwSwitchRow,
     status: *c.GtkLabel,
+    progress_bar: *c.GtkProgressBar,
     installed: [known.len]bool = undefined,
     downloading: bool = false,
     alive: bool = true,
@@ -220,6 +222,11 @@ pub fn show(
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, status), 0);
     c.adw_preferences_group_add(sg, ui.cast(*c.GtkWidget, status));
 
+    const progress_bar = ui.cast(*c.GtkProgressBar, c.gtk_progress_bar_new());
+    c.gtk_widget_set_margin_top(ui.cast(*c.GtkWidget, progress_bar), 4);
+    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, progress_bar), 0);
+    c.adw_preferences_group_add(sg, ui.cast(*c.GtkWidget, progress_bar));
+
     state.* = .{
         .allocator = allocator,
         .dialog = d,
@@ -228,6 +235,7 @@ pub fn show(
         .pages = pages,
         .skip_text = skip_text,
         .status = status,
+        .progress_bar = progress_bar,
         .installed = installed,
     };
     pages.connect(&onChanged, state);
@@ -303,6 +311,8 @@ fn onRecognize(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     defer c.g_free(msg);
     c.gtk_label_set_text(state.status, msg);
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.status), 1);
+    c.gtk_progress_bar_set_fraction(state.progress_bar, 0);
+    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.progress_bar), 1);
     update(state);
     state.poll_id = c.g_timeout_add(100, &onDownloadPoll, state);
 }
@@ -310,7 +320,24 @@ fn onRecognize(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
 fn onDownloadPoll(data: ?*anyopaque) callconv(.c) c.gboolean {
     const state = ui.cast(*State, data.?);
     const dl = state.download orelse return c.G_SOURCE_REMOVE;
-    if (!dl.done.load(.acquire)) return 1;
+    if (!dl.done.load(.acquire)) {
+        const received = dl.progress.received.load(.acquire);
+        const total = dl.progress.total.load(.acquire);
+        if (total > 0) {
+            const frac = @min(1.0, @as(f64, @floatFromInt(received)) / @as(f64, @floatFromInt(total)));
+            c.gtk_progress_bar_set_fraction(state.progress_bar, frac);
+            const rec_s = c.g_format_size(received);
+            defer c.g_free(rec_s);
+            const tot_s = c.g_format_size(total);
+            defer c.g_free(tot_s);
+            const msg = c.g_strdup_printf(tr("Downloading %s… (%s / %s)"), nameOf(dl.code), rec_s, tot_s);
+            defer c.g_free(msg);
+            c.gtk_label_set_text(state.status, msg);
+        } else {
+            c.gtk_progress_bar_pulse(state.progress_bar);
+        }
+        return 1;
+    }
 
     const failed = dl.failed.load(.acquire);
     const canceled = dl.canceled.load(.acquire);
@@ -321,6 +348,7 @@ fn onDownloadPoll(data: ?*anyopaque) callconv(.c) c.gboolean {
 
     if (canceled or !state.alive) return c.G_SOURCE_REMOVE;
     state.downloading = false;
+    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.progress_bar), 0);
     if (failed or !isInstalled(code)) {
         c.gtk_label_set_text(state.status, tr("Could not download language data. Check your connection and try again."));
         c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.status), 1);

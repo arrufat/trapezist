@@ -125,12 +125,19 @@ pub fn isValidLanguageCode(code: []const u8) bool {
     return true;
 }
 
+pub const Progress = http.Progress;
+
 /// Downloads `code.traineddata` from `tessdata_best` into `dest_dir` atomically
 pub fn downloadLanguage(allocator: Allocator, io: Io, code: []const u8, dest_dir: []const u8) !void {
+    return downloadLanguageWithProgress(allocator, io, code, dest_dir, null);
+}
+
+/// Downloads `code.traineddata` from `tessdata_best` into `dest_dir` atomically, updating `progress`
+pub fn downloadLanguageWithProgress(allocator: Allocator, io: Io, code: []const u8, dest_dir: []const u8, progress_opt: ?*Progress) !void {
     if (!isValidLanguageCode(code)) return error.InvalidLanguage;
     var url_buf: [256]u8 = undefined;
     const url = try std.fmt.bufPrint(&url_buf, "{s}{s}.traineddata", .{ best_url_prefix, code });
-    const bytes = try http.fetchToLimit(io, allocator, url, null, max_model_bytes);
+    const bytes = try http.fetchToLimitWithProgress(io, allocator, url, null, max_model_bytes, progress_opt);
     defer allocator.free(bytes);
     if (bytes.len == 0) return error.EmptyResponse;
 
