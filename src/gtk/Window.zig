@@ -188,6 +188,8 @@ context_point: ?struct { page: usize, at: PointPt } = null,
 bookmark_point: ?struct { page: usize, y_pt: f32 } = null,
 /// The page whose thumbnail the sidebar's menu was opened on
 context_page: usize = 0,
+/// Where the PDFs being chosen are to be inserted
+insert_at: usize = 0,
 /// The page Crop Margins, Recognize Text, Add Watermark or Add Bates Numbers was asked
 /// about
 crop_page: usize = 0,
@@ -1345,7 +1347,7 @@ fn jumpToPage(self: *Window, page_index: usize) void {
     self.jumpToLocation(page_index, 0.0, true);
 }
 
-fn rotatePages(self: *Window, delta_deg: i32) void {
+fn rotateView(self: *Window, delta_deg: i32) void {
     if (self.layout.pageCount() == 0) return;
     const cur_page = self.currentPage();
 
@@ -1611,6 +1613,10 @@ pub fn leaveOrganize(self: *Window, page: ?usize) void {
     const zoom_from = pg.pageRectIn(zoom_page, self.page_zoom.widget);
     const zoom_texture = if (zoom_from != null) pg.pageTexture(zoom_page) else null;
     pg.close();
+    // Its thumbnails, but those the sidebar shows
+    const sb = self.sidebar;
+    if (sb.visible and sb.thumb_layout.pageCount() > 0) self.thumbs.dropOtherScales(sb.thumb_layout.scaleKey(sb.surface_scale)) else self.thumbs.clear();
+    ui.trimHeap();
     c.gtk_widget_set_visible(self.organize_done, 0);
     menus.setToggle(self.window, "organize-pages", false, if (self.doc) |d| d.isPdf() else false);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_bar.toggle), @intFromBool(self.doc != null));
@@ -1729,7 +1735,7 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
         .page_rotate_ccw => self.rotateContextPage(-90),
         .page_delete => self.deleteContextPage(),
         .page_extract => if (self.doc != null) self.tools.extractPages(&.{self.context_page}),
-        .page_insert_file => if (self.doc != null) if (self.ensurePageGrid()) |pg| pg.chooseFileToInsert(self.context_page + 1),
+        .page_insert_file => if (self.doc != null) self.chooseFileToInsert(self.context_page + 1),
         .page_crop => self.showCrop(self.context_page),
         .page_numbering => numbering.show(self, self.context_page),
         .page_watermark => self.showMarks(.watermark, self.context_page),
@@ -1857,8 +1863,8 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
         .toggle_continuous => self.changePageLayout("continuous", tr("Continuous scrolling"), tr("One page at a time")),
         .toggle_odd_left => self.changePageLayout("odd_left", tr("Odd pages on the left"), tr("Odd pages on the right")),
         .toggle_rtl => self.changePageLayout("rtl", tr("Right to left"), tr("Left to right")),
-        .rotate_cw => self.rotatePages(90),
-        .rotate_ccw => self.rotatePages(-90),
+        .rotate_cw => self.rotateView(90),
+        .rotate_ccw => self.rotateView(-90),
         .history_back, .history_forward => {
             const pos = self.scrollPos();
             const here: JumpHistory.ScrollPos = .{ .x = pos.x, .y = pos.y };
@@ -2627,20 +2633,79 @@ fn onMarksChosen(self: *Window, opts: watermarks.Options) void {
     }
 }
 
+/// Rotate `pages` clockwise by `degrees`; they stay in place, and selected in Organize Pages
+pub fn rotatePages(self: *Window, pages: []const usize, degrees: i32) void {
+    const doc = self.doc orelse return;
+    if (pages.len == 0) return;
+    doc.rotatePages(pages, degrees) catch self.showDocError(tr("Couldn't rotate the pages"));
+}
+
+/// Delete `pages`, selecting the page after the first in Organize Pages; false on failure
+pub fn deletePages(self: *Window, pages: []const usize) bool {
+    const doc = self.doc orelse return false;
+    if (pages.len == 0) return false;
+    if (pages.len >= doc.pageCount()) {
+        self.showToast(tr("A document needs at least one page"));
+        return false;
+    }
+    doc.deletePages(pages) catch {
+        self.showDocError(tr("Couldn't delete the pages"));
+        return false;
+    };
+    if (self.organizing()) self.page_grid.?.changed(@min(pages[0], doc.pageCount() - 1), 1);
+    return true;
+}
+
+/// Ask for PDFs to insert before page `at`
+pub fn chooseFileToInsert(self: *Window, at: usize) void {
+    self.insert_at = at;
+    const dialog = dialogs.fileDialog(tr("Insert Pages From"), .pdf);
+    defer c.g_object_unref(dialog);
+    c.gtk_file_dialog_open_multiple(dialog, cast(*c.GtkWindow, self.window), null, &onInsertChosen, self);
+}
+
+fn onInsertChosen(source: ?*c.GObject, result: ?*c.GAsyncResult, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *Window = cast(*Window, userdata orelse return);
+    const files = c.gtk_file_dialog_open_multiple_finish(cast(*c.GtkFileDialog, source orelse return), result, null) orelse return;
+    defer c.g_object_unref(files);
+    self.insertFiles(self.insert_at, cast(*c.GListModel, files));
+}
+
+/// Insert the local files in `files` (GFiles) before page `at`, in order, as one undo
+/// step; selected in Organize Pages
+pub fn insertFiles(self: *Window, at: usize, files: *c.GListModel) void {
+    const doc = self.doc orelse return;
+    var paths: std.ArrayList([*:0]const u8) = .empty;
+    defer {
+        for (paths.items) |p| c.g_free(@constCast(p));
+        paths.deinit(self.allocator);
+    }
+    for (0..c.g_list_model_get_n_items(files)) |i| {
+        const file: *c.GFile = cast(*c.GFile, c.g_list_model_get_item(files, @intCast(i)) orelse continue);
+        defer c.g_object_unref(file);
+        const path = c.g_file_get_path(file) orelse continue;
+        paths.append(self.allocator, path) catch {
+            c.g_free(path);
+            return;
+        };
+    }
+    const inserted = doc.insertFiles(at, paths.items) catch
+        return self.showDocError(tr("Couldn't insert the PDFs"));
+    if (inserted > 0 and self.organizing()) self.page_grid.?.changed(at, inserted);
+}
+
 fn rotateContextPage(self: *Window, degrees: i32) void {
     const doc = self.doc orelse return;
     if (self.context_page >= doc.pageCount()) return;
     self.annotator.finishPending();
-    const pg = self.ensurePageGrid() orelse return;
-    pg.rotatePages(&.{self.context_page}, degrees);
+    self.rotatePages(&.{self.context_page}, degrees);
 }
 
 fn deleteContextPage(self: *Window) void {
     const doc = self.doc orelse return;
     if (self.context_page >= doc.pageCount()) return;
     self.annotator.finishPending();
-    const pg = self.ensurePageGrid() orelse return;
-    if (!pg.deletePages(&.{self.context_page})) return;
+    if (!self.deletePages(&.{self.context_page})) return;
     // No Undo button in sight outside the grid and annotation bar: offer one in the toast
     const editing = c.gtk_toggle_button_get_active(self.annot_bar.toggle) != 0;
     if (!self.organizing() and !editing) {

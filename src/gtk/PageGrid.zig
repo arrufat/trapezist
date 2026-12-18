@@ -11,7 +11,6 @@ const CacheKey = @import("core").cache.CacheKey;
 const Layout = @import("PageGrid/Layout.zig");
 const shortcuts = @import("shortcuts.zig");
 const menus = @import("menus.zig");
-const dialogs = @import("dialogs.zig");
 const ui = @import("ui.zig");
 const i18n = @import("i18n.zig");
 const tr = i18n.tr;
@@ -95,8 +94,6 @@ band_base: std.DynamicBitSetUnmanaged = .{},
 autoscroll_tick: c.guint = 0,
 /// Frame time of the last autoscroll step, µs; 0 before the first
 autoscroll_frame_us: i64 = 0,
-/// Insertion point for PDFs chosen in the file dialog
-insert_at: usize = 0,
 
 pub fn create(allocator: Allocator, window: *Window) !*PageGrid {
     const self = try allocator.create(PageGrid);
@@ -237,12 +234,6 @@ pub fn close(self: *PageGrid) void {
     self.layout.clear();
     self.labels.clear();
     self.selected.resize(self.allocator, 0, false) catch {};
-    if (self.window.sidebar.visible and self.window.sidebar.thumb_layout.pageCount() > 0) {
-        self.window.thumbs.dropOtherScales(self.window.sidebar.thumb_layout.scaleKey(self.window.sidebar.surface_scale));
-    } else {
-        self.window.thumbs.clear();
-    }
-    ui.trimHeap();
 }
 
 /// Relayout, keeping the same pages selected; the caller requests renders
@@ -444,7 +435,7 @@ fn syncActions(self: *PageGrid) void {
 // ---------------- Changes ----------------
 
 /// After the pages changed, select `first` and the `count` pages after it
-fn changed(self: *PageGrid, first: usize, count: usize) void {
+pub fn changed(self: *PageGrid, first: usize, count: usize) void {
     if (first >= self.pageCount()) return;
     self.selected.unsetAll();
     self.selected.setRangeValue(.{ .start = first, .end = @min(self.pageCount(), first + count) }, true);
@@ -454,36 +445,11 @@ fn changed(self: *PageGrid, first: usize, count: usize) void {
     self.revealFocus(false);
 }
 
-/// Rotate `pages` clockwise by `degrees`; also used by the sidebar's page menu
-pub fn rotatePages(self: *PageGrid, pages: []const usize, degrees: i32) void {
-    const d = self.doc() orelse return;
-    if (pages.len == 0) return;
-    // The pages stay in place and selected
-    d.rotatePages(pages, degrees) catch return self.window.showDocError(tr("Couldn't rotate the pages"));
-}
-
-/// Delete `pages` and select the page after the first; false on failure. Also used by
-/// the sidebar's page menu
-pub fn deletePages(self: *PageGrid, pages: []const usize) bool {
-    const d = self.doc() orelse return false;
-    if (pages.len == 0) return false;
-    if (pages.len >= d.pageCount()) {
-        self.window.showToast(tr("A document needs at least one page"));
-        return false;
-    }
-    d.deletePages(pages) catch {
-        self.window.showDocError(tr("Couldn't delete the pages"));
-        return false;
-    };
-    self.changed(@min(pages[0], d.pageCount() - 1), 1);
-    return true;
-}
-
 /// Rotate the selected pages clockwise by `degrees`
 pub fn rotateSelection(self: *PageGrid, degrees: i32) void {
     const pages = self.selection() catch return;
     defer self.allocator.free(pages);
-    self.rotatePages(pages, degrees);
+    self.window.rotatePages(pages, degrees);
 }
 
 fn rotateSelectionLeft(self: *PageGrid) void {
@@ -497,7 +463,7 @@ fn rotateSelectionRight(self: *PageGrid) void {
 fn deleteSelection(self: *PageGrid) void {
     const pages = self.selection() catch return;
     defer self.allocator.free(pages);
-    _ = self.deletePages(pages);
+    _ = self.window.deletePages(pages);
 }
 
 fn extractSelection(self: *PageGrid) void {
@@ -553,44 +519,7 @@ fn insertBlank(self: *PageGrid) void {
 }
 
 fn chooseFileToInsertAfterSelection(self: *PageGrid) void {
-    self.chooseFileToInsert(self.insertionPoint());
-}
-
-/// Ask for PDFs to insert before page `at`; also used by the sidebar's page menu
-pub fn chooseFileToInsert(self: *PageGrid, at: usize) void {
-    self.insert_at = at;
-    const dialog = dialogs.fileDialog(tr("Insert Pages From"), .pdf);
-    defer c.g_object_unref(dialog);
-    c.gtk_file_dialog_open_multiple(dialog, cast(*c.GtkWindow, self.window.window), null, &onInsertChosen, self);
-}
-
-fn onInsertChosen(source: ?*c.GObject, result: ?*c.GAsyncResult, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *PageGrid = cast(*PageGrid, userdata orelse return);
-    const files = c.gtk_file_dialog_open_multiple_finish(cast(*c.GtkFileDialog, source orelse return), result, null) orelse return;
-    defer c.g_object_unref(files);
-    self.insertFileList(self.insert_at, cast(*c.GListModel, files));
-}
-
-/// Insert the local files in `files` (GFiles) before page `at`, in order, as one undo step
-fn insertFileList(self: *PageGrid, at: usize, files: *c.GListModel) void {
-    const d = self.doc() orelse return;
-    var paths: std.ArrayList([*:0]const u8) = .empty;
-    defer {
-        for (paths.items) |p| c.g_free(@constCast(p));
-        paths.deinit(self.allocator);
-    }
-    for (0..c.g_list_model_get_n_items(files)) |i| {
-        const file: *c.GFile = cast(*c.GFile, c.g_list_model_get_item(files, @intCast(i)) orelse continue);
-        defer c.g_object_unref(file);
-        const path = c.g_file_get_path(file) orelse continue;
-        paths.append(self.allocator, path) catch {
-            c.g_free(path);
-            return;
-        };
-    }
-    const inserted = d.insertFiles(at, paths.items) catch
-        return self.window.showDocError(tr("Couldn't insert the PDFs"));
-    if (inserted > 0) self.changed(at, inserted);
+    self.window.chooseFileToInsert(self.insertionPoint());
 }
 
 // ---------------- Keys ----------------
@@ -900,7 +829,7 @@ fn onDrop(_: *c.GtkDropTarget, value: *const c.GValue, x: f64, y: f64, userdata:
     defer c.g_object_unref(store);
     var node = list;
     while (node) |n| : (node = n.next) c.g_list_store_append(store, n.data);
-    self.insertFileList(at, cast(*c.GListModel, store));
+    self.window.insertFiles(at, cast(*c.GListModel, store));
     return 1;
 }
 
