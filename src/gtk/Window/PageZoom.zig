@@ -12,6 +12,7 @@ const dark = @import("core").dark;
 const cast = ui.cast;
 
 const zoom_ms = 300;
+const grid_zoom_ms = 380;
 
 /// Over the start page and the view, showing only while zooming
 widget: *c.GtkWidget,
@@ -20,9 +21,11 @@ texture: ?*c.GdkTexture = null,
 from: c.graphene_rect_t = undefined,
 /// 0 at `from`, 1 at the target; eased
 progress: f64 = 0.0,
-direction: enum { opening, closing } = .opening,
+direction: enum { opening, closing, to_grid, from_grid } = .opening,
 /// Closing: the document, to find its card
 path: ?[:0]u8 = null,
+/// Grid zoom: the page index moving between the view and Organize Pages
+grid_page: usize = 0,
 /// Opening, arrived before the view drew the page: stays until it does, or this times out
 hold_timeout: c.guint = 0,
 animation: ?*c.AdwAnimation = null,
@@ -72,13 +75,43 @@ pub fn close(self: *PageZoom, texture: *c.GdkTexture, from: c.graphene_rect_t, p
     self.play();
 }
 
+/// Shrink `texture` of `page` from `from` in the view into its thumbnail in Organize Pages; takes `texture`
+pub fn toGrid(self: *PageZoom, texture: *c.GdkTexture, from: c.graphene_rect_t, page: usize) void {
+    self.stop();
+    self.texture = texture;
+    self.from = from;
+    self.grid_page = page;
+    self.direction = .to_grid;
+    self.play();
+}
+
+/// Grow `texture` of `page` from `from` in Organize Pages back into the view; takes `texture`
+pub fn fromGrid(self: *PageZoom, texture: *c.GdkTexture, from: c.graphene_rect_t, page: usize) void {
+    self.stop();
+    if (self.window().dark_mode) {
+        if (darkCopy(texture)) |copy| {
+            c.g_object_unref(texture);
+            self.texture = copy;
+        } else {
+            self.texture = texture;
+        }
+    } else {
+        self.texture = texture;
+    }
+    self.from = from;
+    self.grid_page = page;
+    self.direction = .from_grid;
+    self.play();
+}
+
 /// After `stop`, which let go of any animation before
 fn play(self: *PageZoom) void {
     self.progress = 0.0;
     c.gtk_widget_set_visible(self.widget, 1);
     const animation_target = c.adw_callback_animation_target_new(&onValue, self, null);
-    const animation = c.adw_timed_animation_new(self.widget, 0.0, 1.0, zoom_ms, animation_target);
-    c.adw_timed_animation_set_easing(cast(*c.AdwTimedAnimation, animation), c.ADW_EASE_OUT_CUBIC);
+    const is_grid = self.direction == .to_grid or self.direction == .from_grid;
+    const animation = c.adw_timed_animation_new(self.widget, 0.0, 1.0, if (is_grid) grid_zoom_ms else zoom_ms, animation_target);
+    c.adw_timed_animation_set_easing(cast(*c.AdwTimedAnimation, animation), if (is_grid) c.ADW_EASE_IN_OUT_CUBIC else c.ADW_EASE_OUT_CUBIC);
     ui.connect(animation, "done", &onDone, self);
     self.animation = animation;
     c.adw_animation_play(animation);
@@ -133,7 +166,7 @@ fn onValue(value: f64, userdata: ?*anyopaque) callconv(.c) void {
 fn onDone(_: *c.AdwAnimation, userdata: ?*anyopaque) callconv(.c) void {
     const self: *PageZoom = cast(*PageZoom, userdata orelse return);
     // Hiding before the view draws the page would flash it blank
-    if (self.direction == .opening and !self.pageDrawn()) {
+    if ((self.direction == .opening or self.direction == .from_grid) and !self.pageDrawn()) {
         self.hold_timeout = c.g_timeout_add(1500, &onHoldTimeout, self);
         return;
     }
@@ -147,10 +180,14 @@ fn onDone(_: *c.AdwAnimation, userdata: ?*anyopaque) callconv(.c) void {
 /// be laying itself out; and whether onto the page, drawn as the view does, or the cover
 fn target(self: *PageZoom) ?struct { rect: c.graphene_rect_t, page: bool } {
     switch (self.direction) {
-        .opening => return .{ .rect = self.pageInView() orelse return null, .page = true },
+        .opening, .from_grid => return .{ .rect = self.pageInView() orelse return null, .page = true },
         .closing => {
             const shown = self.window().start_page.shownOn(self.path orelse return null, self.widget) orelse return null;
             return .{ .rect = shown.rect, .page = shown.page };
+        },
+        .to_grid => {
+            const rect = self.window().page_grid.pageRectIn(self.grid_page, self.widget) orelse return null;
+            return .{ .rect = rect, .page = false };
         },
     }
 }
@@ -185,9 +222,9 @@ fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, _: c_int, _: c_int
     const width = a.size.width + (to.size.width - a.size.width) * t;
     const height = a.size.height + (to.size.height - a.size.height) * t;
     // Closing onto a picture drawn light, or onto the cover, fades into it once nearly there
-    const fade_from = 0.6;
+    const fade_from: f32 = if (self.direction == .to_grid) 0.75 else 0.6;
     const onto_page = if (aim) |g| g.page else false;
-    const fades = self.direction == .closing and (w.dark_mode or !onto_page);
+    const fades = (self.direction == .closing or self.direction == .to_grid) and (w.dark_mode or !onto_page);
     const opacity: f64 = if (fades and t > fade_from) (1.0 - t) / (1.0 - fade_from) else 1.0;
     c.gtk_snapshot_push_opacity(snapshot, opacity);
     defer c.gtk_snapshot_pop(snapshot);

@@ -1563,28 +1563,40 @@ fn organizing(self: *const Window) bool {
 
 /// Show Organize Pages in place of the page view, on `page`
 fn enterOrganize(self: *Window, page: usize) void {
+    const zoom_from = self.page_zoom.pageInView();
+    const zoom_texture = if (zoom_from != null) self.pageInViewTexture() else null;
     self.annotator.finishPending();
     c.gtk_toggle_button_set_active(self.annot_bar.toggle, 0);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_bar.toggle), 0);
     if (self.find.active) self.find.leave(false);
     menus.setToggle(self.window, "organize-pages", true, true);
-    c.gtk_stack_set_visible_child_name(self.stack, "organize");
+    const transition: c.GtkStackTransitionType = if (zoom_texture != null) c.GTK_STACK_TRANSITION_TYPE_NONE else c.GTK_STACK_TRANSITION_TYPE_CROSSFADE;
+    c.gtk_stack_set_visible_child_full(self.stack, "organize", transition);
     c.gtk_widget_set_visible(self.organize_done, 1);
     self.page_grid.open(page);
+    if (zoom_texture) |t| self.page_zoom.toGrid(t, zoom_from.?, page);
     self.annotator.updateUndoRedoState();
 }
 
 /// Back to the page view, at `page`, or where it was with null
 pub fn leaveOrganize(self: *Window, page: ?usize) void {
     if (!self.organizing()) return;
+    const zoom_page = page orelse self.page_grid.focus;
+    const zoom_from = self.page_grid.pageRectIn(zoom_page, self.page_zoom.widget);
+    const zoom_texture = if (zoom_from != null) self.page_grid.pageTexture(zoom_page) else null;
     self.page_grid.close();
     c.gtk_widget_set_visible(self.organize_done, 0);
     menus.setToggle(self.window, "organize-pages", false, if (self.doc) |d| d.isPdf() else false);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_bar.toggle), @intFromBool(self.doc != null));
-    if (self.doc == null) return;
-    c.gtk_stack_set_visible_child_name(self.stack, "viewer");
+    if (self.doc == null) {
+        if (zoom_texture) |t| c.g_object_unref(t);
+        return;
+    }
+    const transition: c.GtkStackTransitionType = if (zoom_texture != null) c.GTK_STACK_TRANSITION_TYPE_NONE else c.GTK_STACK_TRANSITION_TYPE_CROSSFADE;
+    c.gtk_stack_set_visible_child_full(self.stack, "viewer", transition);
     // The page view was not rendered while hidden
     if (page) |p| self.jumpToPage(p) else self.scheduleVisibleRenders();
+    if (zoom_texture) |t| self.page_zoom.fromGrid(t, zoom_from.?, zoom_page);
     _ = c.gtk_widget_grab_focus(self.canvas);
 }
 

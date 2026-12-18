@@ -247,7 +247,8 @@ pub fn pagesChanged(self: *PageGrid) void {
     self.layout.setPages(d.page_sizes) catch {};
     self.labels.clear();
     const vp = Canvas.getViewport(self.canvas);
-    if (vp.w > 0) self.layout.setViewportWidth(@floatFromInt(vp.w));
+    const vp_w = if (vp.w > 1) vp.w else c.gtk_widget_get_width(cast(*c.GtkWidget, self.window.stack));
+    if (vp_w > 0) self.layout.setViewportWidth(@floatFromInt(vp_w));
     self.selected.resize(self.allocator, self.pageCount(), false) catch {};
     const last = self.pageCount() -| 1;
     self.focus = @min(self.focus, last);
@@ -313,6 +314,39 @@ fn keyFor(self: *const PageGrid, p: usize) CacheKey {
 /// Show thumbnails just rendered
 pub fn thumbnailsRendered(self: *PageGrid) void {
     if (self.shown) Canvas.queueDraw(self.canvas);
+}
+
+/// Where page `page`'s thumbnail sits, in `relative_to`'s coordinates
+pub fn pageRectIn(self: *const PageGrid, page: usize, relative_to: *c.GtkWidget) ?c.graphene_rect_t {
+    if (page >= self.layout.rects.len) return null;
+    const r = self.layout.rects[page];
+    if (c.gtk_widget_get_width(self.canvas) > 1) {
+        const zero: c.graphene_point_t = .{ .x = 0, .y = 0 };
+        var origin: c.graphene_point_t = undefined;
+        if (c.gtk_widget_compute_point(self.canvas, relative_to, &zero, &origin) != 0) {
+            const scroll = Canvas.getScroll(self.canvas);
+            return .{
+                .origin = .{ .x = origin.x + @as(f32, @floatCast(r.x - scroll.x)), .y = origin.y + @as(f32, @floatCast(r.y - scroll.y)) },
+                .size = .{ .width = @floatCast(r.width), .height = @floatCast(r.height) },
+            };
+        }
+    }
+    const stack_h = @as(f64, @floatFromInt(c.gtk_widget_get_height(cast(*c.GtkWidget, self.window.stack))));
+    if (stack_h <= 1) return null;
+    const sy = self.layout.scrollToShow(page, 0.0, stack_h);
+    return .{
+        .origin = .{ .x = @floatCast(r.x), .y = @floatCast(r.y - sy) },
+        .size = .{ .width = @floatCast(r.width), .height = @floatCast(r.height) },
+    };
+}
+
+/// The cached thumbnail texture for `page`, if drawn; returns a new reference
+pub fn pageTexture(self: *PageGrid, page: usize) ?*c.GdkTexture {
+    if (page >= self.layout.rects.len) return null;
+    const key = self.keyFor(page);
+    const tex = self.window.thumbs.get(key) orelse
+        (if (self.window.thumbs.getBestFallback(key)) |fb| fb.handle else null) orelse return null;
+    return cast(*c.GdkTexture, c.g_object_ref(tex));
 }
 
 /// Thumbnails `factor` times as large, or back to their default size with null
