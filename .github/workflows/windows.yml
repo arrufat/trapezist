@@ -64,10 +64,12 @@ jobs:
           cd mupdf-1.28.7-source
           make -j"$(nproc)" build=release shared=yes prefix=/ucrt64 \
             XCFLAGS="-msse4.1" \
+            XLDFLAGS="-Wl,--out-implib,/ucrt64/lib/libmupdf.dll.a" \
             USE_SYSTEM_FREETYPE=yes USE_SYSTEM_HARFBUZZ=yes USE_SYSTEM_ZLIB=yes \
             USE_SYSTEM_LIBJPEG=yes USE_SYSTEM_BROTLI=yes \
             HAVE_LEPTONICA=yes HAVE_TESSERACT=yes \
             install-libs
+          cp build/shared-release/libmupdf.so.28.7 /ucrt64/bin/libmupdf.so.28.7
           install -d /ucrt64/lib/pkgconfig
           cat > /ucrt64/lib/pkgconfig/mupdf.pc <<'EOF'
           prefix=/ucrt64
