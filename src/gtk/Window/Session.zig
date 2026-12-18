@@ -232,6 +232,8 @@ fn updateCard(self: *Session) void {
 
 /// Page `page_index`, for the start page's recent documents
 pub fn drawPicture(self: *Session, picture: covers.Picture, page_index: usize) void {
+    // Don't cache decrypted pages of password-protected files as plaintext PNGs
+    if (self.password != null) return;
     const d = self.document() orelse return;
     const path = self.path orelse return;
     const pix = d.renderPageTransient(d.root_ctx, page_index, covers.cover_px.w, covers.cover_px.h, false) orelse return;
