@@ -582,6 +582,8 @@ pub fn openWindow(self: *Tabs) void {
 fn onCreateWindow(_: *c.AdwTabView, userdata: ?*anyopaque) callconv(.c) ?*c.AdwTabView {
     const self: *Tabs = cast(*Tabs, userdata orelse return null);
     const new = self.newWindow() orelse return null;
+    // The tab comes in once it is returned
+    c.gtk_window_present(cast(*c.GtkWindow, new.window));
     return new.tabs.view;
 }
 
