@@ -27,7 +27,7 @@ pub fn filePath(buf: []u8, path: []const u8, picture: Picture) ?[:0]const u8 {
 
 /// In $XDG_CACHE_HOME, as they can be drawn again: a card whose picture is gone shows a
 /// placeholder until the document is next opened
-fn folder(buf: []u8) ?[:0]const u8 {
+pub fn folder(buf: []u8) ?[:0]const u8 {
     return std.fmt.bufPrintSentinel(buf, "{s}/trapezist/covers", .{std.mem.span(c.g_get_user_cache_dir())}, 0) catch null;
 }
 

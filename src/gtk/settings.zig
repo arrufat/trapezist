@@ -15,6 +15,7 @@ const Window = @import("Window.zig");
 const Document = @import("core").Document;
 const library = @import("core").library;
 const collection = @import("collection.zig");
+const covers = @import("covers.zig");
 
 pub const Settings = struct {
     /// Image drags also offer the image data, which apps like Files then save as a PNG
@@ -502,45 +503,68 @@ fn write(key: [:0]const u8, value: ?*c.GVariant) void {
     _ = c.g_settings_set_value(s, key.ptr, value);
 }
 
+fn newPage(title: [*:0]const u8, icon: [*:0]const u8) *c.AdwPreferencesPage {
+    const page = ui.cast(*c.AdwPreferencesPage, c.adw_preferences_page_new());
+    c.adw_preferences_page_set_title(page, title);
+    c.adw_preferences_page_set_icon_name(page, icon);
+    return page;
+}
+
 /// Changes apply and save at once
 pub fn showDialog(parent: *c.GtkWidget) void {
-    const page = ui.cast(*c.AdwPreferencesPage, c.adw_preferences_page_new());
+    const dialog = ui.cast(*c.AdwPreferencesDialog, c.adw_preferences_dialog_new());
+    c.adw_dialog_set_title(ui.cast(*c.AdwDialog, dialog), tr("Preferences"));
+    c.adw_preferences_dialog_set_search_enabled(dialog, 1);
 
+    // General
+    const general_page = newPage(tr("General"), "preferences-system-symbolic");
     // GNOME apps draw their own title bar; on GNOME the choice shows only once changed,
     // so it can be changed back
     if (!decorations.onGnome() or current.server_decorations != null) {
-        const window = rows.group(page, tr("Window"), null);
+        const window = rows.group(general_page, tr("Window"), null);
         const deco_row = rows.switchRow(window, tr("System Title Bar"), tr("Let the system draw the window frame"), decorations.serverSide());
         ui.connect(deco_row, "notify::active", &onDecorationsChanged, null);
     }
 
-    const folders_group = rows.group(page, tr("Collection"), tr("The documents in these folders and in their folders are listed in the collection"));
-    const add_folder = ui.iconButton("list-add-symbolic", tr("Add Folder…"), &.{"flat"});
-    c.adw_preferences_group_set_header_suffix(folders_group, add_folder);
-    ui.connect(add_folder, "clicked", &onAddFolder, null);
-    const lookup_row = rows.switchRow(folders_group, tr("Look Up Details Online"), tr("Offer to fill a paper's details from Crossref or arXiv, sending only its DOI or arXiv identifier"), current.lookup_online);
-    ui.connect(lookup_row, "notify::active", switchSaves("lookup_online", "lookup-online"), null);
-    library_group = folders_group;
-    // Forgotten as the dialog goes
-    ui.connect(folders_group, "destroy", &onLibraryGroupGone, null);
-    showFolders();
-
-    const books = rows.group(page, tr("Books"), null);
+    const books = rows.group(general_page, tr("Books"), null);
     const size_row = rows.spinRow(books, tr("Font Size"), tr("For EPUB, MOBI and FB2 books"), ebook_font_sizes.min, ebook_font_sizes.max, @floatFromInt(current.ebook_font_size));
     rows.setUnit(size_row, "pt");
     ui.connect(size_row, "notify::value", &onFontSizeChanged, null);
 
-    const annots = rows.group(page, tr("Annotations"), null);
+    const annots = rows.group(general_page, tr("Annotations"), null);
     const author_row = rows.entryRow(annots, tr("Author"), annotAuthor().ptr);
     // Saved on apply, not at each key
     c.adw_entry_row_set_show_apply_button(author_row, 1);
     ui.connect(author_row, "apply", &onAuthorApplied, null);
 
-    const sigs = rows.group(page, tr("Signatures"), null);
+    const images = rows.group(general_page, tr("Images"), null);
+    const drag_row = rows.switchRow(images, tr("Drag Image Data"), tr("For apps that don't accept files"), current.drag_image_data);
+    ui.connect(drag_row, "notify::active", switchSaves("drag_image_data", "drag-image-data"), null);
+    c.adw_preferences_dialog_add(dialog, general_page);
+
+    // Collection
+    const collection_page = newPage(tr("Collection"), "folder-documents-symbolic");
+    const folders_group = rows.group(collection_page, tr("Folders"), tr("The documents in these folders and in their folders are listed in the collection"));
+    const add_folder = ui.iconButton("list-add-symbolic", tr("Add Folder…"), &.{"flat"});
+    c.adw_preferences_group_set_header_suffix(folders_group, add_folder);
+    ui.connect(add_folder, "clicked", &onAddFolder, null);
+    library_group = folders_group;
+    // Forgotten as the dialog goes
+    ui.connect(folders_group, "destroy", &onLibraryGroupGone, null);
+    showFolders();
+
+    const details_group = rows.group(collection_page, tr("Details"), null);
+    const lookup_row = rows.switchRow(details_group, tr("Look Up Details Online"), tr("Offer to fill a paper's details from Crossref or arXiv, sending only its DOI or arXiv identifier"), current.lookup_online);
+    ui.connect(lookup_row, "notify::active", switchSaves("lookup_online", "lookup-online"), null);
+    c.adw_preferences_dialog_add(dialog, collection_page);
+
+    // Signatures
+    const sigs_page = newPage(tr("Signatures"), "signature-symbolic");
+    const sigs = rows.group(sigs_page, tr("Signatures"), null);
     const manage_row = rows.navigationRow(sigs, tr("Handwritten Signatures"), tr("Draw, import and put them in order"));
     ui.connect(manage_row, "activated", &onManageSignatures, null);
 
-    const certs = rows.group(page, tr("Certificate Signatures"), tr("Signing asks the certificate's issuer whether it was revoked, and a timestamp server when the signature was made, so it can be checked after the certificate expires. The server gets only a fingerprint of the signature. Leave the server empty for the default. The smart card module is the library that reaches the cards, such as OpenSC's or a token maker's."));
+    const certs = rows.group(sigs_page, tr("Certificate Signatures"), tr("Signing asks the certificate's issuer whether it was revoked, and a timestamp server when the signature was made, so it can be checked after the certificate expires. The server gets only a fingerprint of the signature. Leave the server empty for the default. The smart card module is the library that reaches the cards, such as OpenSC's or a token maker's."));
     const stamp_row = rows.switchRow(certs, tr("Timestamp Signatures"), tr("Proves when each signature was made"), current.timestamp_signatures);
     const tsa_row = rows.entryRow(certs, tr("Timestamp Server"), timestampServerChosen());
     c.adw_entry_row_set_show_apply_button(tsa_row, 1);
@@ -553,12 +577,91 @@ pub fn showDialog(parent: *c.GtkWidget) void {
     ui.connect(module.clear, "clicked", &onClearModule, module.row);
     const revocation_row = rows.switchRow(certs, tr("Check Signatures Online"), tr("Asks the issuer whether the certificate was revoked, when the signature doesn't say, and fetches the EU's trusted authorities for its country"), current.check_revocation_online);
     ui.connect(revocation_row, "notify::active", switchSaves("check_revocation_online", "check-revocation-online"), null);
+    c.adw_preferences_dialog_add(dialog, sigs_page);
 
-    const images = rows.group(page, tr("Images"), null);
-    const drag_row = rows.switchRow(images, tr("Drag Image Data"), tr("For apps that don't accept files"), current.drag_image_data);
-    ui.connect(drag_row, "notify::active", switchSaves("drag_image_data", "drag-image-data"), null);
+    // Storage
+    const storage_page = newPage(tr("Storage"), "drive-harddisk-symbolic");
+    const cache = rows.group(storage_page, tr("Cache"), tr("Cached files are recreated as needed. Password-protected documents are never cached."));
+    addCacheRow(cache, tr("Thumbnails"), coversFolder, &onClearCovers);
+    addCacheRow(cache, tr("Temporary Images"), imagesFolder, &onClearImages);
+    c.adw_preferences_dialog_add(dialog, storage_page);
 
-    c.adw_dialog_present(ui.pageDialog(tr("Preferences"), &.{c.adw_header_bar_new()}, page, 560), parent);
+    c.adw_dialog_present(ui.cast(*c.AdwDialog, dialog), parent);
+}
+
+fn coversFolder(buf: []u8) ?[:0]const u8 {
+    return covers.folder(buf);
+}
+
+fn imagesFolder(buf: []u8) ?[:0]const u8 {
+    return std.fmt.bufPrintSentinel(buf, "{s}/trapezist/images", .{std.mem.span(c.g_get_user_cache_dir())}, 0) catch null;
+}
+
+fn folderSize(io: std.Io, path: []const u8) u64 {
+    var dir = std.Io.Dir.openDirAbsolute(io, path, .{ .iterate = true }) catch return 0;
+    defer dir.close(io);
+    var total: u64 = 0;
+    var it = dir.iterate();
+    while (it.next(io) catch null) |entry| {
+        if (entry.kind != .file) continue;
+        const stat = dir.statFile(io, entry.name, .{}) catch continue;
+        total +%= stat.size;
+    }
+    return total;
+}
+
+fn clearFolder(io: std.Io, path: []const u8) void {
+    var dir = std.Io.Dir.openDirAbsolute(io, path, .{ .iterate = true }) catch return;
+    defer dir.close(io);
+    var it = dir.iterate();
+    while (it.next(io) catch null) |entry| {
+        if (entry.kind != .file) continue;
+        dir.deleteFile(io, entry.name) catch {};
+    }
+}
+
+fn updateCacheRow(row: *c.AdwActionRow, btn: *c.GtkWidget, path_fn: *const fn ([]u8) ?[:0]const u8) void {
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const size = if (path_fn(&buf)) |p| folderSize(app_io, p) else 0;
+    const text = c.g_format_size(size);
+    defer c.g_free(text);
+    c.adw_action_row_set_subtitle(row, if (size > 0) text else tr("Empty"));
+    c.gtk_widget_set_sensitive(btn, @intFromBool(size > 0));
+}
+
+fn addCacheRow(
+    group: *c.AdwPreferencesGroup,
+    title: [*:0]const u8,
+    path_fn: *const fn ([]u8) ?[:0]const u8,
+    on_click: *const fn (*c.GtkButton, ?*anyopaque) callconv(.c) void,
+) void {
+    const row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
+    c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), title);
+    const btn = c.gtk_button_new_with_label(tr("Clear"));
+    c.gtk_widget_set_valign(btn, c.GTK_ALIGN_CENTER);
+    c.gtk_widget_add_css_class(btn, "destructive-action");
+    c.adw_action_row_add_suffix(row, btn);
+    c.g_object_set_data(ui.cast(*c.GObject, btn), "tpz-row", row);
+    updateCacheRow(row, btn, path_fn);
+    ui.connect(btn, "clicked", on_click, null);
+    c.adw_preferences_group_add(group, ui.cast(*c.GtkWidget, row));
+}
+
+fn onClearCovers(btn: *c.GtkButton, _: ?*anyopaque) callconv(.c) void {
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    if (coversFolder(&buf)) |dir| {
+        clearFolder(app_io, dir);
+        Window.refreshRecents();
+    }
+    const row = ui.cast(*c.AdwActionRow, c.g_object_get_data(ui.cast(*c.GObject, btn), "tpz-row") orelse return);
+    updateCacheRow(row, ui.cast(*c.GtkWidget, btn), coversFolder);
+}
+
+fn onClearImages(btn: *c.GtkButton, _: ?*anyopaque) callconv(.c) void {
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    if (imagesFolder(&buf)) |dir| clearFolder(app_io, dir);
+    const row = ui.cast(*c.AdwActionRow, c.g_object_get_data(ui.cast(*c.GObject, btn), "tpz-row") orelse return);
+    updateCacheRow(row, ui.cast(*c.GtkWidget, btn), imagesFolder);
 }
 
 /// The Preferences' collection group, while it shows, and its folder rows
