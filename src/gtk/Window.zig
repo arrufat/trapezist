@@ -1902,7 +1902,7 @@ fn printDocument(self: *Window) void {
     const n = doc.pageCount();
     if (n == 0) return;
     const parent = cast(*c.GtkWindow, self.window);
-    if (print.prints_pdf and doc.isPdf()) return print.printPdf(self.io, parent, n, self.currentPage(), Window, self, writePagesForPrint, printFailed);
+    if (print.prints_pdf and doc.isPdf()) return print.printPdf(parent, n, self.currentPage(), Window, self, writePagesForPrint, printFailed);
     print.printDocument(parent, n, Window, self, renderPageForPrint);
 }
 
