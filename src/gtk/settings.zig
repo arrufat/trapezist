@@ -368,7 +368,7 @@ fn open(io: std.Io) ?*c.GSettings {
     // The registry keeps what uninstalling leaves behind, so a file as elsewhere
     const backend: ?*c.GSettingsBackend = if (builtin.os.tag == .windows) blk: {
         const dir = std.fmt.bufPrintSentinel(&path_buf, "{s}/trapezist", .{std.mem.span(c.g_get_user_config_dir())}, 0) catch return null;
-        std.Io.Dir.cwd().createDirPath(io, dir) catch {};
+        _ = ui.makeDir(io, dir);
         const file = std.fmt.bufPrintSentinel(&dir_buf, "{s}/settings.ini", .{dir}, 0) catch return null;
         break :blk c.g_keyfile_settings_backend_new(file.ptr, "/io/arrufat/trapezist/", "General");
     } else null;

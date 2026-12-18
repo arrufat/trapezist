@@ -4,7 +4,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
-const mupdf = @import("../mupdf.zig");
 
 pub const Error = error{
     /// The module can't be loaded, or isn't PKCS#11

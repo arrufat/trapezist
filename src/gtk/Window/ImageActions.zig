@@ -196,7 +196,7 @@ fn writeDragFile(io: std.Io, doc_path: ?[]const u8, img: ExtractedImage, page_in
     const name = fileName(&name_buf, doc_path, page_index, img) catch return null;
     var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const dir = std.mem.printSentinel(&path_buf, "{s}/trapezist/images", .{std.mem.span(c.g_get_user_cache_dir())}, 0) catch return null;
-    std.Io.Dir.cwd().createDirPath(io, dir) catch return null;
+    if (!ui.makeDir(io, dir)) return null;
     var file_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const path = std.mem.printSentinel(&file_buf, "{s}/{s}", .{ dir, name }, 0) catch return null;
     if (!ui.writeFile(io, path, img.bytes)) return null;

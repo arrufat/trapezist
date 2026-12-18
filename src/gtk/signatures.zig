@@ -14,7 +14,7 @@ pub const Pad = @import("signatures/Pad.zig");
 /// Made if missing
 fn dirPath(io: std.Io, buf: []u8) ?[:0]const u8 {
     const path = std.fmt.bufPrintSentinel(buf, "{s}/trapezist/signatures", .{std.mem.span(c.g_get_user_data_dir())}, 0) catch return null;
-    std.Io.Dir.cwd().createDirPath(io, path) catch return null;
+    if (!ui.makeDir(io, path)) return null;
     return path;
 }
 
@@ -43,11 +43,7 @@ pub fn list(allocator: std.mem.Allocator, io: std.Io) [][:0]u8 {
         freeList(allocator, paths.items);
         return &.{};
     };
-    var order_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const text = if (orderPath(io, &order_buf)) |order|
-        std.Io.Dir.cwd().readFileAlloc(io, order, allocator, .limited(1 << 20)) catch null
-    else
-        null;
+    const text = dir.readFileAlloc(io, "order", allocator, .limited(1 << 20)) catch null;
     defer if (text) |t| allocator.free(t);
     std.mem.sort([:0]u8, items, Order{ .text = text orelse "" }, Order.lessThan);
     return items;
@@ -70,7 +66,7 @@ pub fn setOrder(io: std.Io, paths: []const [:0]const u8) void {
         text.appendSlice(std.heap.c_allocator, std.Io.Dir.path.basename(p)) catch return;
         text.append(std.heap.c_allocator, '\n') catch return;
     }
-    std.Io.Dir.cwd().writeFile(io, .{ .sub_path = order, .data = text.items }) catch {};
+    _ = ui.writeFile(io, order, text.items);
 }
 
 const Order = struct {

@@ -235,15 +235,10 @@ fn taken(io: std.Io, path: []const u8, name: []const u8, claimed: *std.StringHas
     const dir = std.Io.Dir.path.dirname(path) orelse "";
     var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const target = std.fmt.bufPrintSentinel(&buf, "{s}{c}{s}", .{ dir, std.Io.Dir.path.sep, name }, 0) catch return true;
-    if (exists(io, target) and !std.ascii.eqlIgnoreCase(target, path)) return true;
+    if (ui.exists(io, target) and !std.ascii.eqlIgnoreCase(target, path)) return true;
     const key = std.ascii.allocLowerString(arena, target) catch return true;
     const entry = claimed.getOrPut(arena, key) catch return true;
     return entry.found_existing;
-}
-
-fn exists(io: std.Io, path: []const u8) bool {
-    std.Io.Dir.cwd().access(io, path, .{}) catch return false;
-    return true;
 }
 
 fn showPreview(self: *State) void {

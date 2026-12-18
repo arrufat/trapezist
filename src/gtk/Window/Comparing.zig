@@ -87,28 +87,28 @@ const Job = struct {
 
     fn join(self: *Job, owner: *Comparing, w: *Window) void {
         if (self.future) |*f| f.await(w.io) else return;
-        self.future = null;
-        const idle = self.idle.swap(0, .acquire);
-        if (idle != 0) _ = c.g_source_remove(idle);
-        if (self.ctx) |ctx| Document.freeContext(ctx);
-        self.ctx = null;
-        w.progress.hide(owner);
+        self.release(owner, w);
     }
 
     fn cancelAndDrop(self: *Job, owner: *Comparing, w: *Window) void {
         self.cancel.store(true, .monotonic);
         if (self.future) |*f| {
             f.cancel(w.io);
-            self.future = null;
-            const idle = self.idle.swap(0, .acquire);
-            if (idle != 0) _ = c.g_source_remove(idle);
-            if (self.ctx) |ctx| Document.freeContext(ctx);
-            self.ctx = null;
-            w.progress.hide(owner);
+            self.release(owner, w);
         }
         if (self.found) |*f| f.deinit();
         if (self.opened) |d| d.deinit();
         self.* = .{};
+    }
+
+    /// Once the task is done with: what it held
+    fn release(self: *Job, owner: *Comparing, w: *Window) void {
+        self.future = null;
+        const idle = self.idle.swap(0, .acquire);
+        if (idle != 0) _ = c.g_source_remove(idle);
+        if (self.ctx) |ctx| Document.freeContext(ctx);
+        self.ctx = null;
+        w.progress.hide(owner);
     }
 };
 

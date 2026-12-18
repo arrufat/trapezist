@@ -8,6 +8,7 @@ const c = @import("c");
 const core = @import("core");
 const mupdf = core.mupdf;
 const Document = core.Document;
+const ui = @import("ui.zig");
 
 /// The installed font of PostScript name `name`, exactly; the caller frees `path`
 pub fn find(allocator: Allocator, name: []const u8) ?mupdf.SystemFont {
@@ -122,11 +123,10 @@ fn register(path: [:0]const u8, index: c_int) ?[:0]const u8 {
 fn writeFont(io: std.Io, bytes: []const u8) ?[:0]u8 {
     var dir_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const dir = std.fmt.bufPrint(&dir_buf, "{s}/trapezist-fonts", .{std.mem.span(c.g_get_user_runtime_dir())}) catch return null;
-    std.Io.Dir.cwd().createDirPath(io, dir) catch return null;
+    if (!ui.makeDir(io, dir)) return null;
     var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/{x:0>16}.ttf", .{ dir, std.hash.Wyhash.hash(0, bytes) }, 0) catch return null;
-    const exists = if (std.Io.Dir.cwd().access(io, path, .{})) true else |_| false;
-    if (!exists) std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = bytes }) catch return null;
+    if (!ui.exists(io, path) and !ui.writeFile(io, path, bytes)) return null;
     return gpa.dupeSentinel(u8, path, 0) catch null;
 }
 

@@ -39,10 +39,7 @@ pub fn importData(w: *Window) void {
 
 fn onImportChosen(w: *Window, path: [:0]const u8) void {
     const doc = w.doc orelse return;
-    const contents = std.Io.Dir.cwd().readFileAlloc(w.io, path, w.allocator, .limited(64 << 20)) catch |err| {
-        std.log.warn("Couldn't read {s}: {s}", .{ path, @errorName(err) });
-        return w.showToast(tr("Couldn't read the file"));
-    };
+    const contents = ui.readFile(w.allocator, w.io, path, .limited(64 << 20)) orelse return w.showToast(tr("Couldn't read the file"));
     defer w.allocator.free(contents);
     const got = doc.importFormData(contents) catch return w.showDocError(tr("Couldn't import the form data"));
     if (got.filled == 0) return w.showToast(tr("No values in the file match this form's fields"));

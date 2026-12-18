@@ -307,32 +307,42 @@ pub fn pageLabel(doc: ?*Document, index: usize, buf: []u8) [:0]const u8 {
 
 /// Write `bytes` to `path`, replacing it atomically; false, logged, if it couldn't be
 pub fn writeFile(io: std.Io, path: []const u8, bytes: []const u8) bool {
-    var atomic = std.Io.Dir.cwd().createFileAtomic(io, path, .{ .replace = true }) catch |err| {
-        std.log.warn("Couldn't write {s}: {s}", .{ path, @errorName(err) });
-        return false;
-    };
-    defer atomic.deinit(io);
-    atomic.file.writeStreamingAll(io, bytes) catch |err| {
-        std.log.warn("Couldn't write {s}: {s}", .{ path, @errorName(err) });
-        return false;
-    };
-    atomic.replace(io) catch |err| {
+    writeAtomic(io, path, bytes) catch |err| {
         std.log.warn("Couldn't write {s}: {s}", .{ path, @errorName(err) });
         return false;
     };
     return true;
 }
 
+fn writeAtomic(io: std.Io, path: []const u8, bytes: []const u8) !void {
+    var atomic = try std.Io.Dir.cwd().createFileAtomic(io, path, .{ .replace = true });
+    defer atomic.deinit(io);
+    try atomic.file.writeStreamingAll(io, bytes);
+    try atomic.replace(io);
+}
+
+/// All of `path`, owned; null, logged, if it couldn't be read
+pub fn readFile(allocator: std.mem.Allocator, io: std.Io, path: []const u8, limit: std.Io.Limit) ?[]u8 {
+    return std.Io.Dir.cwd().readFileAlloc(io, path, allocator, limit) catch |err| {
+        std.log.warn("Couldn't read {s}: {s}", .{ path, @errorName(err) });
+        return null;
+    };
+}
+
+/// Whether there is a file or folder at `path`
+pub fn exists(io: std.Io, path: []const u8) bool {
+    std.Io.Dir.cwd().access(io, path, .{}) catch return false;
+    return true;
+}
+
 /// Bytes
 pub fn fileSize(io: std.Io, path: []const u8) ?u64 {
-    const stat = std.Io.Dir.cwd().statFile(io, path, .{}) catch return null;
-    return stat.size;
+    return (fileStamp(io, path) orelse return null).size;
 }
 
 /// Unix time of the file's last change
 pub fn fileModified(io: std.Io, path: []const u8) ?i64 {
-    const stat = std.Io.Dir.cwd().statFile(io, path, .{}) catch return null;
-    return stat.mtime.toSeconds();
+    return (fileStamp(io, path) orelse return null).modified;
 }
 
 /// Fire-and-forget background tasks; canceled and joined on app exit
@@ -367,11 +377,35 @@ pub fn inBackground(io: std.Io, comptime T: type, ctx: *T, comptime work: fn (*T
     };
 }
 
-/// The folder `path` goes in, made if missing; false if it can't be
-pub fn makeParentDir(io: std.Io, path: []const u8) bool {
-    const dir = std.Io.Dir.path.dirname(path) orelse return false;
-    std.Io.Dir.cwd().createDirPath(io, dir) catch return false;
+/// For the user alone where modes exist
+const private_dir: std.Io.File.Permissions = if (@hasDecl(std.Io.File.Permissions, "fromMode")) .fromMode(0o700) else .default_dir;
+
+/// The folder at `path`, made with its parents if missing, for the user alone; false if
+/// it can't be
+pub fn makeDir(io: std.Io, path: []const u8) bool {
+    _ = std.Io.Dir.cwd().createDirPathStatus(io, path, private_dir) catch return false;
     return true;
+}
+
+/// The folder `path` goes in, made if missing, for the user alone; false if it can't be
+pub fn makeParentDir(io: std.Io, path: []const u8) bool {
+    return makeDir(io, std.Io.Dir.path.dirname(path) orelse return false);
+}
+
+/// Load `kf` from `path`; false if it is missing or unreadable
+pub fn loadKeyFile(io: std.Io, kf: *c.GKeyFile, path: []const u8, limit: std.Io.Limit) bool {
+    const data = std.Io.Dir.cwd().readFileAlloc(io, path, std.heap.c_allocator, limit) catch return false;
+    defer std.heap.c_allocator.free(data);
+    return c.g_key_file_load_from_data(kf, data.ptr, data.len, c.G_KEY_FILE_NONE, null) != 0;
+}
+
+/// Save `kf` to `path`, its folder made if missing; false, logged, if it couldn't be
+pub fn saveKeyFile(io: std.Io, kf: *c.GKeyFile, path: []const u8) bool {
+    if (!makeParentDir(io, path)) return false;
+    var len: usize = 0;
+    const data = c.g_key_file_to_data(kf, &len, null) orelse return false;
+    defer c.g_free(data);
+    return writeFile(io, path, data[0..len]);
 }
 
 /// A key file's string, owned; null if missing or empty

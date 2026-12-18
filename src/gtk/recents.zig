@@ -125,11 +125,9 @@ pub fn load(allocator: Allocator, io: std.Io) List {
     var list: List = .{ .allocator = allocator };
     var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const path = filePath(&buf) orelse return list;
-    const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(16 << 20)) catch return list;
-    defer allocator.free(bytes);
     const kf = c.g_key_file_new().?;
     defer c.g_key_file_free(kf);
-    if (c.g_key_file_load_from_data(kf, bytes.ptr, bytes.len, c.G_KEY_FILE_NONE, null) == 0) return list;
+    if (!ui.loadKeyFile(io, kf, path, .limited(16 << 20))) return list;
 
     var n_groups: usize = 0;
     const groups = c.g_key_file_get_groups(kf, &n_groups) orelse return list;
@@ -178,7 +176,6 @@ pub fn load(allocator: Allocator, io: std.Io) List {
 fn save(io: std.Io, list: *const List) void {
     var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const path = filePath(&buf) orelse return;
-    if (!ui.makeParentDir(io, path)) return;
 
     const kf = c.g_key_file_new().?;
     defer c.g_key_file_free(kf);
@@ -196,10 +193,7 @@ fn save(io: std.Io, list: *const List) void {
         if (e.annotations) |n| c.g_key_file_set_integer(kf, group.ptr, "annotations", @intCast(n));
         if (e.locked) c.g_key_file_set_boolean(kf, group.ptr, "locked", 1);
     }
-    var len: usize = 0;
-    const data = c.g_key_file_to_data(kf, &len, null) orelse return;
-    defer c.g_free(data);
-    _ = ui.writeFile(io, path, data[0..len]);
+    _ = ui.saveKeyFile(io, kf, path);
 }
 
 /// Puts `path` first, opened now, and returns where reading stopped in it, if it was there

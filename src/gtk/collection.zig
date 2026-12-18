@@ -102,7 +102,7 @@ pub fn init(allocator: Allocator, app_io: Io) void {
 pub fn deinit() void {
     if (!started) return;
     if (scan) |s| {
-        s.cancel.set(io);
+        s.cancel.store(true, .release);
         s.finish();
         scan = null;
     }
@@ -204,7 +204,7 @@ pub fn rescan() void {
     readRoots();
     if (scan) |s| {
         rescan_pending = true;
-        s.cancel.set(io);
+        s.cancel.store(true, .release);
         return;
     }
     scan = Scan.start() catch |e| {
@@ -349,7 +349,7 @@ const Scan = struct {
     folders: [][:0]u8,
     /// Path → when it was last read, and its size then; keys owned
     known: std.StringHashMapUnmanaged(Stamp),
-    cancel: Io.Event = .unset,
+    cancel: std.atomic.Value(bool) = .init(false),
     mutex: Io.Mutex = .init,
     /// Handed over on the main thread
     messages: std.ArrayList(Message) = .empty,
@@ -403,7 +403,7 @@ const Scan = struct {
     }
 
     fn cancelled(self: *Scan) bool {
-        return self.cancel.isSet();
+        return self.cancel.load(.acquire);
     }
 
     fn run(self: *Scan) void {
@@ -478,31 +478,18 @@ fn walk(scan_: *Scan, folder: [:0]const u8, found: *std.ArrayList(Found), depth:
         if (name.len == 0 or name[0] == '.') continue;
         var path_buf: [Io.Dir.max_path_bytes]u8 = undefined;
         const path = std.fmt.bufPrintSentinel(&path_buf, "{s}{c}{s}", .{ folder, Io.Dir.path.sep, name }, 0) catch continue;
-        switch (entry.kind) {
+        // Where the folder doesn't say what kind each entry is, asked of each
+        const known: ?Io.Dir.Stat = if (entry.kind == .unknown) dir.statFile(io, name, .{ .follow_symlinks = false }) catch continue else null;
+        switch (if (known) |s| s.kind else entry.kind) {
             .directory => walk(scan_, path, found, depth + 1),
             .file => {
                 if (!dialogs.isDocumentName(name)) continue;
-                const stat = dir.statFile(io, name, .{ .follow_symlinks = false }) catch continue;
+                const stat = known orelse dir.statFile(io, name, .{ .follow_symlinks = false }) catch continue;
                 found.append(gpa, .{
                     .path = gpa.dupeSentinel(u8, path, 0) catch continue,
                     .modified = stat.mtime.toSeconds(),
                     .size = stat.size,
                 }) catch continue;
-            },
-            .unknown => {
-                const stat = dir.statFile(io, name, .{ .follow_symlinks = false }) catch continue;
-                switch (stat.kind) {
-                    .directory => walk(scan_, path, found, depth + 1),
-                    .file => {
-                        if (!dialogs.isDocumentName(name)) continue;
-                        found.append(gpa, .{
-                            .path = gpa.dupeSentinel(u8, path, 0) catch continue,
-                            .modified = stat.mtime.toSeconds(),
-                            .size = stat.size,
-                        }) catch continue;
-                    },
-                    else => {},
-                }
             },
             else => {},
         }
@@ -581,11 +568,9 @@ const cache_version = 2;
 fn loadCache() void {
     var buf: [Io.Dir.max_path_bytes]u8 = undefined;
     const path = cachePath(&buf) orelse return;
-    const bytes = Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(64 << 20)) catch return;
-    defer gpa.free(bytes);
     const kf = c.g_key_file_new().?;
     defer c.g_key_file_free(kf);
-    if (c.g_key_file_load_from_data(kf, bytes.ptr, bytes.len, c.G_KEY_FILE_NONE, null) == 0) return;
+    if (!ui.loadKeyFile(io, kf, path, .limited(64 << 20))) return;
     if (c.g_key_file_get_integer(kf, "Collection", "version", null) != cache_version) return;
     var n_groups: usize = 0;
     const groups = c.g_key_file_get_groups(kf, &n_groups) orelse return;
@@ -642,7 +627,6 @@ fn onSaveIdle(_: ?*anyopaque) callconv(.c) c.gboolean {
 fn saveCache() void {
     var buf: [Io.Dir.max_path_bytes]u8 = undefined;
     const path = cachePath(&buf) orelse return;
-    if (!ui.makeParentDir(io, path)) return;
     const kf = c.g_key_file_new().?;
     defer c.g_key_file_free(kf);
     c.g_key_file_set_integer(kf, "Collection", "version", cache_version);
@@ -666,10 +650,7 @@ fn saveCache() void {
         if (d.writable) c.g_key_file_set_boolean(kf, group.ptr, "writable", 1);
         if (d.signed) c.g_key_file_set_boolean(kf, group.ptr, "signed", 1);
     }
-    var len: usize = 0;
-    const data = c.g_key_file_to_data(kf, &len, null) orelse return;
-    defer c.g_free(data);
-    _ = ui.writeFile(io, path, data[0..len]);
+    _ = ui.saveKeyFile(io, kf, path);
 }
 
 fn readString(kf: *c.GKeyFile, group: [*:0]const u8, key: [*:0]const u8) ?[:0]u8 {

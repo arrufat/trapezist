@@ -239,6 +239,11 @@ fn popBestJob(self: *Renderer) ?RenderJob {
     return best;
 }
 
+/// Tell the main thread there are renders to take, once until it does; with the lock held
+fn scheduleNotify(self: *Renderer) void {
+    if (self.idle_source == 0) self.idle_source = c.g_idle_add_once(self.notify_fn, self.notify_userdata);
+}
+
 fn workerMain(self: *Renderer) void {
     const worker_ctx = self.doc.cloneContext() orelse return;
     defer Document.freeContext(worker_ctx);
@@ -281,12 +286,12 @@ fn workerMain(self: *Renderer) void {
                 } else if (content_gen != self.content_gen) {
                     pix.deinit();
                     self.dropped_stale = true;
-                    if (self.idle_source == 0) self.idle_source = c.g_idle_add_once(self.notify_fn, self.notify_userdata);
+                    self.scheduleNotify();
                 } else {
                     self.completed.append(self.allocator, .{ .key = job.key, .pixmap = pix }) catch {
                         pix.deinit();
                     };
-                    if (self.idle_source == 0) self.idle_source = c.g_idle_add_once(self.notify_fn, self.notify_userdata);
+                    self.scheduleNotify();
                 }
             }
         }

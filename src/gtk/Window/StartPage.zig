@@ -668,7 +668,7 @@ pub fn refresh(self: *StartPage) void {
     const pictures_version = covers.dirVersion(w.io);
     if (self.listed) |l| {
         var present: [recents.max]bool = undefined;
-        for (l.items.items, 0..) |e, i| present[i] = listable(w.io, e);
+        for (l.items.items, 0..) |e, i| present[i] = ui.exists(w.io, e.path);
         if (filesStamp(list_version, pictures_version, present[0..l.items.items.len]) == self.files_stamp) return self.showSelected();
     }
     var list = recents.load(w.allocator, w.io);
@@ -677,7 +677,7 @@ pub fn refresh(self: *StartPage) void {
     // Of all that the cards and their details show
     var shown: std.hash.Wyhash = .init(0);
     for (entries, 0..) |e, i| {
-        present[i] = listable(w.io, e);
+        present[i] = ui.exists(w.io, e.path);
         if (present[i]) shown.update(std.mem.asBytes(&entryStamp(w.io, e)));
     }
     self.files_stamp = filesStamp(list_version, pictures_version, present[0..entries.len]);
@@ -731,11 +731,6 @@ fn relist(self: *StartPage, sort: bool) void {
             }
         },
     }
-}
-
-fn listable(io: std.Io, e: recents.Entry) bool {
-    std.Io.Dir.cwd().access(io, e.path, .{}) catch return false;
-    return true;
 }
 
 /// Of all that `e`'s card and details show

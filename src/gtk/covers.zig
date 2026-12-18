@@ -35,7 +35,7 @@ fn folder(buf: []u8) ?[:0]const u8 {
 pub fn load(io: std.Io, path: []const u8, picture: Picture) ?*c.GdkTexture {
     var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const file = filePath(&buf, path, picture) orelse return null;
-    std.Io.Dir.accessAbsolute(io, file, .{}) catch return null;
+    if (!ui.exists(io, file)) return null;
     return c.gdk_texture_new_from_filename(file.ptr, null);
 }
 
@@ -63,17 +63,13 @@ pub fn save(io: std.Io, path: []const u8, picture: Picture, texture: *c.GdkTextu
     var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const file = filePath(&buf, path, picture) orelse return;
     if (!ui.makeParentDir(io, file)) return;
+    const png = c.gdk_texture_save_to_png_bytes(texture) orelse return;
+    defer c.g_bytes_unref(png);
+    var len: usize = 0;
+    const data: [*]const u8 = @ptrCast(c.g_bytes_get_data(png, &len) orelse return);
     // Renamed into place, so that no half-written picture is read, and the folder's time
     // tells of it
-    var tmp_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const tmp = std.fmt.bufPrintSentinel(&tmp_buf, "{s}.tmp", .{file}, 0) catch return;
-    if (c.gdk_texture_save_to_png(texture, tmp.ptr) == 0) {
-        std.Io.Dir.deleteFileAbsolute(io, tmp) catch {};
-        return;
-    }
-    std.Io.Dir.renameAbsolute(tmp, file, io) catch {
-        std.Io.Dir.deleteFileAbsolute(io, tmp) catch {};
-    };
+    _ = ui.writeFile(io, file, data[0..len]);
 }
 
 /// The pictures of `old` kept for `new`, as the file was renamed

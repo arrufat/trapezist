@@ -2,7 +2,6 @@
 //! allocation included, goes through `call`; only non-throwing functions are called directly.
 
 const std = @import("std");
-const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const c = @import("mupdf_c");
 

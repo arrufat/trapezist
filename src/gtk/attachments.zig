@@ -66,10 +66,7 @@ pub const Picked = struct {
 
     /// Null, logged, if it can't be read
     pub fn load(allocator: std.mem.Allocator, io: std.Io, path: [:0]const u8) ?Picked {
-        const contents = std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .unlimited) catch |err| {
-            std.log.warn("Couldn't read {s}: {s}", .{ path, @errorName(err) });
-            return null;
-        };
+        const contents = ui.readFile(allocator, io, path, .unlimited) orelse return null;
         const ctype = c.g_content_type_guess(path.ptr, contents.ptr, contents.len, null);
         defer c.g_free(ctype);
         const base: [*:0]u8 = c.g_path_get_basename(path.ptr);

@@ -603,11 +603,10 @@ fn entryStamp(io: std.Io, e: recents.Entry) u64 {
     h.update(std.mem.asBytes(&e.opened));
     const annots: u64 = e.annotations orelse std.math.maxInt(u64);
     h.update(std.mem.asBytes(&annots));
-    const file_size: u64 = ui.fileSize(io, e.path) orelse std.math.maxInt(u64);
-    h.update(std.mem.asBytes(&file_size));
     // Metadata edits can keep the size
-    const modified: i64 = ui.fileModified(io, e.path) orelse std.math.minInt(i64);
-    h.update(std.mem.asBytes(&modified));
+    const stamp: ui.FileStamp = ui.fileStamp(io, e.path) orelse .{ .modified = std.math.minInt(i64), .size = std.math.maxInt(u64) };
+    h.update(std.mem.asBytes(&stamp.size));
+    h.update(std.mem.asBytes(&stamp.modified));
     return h.final();
 }
 
