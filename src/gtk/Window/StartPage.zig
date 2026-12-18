@@ -99,8 +99,6 @@ has_listable: bool = false,
 present: [recents.max]bool = @splat(false),
 /// Per entry of `listed`: file timestamp and size from the last refresh
 stamps: [recents.max]ui.FileStamp = @splat(.none),
-/// What the collection, not shown, is to do once it is: listed again and its cards bound
-collection_pending: enum { none, refilter, resort } = .refilter,
 filter: Filter = .all,
 sort: Sort = .recent,
 /// The selected document's details, while being read
@@ -344,11 +342,6 @@ fn showView(self: *StartPage) void {
         .collection => {
             c.gtk_stack_set_visible_child_name(self.root, "collection");
             self.collection.shown();
-            if (self.collection_pending != .none) {
-                self.collection.relist(self.collection_pending == .resort);
-                self.collection_pending = .none;
-                self.collection.rebindAll();
-            }
         },
         .recents => c.gtk_stack_set_visible_child_name(self.root, if (self.has_listable) "recents" else "none"),
     }
@@ -728,23 +721,12 @@ fn listRecents(self: *StartPage) void {
         }
     }
     self.recents_list.setPaths(paths.items, stamps.items);
-    if (self.view == .collection) {
-        self.collection.rebindAll();
-    } else if (self.collection_pending == .none) {
-        self.collection_pending = .refilter;
-    }
+    self.collection.rebindAll();
 }
 
 /// Filtered and searched again, as the controls say, and sorted if `sort`
 fn relist(self: *StartPage, sort: bool) void {
-    if (sort) self.recents_list.resort() else self.recents_list.refilter();
-    if (self.view == .collection) {
-        if (sort) self.collection.resort() else self.collection.refilter();
-    } else if (sort) {
-        self.collection_pending = .resort;
-    } else if (self.collection_pending == .none) {
-        self.collection_pending = .refilter;
-    }
+    for ([_]*Listing{ &self.recents_list, &self.collection }) |l| if (sort) l.resort() else l.refilter();
     // Nothing named so: the recent documents' text may hold it
     const query = if (self.search_mode == .name) self.typed() else "";
     c.gtk_widget_set_visible(self.recents_list.search_content_btn, @intFromBool(query.len > 0));

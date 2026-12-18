@@ -114,6 +114,8 @@ recount_source: c_uint = 0,
 /// Set while the column headers are set to show the start page's sort
 syncing_sort: bool = false,
 columns_built: bool = false,
+/// What the collection, while not shown, does once it is
+pending: Pending = .none,
 connected: bool = false,
 /// The folder browsed, owned; null in the library folder, or among them if several
 folder: ?[:0]u8 = null,
@@ -223,6 +225,7 @@ pub fn create(source: Source) Listing {
 
     return .{
         .source = source,
+        .pending = if (source == .collection) .refilter else .none,
         .root = root,
         .stack = stack,
         .layouts = layouts,
@@ -350,10 +353,24 @@ fn freeStamps(self: *Listing) void {
     self.stamps.clearAndFree(a);
 }
 
-/// The collection shows: loaded and scanned if not yet
+/// Each also does what those before it do
+const Pending = enum { none, rebind, refilter, resort };
+
+/// The collection shows: loaded and scanned if not yet, and listed as it changed meanwhile
 pub fn shown(self: *Listing) void {
     if (self.source == .collection) collection.ensureScanned();
     self.syncState();
+    const pending = self.pending;
+    self.pending = .none;
+    if (@backingInt(pending) >= @backingInt(Pending.refilter)) self.relist(pending == .resort);
+    if (pending != .none) self.rebindAll();
+}
+
+/// The collection, while the recent documents show: what changes waits until it shows
+fn waitFor(self: *Listing, work: Pending) bool {
+    if (self.source != .collection or self.owner.view == .collection) return false;
+    if (@backingInt(work) > @backingInt(self.pending)) self.pending = work;
+    return true;
 }
 
 // ---- What is listed ----
@@ -619,7 +636,8 @@ pub fn resort(self: *Listing) void {
     self.relist(true);
 }
 
-pub fn relist(self: *Listing, sort: bool) void {
+fn relist(self: *Listing, sort: bool) void {
+    if (self.waitFor(if (sort) .resort else .refilter)) return;
     if (self.recount_source != 0) {
         _ = c.g_source_remove(self.recount_source);
         self.recount_source = 0;
@@ -1392,6 +1410,7 @@ fn rebind(self: *Listing, path: []const u8) void {
 /// What shows again, as the recent documents changed: where reading stopped, the
 /// details last kept
 pub fn rebindAll(self: *Listing) void {
+    if (self.waitFor(.rebind)) return;
     for (self.bound.items) |list_item| self.bindAgain(list_item);
 }
 
