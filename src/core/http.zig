@@ -59,10 +59,14 @@ const CappedWriter = struct {
 };
 
 pub fn fetch(io: std.Io, allocator: Allocator, url: []const u8, post: ?Post) anyerror![]u8 {
+    return fetchToLimit(io, allocator, url, post, max_bytes);
+}
+
+pub fn fetchToLimit(io: std.Io, allocator: Allocator, url: []const u8, post: ?Post, limit: usize) anyerror![]u8 {
     var client: std.http.Client = .{ .allocator = allocator, .io = io };
     defer client.deinit();
     var buf: [4096]u8 = undefined;
-    var out: CappedWriter = .init(allocator, max_bytes, &buf);
+    var out: CappedWriter = .init(allocator, limit, &buf);
     defer out.deinit();
     const headers = [_]std.http.Header{.{ .name = "Content-Type", .value = if (post) |p| p.content_type else "" }};
     const result = try client.fetch(.{

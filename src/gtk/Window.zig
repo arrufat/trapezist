@@ -2525,8 +2525,10 @@ fn recognizeArea(self: *Window) void {
     const area = self.images.area orelse return;
     if (self.doc == null) return;
     self.annotator.finishPending();
+    const code = recognize.defaultLanguageCode();
+    if (!recognize.isInstalled(code)) return self.showRecognize(area.page);
     const pages = self.allocator.dupe(usize, &.{area.page}) catch return;
-    self.recognizing.start(self, pages, .{ .language = recognize.defaultLanguageCode(), .skip_text = false }, area.box);
+    self.recognizing.start(self, pages, .{ .language = code, .skip_text = false }, area.box);
 }
 
 /// Take the text Recognize Text laid inside the right-clicked box off it

@@ -113,7 +113,10 @@ fn run(self: *Recognizing) void {
         if (!(self.opts.skip_text and doc.pageHasText(ctx, page))) {
             read.* = doc.recognizePage(gpa, ctx, page, .{
                 .language = self.opts.language,
-                .data_dir = recognize.dataDir(),
+                .data_dir = recognize.dataDirFor(self.opts.language) orelse {
+                    self.failed = true;
+                    return;
+                },
                 .cancel = &self.cancel,
                 .area = if (self.area) |a| .{ .x0 = a.x0, .y0 = a.y0, .x1 = a.x1, .y1 = a.y1 } else null,
             }) catch |err| {

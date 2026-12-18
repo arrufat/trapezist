@@ -16,6 +16,8 @@ const Document = @import("core").Document;
 const library = @import("core").library;
 const collection = @import("collection.zig");
 const covers = @import("covers.zig");
+const recognize = @import("recognize.zig");
+const ocr = @import("core").ocr;
 
 pub const Settings = struct {
     /// Image drags also offer the image data, which apps like Files then save as a PNG
@@ -579,12 +581,23 @@ pub fn showDialog(parent: *c.GtkWidget) void {
     ui.connect(revocation_row, "notify::active", switchSaves("check_revocation_online", "check-revocation-online"), null);
     c.adw_preferences_dialog_add(dialog, sigs_page);
 
-    // Storage
-    const storage_page = newPage(tr("Storage"), "drive-harddisk-symbolic");
-    const cache = rows.group(storage_page, tr("Cache"), tr("Cached files are recreated as needed. Password-protected documents are never cached."));
+    // Cache
+    const cache_page = newPage(tr("Cache"), "drive-harddisk-symbolic");
+    const cache = rows.group(cache_page, tr("Cache"), tr("Cached files are recreated as needed. Password-protected documents are never cached."));
     addCacheRow(cache, tr("Thumbnails"), coversFolder, &onClearCovers);
     addCacheRow(cache, tr("Temporary Images"), imagesFolder, &onClearImages);
-    c.adw_preferences_dialog_add(dialog, storage_page);
+
+    const langs_group = rows.group(cache_page, tr("Downloaded Languages"), tr("Text recognition language models downloaded on demand. System-installed languages are not listed here."));
+    const clear_all = c.gtk_button_new_with_label(tr("Clear All"));
+    c.gtk_widget_add_css_class(clear_all, "flat");
+    c.gtk_widget_add_css_class(clear_all, "destructive-action");
+    c.adw_preferences_group_set_header_suffix(langs_group, clear_all);
+    ui.connect(clear_all, "clicked", &onClearAllLanguages, null);
+    downloaded_langs_group = langs_group;
+    clear_all_langs_btn = clear_all;
+    ui.connect(langs_group, "destroy", &onLangsGroupGone, null);
+    showDownloadedLanguages();
+    c.adw_preferences_dialog_add(dialog, cache_page);
 
     c.adw_dialog_present(ui.cast(*c.AdwDialog, dialog), parent);
 }
@@ -662,6 +675,84 @@ fn onClearImages(btn: *c.GtkButton, _: ?*anyopaque) callconv(.c) void {
     if (imagesFolder(&buf)) |dir| clearFolder(app_io, dir);
     const row = ui.cast(*c.AdwActionRow, c.g_object_get_data(ui.cast(*c.GObject, btn), "tpz-row") orelse return);
     updateCacheRow(row, ui.cast(*c.GtkWidget, btn), imagesFolder);
+}
+
+var downloaded_langs_group: ?*c.AdwPreferencesGroup = null;
+var clear_all_langs_btn: ?*c.GtkWidget = null;
+var lang_rows: std.ArrayList(*c.GtkWidget) = .empty;
+
+fn showDownloadedLanguages() void {
+    const group = downloaded_langs_group orelse return;
+    const a = std.heap.c_allocator;
+    for (lang_rows.items) |row| c.adw_preferences_group_remove(group, row);
+    lang_rows.clearRetainingCapacity();
+
+    const dir = recognize.cacheDir() orelse {
+        if (clear_all_langs_btn) |btn| c.gtk_widget_set_visible(btn, 0);
+        return;
+    };
+    const langs = ocr.languages(a, app_io, dir) catch &.{};
+    defer {
+        for (langs) |l| a.free(l);
+        if (langs.len > 0) a.free(langs);
+    }
+
+    if (clear_all_langs_btn) |btn| c.gtk_widget_set_visible(btn, @intFromBool(langs.len > 1));
+
+    if (langs.len == 0) {
+        const row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
+        c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), tr("No languages downloaded"));
+        c.gtk_widget_add_css_class(ui.cast(*c.GtkWidget, row), "dim-label");
+        const widget = ui.cast(*c.GtkWidget, row);
+        c.adw_preferences_group_add(group, widget);
+        lang_rows.append(a, widget) catch {};
+        return;
+    }
+
+    for (langs) |code| {
+        const row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
+        c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), recognize.nameOf(code));
+        var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+        const size: u64 = blk: {
+            const p = std.fmt.bufPrint(&path_buf, "{s}/{s}.traineddata", .{ dir, code }) catch break :blk 0;
+            const stat = std.Io.Dir.cwd().statFile(app_io, p, .{}) catch break :blk 0;
+            break :blk stat.size;
+        };
+        const size_text = c.g_format_size(size);
+        defer c.g_free(size_text);
+        c.adw_action_row_set_subtitle(row, size_text);
+
+        const remove = ui.iconButton("user-trash-symbolic", tr("Remove Language"), &.{"flat"});
+        c.gtk_widget_set_valign(remove, c.GTK_ALIGN_CENTER);
+        c.adw_action_row_add_suffix(row, remove);
+        const dup = c.g_strdup(code.ptr);
+        c.g_object_set_data_full(ui.cast(*c.GObject, remove), "tpz-lang", dup, &c.g_free);
+        ui.connect(remove, "clicked", &onRemoveLanguage, null);
+
+        const widget = ui.cast(*c.GtkWidget, row);
+        c.adw_preferences_group_add(group, widget);
+        lang_rows.append(a, widget) catch {};
+    }
+}
+
+fn onLangsGroupGone(_: *c.GtkWidget, _: ?*anyopaque) callconv(.c) void {
+    downloaded_langs_group = null;
+    clear_all_langs_btn = null;
+    lang_rows.clearAndFree(std.heap.c_allocator);
+}
+
+fn onRemoveLanguage(btn: *c.GtkButton, _: ?*anyopaque) callconv(.c) void {
+    const dir = recognize.cacheDir() orelse return;
+    const raw = c.g_object_get_data(ui.cast(*c.GObject, btn), "tpz-lang") orelse return;
+    const code = std.mem.span(@as([*:0]const u8, @ptrCast(raw)));
+    ocr.deleteLanguage(app_io, dir, code);
+    showDownloadedLanguages();
+}
+
+fn onClearAllLanguages(_: *c.GtkButton, _: ?*anyopaque) callconv(.c) void {
+    const dir = recognize.cacheDir() orelse return;
+    clearFolder(app_io, dir);
+    showDownloadedLanguages();
 }
 
 /// The Preferences' collection group, while it shows, and its folder rows

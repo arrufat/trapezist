@@ -2,10 +2,12 @@
 //! to be laid over it as invisible text
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const mc = @import("mupdf_c");
 const mupdf = @import("mupdf.zig");
+const http = @import("http.zig");
 
 pub const Rect = mc.fz_rect;
 
@@ -64,20 +66,96 @@ pub fn available(ctx: *mupdf.Ctx) bool {
     return true;
 }
 
+/// Upper bound for a downloaded Tesseract model (`tessdata_best` models are ~15–60 MB)
+pub const max_model_bytes: usize = 128 * 1024 * 1024;
+pub const best_url_prefix = "https://github.com/tesseract-ocr/tessdata_best/raw/main/";
+
+/// Known system directories where Tesseract language data may be installed
+const system_dirs: []const [:0]const u8 = if (builtin.os.tag == .windows) &.{
+    "C:\\Program Files\\Tesseract-OCR\\tessdata",
+    "C:\\Program Files (x86)\\Tesseract-OCR\\tessdata",
+} else &.{
+    "/usr/share/tessdata",
+    "/usr/share/tesseract-ocr/5/tessdata",
+    "/usr/share/tesseract-ocr/4.00/tessdata",
+    "/usr/local/share/tessdata",
+};
+
 /// Where Tesseract's language data is: $TESSDATA_PREFIX, else where distributions put it
 pub fn dataDir(io: Io) ?[:0]const u8 {
     if (std.c.getenv("TESSDATA_PREFIX")) |env| {
         const dir = std.mem.span(env);
         if (isDataDir(io, dir)) return dir;
     }
-    const known = [_][:0]const u8{
-        "/usr/share/tessdata",
-        "/usr/share/tesseract-ocr/5/tessdata",
-        "/usr/share/tesseract-ocr/4.00/tessdata",
-        "/usr/local/share/tessdata",
-    };
-    for (known) |dir| if (isDataDir(io, dir)) return dir;
+    for (system_dirs) |dir| if (isDataDir(io, dir)) return dir;
     return null;
+}
+
+/// Returns the first directory containing `code.traineddata`, preferring $TESSDATA_PREFIX
+/// and system directories over `cache_dir`.
+pub fn findLanguageDir(io: Io, code: []const u8, cache_dir: ?[:0]const u8) ?[:0]const u8 {
+    if (!isValidLanguageCode(code)) return null;
+    if (std.c.getenv("TESSDATA_PREFIX")) |env| {
+        const dir = std.mem.span(env);
+        if (hasLanguage(io, dir, code)) return dir;
+    }
+    for (system_dirs) |dir| if (hasLanguage(io, dir, code)) return dir;
+    if (cache_dir) |dir| {
+        if (hasLanguage(io, dir, code)) return dir;
+    }
+    return null;
+}
+
+/// True if `dir` directly contains `code.traineddata`
+pub fn hasLanguage(io: Io, dir: []const u8, code: []const u8) bool {
+    if (!isValidLanguageCode(code)) return false;
+    var buf: [Io.Dir.max_path_bytes]u8 = undefined;
+    const path = std.fmt.bufPrint(&buf, "{s}/{s}.traineddata", .{ dir, code }) catch return false;
+    Io.Dir.cwd().access(io, path, .{}) catch return false;
+    return true;
+}
+
+/// Safe Tesseract language code: non-empty ASCII lowercase letters, digits, or underscore
+pub fn isValidLanguageCode(code: []const u8) bool {
+    if (code.len == 0 or code.len > 31) return false;
+    if (std.mem.eql(u8, code, "osd") or std.mem.eql(u8, code, "equ")) return false;
+    for (code) |ch| {
+        if (!((ch >= 'a' and ch <= 'z') or (ch >= '0' and ch <= '9') or ch == '_')) return false;
+    }
+    return true;
+}
+
+/// Downloads `code.traineddata` from `tessdata_best` into `dest_dir` atomically
+pub fn downloadLanguage(allocator: Allocator, io: Io, code: []const u8, dest_dir: []const u8) !void {
+    if (!isValidLanguageCode(code)) return error.InvalidLanguage;
+    var url_buf: [256]u8 = undefined;
+    const url = try std.fmt.bufPrint(&url_buf, "{s}{s}.traineddata", .{ best_url_prefix, code });
+    const bytes = try http.fetchToLimit(io, allocator, url, null, max_model_bytes);
+    defer allocator.free(bytes);
+    if (bytes.len == 0) return error.EmptyResponse;
+
+    try Io.Dir.cwd().createDirPath(io, dest_dir);
+    var dir = try Io.Dir.openDirAbsolute(io, dest_dir, .{});
+    defer dir.close(io);
+
+    var tmp_name_buf: [64]u8 = undefined;
+    var final_name_buf: [64]u8 = undefined;
+    const tmp_name = try std.fmt.bufPrint(&tmp_name_buf, "{s}.traineddata.tmp", .{code});
+    const final_name = try std.fmt.bufPrint(&final_name_buf, "{s}.traineddata", .{code});
+    errdefer dir.deleteFile(io, tmp_name) catch {};
+
+    try dir.writeFile(io, .{ .sub_path = tmp_name, .data = bytes });
+    try Io.Dir.rename(dir, tmp_name, dir, final_name, io);
+}
+
+/// Deletes `code.traineddata` from `dir_path` if present
+pub fn deleteLanguage(io: Io, dir_path: []const u8, code: []const u8) void {
+    if (!isValidLanguageCode(code)) return;
+    var dir = Io.Dir.openDirAbsolute(io, dir_path, .{}) catch return;
+    defer dir.close(io);
+    var name_buf: [64]u8 = undefined;
+    const name = std.fmt.bufPrint(&name_buf, "{s}.traineddata", .{code}) catch return;
+    dir.deleteFile(io, name) catch {};
 }
 
 fn isDataDir(io: Io, path: []const u8) bool {

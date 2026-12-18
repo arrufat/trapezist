@@ -179,7 +179,7 @@ fn runRecognize(job: *Job, opts: recognize.Options) void {
         fn write(o: recognize.Options, j: *Job, src: [:0]const u8, dest: [:0]const u8, pw: ?[:0]const u8) !void {
             // Pages read are many and large: not the window's allocator, on this thread
             _ = try Document.recognizeFile(std.heap.c_allocator, j.io, src, dest, pw, .{
-                .ocr = .{ .language = o.language, .data_dir = recognize.dataDir(), .cancel = &j.cancel },
+                .ocr = .{ .language = o.language, .data_dir = recognize.dataDirFor(o.language) orelse return error.MissingLanguage, .cancel = &j.cancel },
                 .skip_text = o.skip_text,
             });
         }
