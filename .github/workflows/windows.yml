@@ -63,6 +63,7 @@ jobs:
           tar xf mupdf-1.28.7-source.tar.gz
           cd mupdf-1.28.7-source
           make -j"$(nproc)" build=release shared=yes prefix=/ucrt64 \
+            XCFLAGS="-msse4.1" \
             USE_SYSTEM_FREETYPE=yes USE_SYSTEM_HARFBUZZ=yes USE_SYSTEM_ZLIB=yes \
             USE_SYSTEM_LIBJPEG=yes USE_SYSTEM_BROTLI=yes \
             HAVE_LEPTONICA=yes HAVE_TESSERACT=yes \
