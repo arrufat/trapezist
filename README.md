@@ -38,6 +38,15 @@ such as Adobe Acrobat Pro:
   bookmarks and annotations.
 - **Posters**: print a page larger over several A4 or Letter sheets, with overlap, cut marks
   and labels for gluing them together.
+- **Certificate signatures**: sign with a certificate file or a smart card (PKCS#11, such as
+  the Spanish DNIe), with timestamps and long-term validation, and check signatures against
+  the EU Trusted Lists.
+- **Comparison**: two versions of a PDF side by side, with a list of the changes and a
+  saved report.
+- **Text recognition (OCR)** on scanned pages or a selected area, with languages downloaded
+  as needed; the text can be edited or removed afterwards.
+- **Form creation**: text fields, checkboxes, radio buttons and drop-downs, and form data
+  exported or imported as FDF or XFDF.
 - **Table extraction**: copy a table into a spreadsheet, or save it as CSV.
 - **Area selection**: select a box anywhere on a page to copy or save it as an image, or
   copy the text in it, a column at a time.
@@ -52,7 +61,10 @@ And for everyday reading and review:
 - Highlights, underlines, strike-outs, sticky notes, text typed on the page, lines,
   arrows, rectangles, ellipses, polygons, freehand drawing, pictures and stamps, with
   replies to comments.
-- Forms filled in from the keyboard, and saved signatures placed with a click.
+- Forms filled in from the keyboard, and saved handwritten signatures placed on the page.
+- Documents in tabs, moved between windows by dragging them.
+- A collection of every document in your library folders, browsed folder by folder, with
+  details such as authors or a DOI written into the files and used to rename them.
 - A dark mode that keeps colours recognizable.
 - Ebooks with a choice of typeface and text size.
 - Editable document metadata, PDF layers, dual pages and right-to-left reading.
