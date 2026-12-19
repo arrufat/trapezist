@@ -65,4 +65,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Trapezist"
-include(":app", ":shared", ":web")
+include(":app", ":shared", ":web", ":desktop")

@@ -11,7 +11,7 @@ pub const Document = @import("core").Document;
 const allocator = std.heap.c_allocator;
 
 comptime {
-    if (@import("builtin").abi.isAndroid()) _ = @import("jni.zig");
+    if (@import("build_options").has_jni) _ = @import("jni.zig");
 }
 
 /// C callers manage their own threads; `global_single_threaded` supports thread-safe

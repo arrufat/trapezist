@@ -13,7 +13,9 @@ const RenderContext = capi.RenderContext;
 
 const allocator = std.heap.c_allocator;
 
+const is_android = @import("builtin").abi.isAndroid();
 const Env = [*c]c.JNIEnv;
+const NativeInterface = @typeInfo(@typeInfo(Env).pointer.child).pointer.child;
 const Class = c.jclass;
 const Object = c.jobject;
 const String = c.jstring;
@@ -24,18 +26,21 @@ fn jni(env: Env, comptime f: []const u8, args: anytype) Return(f) {
 }
 
 fn Return(comptime f: []const u8) type {
-    const Fn = @typeInfo(@typeInfo(@FieldType(c.struct_JNINativeInterface, f)).optional.child).pointer.child;
+    const Fn = @typeInfo(@typeInfo(@FieldType(NativeInterface, f)).optional.child).pointer.child;
     return @typeInfo(Fn).@"fn".return_type.?;
 }
 
 /// `args` as the jvalues of a JNI call; their types say which member each sets
 fn values(args: anytype) [args.len]c.jvalue {
     var out: [args.len]c.jvalue = undefined;
-    inline for (args, 0..) |a, i| out[i] = switch (@TypeOf(a)) {
-        c.jint => .{ .i = a },
-        c.jlong => .{ .j = a },
-        c.jfloat => .{ .f = a },
-        c.jboolean => .{ .z = a },
+    inline for (args, 0..) |a, i| out[i] = switch (@typeInfo(@TypeOf(a))) {
+        .int => |info| switch (info.bits) {
+            8 => .{ .z = a },
+            32 => .{ .i = a },
+            64 => .{ .j = a },
+            else => @compileError("unsupported jvalue int: " ++ @typeName(@TypeOf(a))),
+        },
+        .float => .{ .f = a },
         else => .{ .l = a },
     };
     return out;
@@ -100,7 +105,6 @@ fn load(env: Env) !void {
     J.index_exception = try exception(env, "java/lang/IndexOutOfBoundsException");
     J.argument_exception = try exception(env, "java/lang/IllegalArgumentException");
     J.out_of_memory = try globalClass(env, "java/lang/OutOfMemoryError");
-    J.bitmap = try globalClass(env, "android/graphics/Bitmap");
     J.string = try globalClass(env, "java/lang/String");
     J.outline_item = try globalClass(env, core ++ "OutlineItem");
     J.link = try globalClass(env, core ++ "Link");
@@ -112,14 +116,21 @@ fn load(env: Env) !void {
     J.outline_item_new = try method(env, J.outline_item, "<init>", "(Ljava/lang/String;IFI)V");
     J.annot_new = try method(env, J.annot, "<init>", "(IIIZZFFFFFFFFFLjava/lang/String;Ljava/lang/String;JII)V");
     J.layer_new = try method(env, J.layer, "<init>", "(Ljava/lang/String;IIZZ)V");
-    J.bitmap_create = jni(env, "GetStaticMethodID", .{ J.bitmap, "createBitmap", "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;" }) orelse
-        return error.Missing;
-    const config = jni(env, "FindClass", .{"android/graphics/Bitmap$Config"}) orelse return error.Missing;
-    defer dropLocal(env, config);
-    const argb = jni(env, "GetStaticFieldID", .{ config, "ARGB_8888", "Landroid/graphics/Bitmap$Config;" }) orelse return error.Missing;
-    const argb_local = jni(env, "GetStaticObjectField", .{ config, argb }) orelse return error.Missing;
-    defer dropLocal(env, argb_local);
-    J.argb_8888 = jni(env, "NewGlobalRef", .{argb_local}) orelse return error.Missing;
+    if (is_android) {
+        J.bitmap = try globalClass(env, "android/graphics/Bitmap");
+        J.bitmap_create = jni(env, "GetStaticMethodID", .{ J.bitmap, "createBitmap", "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;" }) orelse
+            return error.Missing;
+        const config = jni(env, "FindClass", .{"android/graphics/Bitmap$Config"}) orelse return error.Missing;
+        defer dropLocal(env, config);
+        const argb = jni(env, "GetStaticFieldID", .{ config, "ARGB_8888", "Landroid/graphics/Bitmap$Config;" }) orelse return error.Missing;
+        const argb_local = jni(env, "GetStaticObjectField", .{ config, argb }) orelse return error.Missing;
+        defer dropLocal(env, argb_local);
+        J.argb_8888 = jni(env, "NewGlobalRef", .{argb_local}) orelse return error.Missing;
+    } else {
+        J.bitmap = try globalClass(env, core ++ "NativeBitmap");
+        J.bitmap_create = try method(env, J.bitmap, "<init>", "(II[B)V");
+        J.argb_8888 = null;
+    }
 }
 
 // ---- Strings ----
@@ -388,7 +399,7 @@ fn objects(env: Env, class: Class, items: anytype, maker: anytype) c.jobjectArra
 }
 
 fn primitiveArray(env: Env, comptime T: type, items: []const T) Return("New" ++ jniTypeName(T) ++ "Array") {
-    const name = jniTypeName(T);
+    const name = comptime jniTypeName(T);
     const n: c.jsize = @intCast(items.len);
     const array = jni(env, "New" ++ name ++ "Array", .{n}) orelse return null;
     if (n > 0) jni(env, "Set" ++ name ++ "ArrayRegion", .{ array, 0, n, items.ptr });
@@ -982,26 +993,50 @@ const Native = struct {
     }
 };
 
-/// An ARGB_8888 Bitmap holding `pix`, whose bytes are RGBA in memory as a Bitmap's are
+/// A Bitmap on Android, or a NativeBitmap holding RGBA bytes on desktop JVM
 fn bitmapOf(env: Env, pix: *const capi.Pixmap) Object {
-    const args = values(.{ pix.width, pix.height, J.argb_8888 });
-    const bitmap = jni(env, "CallStaticObjectMethodA", .{ J.bitmap, J.bitmap_create, &args }) orelse return null;
-    var info: c.AndroidBitmapInfo = undefined;
-    var pixels: ?*anyopaque = null;
-    if (c.AndroidBitmap_getInfo(env, bitmap, &info) != c.ANDROID_BITMAP_RESULT_SUCCESS or
-        c.AndroidBitmap_lockPixels(env, bitmap, &pixels) != c.ANDROID_BITMAP_RESULT_SUCCESS)
-    {
-        dropLocal(env, bitmap);
-        throwStatus(env, .render_failed, null, "Can't fill the page's bitmap");
-        return null;
+    if (is_android) {
+        const args = values(.{ pix.width, pix.height, J.argb_8888 });
+        const bitmap = jni(env, "CallStaticObjectMethodA", .{ J.bitmap, J.bitmap_create, &args }) orelse return null;
+        var info: c.AndroidBitmapInfo = undefined;
+        var pixels: ?*anyopaque = null;
+        if (c.AndroidBitmap_getInfo(env, bitmap, &info) != c.ANDROID_BITMAP_RESULT_SUCCESS or
+            c.AndroidBitmap_lockPixels(env, bitmap, &pixels) != c.ANDROID_BITMAP_RESULT_SUCCESS)
+        {
+            dropLocal(env, bitmap);
+            throwStatus(env, .render_failed, null, "Can't fill the page's bitmap");
+            return null;
+        }
+        const dst: [*]u8 = @ptrCast(pixels.?);
+        const row: usize = @intCast(pix.width * 4);
+        for (0..@intCast(pix.height)) |y| {
+            @memcpy(dst[y * info.stride ..][0..row], pix.samples.?[y * @as(usize, @intCast(pix.stride)) ..][0..row]);
+        }
+        _ = c.AndroidBitmap_unlockPixels(env, bitmap);
+        return bitmap;
     }
-    const dst: [*]u8 = @ptrCast(pixels.?);
     const row: usize = @intCast(pix.width * 4);
-    for (0..@intCast(pix.height)) |y| {
-        @memcpy(dst[y * info.stride ..][0..row], pix.samples.?[y * @as(usize, @intCast(pix.stride)) ..][0..row]);
+    const height: usize = @intCast(pix.height);
+    const total = row * height;
+    const bytes = jni(env, "NewByteArray", .{@as(c.jsize, @intCast(total))}) orelse return null;
+    defer dropLocal(env, bytes);
+    if (total > 0) {
+        const src: [*]const c.jbyte = @ptrCast(pix.samples.?);
+        const stride: usize = @intCast(pix.stride);
+        if (stride == row) {
+            jni(env, "SetByteArrayRegion", .{ bytes, 0, @as(c.jsize, @intCast(total)), src });
+        } else {
+            for (0..height) |y| {
+                jni(env, "SetByteArrayRegion", .{
+                    bytes,
+                    @as(c.jsize, @intCast(y * row)),
+                    @as(c.jsize, @intCast(row)),
+                    src + y * stride,
+                });
+            }
+        }
     }
-    _ = c.AndroidBitmap_unlockPixels(env, bitmap);
-    return bitmap;
+    return new(env, J.bitmap, J.bitmap_create, .{ pix.width, pix.height, bytes });
 }
 
 /// A render's bitmap, freeing `pix`; null with an exception thrown if it failed

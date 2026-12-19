@@ -1,3 +1,6 @@
+import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
+import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
+
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.android.kotlin.multiplatform.library)
@@ -6,9 +9,9 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
-// The reader, for the Android app and the web app alike: its screens and model in
-// commonMain, the document core and the platform's files, settings and sharing in
-// androidMain and wasmJsMain
+// The reader, for the Android, desktop and web apps alike: its screens and model in
+// commonMain, the JNI core in jniMain, and each platform's files, settings and sharing in
+// androidMain, jvmMain and wasmJsMain
 kotlin {
     jvmToolchain(25)
 
@@ -25,8 +28,20 @@ kotlin {
         }
     }
 
+    jvm()
+
     wasmJs {
         browser()
+    }
+
+    // jniMain: what Android and the desktop JVM share, the JNI bindings
+    @OptIn(ExperimentalKotlinGradlePluginApi::class)
+    applyDefaultHierarchyTemplate {
+        common {
+            group("jni") {
+                withCompilations { it.platformType == KotlinPlatformType.jvm || it.platformType == KotlinPlatformType.androidJvm }
+            }
+        }
     }
 
     sourceSets {

@@ -1,7 +1,6 @@
 package io.arrufat.trapezist.core
 
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.IntRect
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -26,11 +25,11 @@ internal class JniRenderer private constructor(
             Native.renderPage(document.handle, ctx, page, scale, rotation, dark, 0, 0, 0, 0)
         } else {
             Native.renderPage(document.handle, ctx, page, scale, rotation, dark, tile.left, tile.top, tile.width, tile.height)
-        }.asImageBitmap()
+        }.toImageBitmap()
     }
 
     override suspend fun thumbnail(page: Int, width: Int, height: Int, dark: Boolean): ImageBitmap = withContext(dispatcher) {
-        Native.renderThumbnail(document.handle, ctx, page, width, height, dark).asImageBitmap()
+        Native.renderThumbnail(document.handle, ctx, page, width, height, dark).toImageBitmap()
     }
 
     /** Waits for the render in progress, if any */

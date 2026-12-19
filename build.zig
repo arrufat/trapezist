@@ -76,9 +76,12 @@ pub fn build(b: *std.Build) void {
             .{ .name = "core", .module = core.module(b, c_flags) },
         },
     });
+    const jni_jdk = b.option([]const u8, "jni-jdk", "JDK home, to include JNI glue in libtrapezist for desktop JVM");
+    const has_jni = android != null or jni_jdk != null;
     const build_options = b.addOptions();
     const version = resolveVersion(b);
     build_options.addOption([]const u8, "version", b.fmt("{f}", .{version}));
+    build_options.addOption(bool, "has_jni", has_jni);
     root_mod.addOptions("build_options", build_options);
     // Bundled icons, as a GResource that registers itself at startup
     const gresource = b.addSystemCommand(&.{ "glib-compile-resources", "--generate-source", "--sourcedir" });
@@ -219,6 +222,23 @@ pub fn build(b: *std.Build) void {
         lib_mod.addImport("jni_c", jni_translator.mod);
         lib_mod.addLibraryPath(.{ .cwd_relative = a.lib_dir });
         lib_mod.linkSystemLibrary("jnigraphics", .{ .use_pkg_config = .no });
+    } else if (jni_jdk) |jdk| {
+        // Desktop JVM JNI glue, jni.zig; returns RGBA pixels for Skia
+        const jni_translator: Translator = .init(translate_c, .{
+            .c_source_file = b.path("src/capi/jni.h"),
+            .target = target,
+            .optimize = optimize,
+            .default_init = true,
+        });
+        jni_translator.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ jdk, "include" }) });
+        const os_include = switch (target.result.os.tag) {
+            .linux => "linux",
+            .macos => "darwin",
+            .windows => "win32",
+            else => |tag| std.debug.panic("No JDK JNI headers for {t}", .{tag}),
+        };
+        jni_translator.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ jdk, "include", os_include }) });
+        lib_mod.addImport("jni_c", jni_translator.mod);
     }
     const lib_step = b.step("lib", "Build libtrapezist, the document core as a C library");
     lib_step.dependOn(&b.addInstallArtifact(lib, .{}).step);

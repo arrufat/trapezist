@@ -1,14 +1,12 @@
 package io.arrufat.trapezist.core
 
-import android.graphics.Bitmap
-
 /**
- * libtrapezist's JNI glue, src/capi/jni.c in the repository. Handles are native pointers.
+ * libtrapezist's JNI glue, src/capi/jni.zig in the repository. Handles are native pointers.
  * Only [Document] and [Renderer] call it, each on the thread the C API wants.
  */
 internal object Native {
     init {
-        System.loadLibrary("trapezist")
+        System.getProperty("tpz.jni")?.takeIf { it.isNotBlank() }?.let(System::load) ?: System.loadLibrary("trapezist")
     }
 
     /** @throws PasswordException if [password] is needed, or wrong */
@@ -184,8 +182,8 @@ internal object Native {
         clipY: Int,
         clipW: Int,
         clipH: Int,
-    ): Bitmap
+    ): NativeBitmap
 
     /** The page fitted into [width] by [height] pixels, not kept for drawing again */
-    @JvmStatic external fun renderThumbnail(doc: Long, ctx: Long, page: Int, width: Int, height: Int, dark: Boolean): Bitmap
+    @JvmStatic external fun renderThumbnail(doc: Long, ctx: Long, page: Int, width: Int, height: Int, dark: Boolean): NativeBitmap
 }
