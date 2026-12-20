@@ -718,10 +718,6 @@ private fun floats(values: FloatArray): Float32Array = Float32Array(values.size)
 
 internal fun ints(values: IntArray): Int32Array = Int32Array(values.size).also { for (i in values.indices) it[i] = values[i] }
 
-internal fun bytes(values: ByteArray): Uint8Array = Uint8Array(values.size).also { for (i in values.indices) it[i] = values[i] }
-
-internal fun byteArrayOf(array: Uint8Array): ByteArray = ByteArray(array.length) { array[it] }
-
 private fun changed(value: JsAny?): IntArray {
     val changed = value!!.unsafeCast<JsChanged>()
     return intArrayOf(changed.kind, changed.page)
