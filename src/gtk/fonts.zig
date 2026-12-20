@@ -145,9 +145,9 @@ pub fn editorFamilies(allocator: Allocator, io: std.Io, run: Document.LineFont) 
 /// The font of PostScript name `name` installed, else its program `file`, added to the
 /// editor's font map as family `as` if given; its family there
 fn registerFace(io: std.Io, name: []const u8, file: ?[]const u8, as: ?[:0]const u8) ?[:0]const u8 {
-    if (find(gpa, name)) |installed| {
-        defer gpa.free(installed.path);
-        return register(installed.path, installed.index, as);
+    if (find(gpa, name)) |system| {
+        defer gpa.free(system.path);
+        return register(system.path, system.index, as);
     }
     const bytes = file orelse return null;
     const path = writeFont(io, bytes) orelse return null;
@@ -231,20 +231,31 @@ fn readDocumentFamilies(allocator: Allocator, io: std.Io, doc: *Document) !DocFa
     return .{ .list = try out.toOwnedSlice(allocator) };
 }
 
-/// The installed families, sorted by name: read the first time, which takes a moment
-pub fn installedFamilies(io: std.Io) []const core.installed_fonts.Family {
-    return core.installed_fonts.families(io);
-}
+/// The installed families, sorted by name, once read; none until then. Main thread only.
+pub var installed: []const core.installed_fonts.Family = &.{};
 
-var reading_installed = std.atomic.Value(bool).init(false);
+const InstalledRead = struct {
+    io: std.Io,
+    list: []const core.installed_fonts.Family = &.{},
+    then: *const fn () void,
+};
+var installed_read: InstalledRead = undefined;
+var reading_installed = false;
 
 /// Read the installed families in the background, if not yet, so the font choice has
-/// them at once
-pub fn readInstalledFamilies(io: std.Io) void {
-    if (reading_installed.swap(true, .acq_rel)) return;
-    ui.spawn(io, readInstalled, .{io}) catch {};
+/// them at once; then `then`, on the main thread, from which this is called
+pub fn readInstalledFamilies(io: std.Io, then: *const fn () void) void {
+    if (reading_installed) return;
+    reading_installed = true;
+    installed_read = .{ .io = io, .then = then };
+    ui.inBackground(io, InstalledRead, &installed_read, readInstalled, installedRead);
 }
 
-fn readInstalled(io: std.Io) void {
-    _ = core.installed_fonts.families(io);
+fn readInstalled(r: *InstalledRead) void {
+    r.list = core.installed_fonts.families(r.io);
+}
+
+fn installedRead(r: *InstalledRead) void {
+    installed = r.list;
+    r.then();
 }

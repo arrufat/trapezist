@@ -275,7 +275,7 @@ pub fn setTool(self: *Annotator, tool: Tool) void {
     self.tool = tool;
     self.radio_join = null;
     // For the font choice of the text it edits
-    if (tool == .edit_text) fonts.readInstalledFamilies(w.io);
+    if (tool == .edit_text) fonts.readInstalledFamilies(w.io, onInstalledFamilies);
     if (tool != .select) self.selected = null;
     w.annot_bar.setTool(tool);
     self.syncBar();
@@ -2320,10 +2320,22 @@ fn beginInlineText(self: *Annotator, target: InlineText.Target, initial_text: []
     self.inline_text.begin(w.canvas, target, text, runs, rgb, w.dark_mode, &onPlaceInlineText, &onInlineTextDone, &onInlineTextLook, self);
     if (self.inline_text.isRich()) {
         self.inline_text.doc_families = self.doc_families.list;
-        w.annot_bar.setFamilies(self.doc_families.list, fonts.installedFamilies(w.io));
+        // The installed ones as read so far, and again once they are
+        fonts.readInstalledFamilies(w.io, onInstalledFamilies);
+        w.annot_bar.setFamilies(self.doc_families.list, fonts.installed);
     }
     self.syncBar();
     self.updateUndoRedoState();
+}
+
+/// List the installed families, now read, in the font choice of page text being retyped
+fn onInstalledFamilies() void {
+    Window.forEachWindowCtx({}, struct {
+        fn call(_: void, w: *Window, _: void) void {
+            const self = &w.annotator;
+            if (self.inline_text.isRich()) w.annot_bar.setFamilies(self.doc_families.list, fonts.installed);
+        }
+    }.call, {});
 }
 
 /// Retype the paragraph, or lone line, of page text at (x, y), shown in its own fonts,
