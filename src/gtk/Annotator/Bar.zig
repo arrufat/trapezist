@@ -297,13 +297,8 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     c.adw_wrap_box_append(options, font_box);
 
     // For page text being retyped
-    const decoration_box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
-    c.gtk_widget_add_css_class(decoration_box, "linked");
     var decoration_btns: [decoration_specs.len]*c.GtkWidget = undefined;
-    for (&decoration_btns, decoration_specs) |*btn, spec| {
-        btn.* = ui.iconToggle(spec[0], tr(spec[1]));
-        c.gtk_box_append(ui.cast(*c.GtkBox, decoration_box), btn.*);
-    }
+    const decoration_box = linkedToggles(&decoration_specs, &decoration_btns);
     c.adw_wrap_box_append(options, decoration_box);
 
     const highlight_btn = c.gtk_menu_button_new();
@@ -331,13 +326,8 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     c.gtk_widget_set_tooltip_text(spacing_drop, tr("Line Spacing"));
     c.adw_wrap_box_append(options, spacing_drop);
 
-    const list_box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
-    c.gtk_widget_add_css_class(list_box, "linked");
     var list_btns: [list_specs.len]*c.GtkWidget = undefined;
-    for (&list_btns, list_specs) |*btn, spec| {
-        btn.* = ui.iconToggle(spec[0], tr(spec[1]));
-        c.gtk_box_append(ui.cast(*c.GtkBox, list_box), btn.*);
-    }
+    const list_box = linkedToggles(&list_specs, &list_btns);
     c.adw_wrap_box_append(options, list_box);
 
     const width_spin = c.gtk_spin_button_new_with_range(0.5, 12.0, 0.5);
@@ -987,6 +977,17 @@ fn onHeaderBind(_: *c.GtkSignalListItemFactory, object: *c.GObject, data: ?*anyo
 
 fn onStrokeWidthChanged(spin: *c.GtkSpinButton, data: ?*anyopaque) callconv(.c) void {
     ui.cast(*Bar, data.?).emit(.{ .stroke_width = @floatCast(c.gtk_spin_button_get_value(spin)) });
+}
+
+/// A linked row of icon toggles, one for each of `specs`, each in `btns`
+fn linkedToggles(specs: []const ToggleSpec, btns: []*c.GtkWidget) *c.GtkWidget {
+    const box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
+    c.gtk_widget_add_css_class(box, "linked");
+    for (btns, specs) |*btn, spec| {
+        btn.* = ui.iconToggle(spec[0], tr(spec[1]));
+        c.gtk_box_append(ui.cast(*c.GtkBox, box), btn.*);
+    }
+    return box;
 }
 
 /// The first active

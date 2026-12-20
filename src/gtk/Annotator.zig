@@ -20,7 +20,7 @@ const PointPt = geometry.PointPt;
 const Window = @import("Window.zig");
 pub const Bar = @import("Annotator/Bar.zig");
 const Ink = @import("Annotator/Ink.zig");
-const InlineText = @import("Annotator/InlineText.zig");
+pub const InlineText = @import("Annotator/InlineText.zig");
 const FieldEditor = @import("Annotator/FieldEditor.zig");
 const FieldProperties = @import("Annotator/FieldProperties.zig");
 const SignWithCertificate = @import("signatures/SignWithCertificate.zig");
@@ -463,41 +463,12 @@ pub fn setFont(self: *Annotator, family: Document.FreeTextFont, size_pt: f32) vo
 }
 
 /// Change the selected words of the page text being retyped, else all of it or the
-/// words typed next, as `f` does
-fn restyleWords(self: *Annotator, comptime f: anytype, args: anytype) void {
+/// words typed next, as `f` does, then type on
+pub fn restyleWords(self: *Annotator, comptime f: anytype, args: anytype) void {
+    defer self.refocusAfterToolbar();
     @call(.auto, f, .{&self.inline_text} ++ args);
     self.syncBar();
     self.updateUndoRedoState();
-}
-
-pub fn setTextFamily(self: *Annotator, family: Document.FontFamily) void {
-    defer self.refocusAfterToolbar();
-    self.restyleWords(InlineText.setFamily, .{family});
-}
-
-pub fn setTextDecoration(self: *Annotator, d: InlineText.Decoration, on: bool) void {
-    defer self.refocusAfterToolbar();
-    self.restyleWords(InlineText.setDecoration, .{ d, on });
-}
-
-pub fn setTextHighlight(self: *Annotator, rgb: ?[3]f32) void {
-    defer self.refocusAfterToolbar();
-    self.restyleWords(InlineText.setHighlight, .{rgb});
-}
-
-pub fn setTextAlignment(self: *Annotator, alignment: Document.Wrap.Alignment) void {
-    defer self.refocusAfterToolbar();
-    self.restyleWords(InlineText.setAlignment, .{alignment});
-}
-
-pub fn setTextSpacing(self: *Annotator, spacing: f32) void {
-    defer self.refocusAfterToolbar();
-    self.restyleWords(InlineText.setSpacing, .{spacing});
-}
-
-pub fn toggleTextList(self: *Annotator, kind: Document.lists.Kind) void {
-    defer self.refocusAfterToolbar();
-    self.restyleWords(InlineText.toggleList, .{kind});
 }
 
 /// Set the Highlight tool's markup kind, and change the selected markup's
