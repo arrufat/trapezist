@@ -21,7 +21,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -36,7 +35,6 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -96,7 +94,6 @@ import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -283,28 +280,32 @@ internal fun EditTextSheet(
         if (styled) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ToggleGroup(
-                    Toggle(Res.string.bold, Res.drawable.ic_format_bold, isOn { it.bold }, toggleBold),
-                    Toggle(Res.string.italic, Res.drawable.ic_format_italic, isOn { it.italic }, toggleItalic),
-                    Toggle(Res.string.underline, Res.drawable.ic_format_underlined, isOn { it.underline }, toggleUnderline),
-                    Toggle(Res.string.strikethrough, Res.drawable.ic_format_strikethrough, isOn { it.strikethrough }, toggleStrikethrough),
+                    listOf(
+                        Toggle(Res.string.bold, Res.drawable.ic_format_bold, isOn { it.bold }, toggleBold),
+                        Toggle(Res.string.italic, Res.drawable.ic_format_italic, isOn { it.italic }, toggleItalic),
+                        Toggle(Res.string.underline, Res.drawable.ic_format_underlined, isOn { it.underline }, toggleUnderline),
+                        Toggle(Res.string.strikethrough, Res.drawable.ic_format_strikethrough, isOn { it.strikethrough }, toggleStrikethrough),
+                    ),
                 )
                 val highlight = if (rich.collapsed) caret.highlight else rich.selectedLooks().map { it.highlight }.distinct().singleOrNull()
                 HighlightButton(highlight) { color -> decorate { it.copy(highlight = color) } }
                 ToggleGroup(
-                    Toggle(Res.string.bulleted_list, Res.drawable.ic_format_list_bulleted, rich.isList(ListKind.Bulleted)) {
-                        showing(rich.toggledList(ListKind.Bulleted))
-                    },
-                    Toggle(Res.string.numbered_list, Res.drawable.ic_format_list_numbered, rich.isList(ListKind.Numbered)) {
-                        showing(rich.toggledList(ListKind.Numbered))
-                    },
+                    listOf(
+                        Toggle(Res.string.bulleted_list, Res.drawable.ic_format_list_bulleted, rich.isList(ListKind.Bulleted)) {
+                            showing(rich.toggledList(ListKind.Bulleted))
+                        },
+                        Toggle(Res.string.numbered_list, Res.drawable.ic_format_list_numbered, rich.isList(ListKind.Numbered)) {
+                            showing(rich.toggledList(ListKind.Numbered))
+                        },
+                    ),
                 )
                 ToggleGroup(
-                    *TextWrap.Alignment.entries.map { a ->
+                    TextWrap.Alignment.entries.map { a ->
                         Toggle(a.label, a.icon, a == alignment) {
                             alignment = a
                             refocus()
                         }
-                    }.toTypedArray(),
+                    },
                 )
                 SpacingButton(spacing, block.spacing) {
                     spacing = it
@@ -481,28 +482,6 @@ private val TextWrap.Alignment.icon
         TextWrap.Alignment.Right -> Res.drawable.ic_format_align_right
         TextWrap.Alignment.Justify -> Res.drawable.ic_format_align_justify
     }
-
-private class Toggle(val label: StringResource, val icon: DrawableResource, val checked: Boolean, val onClick: () -> Unit)
-
-/** Icon toggles joined in one group */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun ToggleGroup(vararg toggles: Toggle) {
-    Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
-        toggles.forEachIndexed { index, toggle ->
-            Tooltip(toggle.label) {
-                ToggleButton(
-                    checked = toggle.checked,
-                    onCheckedChange = { toggle.onClick() },
-                    shapes = connectedChoiceShapes(index, toggles.lastIndex),
-                    contentPadding = PaddingValues(horizontal = 10.dp),
-                ) {
-                    Icon(painterResource(toggle.icon), contentDescription = stringResource(toggle.label))
-                }
-            }
-        }
-    }
-}
 
 /** The highlight colour, [color] null for none, its swatch under the button; [onColor] gets a new one */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)

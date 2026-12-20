@@ -199,20 +199,7 @@ internal fun MarkupKindButtons(
     onKind: (Markup) -> Unit,
     tooltipPosition: TooltipPosition = TooltipPosition.Above,
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
-        Markup.entries.forEachIndexed { index, choice ->
-            Tooltip(choice.label, tooltipPosition) {
-                ToggleButton(
-                    checked = choice == kind,
-                    onCheckedChange = { onKind(choice) },
-                    shapes = connectedChoiceShapes(index, Markup.entries.lastIndex),
-                    contentPadding = PaddingValues(horizontal = 10.dp),
-                ) {
-                    Icon(painterResource(choice.icon), contentDescription = stringResource(choice.label))
-                }
-            }
-        }
-    }
+    ToggleGroup(Markup.entries.map { Toggle(it.label, it.icon, it == kind) { onKind(it) } }, tooltipPosition)
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -252,20 +239,7 @@ internal fun ShapeKindButtons(
     onShape: (Shape) -> Unit,
     tooltipPosition: TooltipPosition = TooltipPosition.Above,
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
-        Shape.entries.forEachIndexed { index, choice ->
-            Tooltip(choice.label, tooltipPosition) {
-                ToggleButton(
-                    checked = choice == shape,
-                    onCheckedChange = { onShape(choice) },
-                    shapes = connectedChoiceShapes(index, Shape.entries.lastIndex),
-                    contentPadding = PaddingValues(horizontal = 10.dp),
-                ) {
-                    Icon(painterResource(choice.icon), contentDescription = stringResource(choice.label))
-                }
-            }
-        }
-    }
+    ToggleGroup(Shape.entries.map { Toggle(it.label, it.icon, it == shape) { onShape(it) } }, tooltipPosition)
 }
 
 /** Sans, Serif and Mono, [font] checked: none when null */
@@ -293,20 +267,7 @@ internal fun FieldKindButtons(
     onKind: (FieldKind) -> Unit,
     tooltipPosition: TooltipPosition = TooltipPosition.Above,
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
-        FieldKind.entries.forEachIndexed { index, choice ->
-            Tooltip(choice.label, tooltipPosition) {
-                ToggleButton(
-                    checked = choice == kind,
-                    onCheckedChange = { onKind(choice) },
-                    shapes = connectedChoiceShapes(index, FieldKind.entries.lastIndex),
-                    contentPadding = PaddingValues(horizontal = 10.dp),
-                ) {
-                    Icon(painterResource(choice.icon), contentDescription = stringResource(choice.label))
-                }
-            }
-        }
-    }
+    ToggleGroup(FieldKind.entries.map { Toggle(it.label, it.icon, it == kind) { onKind(it) } }, tooltipPosition)
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -324,6 +285,29 @@ internal fun InkChoices(width: Float, color: Int, onWidth: (Float) -> Unit, onCo
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         StrokeWidthButtons(width, onWidth)
         ColorChoices(PenColors, color, onColor)
+    }
+}
+
+/** An icon toggle of a [ToggleGroup], [label] its tooltip */
+internal class Toggle(val label: StringResource, val icon: DrawableResource, val checked: Boolean, val onClick: () -> Unit)
+
+/** Icon toggles joined in one group */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun ToggleGroup(toggles: List<Toggle>, tooltipPosition: TooltipPosition = TooltipPosition.Above) {
+    Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+        toggles.forEachIndexed { index, toggle ->
+            Tooltip(toggle.label, tooltipPosition) {
+                ToggleButton(
+                    checked = toggle.checked,
+                    onCheckedChange = { toggle.onClick() },
+                    shapes = connectedChoiceShapes(index, toggles.lastIndex),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                ) {
+                    Icon(painterResource(toggle.icon), contentDescription = stringResource(toggle.label))
+                }
+            }
+        }
     }
 }
 
