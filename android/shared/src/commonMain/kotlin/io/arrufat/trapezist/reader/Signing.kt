@@ -9,6 +9,7 @@ import io.arrufat.trapezist.fullScreenDialog
 import io.arrufat.trapezist.Signatures
 import io.arrufat.trapezist.core.Signature
 import io.arrufat.trapezist.core.Size
+import io.arrufat.trapezist.data.SignatureInk
 import io.arrufat.trapezist.resources.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -58,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
@@ -85,8 +87,13 @@ private val HintColor = Color(0x99000000)
 /** A full-screen pad to sign on: [onSave] with the signature, transparent and cropped to its ink */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun SignaturePad(onSave: (ImageBitmap) -> Unit, onDismiss: () -> Unit) {
+internal fun SignaturePad(
+    signatureInk: SignatureInk = SignatureInk.AsDrawn,
+    onSave: (ImageBitmap) -> Unit,
+    onDismiss: () -> Unit,
+) {
     val ink = remember { Strokes() }
+    val drawColor = signatureInk.color?.let { Color(it) } ?: Color.Black
     val line = with(LocalDensity.current) { PadLine.toPx() }
     val scope = rememberCoroutineScope()
     Dialog(onDismissRequest = onDismiss, properties = fullScreenDialog()) {
@@ -102,7 +109,7 @@ internal fun SignaturePad(onSave: (ImageBitmap) -> Unit, onDismiss: () -> Unit) 
                         onClick = {
                             val snapshot = ink.strokes.toList()
                             scope.launch {
-                                val bitmap = withContext(Dispatchers.Default) { picture(snapshot, line) }
+                                val bitmap = withContext(Dispatchers.Default) { picture(snapshot, line, drawColor) }
                                 bitmap?.let(onSave)
                             }
                         },
@@ -132,7 +139,7 @@ internal fun SignaturePad(onSave: (ImageBitmap) -> Unit, onDismiss: () -> Unit) 
                     Canvas(Modifier.fillMaxSize()) {
                         val baseline = size.height * 0.7f
                         drawLine(BaselineColor, Offset(24.dp.toPx(), baseline), Offset(size.width - 24.dp.toPx(), baseline), 1.dp.toPx())
-                        drawStrokes(ink, 1f, Color.Black, line)
+                        drawStrokes(ink, 1f, drawColor, line)
                     }
                     if (ink.isEmpty) {
                         Text(
@@ -148,8 +155,8 @@ internal fun SignaturePad(onSave: (ImageBitmap) -> Unit, onDismiss: () -> Unit) 
     }
 }
 
-/** [strokes] in black on transparent, cropped to the ink; null if there are none */
-private fun picture(strokes: List<List<Offset>>, line: Float): ImageBitmap? {
+/** [strokes] in [inkColor] on transparent, cropped to the ink; null if there are none */
+private fun picture(strokes: List<List<Offset>>, line: Float, inkColor: Color): ImageBitmap? {
     val points = strokes.flatten().takeIf { it.isNotEmpty() } ?: return null
     val x0 = points.minOf { it.x } - line
     val y0 = points.minOf { it.y } - line
@@ -164,10 +171,21 @@ private fun picture(strokes: List<List<Offset>>, line: Float): ImageBitmap? {
         strokeWidth = line
         strokeCap = StrokeCap.Round
         strokeJoin = StrokeJoin.Round
-        color = Color.Black
+        color = inkColor
     }
     for (stroke in strokes) canvas.drawPath(pathOf(stroke, 1f), paint)
     return bitmap
+}
+
+/** Re-tints an existing signature bitmap with [tintColor] while preserving alpha */
+internal fun tintSignatureBitmap(source: ImageBitmap, tintColor: Int): ImageBitmap {
+    val tinted = ImageBitmap(source.width, source.height)
+    val canvas = androidx.compose.ui.graphics.Canvas(tinted)
+    val paint = Paint().apply {
+        colorFilter = ColorFilter.tint(Color(tintColor), BlendMode.SrcIn)
+    }
+    canvas.drawImage(source, Offset.Zero, paint)
+    return tinted
 }
 
 @Composable
@@ -184,10 +202,17 @@ internal suspend fun aspectOf(signatures: Signatures, signature: Signature): Flo
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun SignatureSheet(signatures: Signatures, onPick: (Signature) -> Unit, onDraw: () -> Unit, onDismiss: () -> Unit) {
+internal fun SignatureSheet(
+    signatures: Signatures,
+    signatureInk: SignatureInk = SignatureInk.AsDrawn,
+    onPick: (Signature) -> Unit,
+    onDraw: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     var changes by remember { mutableIntStateOf(0) }
     val kept by produceState<List<Signature>?>(null, changes) { value = signatures.list() }
+    val tintFilter = signatureInk.color?.let { ColorFilter.tint(Color(it), BlendMode.SrcIn) }
     ReaderSheet(stringResource(Res.string.signatures), onDismiss) { close ->
         val list = kept
         if (list != null && list.isEmpty()) {
@@ -208,7 +233,15 @@ internal fun SignatureSheet(signatures: Signatures, onPick: (Signature) -> Unit,
                                 .clickable { close { onPick(signature) } }
                                 .padding(8.dp),
                         ) {
-                            pictureOf(signature)?.let { Image(it, contentDescription = stringResource(Res.string.signature), contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()) }
+                            pictureOf(signature)?.let {
+                                Image(
+                                    it,
+                                    contentDescription = stringResource(Res.string.signature),
+                                    contentScale = ContentScale.Fit,
+                                    colorFilter = tintFilter,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
                         }
                         IconButton(
                             onClick = {
@@ -234,8 +267,8 @@ internal fun SignatureSheet(signatures: Signatures, onPick: (Signature) -> Unit,
 }
 
 /**
- * A signature being put on [page], new from [signature] with [id] 0, or moved from [from]; its [box],
- * x0, y0, x1, y1 in points, keeps [aspect] and stays on the page
+ * A signature or stamp being put on [page], new from [signature] with [id] 0, or moved from [from];
+ * its [box], x0, y0, x1, y1 in points, keeps [aspect] and stays on the page
  */
 @Stable
 internal class Placing(val page: Int, val id: Int, val signature: Signature?, val from: FloatArray, val aspect: Float, val size: Size) {
@@ -266,7 +299,16 @@ private val Handle = 16.dp
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun BoxScope.SignaturePlacer(placing: Placing, placement: Placement, dark: Boolean, clearTop: Dp, onDone: () -> Unit, onCancel: () -> Unit, onDelete: (() -> Unit)?) {
+internal fun BoxScope.SignaturePlacer(
+    placing: Placing,
+    placement: Placement,
+    dark: Boolean,
+    clearTop: Dp,
+    signatureInk: SignatureInk = SignatureInk.AsDrawn,
+    onDone: () -> Unit,
+    onCancel: () -> Unit,
+    onDelete: (() -> Unit)?,
+) {
     val density = LocalDensity.current
     val handle = with(density) { Handle.toPx() }
     val box = placing.box
@@ -301,8 +343,9 @@ internal fun BoxScope.SignaturePlacer(placing: Placing, placement: Placement, da
                     .border(2.dp, primary),
             ) {
                 picture?.let {
-                    // Black ink, as the page will show it
-                    val ink = if (dark) ColorFilter.tint(DarkInk) else null
+                    val tint = signatureInk.color?.let { c -> Color(if (dark) darkColor(c) else c) }
+                        ?: if (dark) DarkInk else null
+                    val ink = tint?.let { c -> ColorFilter.tint(c, BlendMode.SrcIn) }
                     Image(it, contentDescription = null, contentScale = ContentScale.Fit, colorFilter = ink, modifier = Modifier.fillMaxSize())
                 }
             }

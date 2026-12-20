@@ -191,8 +191,8 @@ class Layer(val text: String, val depth: Int, val kind: LayerKind, val shown: Bo
  */
 interface Picture
 
-/** Shapes to draw, in the C API's order */
-enum class Shape { Arrow, Rectangle, Ellipse }
+/** Shapes to draw, in the C API's order; [Polygon] uses [Document.addPolygon] */
+enum class Shape { Arrow, Rectangle, Ellipse, Polygon }
 
 /** How much a rewrite compresses, in the C API's order, each smaller than the one before */
 enum class Compression { None, Lossless, Balanced, Smallest }

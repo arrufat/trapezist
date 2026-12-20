@@ -10,27 +10,26 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
-import io.arrufat.trapezist.navigationBarsAlways
 import androidx.compose.foundation.layout.padding
-import io.arrufat.trapezist.statusBarsAlways
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -39,39 +38,42 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.focusable
+import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.key.onKeyEvent
-import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.ImmersiveBars
 import io.arrufat.trapezist.KeepScreenOn
-import io.arrufat.trapezist.rememberPickImage
-import io.arrufat.trapezist.rememberPrint
 import io.arrufat.trapezist.Opened
-import io.arrufat.trapezist.core.Annot
 import io.arrufat.trapezist.WindowLayout
-import io.arrufat.trapezist.rememberWindowLayout
+import io.arrufat.trapezist.core.Annot
 import io.arrufat.trapezist.data.Fit
 import io.arrufat.trapezist.data.Flow
-import androidx.compose.runtime.snapshotFlow
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.drop
 import io.arrufat.trapezist.data.Position
 import io.arrufat.trapezist.data.Settings
 import io.arrufat.trapezist.data.Spreads
+import io.arrufat.trapezist.navigationBarsAlways
+import io.arrufat.trapezist.rememberPickImage
+import io.arrufat.trapezist.rememberPrint
+import io.arrufat.trapezist.rememberSaveBytes
+import io.arrufat.trapezist.rememberWindowLayout
 import io.arrufat.trapezist.resources.*
+import io.arrufat.trapezist.statusBarsAlways
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
@@ -87,9 +89,14 @@ private val TabletMargin = 16.dp
 /** How far up the back pill goes to clear the floating toolbar */
 private val ToolbarClearance = 80.dp
 
+/** Clearance reserved on the end edge so the options bar never overlaps the right annotation toolbar */
+private val RightToolbarClearance = 88.dp
+
 /**
  * The pages edge to edge, a title at the top and a floating toolbar at the bottom; both slide away
- * scrolling down and come back scrolling up or on a tap
+ * scrolling down and come back scrolling up or on a tap. While annotating, the main toolbar sits on
+ * the right (`VerticalFloatingToolbar`) and contextual tool options float at the top (tablet/desktop)
+ * or bottom (phone) (`HorizontalFloatingToolbar`).
  */
 @Composable
 fun Reader(
@@ -191,6 +198,7 @@ fun Reader(
     ImmersiveBars(hidden = window.isPhone && !state.chromeVisible)
     if (settings.keepScreenOn) KeepScreenOn()
     val bars = WindowInsets.statusBarsAlways.asPaddingValues()
+    val statusBar = bars.calculateTopPadding()
     val navBottom = WindowInsets.navigationBarsAlways.asPaddingValues().calculateBottomPadding()
     // The keyboard while searching, else the navigation bar
     val bottomInset = maxOf(navBottom, WindowInsets.ime.asPaddingValues().calculateBottomPadding())
@@ -198,7 +206,7 @@ fun Reader(
     // them, the pages starting and ending clear of them
     val tablet = window.isTablet
     state.keepsChrome = tablet
-    val clearTop = if (tablet) TabletMargin else bars.calculateTopPadding() + 64.dp
+    val clearTop = if (tablet) TabletMargin else statusBar + 64.dp
     val listBottom = navBottom + if (tablet) TabletMargin else ToolbarRoom
     with(density) {
         state.clearTop = clearTop.roundToPx()
@@ -225,99 +233,417 @@ fun Reader(
 
     // Keys reach the reader through focus: kept on the pages whenever nothing's typed into
     val keys = remember { FocusRequester() }
-    val typing = search.active || state.goTo || state.display || state.noting != null || state.signing || state.signingPad
+    val typing = search.active || state.goTo || state.display || state.noting != null || state.writing != null ||
+        state.editingText != null || state.editingFieldProps != null || state.linkingSelection != null ||
+        state.editingRedactOverlay || state.signing || state.signingPad
     LaunchedEffect(typing) { if (!typing) keys.requestFocus() }
+
+    val annotRowActions = remember(state) {
+        AnnotRowActions(
+            onEdit = state::openAnnot,
+            onReply = state::replyToAnnot,
+            onCopy = { state.copyAnnot(it.page, it.annot.id) },
+            onCut = { state.cutAnnot(it.page, it.annot.id) },
+            onDelete = { state.delete(it.page, it.annot.id) },
+        )
+    }
+
     val panel = state.panelContent()
-    Column(
-        Modifier
-            .fillMaxSize()
-            .focusRequester(keys)
-            .onKeyEvent { state.onKey(it, onOpen, onSave, onBack) }
-            .focusable(),
-    ) {
-        if (tablet) TabletBar(state, opened, onBack, onOpen, onSave, onSaveCopy)
-        // The top bar took the status bar's room, so the pane doesn't again
-        Row(Modifier.weight(1f).consumeWindowInsets(if (tablet) WindowInsets.statusBarsAlways else WindowInsets(0))) {
-            AnimatedVisibility(
-                visible = wide && state.panel,
-                enter = expandHorizontally(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
-                exit = shrinkHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
-            ) {
-                PanelPane(
-                    panel,
-                    state.shownTab,
-                    onTab = { state.tab = it },
-                    onJump = state.jump,
-                    onResult = state::showResult,
-                    onAnnot = state::openAnnot,
-                    onClose = { state.panel = false },
-                )
-            }
-            PageView(
-                state,
-                top = clearTop,
-                bottom = listBottom,
-                barsTop = if (tablet) 0.dp else bars.calculateTopPadding(),
-                barsBottom = navBottom,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .then(if (tablet) Modifier else Modifier.nestedScroll(hideOnScroll)),
-            ) {
-                if (tablet) {
-                    TabletOverlays(state, settings, bottomInset, onUpdateSettings)
-                } else {
-                    PhoneChrome(state, opened, settings, bottomInset, bars.calculateTopPadding(), onBack, onOpen, onSave, onSaveCopy, onUpdateSettings)
+    CompositionLocalProvider(LocalAnnotRowActions provides annotRowActions) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .focusRequester(keys)
+                .onKeyEvent { state.onKey(it, onOpen, onSave, onBack) }
+                .focusable(),
+        ) {
+            if (tablet) TabletBar(state, opened, onBack, onOpen, onSave, onSaveCopy)
+            // The top bar took the status bar's room, so the pane doesn't again
+            Row(Modifier.weight(1f).consumeWindowInsets(if (tablet) WindowInsets.statusBarsAlways else WindowInsets(0))) {
+                AnimatedVisibility(
+                    visible = wide && state.panel,
+                    enter = expandHorizontally(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+                    exit = shrinkHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+                ) {
+                    PanelPane(
+                        panel,
+                        state.shownTab,
+                        onTab = { state.tab = it },
+                        onJump = state.jump,
+                        onResult = state::showResult,
+                        onAnnot = state::openAnnot,
+                        onClose = { state.panel = false },
+                    )
+                }
+                PageView(
+                    state,
+                    top = clearTop,
+                    bottom = listBottom,
+                    barsTop = if (tablet) 0.dp else statusBar,
+                    barsBottom = navBottom,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .then(if (tablet) Modifier else Modifier.nestedScroll(hideOnScroll)),
+                ) {
+                    if (tablet) {
+                        TabletOverlays(state, settings, bottomInset, onUpdateSettings)
+                    } else {
+                        PhoneChrome(state, opened, settings, bottomInset, statusBar, onBack, onOpen, onSave, onSaveCopy, onUpdateSettings)
+                    }
+                    // R3: Main annotation toolbar ALWAYS anchored on the RIGHT, options bar TOP (tablet) / BOTTOM (phone)
+                    AnnotationOverlays(
+                        state = state,
+                        settings = settings,
+                        tablet = tablet,
+                        statusBar = statusBar,
+                        bottomInset = bottomInset,
+                        onUpdateSettings = onUpdateSettings,
+                    )
                 }
             }
         }
-    }
-    val cantReadPicture = stringResource(Res.string.cant_read_picture)
-    val pickPicture = rememberPickImage { image -> if (image != null) state.placePicture(image) else state.platform.notify(cantReadPicture) }
-    SideEffect {
-        state.canRunTools = toolsHost != null
-        state.share = onShare
-        state.pickPicture = pickPicture
-    }
-    if (state.cropSheet) CropSheet(document, state.currentPage.value, state.cropBusy, onCrop = state::crop, onDismiss = { if (!state.cropBusy) state.cropSheet = false })
-    if (state.confirmingRedactions) ApplyRedactionsDialog(onApply = state::applyRedactions, onDismiss = { state.confirmingRedactions = false })
-    ReaderDialogs(state, settings, panel, window, sheetPanel = !wide && state.panel, onUpdateSettings) { change ->
-        onBookLayout(change, positionOf(list, rows) ?: Position())
-    }
-    if (state.tools && toolsHost != null) {
-        val readerTools = remember(state, settings.ocrLanguage) {
-            ReaderToolsCallbacks(
-                onCropMargins = { state.cropSheet = true },
-                onJump = { page, y -> state.jump(page, y) },
-                onNumberPages = state::setPageNumbering,
-                onRemoveNumbering = state::removePageNumbering,
-                onRecognizeText = state::recognizeText,
-                onRemoveRecognizedText = state::removeRecognizedText,
-                ocrLanguage = settings.ocrLanguage,
+        val cantReadPicture = stringResource(Res.string.cant_read_picture)
+        val pickPicture = rememberPickImage { image ->
+            if (image != null) {
+                state.placePicture(image)
+            } else {
+                state.changingStampImage = null
+                state.platform.notify(cantReadPicture)
+            }
+        }
+        val savedMessage = stringResource(Res.string.saved)
+        val saveBytes = rememberSaveBytes { ok ->
+            if (ok) state.platform.notify(savedMessage)
+        }
+        SideEffect {
+            state.canRunTools = toolsHost != null
+            state.share = onShare
+            state.pickPicture = pickPicture
+            state.saveBytes = saveBytes
+        }
+        if (state.cropSheet) CropSheet(document, state.currentPage.value, state.cropBusy, onCrop = state::crop, onDismiss = { if (!state.cropBusy) state.cropSheet = false })
+        if (state.confirmingRedactions) ApplyRedactionsDialog(onApply = state::applyRedactions, onDismiss = { state.confirmingRedactions = false })
+        if (state.editingRedactOverlay) {
+            RedactOverlayTextDialog(
+                initialText = state.picked?.takeIf { it.annotType == Annot.REDACT }?.overlayText ?: settings.redactOverlayText,
+                onSave = { text ->
+                    state.editingRedactOverlay = false
+                    state.updateRedactOverlayText(text)
+                },
+                onDismiss = { state.editingRedactOverlay = false },
             )
         }
-        ToolsSheet(
-            opened = state.opened,
-            currentPage = state.currentPage.value,
-            progress = toolProgress,
-            host = toolsHost,
-            reader = readerTools,
-            onDismiss = {
-                state.tools = false
-                onToolsClosed()
+        state.linkingSelection?.let { selected ->
+            AddLinkDialog(
+                selection = selected,
+                onAdd = { uri ->
+                    state.linkingSelection = null
+                    state.addLinksToSelection(selected, uri)
+                },
+                onDismiss = { state.linkingSelection = null },
+            )
+        }
+        state.editingText?.let { editing ->
+            EditTextSheet(
+                editing = editing,
+                onSave = { text, font, size, color ->
+                    state.editingText = null
+                    if (font != null && color != null) {
+                        onUpdateSettings { it.copy(freeTextFont = font, freeTextColor = color) }
+                    }
+                    val b = editing.block
+                    state.editPage(editing.page) {
+                        document.replaceText(
+                            page = editing.page,
+                            remove = floatArrayOf(b.x0, b.y0, b.x1, b.y1),
+                            text = text,
+                            originX = b.originX,
+                            originY = b.originY,
+                            font = font,
+                            size = size,
+                            color = color,
+                            recognized = b.recognized,
+                        )
+                    }
+                },
+                onDismiss = { state.editingText = null },
+            )
+        }
+        state.fillingChoice?.let { choice ->
+            ChoicePickerSheet(
+                filling = choice,
+                onSelect = { value ->
+                    state.fillingChoice = null
+                    state.editPage(choice.field.page) {
+                        document.setChoiceValue(choice.field.page, choice.field.annot.id, value)
+                    }
+                },
+                onDismiss = { state.fillingChoice = null },
+            )
+        }
+        state.editingFieldProps?.let { editing ->
+            FieldPropertiesSheet(
+                editing = editing,
+                onSave = { props -> state.saveFieldProperties(editing, props) },
+                onDelete = {
+                    state.editingFieldProps = null
+                    state.selectedField = null
+                    state.delete(editing.field.page, editing.field.annot.id)
+                },
+                onDismiss = { state.editingFieldProps = null },
+            )
+        }
+        state.viewingAttachment?.let { viewing ->
+            PageAttachmentSheet(
+                viewing = viewing,
+                onSave = {
+                    state.viewingAttachment = null
+                    state.savePageAttachment(viewing)
+                },
+                onDelete = { state.deletePageAttachment(viewing) },
+                onDismiss = { state.viewingAttachment = null },
+            )
+        }
+        ReaderDialogs(state, settings, panel, window, sheetPanel = !wide && state.panel, onUpdateSettings) { change ->
+            onBookLayout(change, positionOf(list, rows) ?: Position())
+        }
+        if (state.tools && toolsHost != null) {
+            val readerTools = remember(state, settings.ocrLanguage) {
+                ReaderToolsCallbacks(
+                    onCropMargins = { state.cropSheet = true },
+                    onJump = { page, y -> state.jump(page, y) },
+                    onNumberPages = state::setPageNumbering,
+                    onRemoveNumbering = state::removePageNumbering,
+                    onRecognizeText = state::recognizeText,
+                    onRemoveRecognizedText = state::removeRecognizedText,
+                    ocrLanguage = settings.ocrLanguage,
+                )
+            }
+            ToolsSheet(
+                opened = state.opened,
+                currentPage = state.currentPage.value,
+                progress = toolProgress,
+                host = toolsHost,
+                reader = readerTools,
+                onDismiss = {
+                    state.tools = false
+                    onToolsClosed()
+                },
+            )
+        }
+    }
+}
+
+/**
+ * Right-anchored [AnnotateMainToolbar] (`Alignment.CenterEnd`) + contextual [AnnotateOptionsBar]
+ * (`Alignment.TopCenter` on tablet/desktop, `Alignment.BottomCenter` on phone) shared across all
+ * form factors per R3.
+ */
+@Composable
+private fun BoxScope.AnnotationOverlays(
+    state: ReaderState,
+    settings: Settings,
+    tablet: Boolean,
+    statusBar: Dp,
+    bottomInset: Dp,
+    onUpdateSettings: ((Settings) -> Settings) -> Unit,
+) {
+    val motion = MaterialTheme.motionScheme
+    val optionsActions = remember(state, onUpdateSettings) {
+        OptionsBarActions(
+            onMarkupKind = { kind ->
+                if (state.picked?.kind != null) {
+                    state.restyle(kind, state.picked!!.color, state.picked!!.width)
+                } else {
+                    onUpdateSettings { it.copy(markKind = kind) }
+                }
             },
+            onMarkupColor = { color ->
+                if (state.picked?.kind != null) {
+                    state.restyle(state.picked!!.kind, color, state.picked!!.width)
+                } else {
+                    onUpdateSettings { it.copy(markColor = color) }
+                }
+            },
+            onNoteColor = { color ->
+                if (state.picked?.annotType == Annot.NOTE) {
+                    state.restyle(null, color, state.picked!!.width)
+                } else {
+                    onUpdateSettings { it.copy(noteColor = color) }
+                }
+            },
+            onCaretColor = { color ->
+                if (state.picked?.annotType == Annot.CARET) {
+                    state.restyle(null, color, state.picked!!.width)
+                } else {
+                    onUpdateSettings { it.copy(caretColor = color) }
+                }
+            },
+            onFreeTextFont = { font ->
+                val cur = state.picked?.takeIf { it.annotType == Annot.FREE_TEXT }
+                if (cur != null) {
+                    state.restyleFreeText(font, cur.fontSize, cur.color)
+                } else {
+                    onUpdateSettings { it.copy(freeTextFont = font) }
+                }
+            },
+            onFreeTextSize = { size ->
+                val cur = state.picked?.takeIf { it.annotType == Annot.FREE_TEXT }
+                if (cur != null) {
+                    state.restyleFreeText(cur.font, size, cur.color)
+                } else {
+                    onUpdateSettings { it.copy(freeTextSize = size) }
+                }
+            },
+            onFreeTextColor = { color ->
+                val cur = state.picked?.takeIf { it.annotType == Annot.FREE_TEXT }
+                if (cur != null) {
+                    state.restyleFreeText(cur.font, cur.fontSize, color)
+                } else {
+                    onUpdateSettings { it.copy(freeTextColor = color) }
+                }
+            },
+            onPenWidth = { width ->
+                val cur = state.picked?.takeIf { it.annotType == Annot.INK }
+                if (cur != null) {
+                    state.restyle(null, cur.color, width)
+                } else {
+                    onUpdateSettings { it.copy(penWidth = width) }
+                }
+            },
+            onPenColor = { color ->
+                val cur = state.picked?.takeIf { it.annotType == Annot.INK }
+                if (cur != null) {
+                    state.restyle(null, color, cur.width)
+                } else {
+                    onUpdateSettings { it.copy(penColor = color) }
+                }
+            },
+            onShapeKind = { shape ->
+                state.finishPolygon()
+                onUpdateSettings { it.copy(shapeKind = shape) }
+            },
+            onShapeWidth = { width ->
+                val cur = state.picked?.takeIf { it.shape }
+                if (cur != null) {
+                    state.restyle(null, cur.color, width)
+                } else {
+                    onUpdateSettings { it.copy(shapeWidth = width) }
+                }
+            },
+            onShapeColor = { color ->
+                val cur = state.picked?.takeIf { it.shape }
+                if (cur != null) {
+                    state.restyle(null, color, cur.width)
+                } else {
+                    onUpdateSettings { it.copy(shapeColor = color) }
+                }
+            },
+            onPolygonUndoCorner = state::undoPolygonCorner,
+            onPolygonClose = state::finishPolygon,
+            onPolygonCancel = state::cancelPolygon,
+            onFieldKind = { kind ->
+                state.radioJoin = null
+                onUpdateSettings { it.copy(fieldKind = kind) }
+            },
+            onFieldProperties = { state.openFieldProperties() },
+            onRedactColor = { color ->
+                val cur = state.picked?.takeIf { it.annotType == Annot.REDACT }
+                if (cur != null) {
+                    state.restyle(null, color, cur.width)
+                } else {
+                    onUpdateSettings { it.copy(redactColor = color) }
+                }
+            },
+            onEditOverlayText = { state.editingRedactOverlay = true },
+            onRedactRepeat = state::updateRedactOverlayRepeat,
+            onApplyRedactions = state::askToApplyRedactions,
+            onChangeImage = state::requestChangeStampImage,
+            onCommentSelected = {
+                val sel = state.picked
+                if (sel != null) {
+                    state.picked = null
+                    state.noting = Noting(
+                        page = sel.page,
+                        id = sel.id,
+                        text = sel.comment,
+                        isNote = sel.annotType == Annot.NOTE,
+                        isCaret = sel.annotType == Annot.CARET,
+                        color = sel.color,
+                    )
+                }
+            },
+            onCopySelected = state::copySelectedAnnot,
+            onCutSelected = state::cutSelectedAnnot,
+            onDeleteSelected = state::deleteSelectedAnnot,
+        )
+    }
+
+    // Contextual Tool Options Bar: TOP on tablet/desktop, BOTTOM on phone
+    val optionsModifier = if (tablet) {
+        Modifier
+            .align(Alignment.TopCenter)
+            .padding(top = 12.dp, start = 16.dp, end = RightToolbarClearance)
+    } else {
+        Modifier
+            .align(Alignment.BottomCenter)
+            .padding(bottom = bottomInset + FloatingToolbarDefaults.ScreenOffset, start = 12.dp, end = RightToolbarClearance)
+    }
+    AnnotateOptionsBar(
+        visible = state.annotating,
+        kind = state.activeOptionsKind,
+        tool = state.tool,
+        settings = settings,
+        picked = state.picked,
+        selectedField = state.selectedField,
+        polygonCorners = state.polygonDraft?.corners?.size ?: 0,
+        fromTop = tablet,
+        actions = optionsActions,
+        modifier = optionsModifier,
+    )
+
+    // Main Tool Bar: ALWAYS anchored on the RIGHT with explicit top/bottom bounding clearance
+    val mainToolbarPadding = if (tablet) {
+        Modifier.padding(top = 12.dp, bottom = bottomInset + 12.dp, end = FloatingToolbarDefaults.ScreenOffset)
+    } else {
+        Modifier.padding(
+            top = statusBar + 64.dp + 8.dp,
+            bottom = bottomInset + 84.dp,
+            end = FloatingToolbarDefaults.ScreenOffset,
+        )
+    }
+    AnimatedVisibility(
+        visible = state.annotating,
+        modifier = Modifier.align(Alignment.CenterEnd).then(mainToolbarPadding),
+        enter = slideInHorizontally(motion.defaultSpatialSpec()) { it } + fadeIn(motion.defaultEffectsSpec()),
+        exit = slideOutHorizontally(motion.fastSpatialSpec()) { it } + fadeOut(motion.fastEffectsSpec()),
+    ) {
+        AnnotateMainToolbar(
+            tool = state.tool,
+            onTool = state::switchTool,
+            settings = settings,
+            onSign = {
+                state.settle()
+                state.signing = true
+            }.takeIf { state.platform.signatures != null },
+            onPicture = {
+                state.changingStampImage = null
+                state.pickPicture()
+            },
+            onDone = state::stopAnnotating,
         )
     }
 }
 
-/** The bars over the pages, and what floats with them: the note sheet, the back pill */
+/** The bars over the pages on phones, and what floats with them: the note sheet, the back pill */
 @Composable
-private fun androidx.compose.foundation.layout.BoxScope.PhoneChrome(
+private fun BoxScope.PhoneChrome(
     state: ReaderState,
     opened: Opened,
     settings: Settings,
-    bottomInset: androidx.compose.ui.unit.Dp,
-    statusBar: androidx.compose.ui.unit.Dp,
+    bottomInset: Dp,
+    statusBar: Dp,
     onBack: () -> Unit,
     onOpen: () -> Unit,
     onSave: () -> Unit,
@@ -335,8 +661,12 @@ private fun androidx.compose.foundation.layout.BoxScope.PhoneChrome(
 
     val chromeVisible = state.chromeVisible
     StatusBarScrim(statusBar, chromeVisible)
-    // Searching shows none until there's something to look for
-    val bottomToolbar = chromeVisible && (state.chromeMode != ChromeMode.Searching || search.showsToolbar)
+    // Searching shows none until there's something to look for; annotating has bottom options bar when activeOptionsKind != null
+    val bottomToolbar = chromeVisible && when (state.chromeMode) {
+        ChromeMode.Searching -> search.showsToolbar
+        ChromeMode.Annotating -> state.activeOptionsKind != null
+        ChromeMode.Reading -> true
+    }
 
     val backPillBottom by animateDpAsState(
         bottomInset + FloatingToolbarDefaults.ScreenOffset + if (bottomToolbar) ToolbarClearance else 0.dp,
@@ -395,8 +725,10 @@ private fun androidx.compose.foundation.layout.BoxScope.PhoneChrome(
                         edits = opened.edits,
                         canUndo = state.canUndo,
                         canRedo = state.canRedo,
+                        canPaste = state.annotClip != null,
                         onUndo = { state.undoOrRedo(false) },
                         onRedo = { state.undoOrRedo(true) },
+                        onPaste = state::pasteAnnot,
                         onSave = onSave,
                     )
                     ChromeMode.Reading -> ReaderTopBar(document.name, state.chapter.value, opened.edits, onBack, onSave)
@@ -422,23 +754,8 @@ private fun androidx.compose.foundation.layout.BoxScope.PhoneChrome(
                     },
                     toolbarModifier = toolbarModifier,
                 )
-                ChromeMode.Annotating -> AnnotateToolbar(
-                    tool = state.tool,
-                    onTool = {
-                        state.settle()
-                        state.tool = it
-                    },
-                    settings = settings,
-                    onUpdateSettings = onUpdateSettings,
-                    onSign = {
-                        state.settle()
-                        state.signing = true
-                    }.takeIf { state.platform.signatures != null },
-                    onPicture = state.pickPicture,
-                    onApplyRedactions = state::askToApplyRedactions,
-                    onDone = state::stopAnnotating,
-                    modifier = toolbarModifier,
-                )
+                // Main annotation toolbar is on the RIGHT and options bar is handled by AnnotationOverlays
+                ChromeMode.Annotating -> {}
                 ChromeMode.Reading -> {
                     val page = state.currentPage.value
                     Toolbar(
@@ -460,7 +777,7 @@ private fun androidx.compose.foundation.layout.BoxScope.PhoneChrome(
     }
 }
 
-/** A note being written, in a sheet */
+/** A note, caret, or comment being written, in a sheet */
 @Composable
 private fun Noting(state: ReaderState) {
     val document = state.document
@@ -476,10 +793,16 @@ private fun Noting(state: ReaderState) {
             state.noting = null
             state.editPage(note.page) {
                 if (text != null) {
-                    if (note.id == 0) {
-                        document.addNote(note.page, note.x, note.y, NoteColor, text)
-                    } else {
-                        document.setContents(note.page, note.id, text)
+                    when {
+                        note.id == 0 && note.isCaret -> {
+                            document.addCaret(note.page, note.x, note.y, note.x + 16f, note.y + 16f, note.color, text)
+                        }
+                        note.id == 0 -> {
+                            document.addNote(note.page, note.x, note.y, note.color, text)
+                        }
+                        else -> {
+                            document.setContents(note.page, note.id, text)
+                        }
                     }
                 }
                 if (reply != null) document.addReply(note.page, note.id, reply)
@@ -545,8 +868,10 @@ private fun TabletBar(
                 edits = opened.edits,
                 canUndo = state.canUndo,
                 canRedo = state.canRedo,
+                canPaste = state.annotClip != null,
                 onUndo = { state.undoOrRedo(false) },
                 onRedo = { state.undoOrRedo(true) },
+                onPaste = state::pasteAnnot,
                 onSave = onSave,
             )
             ChromeMode.Reading -> {
@@ -573,18 +898,17 @@ private fun TabletBar(
 }
 
 /**
- * What floats over a tablet's pages: the search's steps at the bottom, the annotating tools down
- * the end edge, the back pill and the note sheet
+ * What floats over a tablet's pages: the search's steps at the bottom, the back pill and sheets
+ * (annotation main toolbar and top options bar are placed by [AnnotationOverlays]).
  */
 @Composable
-private fun androidx.compose.foundation.layout.BoxScope.TabletOverlays(
+private fun BoxScope.TabletOverlays(
     state: ReaderState,
     settings: Settings,
-    bottomInset: androidx.compose.ui.unit.Dp,
+    bottomInset: Dp,
     onUpdateSettings: ((Settings) -> Settings) -> Unit,
 ) {
     val search = state.search
-    val motion = MaterialTheme.motionScheme
     Noting(state)
     Writing(state)
     state.naming?.let { naming ->
@@ -609,31 +933,6 @@ private fun androidx.compose.foundation.layout.BoxScope.TabletOverlays(
         toolbarModifier = Modifier.padding(bottom = bottomInset + FloatingToolbarDefaults.ScreenOffset),
         modifier = Modifier.align(Alignment.BottomCenter),
     )
-    AnimatedVisibility(
-        visible = state.annotating,
-        modifier = Modifier.align(Alignment.CenterEnd),
-        enter = slideInHorizontally(motion.defaultSpatialSpec()) { it } + fadeIn(motion.defaultEffectsSpec()),
-        exit = slideOutHorizontally(motion.fastSpatialSpec()) { it } + fadeOut(motion.fastEffectsSpec()),
-    ) {
-        AnnotateToolbar(
-            tool = state.tool,
-            onTool = {
-                state.settle()
-                state.tool = it
-            },
-            settings = settings,
-            onUpdateSettings = onUpdateSettings,
-            onSign = {
-                state.settle()
-                state.signing = true
-            }.takeIf { state.platform.signatures != null },
-            onPicture = state.pickPicture,
-            onApplyRedactions = state::askToApplyRedactions,
-            onDone = state::stopAnnotating,
-            modifier = Modifier.padding(end = FloatingToolbarDefaults.ScreenOffset),
-            vertical = true,
-        )
-    }
 }
 
 /** The sheets and dialogs a reader opens over everything */
@@ -651,7 +950,8 @@ private fun ReaderDialogs(
     val signatures = state.platform.signatures
     if (state.signing && signatures != null) {
         SignatureSheet(
-            signatures,
+            signatures = signatures,
+            signatureInk = settings.signatureInk,
             onPick = {
                 state.signing = false
                 state.placeSignature(it)
@@ -666,6 +966,7 @@ private fun ReaderDialogs(
     if (state.signingPad && signatures != null) {
         val cantSave = stringResource(Res.string.cant_save_signature)
         SignaturePad(
+            signatureInk = settings.signatureInk,
             onSave = { picture ->
                 state.signingPad = false
                 state.scope.launch {

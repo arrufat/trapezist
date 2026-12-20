@@ -1,5 +1,6 @@
 package io.arrufat.trapezist.reader
 
+import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
 import io.arrufat.trapezist.resources.*
 import androidx.compose.foundation.background
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -17,11 +19,12 @@ import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -41,6 +44,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -124,9 +128,10 @@ internal fun DrawScope.drawSelection(rects: FloatArray, scale: Float, color: Col
 }
 
 /**
- * A handle at each end of [selection] to drag it, and above, unless a handle is held, what can be
- * done with the text
+ * A handle at each end of [selection] to drag it, and above, unless a handle is held, an M3
+ * Expressive floating toolbar with what can be done with the text
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun BoxScope.SelectionOverlay(
     selection: Selection,
@@ -136,6 +141,10 @@ internal fun BoxScope.SelectionOverlay(
     onDrag: (end: Boolean, to: Offset) -> Unit,
     onDragging: (Boolean) -> Unit,
     onHighlight: (() -> Unit)?,
+    onRedact: (() -> Unit)? = null,
+    onAddLink: (() -> Unit)? = null,
+    onCopyTable: (() -> Unit)? = null,
+    onSaveTableCsv: (() -> Unit)? = null,
     onCopy: () -> Unit,
     onShare: () -> Unit,
     onSelectPage: () -> Unit,
@@ -157,34 +166,41 @@ internal fun BoxScope.SelectionOverlay(
             r,
             clearTop,
             below = HandleSize,
-            shape = CircleShape,
-            padding = PaddingValues(horizontal = 4.dp),
+            shape = FloatingToolbarDefaults.ContainerShape,
+            padding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
             rowModifier = Modifier.horizontalScroll(rememberScrollState()),
         ) {
-            if (onHighlight != null) Action(Res.string.highlight, onHighlight)
-            Action(Res.string.copy, onCopy)
-            Action(Res.string.share, onShare)
-            Action(Res.string.select_page, onSelectPage)
-            Action(Res.string.search, onSearch)
+            if (onHighlight != null) FloatingAction(Res.string.highlight, Res.drawable.ic_ink_highlighter, onHighlight)
+            FloatingAction(Res.string.copy, Res.drawable.ic_content_copy, onCopy)
+            if (onAddLink != null) FloatingAction(Res.string.add_link, Res.drawable.ic_add_link, onAddLink)
+            if (onRedact != null) FloatingAction(Res.string.redact_selection, Res.drawable.ic_redact, onRedact)
+            if (onCopyTable != null) FloatingAction(Res.string.copy_table, Res.drawable.ic_table, onCopyTable)
+            if (onSaveTableCsv != null) FloatingAction(Res.string.save_csv, Res.drawable.ic_download, onSaveTableCsv)
+            FloatingAction(Res.string.share, Res.drawable.ic_share, onShare)
+            FloatingAction(Res.string.select_page, Res.drawable.ic_select_all, onSelectPage)
+            FloatingAction(Res.string.search, Res.drawable.ic_search, onSearch)
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun FloatingBar(
     placement: Placement,
     rects: FloatArray,
     clearTop: Dp,
     below: Dp = 0.dp,
-    shape: Shape = MaterialTheme.shapes.extraLarge,
+    shape: Shape = FloatingToolbarDefaults.ContainerShape,
     padding: PaddingValues = PaddingValues(4.dp),
     rowModifier: Modifier = Modifier,
     content: @Composable RowScope.() -> Unit,
 ) {
+    val colors = FloatingToolbarDefaults.standardFloatingToolbarColors()
     Surface(
         shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        shadowElevation = 6.dp,
+        color = colors.toolbarContainerColor,
+        contentColor = colors.toolbarContentColor,
+        shadowElevation = FloatingToolbarDefaults.ContainerExpandedElevation,
         modifier = Modifier.floatBeside(placement, rects, clearTop, below),
     ) {
         Row(rowModifier.padding(padding), verticalAlignment = Alignment.CenterVertically, content = content)
@@ -196,7 +212,7 @@ internal fun FloatingBar(
  * the screen
  */
 @Composable
-private fun Modifier.floatBeside(placement: Placement, rects: FloatArray, clearTop: Dp, below: Dp = 0.dp): Modifier {
+internal fun Modifier.floatBeside(placement: Placement, rects: FloatArray, clearTop: Dp, below: Dp = 0.dp): Modifier {
     val density = LocalDensity.current
     val gap = with(density) { 8.dp.toPx() }
     var minX = Float.POSITIVE_INFINITY
@@ -226,8 +242,12 @@ private fun Modifier.floatBeside(placement: Placement, rects: FloatArray, clearT
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun Action(label: StringResource, onClick: () -> Unit) {
+internal fun FloatingAction(label: StringResource, icon: DrawableResource? = null, onClick: () -> Unit) {
     TextButton(onClick = onClick, shapes = ButtonDefaults.shapes(), contentPadding = PaddingValues(horizontal = 10.dp)) {
+        if (icon != null) {
+            Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.size(6.dp))
+        }
         Text(stringResource(label), style = MaterialTheme.typography.labelLarge, maxLines = 1)
     }
 }

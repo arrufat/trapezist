@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Annotation Tools (GTK 4 groups) -->
+    <string name="select_tool">Select</string>
+    <string name="select_area_tool">Select Area</string>
+    <string name="caret_tool">Insertion Mark</string>
+    <string name="form_field_tool">Add Form Fields</string>
+    <string name="edit_text_tool">Edit Text</string>
+    <string name="polygon">Polygon</string>
+
+    <!-- Polygon Draft Controls -->
+    <string name="undo_corner">Undo corner</string>
+    <string name="close_polygon">Close polygon</string>
+
+    <!-- Form Field Kinds -->
+    <string name="field_kind_text">Text Field</string>
+    <string name="field_kind_checkbox">Checkbox</string>
+    <string name="field_kind_radio">Radio Button</string>
+    <string name="field_kind_dropdown">Drop-Down List</string>
+    <string name="field_kind_signature">Signature Field</string>
+
+    <!-- Field Properties & Drop-Down Picker -->
+    <string name="field_properties">Field Properties</string>
+    <string name="field_properties_action">Field Properties…</string>
+    <string name="field_name">Name</string>
+    <string name="field_group_name">Group Name</string>
+    <string name="field_tooltip">Tooltip</string>
+    <string name="field_required">Required</string>
+    <string name="field_required_detail">Must be filled in before the form is sent</string>
+    <string name="field_read_only">Read Only</string>
+    <string name="field_read_only_detail">Can’t be changed when filling in the form</string>
+    <string name="field_multiline">Multiline</string>
+    <string name="field_multiline_detail">Text wraps onto several lines</string>
+    <string name="field_radio_value">Button Value</string>
+    <string name="field_entries">Entries</string>
+    <string name="field_entry">Entry</string>
+    <string name="field_add_entry">Add entry</string>
+    <string name="field_remove_entry">Remove entry</string>
+    <string name="field_choose_option">Choose an option</string>
+    <string name="field_no_options">This drop-down has no options</string>
+
+    <!-- Redact Options -->
+    <string name="overlay_text">Overlay text</string>
+    <string name="overlay_text_hint">Text shown on redacted areas</string>
+    <string name="repeat_overlay_text">Repeat text to fill the area</string>
+    <string name="redact_selection">Redact</string>
+
+    <!-- Stamp / Image & Clipboard Actions -->
+    <string name="change_image">Change Image…</string>
+    <string name="cut">Cut</string>
+    <string name="paste">Paste</string>
+    <string name="annot_copied">Annotation copied</string>
+    <string name="annot_cut">Annotation cut</string>
+    <string name="annot_pasted">Annotation pasted</string>
+
+    <!-- Select Area & Table Extraction -->
+    <string name="copy_text">Copy Text</string>
+    <string name="copy_image">Copy Image</string>
+    <string name="save_image">Save Image…</string>
+    <string name="redact_area">Redact</string>
+    <string name="copy_table">Copy Table</string>
+    <string name="save_csv">Save CSV…</string>
+    <string name="image_copied">Image copied</string>
+    <string name="image_saved">Image saved</string>
+    <string name="table_copied">Table copied</string>
+    <string name="table_saved">Table saved</string>
+    <string name="no_text_in_area">No text in selected area</string>
+    <string name="copy_image_unsupported">Copying images isn’t supported on this platform</string>
+
+    <!-- Add Link Dialog -->
+    <string name="add_link">Add Link…</string>
+    <string name="add_link_title">Add Link</string>
+    <string name="link_url_label">URL</string>
+    <string name="link_url_placeholder">https://example.com</string>
+    <string name="link_added">Link added</string>
+
+    <!-- Edit Text on Page -->
+    <string name="edit_text_title">Edit Text on Page</string>
+    <string name="edit_text_recognized_hint">Editing invisible recognized text layer</string>
+    <string name="edit_text_none_here">No editable text here</string>
+
+    <!-- Caret / Notes Enhancements -->
+    <string name="new_caret">Insertion Mark</string>
+    <string name="caret_hint">Text to insert here</string>
+    <plurals name="reply_count">
+        <item quantity="one">%1$d reply</item>
+        <item quantity="other">%1$d replies</item>
+    </plurals>
+
+    <!-- Page-Level Attachment Annotation -->
+    <string name="attachment">Attachment</string>
+    <string name="save_attachment">Save Attachment…</string>
+    <string name="attachment_saved">Attachment saved</string>
+    <string name="attach_file">Attach File…</string>
+
+    <!-- Font size controls -->
+    <string name="decrease_font_size">Decrease font size</string>
+    <string name="increase_font_size">Increase font size</string>
+</resources>

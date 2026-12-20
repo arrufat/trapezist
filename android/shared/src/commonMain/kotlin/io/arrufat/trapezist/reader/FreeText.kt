@@ -36,10 +36,24 @@ import io.arrufat.trapezist.core.TextFont
 import io.arrufat.trapezist.data.PenColors
 import io.arrufat.trapezist.resources.*
 import kotlin.math.roundToInt
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
-/** Sizes text can be written in, in points */
-internal val FreeTextSizes = 6f..72f
+/** Sizes text can be written in, in points (matching GTK 6–300 pt) */
+internal const val MinFreeTextSize = 6f
+internal const val MaxFreeTextSize = 300f
+internal val FreeTextSizes = MinFreeTextSize..72f
+
+/** Bigger steps at bigger sizes, matching GTK `Bar.zig:updateFontSizeStep` */
+internal fun stepFontSize(current: Float, direction: Int): Float {
+    val step = when {
+        current < 24f -> 1f
+        current < 48f -> 2f
+        current < 96f -> 4f
+        else -> 12f
+    }
+    return (current + direction * step).roundToInt().toFloat().coerceIn(MinFreeTextSize, MaxFreeTextSize)
+}
 
 /**
  * Text written on a page, or to write: [id] 0 for new text, its box's corner at ([x], [y]) in
@@ -62,13 +76,20 @@ internal fun Annot.writing(page: Int) = Writing(
     fontSize.takeIf { it > 0 } ?: 12f, color ?: PenColors[0], editable = !readonly,
 )
 
-private val Fonts = listOf(
+internal val TextFont.label: StringResource
+    get() = when (this) {
+        TextFont.Sans -> Res.string.font_sans
+        TextFont.Serif -> Res.string.font_serif
+        TextFont.Mono -> Res.string.font_mono
+    }
+
+internal val TextFontChoices = listOf(
     Choice(TextFont.Sans, Res.string.font_sans, Res.string.font_sans),
     Choice(TextFont.Serif, Res.string.font_serif, Res.string.font_serif),
     Choice(TextFont.Mono, Res.string.font_mono, Res.string.font_mono),
 )
 
-private fun TextFont.family() = when (this) {
+internal fun TextFont.family() = when (this) {
     TextFont.Sans -> FontFamily.SansSerif
     TextFont.Serif -> FontFamily.Serif
     TextFont.Mono -> FontFamily.Monospace
@@ -89,7 +110,7 @@ internal fun TextSheet(
     val key = "${writing.page}:${writing.id}"
     var text by rememberSaveable(key) { mutableStateOf(writing.text) }
     var font by rememberSaveable(key) { mutableStateOf(writing.font) }
-    var size by rememberSaveable(key) { mutableFloatStateOf(writing.size) }
+    var size by rememberSaveable(key) { mutableFloatStateOf(writing.size.coerceIn(MinFreeTextSize, MaxFreeTextSize)) }
     var color by rememberSaveable(key) { mutableIntStateOf(writing.color) }
     val focus = remember { FocusRequester() }
     val title = stringResource(if (writing.id == 0) Res.string.new_text else Res.string.text_box)
@@ -104,7 +125,7 @@ internal fun TextSheet(
             modifier = Modifier.fillMaxWidth().focusRequester(focus),
         )
         if (writing.editable) {
-            ConnectedChoices(Fonts, font) { font = it }
+            ConnectedChoices(TextFontChoices, font) { font = it }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text(
                     stringResource(Res.string.points, size.roundToInt()),
@@ -112,7 +133,7 @@ internal fun TextSheet(
                     modifier = Modifier.fillMaxWidth(0.18f),
                 )
                 Slider(
-                    value = size,
+                    value = size.coerceIn(FreeTextSizes),
                     onValueChange = { size = it.roundToInt().toFloat() },
                     valueRange = FreeTextSizes,
                     modifier = Modifier.weight(1f),

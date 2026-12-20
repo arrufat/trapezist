@@ -28,17 +28,22 @@ import io.arrufat.trapezist.LocalPlatform
 import io.arrufat.trapezist.Opened
 import io.arrufat.trapezist.Platform
 import io.arrufat.trapezist.core.Annot
+import io.arrufat.trapezist.core.AttachmentInfo
 import io.arrufat.trapezist.core.BookmarkEdit
 import io.arrufat.trapezist.core.Changed
+import io.arrufat.trapezist.core.FieldKind
+import io.arrufat.trapezist.core.FieldProps
+import io.arrufat.trapezist.core.Layer
 import io.arrufat.trapezist.core.Markup
 import io.arrufat.trapezist.core.NumberStyle
 import io.arrufat.trapezist.core.OutlineItem
 import io.arrufat.trapezist.core.Picture
-import io.arrufat.trapezist.core.Layer
 import io.arrufat.trapezist.core.SearchMatch
 import io.arrufat.trapezist.core.Selection
+import io.arrufat.trapezist.core.Shape
 import io.arrufat.trapezist.core.Signature
 import io.arrufat.trapezist.core.Size
+import io.arrufat.trapezist.core.TextFont
 import io.arrufat.trapezist.data.Position
 import io.arrufat.trapezist.data.Settings
 import io.arrufat.trapezist.resources.*
@@ -56,8 +61,9 @@ import kotlinx.io.IOException
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
 
-/** A note's icon's size in points, as the core makes it */
+/** A note's or caret's icon size in points, as the core makes it */
 private const val NoteIcon = 20f
+private const val CaretIcon = 16f
 
 /** How long the pen rests before its strokes become a drawing, in milliseconds */
 private const val PenRest = 1000L
@@ -98,6 +104,7 @@ internal class ReaderState(
     val zoom: ZoomState,
     val search: SearchState,
     val history: History,
+    val forwardHistory: History,
     chrome: MutableState<Boolean>,
     anchor: MutableState<Position>,
     panel: MutableState<Boolean>,
@@ -126,7 +133,7 @@ internal class ReaderState(
     var tool by tool
     var signing by signing
     var signingPad by signingPad
-    /** Once a stylus has drawn, fingers only scroll and zoom: a resting palm draws nothing */
+    /** Once a stylus has drawn, fingers only scroll and zoom for pen strokes */
     var stylusSeen by stylusSeen
 
     var selection by mutableStateOf<Selection?>(null)
@@ -182,14 +189,55 @@ internal class ReaderState(
         lastBookmark = block()
         opened.edits.apply(Changed(null, outline = true))
     }
+
     var filling by mutableStateOf<Listed?>(null)
+    var fillingChoice by mutableStateOf<ChoiceFilling?>(null)
     var placing by mutableStateOf<Placing?>(null)
 
-    /** A shape or redaction box being dragged out */
+    /** A shape, redaction, area selection, or form field box being dragged out */
     var draft by mutableStateOf<Draft?>(null)
 
-    /** Asks for a picture to put on the page in view */
+    /** Tap-to-place polygon corners in progress */
+    var polygonDraft by mutableStateOf<PolygonDraft?>(null)
+
+    /** Completed Select Area box waiting for Copy/Save/Redact/Table actions */
+    var areaSelection by mutableStateOf<AreaSelection?>(null)
+
+    /** Form field selected in [Tool.FormField] mode */
+    var selectedField by mutableStateOf<Listed?>(null)
+
+    /** Radio button group to join when creating the next radio button */
+    var radioJoin: Pair<Int, Int>? = null
+
+    /** Form field whose properties sheet is open */
+    var editingFieldProps by mutableStateOf<FieldPropsEditing?>(null)
+
+    /** PDF page text block being edited via [Tool.EditText] */
+    var editingText by mutableStateOf<EditingText?>(null)
+
+    /** Selected text waiting for a URL in [AddLinkDialog] */
+    var linkingSelection by mutableStateOf<Selection?>(null)
+
+    /** Embedded image long-pressed for Copy Image / Save Image */
+    var imageHit by mutableStateOf<EmbeddedImageHit?>(null)
+
+    /** Page-level FileAttachment annotation tapped to view/save/delete */
+    var viewingAttachment by mutableStateOf<PageAttachmentViewing?>(null)
+
+    /** Dialog editing redaction overlay text */
+    var editingRedactOverlay by mutableStateOf(false)
+
+    /** Stamp (page, id) awaiting replacement image from [pickPicture] */
+    var changingStampImage: Pair<Int, Int>? = null
+
+    /** Serialized annotation on the internal clipboard (`copyAnnot` / `pasteAnnot`) */
+    var annotClip by mutableStateOf<ByteArray?>(null)
+
+    /** Asks for a picture to put on the page in view (or replace a selected stamp) */
     var pickPicture: () -> Unit = {}
+
+    /** Saves raw bytes with a suggested filename and MIME type */
+    var saveBytes: (name: String, mimeType: String, bytes: ByteArray) -> Unit = { _, _, _ -> }
 
     /** Asking whether to apply the redaction marks */
     var confirmingRedactions by mutableStateOf(false)
@@ -276,6 +324,23 @@ internal class ReaderState(
             else -> ChromeMode.Reading
         }
 
+    /** Currently selected annotation type for driving [AnnotateOptionsBar] */
+    val selectedAnnotType: Int?
+        get() = when {
+            placing != null && placing!!.id != 0 -> Annot.STAMP
+            picked != null -> picked!!.annotType
+            selectedField != null -> Annot.WIDGET
+            else -> null
+        }
+
+    /** Active contextual options kind for [AnnotateOptionsBar] */
+    val activeOptionsKind: OptionsKind?
+        get() = optionsKindFor(
+            tool = tool,
+            selectedAnnotType = selectedAnnotType,
+            hasPolygonDraft = polygonDraft != null && polygonDraft!!.corners.isNotEmpty(),
+        )
+
     var properties by mutableStateOf(false)
 
     /** The PDF tools sheet */
@@ -301,17 +366,26 @@ internal class ReaderState(
 
     val shownTab: PanelTab get() = if (tab == PanelTab.Results && !search.active) PanelTab.Contents else tab
 
-    val canUndo: Boolean get() = opened.edits.canUndo || sketch?.isEmpty == false
-    val canRedo: Boolean get() = opened.edits.canRedo && sketch == null
+    val canUndo: Boolean get() = opened.edits.canUndo || sketch?.isEmpty == false || polygonDraft?.corners?.isNotEmpty() == true
+    val canRedo: Boolean get() = opened.edits.canRedo && sketch == null && polygonDraft == null
 
     /** Something's open that going back closes */
-    val canDismiss: Boolean get() = selection != null || placing != null || picked != null || search.active || annotating
+    val canDismiss: Boolean
+        get() = areaSelection != null || imageHit != null || selection != null || polygonDraft != null ||
+            placing != null || selectedField != null || picked != null || search.active || annotating
 
     /** The innermost of what's open closes, as going back would; false if nothing was */
     fun dismiss(): Boolean {
         when {
+            areaSelection != null -> areaSelection = null
+            imageHit != null -> imageHit = null
             selection != null -> selection = null
+            polygonDraft != null -> polygonDraft = null
             placing != null -> endPlacing(false)
+            selectedField != null -> {
+                selectedField = null
+                radioJoin = null
+            }
             picked != null -> picked = null
             search.active -> search.close()
             annotating -> stopAnnotating()
@@ -355,32 +429,269 @@ internal class ReaderState(
         val color = settings.markColor
         editPage(selected.page) {
             val id = document.addMarkup(selected.page, kind, selected.rects, color)
-            if (pick) picked = Picked(selected.page, id, kind, color, 0f, selected.rects)
+            if (pick) picked = Picked(selected.page, id, kind.type, kind, color, 0f, selected.rects)
         }
     }
 
-    /** What's picked made another kind, color or width; the marker or pen then makes the same */
+    /** Marks selected text for redaction using current Redact settings */
+    fun redactSelection(selected: Selection) {
+        val fill = settings.redactColor
+        val text = settings.redactOverlayText
+        val repeat = settings.redactOverlayRepeat
+        editPage(selected.page) {
+            document.addRedaction(selected.page, selected.rects, fill, text, repeat)
+        }
+    }
+
+    /** Adds clickable external links over [selected] */
+    fun addLinksToSelection(selected: Selection, uri: String) {
+        editPage(selected.page) {
+            document.addLinks(selected.page, selected.rects, uri)
+            platform.notify(getString(Res.string.link_added))
+        }
+    }
+
+    /** What's picked made another kind, color or width; the tool then uses the same defaults */
     fun restyle(kind: Markup?, color: Int, width: Float) {
+        val was = picked
         if (kind != null) {
             actions?.onUpdateSettings { it.copy(markKind = kind, markColor = color) }
-        } else if (picked?.shape == true) {
+        } else if (was?.shape == true) {
             actions?.onUpdateSettings { it.copy(shapeColor = color, shapeWidth = width) }
+        } else if (was?.annotType == Annot.NOTE) {
+            actions?.onUpdateSettings { it.copy(noteColor = color) }
+        } else if (was?.annotType == Annot.CARET) {
+            actions?.onUpdateSettings { it.copy(caretColor = color) }
+        } else if (was?.annotType == Annot.REDACT) {
+            actions?.onUpdateSettings { it.copy(redactColor = color) }
         } else {
             actions?.onUpdateSettings { it.copy(penColor = color, penWidth = width) }
         }
         edit {
-            val was = picked ?: return@edit
+            val cur = picked ?: return@edit
             val id = when {
-                kind != null -> document.remark(was.page, was.id, kind, color)
-                color != was.color || width != was.width -> {
-                    document.restyle(was.page, was.id, color.takeIf { it != was.color }, if (width != was.width) width else 0f)
-                    was.id
+                kind != null -> document.remark(cur.page, cur.id, kind, color)
+                color != cur.color || width != cur.width -> {
+                    document.restyle(cur.page, cur.id, color.takeIf { it != cur.color }, if (width != cur.width) width else 0f)
+                    cur.id
                 }
                 else -> return@edit
             }
-            opened.edits.apply(Changed(was.page))
-            picked = Picked(was.page, id, kind, color, width, was.rects, was.comment, was.styled, was.shape)
+            opened.edits.apply(Changed(cur.page))
+            picked = Picked(
+                page = cur.page,
+                id = id,
+                annotType = kind?.type ?: cur.annotType,
+                kind = kind,
+                color = color,
+                width = width,
+                rects = cur.rects,
+                comment = cur.comment,
+                styled = cur.styled,
+                shape = cur.shape,
+                font = cur.font,
+                fontSize = cur.fontSize,
+                overlayText = cur.overlayText,
+                overlayRepeat = cur.overlayRepeat,
+                readonly = cur.readonly,
+            )
         }
+    }
+
+    /** Restyles a selected FreeText annotation live from the options bar */
+    fun restyleFreeText(font: TextFont, size: Float, color: Int) {
+        actions?.onUpdateSettings { it.copy(freeTextFont = font, freeTextSize = size, freeTextColor = color) }
+        val cur = picked?.takeIf { it.annotType == Annot.FREE_TEXT } ?: return
+        edit {
+            document.updateFreeText(cur.page, cur.id, cur.comment, font, size, color)
+            opened.edits.apply(Changed(cur.page))
+            val updated = document.annots(cur.page).firstOrNull { it.id == cur.id }
+            picked = updated?.picked(cur.page) ?: Picked(
+                page = cur.page,
+                id = cur.id,
+                annotType = Annot.FREE_TEXT,
+                kind = null,
+                color = color,
+                width = 0f,
+                rects = cur.rects,
+                comment = cur.comment,
+                styled = true,
+                shape = false,
+                font = font,
+                fontSize = size,
+                readonly = cur.readonly,
+            )
+        }
+    }
+
+    /** Updates Redact overlay text setting and any currently selected Redact annotation */
+    fun updateRedactOverlayText(text: String) {
+        actions?.onUpdateSettings { it.copy(redactOverlayText = text) }
+        val cur = picked?.takeIf { it.annotType == Annot.REDACT } ?: return
+        edit {
+            document.setOverlayText(cur.page, cur.id, text)
+            opened.edits.apply(Changed(cur.page))
+            picked = Picked(
+                page = cur.page, id = cur.id, annotType = Annot.REDACT, kind = null,
+                color = cur.color, width = cur.width, rects = cur.rects, comment = cur.comment,
+                styled = true, shape = false, overlayText = text, overlayRepeat = cur.overlayRepeat, readonly = cur.readonly,
+            )
+        }
+    }
+
+    /** Updates Redact repeat toggle setting and any currently selected Redact annotation */
+    fun updateRedactOverlayRepeat(repeat: Boolean) {
+        actions?.onUpdateSettings { it.copy(redactOverlayRepeat = repeat) }
+        val cur = picked?.takeIf { it.annotType == Annot.REDACT } ?: return
+        edit {
+            document.setOverlayRepeat(cur.page, cur.id, repeat)
+            opened.edits.apply(Changed(cur.page))
+            picked = Picked(
+                page = cur.page, id = cur.id, annotType = Annot.REDACT, kind = null,
+                color = cur.color, width = cur.width, rects = cur.rects, comment = cur.comment,
+                styled = true, shape = false, overlayText = cur.overlayText, overlayRepeat = repeat, readonly = cur.readonly,
+            )
+        }
+    }
+
+    /** Copies annotation `(page, id)` to the internal clipboard */
+    fun copyAnnot(page: Int, id: Int) {
+        scope.launch {
+            tryEdit {
+                annotClip = document.copyAnnot(page, id)
+                platform.notify(getString(Res.string.annot_copied))
+            }
+        }
+    }
+
+    /** Cuts annotation `(page, id)` to the internal clipboard */
+    fun cutAnnot(page: Int, id: Int) {
+        scope.launch {
+            tryEdit {
+                annotClip = document.copyAnnot(page, id)
+                document.deleteAnnot(page, id)
+                if (picked?.page == page && picked?.id == id) picked = null
+                if (placing?.page == page && placing?.id == id) placing = null
+                if (selectedField?.page == page && selectedField?.annot?.id == id) selectedField = null
+                opened.edits.apply(Changed(page))
+                platform.notify(getString(Res.string.annot_cut))
+            }
+        }
+    }
+
+    fun copySelectedAnnot() {
+        val target = selectedTarget() ?: return
+        copyAnnot(target.first, target.second)
+    }
+
+    fun cutSelectedAnnot() {
+        val target = selectedTarget() ?: return
+        cutAnnot(target.first, target.second)
+    }
+
+    fun deleteSelectedAnnot() {
+        val p = placing
+        if (p != null && p.id != 0) {
+            placing = null
+            picked = null
+            delete(p.page, p.id)
+            return
+        }
+        val f = selectedField
+        if (f != null) {
+            selectedField = null
+            if (radioJoin == (f.page to f.annot.id)) radioJoin = null
+            delete(f.page, f.annot.id)
+            return
+        }
+        val sel = picked ?: return
+        picked = null
+        delete(sel.page, sel.id)
+    }
+
+    private fun selectedTarget(): Pair<Int, Int>? = when {
+        placing != null && placing!!.id != 0 -> placing!!.page to placing!!.id
+        picked != null -> picked!!.page to picked!!.id
+        selectedField != null -> selectedField!!.page to selectedField!!.annot.id
+        else -> null
+    }
+
+    /** Pastes the copied annotation onto the current page in view */
+    fun pasteAnnot() {
+        val clip = annotClip ?: return
+        val viewport = list.layoutInfo.viewportSize
+        val center = pagePointAt(rows, list, zoom, Offset(viewport.width / 2f, viewport.height / 2f))
+        val targetPage = center?.page ?: currentPage.value
+        editPage(targetPage) {
+            val id = document.pasteAnnot(targetPage, clip, center?.x, center?.y)
+            val pasted = document.annots(targetPage).firstOrNull { it.id == id }
+            if (pasted != null) {
+                picked = selectAnnotWithExtras(targetPage, pasted)
+            }
+            platform.notify(getString(Res.string.annot_pasted))
+        }
+    }
+
+    private suspend fun selectAnnotWithExtras(page: Int, annot: Annot): Picked {
+        return if (annot.type == Annot.REDACT) {
+            val text = document.overlayText(page, annot.id).orEmpty()
+            val repeat = document.overlayRepeats(page, annot.id)
+            annot.picked(page, text, repeat)
+        } else {
+            annot.picked(page)
+        }
+    }
+
+    /** Starts picking a replacement image for the currently selected stamp */
+    fun requestChangeStampImage() {
+        val target = when {
+            placing != null && placing!!.id != 0 -> placing!!.page to placing!!.id
+            picked != null && picked!!.annotType == Annot.STAMP -> picked!!.page to picked!!.id
+            else -> return
+        }
+        changingStampImage = target
+        pickPicture()
+    }
+
+    /** Opens [FieldPropertiesSheet] for the currently selected form field */
+    fun openFieldProperties(field: Listed? = selectedField) {
+        val target = field ?: return
+        scope.launch {
+            tryEdit {
+                val props = document.fieldProps(target.page, target.annot.id)
+                editingFieldProps = FieldPropsEditing(target, props)
+            }
+        }
+    }
+
+    /** Saves edited [FieldProps] back into the PDF */
+    fun saveFieldProperties(editing: FieldPropsEditing, props: FieldProps) {
+        editingFieldProps = null
+        editPage(editing.field.page) {
+            document.setFieldProps(editing.field.page, editing.field.annot.id, props)
+        }
+    }
+
+    /** Closes the active polygon draft if it has ≥ 3 corners */
+    fun finishPolygon() {
+        val poly = polygonDraft ?: return
+        polygonDraft = null
+        if (poly.corners.size < 3) return
+        val pts = poly.pointsArray()
+        editPage(poly.page) {
+            val id = document.addPolygon(poly.page, pts, poly.color, poly.width)
+            document.annots(poly.page).firstOrNull { it.id == id }?.let { picked = it.picked(poly.page) }
+        }
+    }
+
+    fun undoPolygonCorner() {
+        val poly = polygonDraft ?: return
+        if (poly.corners.isNotEmpty()) poly.corners.removeAt(poly.corners.lastIndex)
+        if (poly.corners.isEmpty()) polygonDraft = null
+    }
+
+    fun cancelPolygon() {
+        polygonDraft = null
     }
 
     fun addSketch() {
@@ -421,7 +732,13 @@ internal class ReaderState(
     fun undoOrRedo(redo: Boolean) {
         picked = null
         placing = null
+        selectedField = null
         selection = null
+        areaSelection = null
+        if (!redo && polygonDraft != null) {
+            undoPolygonCorner()
+            return
+        }
         val drawn = sketch
         if (!redo && drawn != null && !drawn.isEmpty) {
             drawn.removeLast()
@@ -433,10 +750,22 @@ internal class ReaderState(
         }
     }
 
-    /** Keeps the drawing in progress and puts the signature being placed where it is */
+    /** Keeps the drawing/polygon in progress and puts any signature being placed where it is */
     fun settle() {
+        finishPolygon()
         addSketch()
         endPlacing(true)
+        areaSelection = null
+        imageHit = null
+    }
+
+    /** Switches active annotation tool cleanly */
+    fun switchTool(next: Tool) {
+        settle()
+        tool = next
+        radioJoin = null
+        if (next != Tool.Select) picked = null
+        if (next != Tool.FormField) selectedField = null
     }
 
     /** PDFs' pages can be organized */
@@ -457,6 +786,8 @@ internal class ReaderState(
         settle()
         annotating = false
         picked = null
+        selectedField = null
+        radioJoin = null
     }
 
     /** Asks before applying the redaction marks, if there are any */
@@ -470,6 +801,7 @@ internal class ReaderState(
 
     fun applyRedactions() {
         confirmingRedactions = false
+        picked = null
         edit {
             val pages = document.applyRedactions()
             if (pages > 0) {
@@ -480,10 +812,25 @@ internal class ReaderState(
     }
 
     /**
-     * A picture in the middle of the page in view, half its width at most, then moved and sized as
-     * a signature is placed
+     * Places a newly picked picture (or replaces a selected stamp's image when
+     * [changingStampImage] is pending)
      */
     fun placePicture(image: Picture) {
+        val replacing = changingStampImage
+        changingStampImage = null
+        if (replacing != null) {
+            val (page, id) = replacing
+            editPage(page) {
+                document.setStampImage(page, id, image)
+                val updated = document.annots(page).firstOrNull { it.id == id }
+                if (updated != null) {
+                    val aspect = (updated.x1 - updated.x0) / (updated.y1 - updated.y0)
+                    if (aspect > 0) placing = Placing(page, id, null, updated.rect, aspect, document.pageSizes[page])
+                    picked = updated.picked(page)
+                }
+            }
+            return
+        }
         settle()
         val (on, size, box) = boxInView { Size(it.width / 2, it.height / 3) }
         val (x, y, width, height) = box
@@ -492,6 +839,7 @@ internal class ReaderState(
             val added = document.annots(on).firstOrNull { it.id == id } ?: return@editPage
             val aspect = (added.x1 - added.x0) / (added.y1 - added.y0)
             if (aspect > 0) placing = Placing(on, id, null, added.rect, aspect, size)
+            picked = added.picked(on)
         }
     }
 
@@ -537,12 +885,13 @@ internal class ReaderState(
         search.step(by)?.let(::showMatch)
     }
 
-    /** Every jump can be gone back from */
+    /** Every jump can be gone back from; jumping clears forward history */
     val jump: Jump = { target, y ->
         positionOf(list, rows)?.let {
             history += it
             if (history.size > HistoryDepth) history.removeAt(0)
         }
+        forwardHistory.clear()
         scope.launch {
             if (paged) {
                 turnTo(list, zoom, rows.rowOf(target))
@@ -556,6 +905,23 @@ internal class ReaderState(
 
     fun back() {
         val to = history.removeLastOrNull() ?: return
+        positionOf(list, rows)?.let {
+            forwardHistory += it
+            if (forwardHistory.size > HistoryDepth) forwardHistory.removeAt(0)
+        }
+        scrollToPosition(to)
+    }
+
+    fun forward() {
+        val to = forwardHistory.removeLastOrNull() ?: return
+        positionOf(list, rows)?.let {
+            history += it
+            if (history.size > HistoryDepth) history.removeAt(0)
+        }
+        scrollToPosition(to)
+    }
+
+    private fun scrollToPosition(to: Position) {
         scope.launch {
             val row = rows.rowOf(to.page)
             if (paged) {
@@ -570,8 +936,155 @@ internal class ReaderState(
         // Clear of the title above it
         jump(listed.page, maxOf(0f, listed.annot.y0 - 72f))
         when (listed.annot.type) {
-            Annot.NOTE -> noting = listed.annot.noting(listed.page)
+            Annot.NOTE, Annot.CARET -> noting = listed.annot.noting(listed.page)
             Annot.FREE_TEXT -> writing = listed.annot.writing(listed.page)
+            Annot.FILE_ATTACHMENT -> openAttachmentAnnot(listed.page, listed.annot.id)
+            else -> scope.launch { picked = selectAnnotWithExtras(listed.page, listed.annot) }
+        }
+    }
+
+    fun replyToAnnot(listed: Listed) {
+        jump(listed.page, maxOf(0f, listed.annot.y0 - 72f))
+        noting = listed.annot.noting(listed.page)
+    }
+
+    private fun openAttachmentAnnot(page: Int, annotId: Int) {
+        scope.launch {
+            try {
+                val info = document.attachments().firstOrNull { it.page == page && it.indexOrObjNum == annotId }
+                    ?: AttachmentInfo("", "", 0L, page, annotId)
+                viewingAttachment = PageAttachmentViewing(page, annotId, info)
+            } catch (e: IOException) {
+                notifyFailed(e)
+            }
+        }
+    }
+
+    fun savePageAttachment(viewing: PageAttachmentViewing) {
+        scope.launch {
+            try {
+                val bytes = document.attachmentData(viewing.info)
+                val fileName = viewing.info.name.ifBlank { "${document.name}-attachment" }
+                saveBytes(fileName, "application/octet-stream", bytes)
+            } catch (e: IOException) {
+                notifyFailed(e)
+            }
+        }
+    }
+
+    fun deletePageAttachment(viewing: PageAttachmentViewing) {
+        viewingAttachment = null
+        editPage(viewing.page) {
+            document.removeAttachment(viewing.info)
+        }
+    }
+
+    fun copyAreaText(area: AreaSelection) {
+        scope.launch {
+            val sel = document.select(area.page, area.box[0], area.box[1], area.box[2], area.box[3])
+            val text = document.text(sel)?.takeIf { it.isNotBlank() }
+            if (text != null) {
+                platform.copyText(document.name, text)
+            } else {
+                platform.notify(getString(Res.string.no_text_in_area))
+            }
+            areaSelection = null
+        }
+    }
+
+    fun copyAreaImage(area: AreaSelection) {
+        scope.launch {
+            try {
+                val png = document.renderAreaPng(area.page, area.box[0], area.box[1], area.box[2], area.box[3], 2f)
+                if (platform.copyImageToClipboard(png)) {
+                    platform.notify(getString(Res.string.image_copied))
+                } else {
+                    platform.notify(getString(Res.string.copy_image_unsupported))
+                }
+            } catch (e: IOException) {
+                notifyFailed(e)
+            }
+            areaSelection = null
+        }
+    }
+
+    fun saveAreaImage(area: AreaSelection) {
+        scope.launch {
+            try {
+                val png = document.renderAreaPng(area.page, area.box[0], area.box[1], area.box[2], area.box[3], 2f)
+                saveBytes("${document.name}-p${area.page + 1}.png", "image/png", png)
+            } catch (e: IOException) {
+                notifyFailed(e)
+            }
+            areaSelection = null
+        }
+    }
+
+    fun redactArea(area: AreaSelection) {
+        areaSelection = null
+        editPage(area.page) {
+            document.addRedaction(area.page, area.box, settings.redactColor, settings.redactOverlayText, settings.redactOverlayRepeat)
+        }
+    }
+
+    fun copyTableAt(page: Int, x: Float, y: Float) {
+        scope.launch {
+            try {
+                val tsv = document.tableAt(page, x, y, csv = false)
+                if (!tsv.isNullOrBlank()) {
+                    platform.copyText(document.name, tsv)
+                    platform.notify(getString(Res.string.table_copied))
+                }
+            } catch (e: IOException) {
+                notifyFailed(e)
+            }
+        }
+    }
+
+    fun saveTableCsvAt(page: Int, x: Float, y: Float) {
+        scope.launch {
+            try {
+                val csv = document.tableAt(page, x, y, csv = true)
+                if (!csv.isNullOrBlank()) {
+                    saveBytes("${document.name}-table.csv", "text/csv", csv.encodeToByteArray())
+                }
+            } catch (e: IOException) {
+                notifyFailed(e)
+            }
+        }
+    }
+
+    fun copyEmbeddedImage(hit: EmbeddedImageHit) {
+        scope.launch {
+            try {
+                val extracted = document.extractImage(hit.page, hit.x, hit.y)
+                if (extracted != null) {
+                    if (platform.copyImageToClipboard(extracted.bytes)) {
+                        platform.notify(getString(Res.string.image_copied))
+                    } else {
+                        platform.notify(getString(Res.string.copy_image_unsupported))
+                    }
+                }
+            } catch (e: IOException) {
+                notifyFailed(e)
+            }
+            imageHit = null
+        }
+    }
+
+    fun saveEmbeddedImage(hit: EmbeddedImageHit) {
+        scope.launch {
+            try {
+                val extracted = document.extractImage(hit.page, hit.x, hit.y)
+                if (extracted != null) {
+                    val ext = if (extracted.isJpeg) "jpg" else "png"
+                    val mime = if (extracted.isJpeg) "image/jpeg" else "image/png"
+                    saveBytes("${document.name}-image.$ext", mime, extracted.bytes)
+                }
+            } catch (e: IOException) {
+                notifyFailed(e)
+            }
+            imageHit = null
         }
     }
 
@@ -579,75 +1092,225 @@ internal class ReaderState(
         if (!platform.openUri(uri)) scope.launch { platform.notify(getString(Res.string.no_app_for_link)) }
     }
 
-    /** A tap on the pages: a field being filled is done and a signature put where it was moved */
+    /** A tap on the pages: handles polygon placement, form fields, edit text, annotations, and chrome */
     fun tap(at: Offset) {
-        if (selection != null || picked != null || filling != null || placing != null) {
+        // Polygon tool accepts taps while corners are being placed
+        if (annotating && tool == Tool.Shape && settings.shapeKind == Shape.Polygon) {
+            scope.launch { handlePolygonTap(at) }
+            return
+        }
+        if (areaSelection != null || imageHit != null) {
+            areaSelection = null
+            imageHit = null
+            return
+        }
+        if (selection != null || filling != null) {
             selection = null
-            picked = null
+            return
+        }
+        if (placing != null) {
             endPlacing(true)
+            picked = null
+            return
+        }
+        // In reading mode, tapping outside a picked annotation dismisses the picker; while annotating,
+        // tapping another annotation or tool target immediately acts on it.
+        if (!annotating && picked != null) {
+            picked = null
             return
         }
         scope.launch { handleTap(at) }
     }
 
+    private suspend fun handlePolygonTap(at: Offset) {
+        val point = pagePointAt(rows, list, zoom, at) ?: return
+        val pt = Offset(point.x, point.y)
+        val cur = polygonDraft
+        if (cur != null && cur.page == point.page) {
+            if (cur.closesAt(pt, point.pointsPerPixel)) {
+                finishPolygon()
+            } else {
+                cur.corners += pt
+            }
+        } else {
+            if (cur != null) finishPolygon()
+            val fresh = PolygonDraft(point.page, settings.shapeColor, settings.shapeWidth)
+            fresh.corners += pt
+            polygonDraft = fresh
+        }
+    }
+
     private suspend fun handleTap(at: Offset) {
         val point = pagePointAt(rows, list, zoom, at)
         if (point == null) {
+            picked = null
+            selectedField = null
             if (!turnAt(at) && !keepsChrome) chrome = !chrome
             return
         }
         val annots = if (document.isPdf) document.annots(point.page) else emptyList()
-        // A form field first, then the note tool, a link, an annotation, else the chrome comes and
-        // goes
-        val field = if (document.isPdf) fieldAt(annots, point) else null
-        if (field != null) {
-            if (field.annot.widget == Annot.WIDGET_TEXT) {
-                revealField(list, rows, zoom, field)
-                filling = field
+
+        // Tool.EditText: tap existing PDF text to edit it in place
+        if (annotating && tool == Tool.EditText) {
+            picked = null
+            val block = try {
+                document.textBlockAt(point.page, point.x, point.y)
+            } catch (_: IOException) {
+                null
+            }
+            if (block != null) {
+                editingText = EditingText(point.page, block, settings.freeTextFont, settings.freeTextColor)
             } else {
-                edit {
-                    document.toggle(field.page, field.annot.id)
-                    // Radio groups can span multiple pages
-                    val changed = Changed(field.page.takeIf { field.annot.widget == Annot.WIDGET_CHECKBOX })
-                    opened.edits.apply(changed)
-                }
+                platform.notify(getString(Res.string.edit_text_none_here))
             }
             return
         }
+
+        // Tool.FormField: tap existing widget to select or open properties
+        if (annotating && tool == Tool.FormField) {
+            picked = null
+            val existing = fieldAt(annots, point, includeAll = true)
+            if (existing != null) {
+                val alreadySelected = selectedField?.page == existing.page && selectedField?.annot?.id == existing.annot.id
+                selectedField = existing
+                if (existing.annot.widget == Annot.WIDGET_RADIO) {
+                    radioJoin = existing.page to existing.annot.id
+                }
+                if (alreadySelected) openFieldProperties(existing)
+            } else {
+                selectedField = null
+                radioJoin = null
+            }
+            return
+        }
+
+        // Tool.Note / Tool.Caret / Tool.Text when annotating
         val opens = tool.opens
         if (annotating && opens != null) {
+            picked = null
             val hit = annotAt(annots, point, density)?.takeIf { it.annot.type == opens }
-            if (opens == Annot.FREE_TEXT) {
-                // Text changed, else new text with its first line where it's tapped
-                writing = hit?.annot?.writing(hit.page) ?: settings.let {
-                    Writing(point.page, 0, point.x, point.y - it.freeTextSize * 0.6f, "", it.freeTextFont, it.freeTextSize, it.freeTextColor)
+            when (opens) {
+                Annot.FREE_TEXT -> {
+                    writing = hit?.annot?.writing(hit.page) ?: settings.let {
+                        Writing(point.page, 0, point.x, point.y - it.freeTextSize * 0.6f, "", it.freeTextFont, it.freeTextSize, it.freeTextColor)
+                    }
                 }
-            } else {
-                // A note opened, else a new one centered where it's tapped
-                noting = hit?.annot?.noting(hit.page)
-                    ?: Noting(point.page, 0, "", point.x - NoteIcon / 2, point.y - NoteIcon / 2)
+                Annot.CARET -> {
+                    noting = hit?.annot?.noting(hit.page)
+                        ?: Noting(
+                            page = point.page,
+                            id = 0,
+                            text = "",
+                            x = point.x - CaretIcon / 2,
+                            y = point.y - CaretIcon / 2,
+                            isNote = false,
+                            isCaret = true,
+                            color = settings.caretColor,
+                        )
+                }
+                else -> {
+                    noting = hit?.annot?.noting(hit.page)
+                        ?: Noting(
+                            page = point.page,
+                            id = 0,
+                            text = "",
+                            x = point.x - NoteIcon / 2,
+                            y = point.y - NoteIcon / 2,
+                            isNote = true,
+                            color = settings.noteColor,
+                        )
+                }
             }
             return
         }
-        val link = linkAt(document, point)
-        if (link != null) {
-            val uri = link.uri
-            when {
-                uri == null -> jump(link.page, link.y)
-                isSafe(uri) -> openLink(uri)
-                else -> confirming = uri
+
+        // In Reading mode (or Select tool), form fields can be filled
+        val field = if (document.isPdf && (!annotating || tool == Tool.Select)) fieldAt(annots, point) else null
+        if (field != null) {
+            when (field.annot.widget) {
+                Annot.WIDGET_TEXT -> {
+                    revealField(list, rows, zoom, field)
+                    filling = field
+                }
+                Annot.WIDGET_CHOICE -> {
+                    tryEdit {
+                        val props = document.fieldProps(field.page, field.annot.id)
+                        fillingChoice = ChoiceFilling(field, props)
+                    }
+                }
+                else -> {
+                    edit {
+                        document.toggle(field.page, field.annot.id)
+                        // Radio groups can span multiple pages
+                        val changed = Changed(field.page.takeIf { field.annot.widget == Annot.WIDGET_CHECKBOX })
+                        opened.edits.apply(changed)
+                    }
+                }
             }
             return
         }
+
+        // Links in reading mode (or Select tool when no annot hit)
+        if (!annotating) {
+            val link = linkAt(document, point)
+            if (link != null) {
+                val uri = link.uri
+                when {
+                    uri == null -> jump(link.page, link.y)
+                    isSafe(uri) -> openLink(uri)
+                    else -> confirming = uri
+                }
+                return
+            }
+        }
+
         val hit = if (document.isPdf) annotAt(annots, point, density) else null
         when {
-            hit == null -> if (!turnAt(at) && !keepsChrome) chrome = !chrome
-            hit.annot.type == Annot.NOTE -> noting = hit.annot.noting(hit.page)
-            hit.annot.type == Annot.FREE_TEXT -> writing = hit.annot.writing(hit.page)
-            hit.annot.type == Annot.STAMP -> hit.annot.let {
-                placing = Placing(hit.page, it.id, null, it.rect, (it.x1 - it.x0) / (it.y1 - it.y0), document.pageSizes[hit.page])
+            hit == null -> {
+                picked = null
+                selectedField = null
+                if (annotating) {
+                    val link = linkAt(document, point)
+                    if (link != null) {
+                        val uri = link.uri
+                        when {
+                            uri == null -> jump(link.page, link.y)
+                            isSafe(uri) -> openLink(uri)
+                            else -> confirming = uri
+                        }
+                        return
+                    }
+                }
+                if (!turnAt(at) && !keepsChrome) chrome = !chrome
             }
-            else -> picked = hit.annot.picked(hit.page)
+            hit.annot.type == Annot.FILE_ATTACHMENT -> {
+                picked = null
+                openAttachmentAnnot(hit.page, hit.annot.id)
+            }
+            hit.annot.type == Annot.STAMP -> hit.annot.let {
+                val aspect = (it.x1 - it.x0) / (it.y1 - it.y0)
+                if (aspect > 0) placing = Placing(hit.page, it.id, null, it.rect, aspect, document.pageSizes[hit.page])
+                picked = it.picked(hit.page)
+            }
+            hit.annot.type == Annot.NOTE || hit.annot.type == Annot.CARET -> {
+                val alreadyPicked = picked?.page == hit.page && picked?.id == hit.annot.id
+                if (annotating && !alreadyPicked) {
+                    picked = hit.annot.picked(hit.page)
+                } else {
+                    picked = null
+                    noting = hit.annot.noting(hit.page)
+                }
+            }
+            hit.annot.type == Annot.FREE_TEXT -> {
+                val alreadyPicked = picked?.page == hit.page && picked?.id == hit.annot.id
+                if (annotating && !alreadyPicked) {
+                    picked = hit.annot.picked(hit.page)
+                } else {
+                    picked = null
+                    writing = hit.annot.writing(hit.page)
+                }
+            }
+            else -> picked = selectAnnotWithExtras(hit.page, hit.annot)
         }
     }
 
@@ -702,19 +1365,33 @@ internal class ReaderState(
         }
     }
 
-    /** A word under a long press, selected */
+    /** A word under a long press, selected; else if on an embedded PDF image, offers image actions */
     fun selectWord(at: Offset) {
         scope.launch {
             val point = pagePointAt(rows, list, zoom, at) ?: return@launch
             val word = document.selectWord(point.page, point.x, point.y)
             if (word != null && !word.isEmpty) {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                imageHit = null
                 selection = word
+                return@launch
+            }
+            if (document.isPdf) {
+                val hasImg = try {
+                    document.imageAt(point.page, point.x, point.y)
+                } catch (_: IOException) {
+                    false
+                }
+                if (hasImg) {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    selection = null
+                    imageHit = EmbeddedImageHit(point.page, point.x, point.y)
+                }
             }
         }
     }
 
-    /** A pen or marker stroke, or a shape or box dragged, moved from [from] to [to], in pixels on screen */
+    /** A pen or marker stroke, or a shape/redact/area/field box dragged, moved from [from] to [to], in pixels on screen */
     fun drawTo(from: Offset, to: Offset) {
         if (tool.drags == Drag.Box) {
             var on = drawSession.strokeOn
@@ -723,8 +1400,12 @@ internal class ReaderState(
                 val start = pagePointAt(rows, list, zoom, from) ?: return
                 on = placementOf(rows, list, zoom, start.page) ?: return
                 drawSession.strokeOn = on
-                val shape = settings.shapeKind.takeIf { tool == Tool.Shape }
-                active = Draft(start.page, shape, settings.shapeColor, settings.shapeWidth, on.toPoints(from))
+                active = when (tool) {
+                    Tool.SelectArea -> Draft(start.page, DraftKind.SelectArea, from = on.toPoints(from))
+                    Tool.FormField -> Draft(start.page, DraftKind.FormField, fieldKind = settings.fieldKind, from = on.toPoints(from))
+                    Tool.Redact -> Draft(start.page, DraftKind.Redact, color = settings.redactColor, from = on.toPoints(from))
+                    else -> Draft(start.page, DraftKind.Shape, shape = settings.shapeKind, color = settings.shapeColor, width = settings.shapeWidth, from = on.toPoints(from))
+                }
                 draft = active
             }
             val size = document.pageSizes[active.page]
@@ -759,13 +1440,56 @@ internal class ReaderState(
             draft = null
             drawSession.strokeOn = null
             if (!drafted.big) return
-            editPage(drafted.page) {
-                val shape = drafted.shape
-                if (shape == null) {
-                    document.addRedaction(drafted.page, drafted.box)
-                } else {
-                    val (a, b) = drafted.from to drafted.to
-                    document.addShape(drafted.page, shape, a.x, a.y, b.x, b.y, drafted.color, drafted.width)
+            when (drafted.kind) {
+                DraftKind.SelectArea -> {
+                    val box = drafted.box
+                    val cx = (box[0] + box[2]) / 2f
+                    val cy = (box[1] + box[3]) / 2f
+                    scope.launch {
+                        val hasTable = if (document.isPdf) {
+                            try {
+                                !document.tableAt(drafted.page, cx, cy, csv = false).isNullOrBlank()
+                            } catch (_: IOException) {
+                                false
+                            }
+                        } else {
+                            false
+                        }
+                        areaSelection = AreaSelection(drafted.page, box, hasTable)
+                    }
+                }
+                DraftKind.FormField -> {
+                    val kind = drafted.fieldKind ?: settings.fieldKind
+                    val box = drafted.box
+                    val join = if (kind == FieldKind.Radio && radioJoin?.first == drafted.page) radioJoin!!.second else 0
+                    editPage(drafted.page) {
+                        val id = document.addField(drafted.page, kind, box[0], box[1], box[2], box[3], join)
+                        val added = document.annots(drafted.page).firstOrNull { it.id == id }
+                        if (added != null) {
+                            selectedField = Listed(drafted.page, added)
+                            if (kind == FieldKind.Radio) radioJoin = drafted.page to id
+                        }
+                    }
+                }
+                DraftKind.Redact -> {
+                    val fill = drafted.color
+                    val overlayText = settings.redactOverlayText
+                    val overlayRepeat = settings.redactOverlayRepeat
+                    editPage(drafted.page) {
+                        val id = document.addRedaction(drafted.page, drafted.box, fill, overlayText, overlayRepeat)
+                        document.annots(drafted.page).firstOrNull { it.id == id }?.let {
+                            picked = it.picked(drafted.page, overlayText, overlayRepeat)
+                        }
+                    }
+                }
+                DraftKind.Shape -> {
+                    val shape = drafted.shape ?: return
+                    if (shape == Shape.Polygon) return
+                    editPage(drafted.page) {
+                        val (a, b) = drafted.from to drafted.to
+                        val id = document.addShape(drafted.page, shape, a.x, a.y, b.x, b.y, drafted.color, drafted.width)
+                        document.annots(drafted.page).firstOrNull { it.id == id }?.let { picked = it.picked(drafted.page) }
+                    }
                 }
             }
             return
@@ -802,7 +1526,8 @@ internal class ReaderState(
     /** Whether a pointer of [stylus] or not draws with the tool chosen */
     fun draws(stylus: Boolean): Boolean {
         if (stylus) stylusSeen = true
-        return tool.drags != null && (stylus || !stylusSeen)
+        if (tool == Tool.Shape && settings.shapeKind == Shape.Polygon) return false
+        return tool.drags != null && (tool.drags != Drag.Stroke || stylus || !stylusSeen)
     }
 
     fun panelContent(): PanelContent = PanelContent(
@@ -960,6 +1685,7 @@ internal fun rememberReaderState(opened: Opened, settings: Settings, rows: Rows,
     val search = rememberSaveable(saver = SearchState.Saver) { SearchState() }
     val zoom = rememberSaveable(saver = ZoomState.Saver) { ZoomState() }
     val history = rememberSaveable(saver = HistorySaver) { mutableStateListOf() }
+    val forwardHistory = rememberSaveable(saver = HistorySaver) { mutableStateListOf() }
     val anchor = rememberSaveable(stateSaver = PositionSaver) { mutableStateOf(opened.start) }
     val chrome = rememberSaveable { mutableStateOf(true) }
     val panel = rememberSaveable { mutableStateOf(false) }
@@ -976,7 +1702,7 @@ internal fun rememberReaderState(opened: Opened, settings: Settings, rows: Rows,
         ReaderState(
             opened, scope, platform,
             list = LazyListState(rows.rowOf(anchor.value.page)),
-            zoom, search, history, chrome, anchor, panel, tab, goTo, display, confirming,
+            zoom, search, history, forwardHistory, chrome, anchor, panel, tab, goTo, display, confirming,
             annotating, tool, signing, signingPad, stylusSeen,
         )
     }
