@@ -397,7 +397,7 @@ internal class WebDocument private constructor(
         alignment: Int,
         spacing: Float,
         styles: List<StyleRun>,
-    ) {
+    ): Boolean {
         fun flag(b: Boolean?) = when (b) { null -> -1; true -> 1; false -> 0 }
         val runs = JsArray<JsAny?>()
         styles.forEachIndexed { i, r ->
@@ -407,12 +407,12 @@ internal class WebDocument private constructor(
                 flag(r.bold), flag(r.italic), flag(r.underline), flag(r.strikethrough),
             )
         }
-        js.invoke(
+        return (js.invoke(
             "replaceText", page.toJsNumber(), floats(remove), text.toJsString(),
             originX.js, originY.js, font.toJsNumber(), size.js, rgb?.let(::floats),
             wrap?.let { textWrapObj(it.left, it.right, it.pitch, it.alignment.ordinal) }, recognized.toJsBoolean(),
             alignment.toJsNumber(), spacing.js, runs,
-        )
+        ) as JsBoolean?)?.toBoolean() == true
     }
 
     override suspend fun tableAt(page: Int, x: Float, y: Float, csv: Boolean): String? =

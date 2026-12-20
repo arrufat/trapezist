@@ -456,9 +456,7 @@ fun Reader(
                     if (font != null || color != null) {
                         onUpdateSettings { it.copy(freeTextFont = font ?: it.freeTextFont, freeTextColor = color ?: it.freeTextColor) }
                     }
-                    state.editPage(editing.page) {
-                        document.replaceText(editing.page, editing.block, text, null, null, null, styles, alignment, spacing)
-                    }
+                    state.retype(editing, text, styles, alignment, spacing)
                 },
                 onDismiss = { state.editingText = null },
             )

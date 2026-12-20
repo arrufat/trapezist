@@ -46,7 +46,9 @@ import io.arrufat.trapezist.core.Shape
 import io.arrufat.trapezist.core.Signature
 import io.arrufat.trapezist.core.SignatureInfo
 import io.arrufat.trapezist.core.Size
+import io.arrufat.trapezist.core.StyleRun
 import io.arrufat.trapezist.core.TextFont
+import io.arrufat.trapezist.core.TextWrap
 import io.arrufat.trapezist.data.Position
 import io.arrufat.trapezist.data.Settings
 import io.arrufat.trapezist.resources.*
@@ -476,6 +478,14 @@ internal class ReaderState(
     }
 
     fun delete(page: Int, id: Int) = editPage(page) { document.deleteAnnot(page, id) }
+
+    /** Retype [editing]'s text as [text], saying so if it, and the text it pushes down, no longer fit */
+    fun retype(editing: EditingText, text: String, styles: List<StyleRun>?, alignment: TextWrap.Alignment?, spacing: Float?) =
+        editPage(editing.page) {
+            if (document.replaceText(editing.page, editing.block, text, null, null, null, styles, alignment, spacing)) {
+                platform.notify(getString(Res.string.edit_text_overflows))
+            }
+        }
 
     /** Marks [selected] as the marker would; [pick] to show what it can become after */
     fun mark(selected: Selection, pick: Boolean) {

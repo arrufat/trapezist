@@ -301,7 +301,10 @@ abstract class Document : AutoCloseable {
 
     abstract suspend fun textBlockAt(page: Int, x: Float, y: Float): TextBlock?
 
-    /** Retype [block], as [textBlockAt] found it, as [text]: a paragraph wraps as it did */
+    /**
+     * Retype [block], as [textBlockAt] found it, as [text]: a paragraph wraps as it did, and
+     * text under it moves down as far as it grows. Returns whether it no longer fits the page.
+     */
     suspend fun replaceText(
         page: Int,
         block: TextBlock,
@@ -312,7 +315,7 @@ abstract class Document : AutoCloseable {
         styles: List<StyleRun>? = null,
         alignment: TextWrap.Alignment? = null,
         spacing: Float? = null,
-    ) = replaceText(
+    ): Boolean = replaceText(
         page, block.band.toFloatArray(), text, block.originX, block.originY,
         font?.ordinal ?: -1, size ?: 0f, color?.let(::channels), block.wrap, block.recognized,
         alignment?.ordinal ?: -1, spacing ?: 0f, styles.orEmpty(),
@@ -554,7 +557,7 @@ abstract class Document : AutoCloseable {
         alignment: Int,
         spacing: Float,
         styles: List<StyleRun>,
-    )
+    ): Boolean
 
     protected abstract suspend fun addBlankPage(at: Int, width: Float, height: Float)
 

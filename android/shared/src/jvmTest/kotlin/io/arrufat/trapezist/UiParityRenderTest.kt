@@ -592,7 +592,7 @@ class UiParityRenderTest {
             alignment: Int,
             spacing: Float,
             styles: List<StyleRun>,
-        ) {}
+        ): Boolean = false
         override suspend fun addBlankPage(at: Int, width: Float, height: Float) {}
         override suspend fun applyPageNumbering(page: Int, style: Int, prefix: String, start: Int) {}
         override suspend fun clearPageNumbering(page: Int) {}

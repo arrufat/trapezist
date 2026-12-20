@@ -272,7 +272,7 @@ internal object Native {
         runFloats: FloatArray,
         runNames: Array<String?>,
         recognized: Boolean,
-    )
+    ): Boolean
 
     @JvmStatic external fun tableAt(doc: Long, page: Int, x: Float, y: Float, csv: Boolean): String?
 

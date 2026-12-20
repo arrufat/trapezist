@@ -290,7 +290,7 @@ internal class JniDocument private constructor(
         alignment: Int,
         spacing: Float,
         styles: List<StyleRun>,
-    ) = onThread {
+    ): Boolean = onThread {
         val edges = wrap?.let { floatArrayOf(it.left, it.right, it.pitch) }
         val (ints, floats, names) = StyleRun.flatten(styles)
         Native.replaceText(
