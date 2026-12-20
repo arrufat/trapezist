@@ -83,6 +83,8 @@ class FullText(
         private set
     var running by mutableStateOf(false)
         private set
+    var invalidRegex by mutableStateOf(false)
+        private set
 
     /** Searches [recents], a few at once in that order, for [query]; cancelled by the next */
     suspend fun search(recents: List<Recent>, query: String, options: SearchOptions) {
@@ -90,6 +92,7 @@ class FullText(
         found.clear()
         searched = 0
         failed = 0
+        invalidRegex = false
         total = recents.size
         running = true
         try {
@@ -141,6 +144,9 @@ class FullText(
             val batch = pages.copyOfRange(from, minOf(from + PagesPerCall, pages.size))
             val counts = try {
                 document.countMatches(batch, query, options)
+            } catch (_: IllegalArgumentException) {
+                invalidRegex = true
+                return emptyMap()
             } catch (_: IOException) {
                 continue
             }
@@ -200,6 +206,7 @@ class FullText(
         searched = 0
         total = 0
         failed = 0
+        invalidRegex = false
     }
 
     private fun dispose(document: Document) {
@@ -213,7 +220,7 @@ class FullText(
  * case unless [SearchOptions.matchCase]. Not for whole words, as "foo" isn't one in "foob".
  */
 internal fun narrows(prev: String, prevOptions: SearchOptions, query: String, options: SearchOptions): Boolean {
-    if (prevOptions != options || options.wholeWords || query.length < prev.length) return false
+    if (prevOptions != options || options.wholeWords || options.regex || query.length < prev.length) return false
     return prev.indices.all { i ->
         val a = prev[i]
         val b = query[i]

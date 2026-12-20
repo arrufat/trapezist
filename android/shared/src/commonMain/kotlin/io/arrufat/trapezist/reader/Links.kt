@@ -80,17 +80,29 @@ internal fun ConfirmLink(uri: String, onOpen: () -> Unit, onDismiss: () -> Unit)
 }
 
 /**
- * "Back to iv" above the toolbar while there's somewhere to go back to; its cross forgets the way
- * back
+ * "Back to iv" / "Forward to v" above the toolbar while there's somewhere in jump history;
+ * its cross forgets the history.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun BoxScope.BackPill(label: String?, bottom: Dp, onBack: () -> Unit, onForget: () -> Unit) {
+internal fun BoxScope.BackPill(
+    label: String?,
+    forwardLabel: String? = null,
+    bottom: Dp,
+    onBack: () -> Unit,
+    onForward: () -> Unit = {},
+    onForget: () -> Unit,
+) {
+    val visible = label != null || forwardLabel != null
     // Kept while it hides, so the text doesn't vanish before the pill
-    var shown by remember { mutableStateOf(label) }
-    if (label != null) shown = label
+    var shownBack by remember { mutableStateOf(label) }
+    var shownForward by remember { mutableStateOf(forwardLabel) }
+    if (visible) {
+        shownBack = label
+        shownForward = forwardLabel
+    }
     AnimatedVisibility(
-        visible = label != null,
+        visible = visible,
         modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottom),
         enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) + scaleIn(MaterialTheme.motionScheme.fastSpatialSpec()),
         exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) + scaleOut(MaterialTheme.motionScheme.fastSpatialSpec()),
@@ -101,16 +113,43 @@ internal fun BoxScope.BackPill(label: String?, bottom: Dp, onBack: () -> Unit, o
             shadowElevation = 3.dp,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 48.dp)) {
-                Row(
-                    Modifier
-                        .clip(CircleShape)
-                        .clickable(onClick = onBack)
-                        .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(painterResource(Res.drawable.ic_arrow_back), contentDescription = null, Modifier.size(20.dp))
-                    Spacer(Modifier.size(8.dp))
-                    Text(stringResource(Res.string.back_to, shown ?: ""), style = MaterialTheme.typography.labelLarge)
+                val backText = shownBack
+                if (backText != null) {
+                    Row(
+                        Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onBack)
+                            .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(painterResource(Res.drawable.ic_arrow_back), contentDescription = null, Modifier.size(20.dp))
+                        Spacer(Modifier.size(8.dp))
+                        Text(stringResource(Res.string.back_to, backText), style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+                val fwdText = shownForward
+                if (fwdText != null) {
+                    if (backText != null) {
+                        IconButton(onClick = onForward, shapes = IconButtonDefaults.shapes()) {
+                            Icon(
+                                painterResource(Res.drawable.ic_arrow_forward),
+                                contentDescription = stringResource(Res.string.forward_to, fwdText),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    } else {
+                        Row(
+                            Modifier
+                                .clip(CircleShape)
+                                .clickable(onClick = onForward)
+                                .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(stringResource(Res.string.forward_to, fwdText), style = MaterialTheme.typography.labelLarge)
+                            Spacer(Modifier.size(8.dp))
+                            Icon(painterResource(Res.drawable.ic_arrow_forward), contentDescription = null, Modifier.size(20.dp))
+                        }
+                    }
                 }
                 IconButton(onClick = onForget, shapes = IconButtonDefaults.shapes()) {
                     Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.forget_back), Modifier.size(20.dp))

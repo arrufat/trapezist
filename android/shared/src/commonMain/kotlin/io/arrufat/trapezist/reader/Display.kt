@@ -35,7 +35,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
 import io.arrufat.trapezist.WindowLayout
 import io.arrufat.trapezist.data.BookFont
 import io.arrufat.trapezist.data.DefaultTextSize
@@ -106,11 +108,15 @@ internal fun DisplaySheet(
     onShowLinks: (Boolean) -> Unit,
     /** Turns the view by so many degrees; null for books, laid out to the screen */
     onRotate: ((Int) -> Unit)?,
+    /** Current zoom level (1f = 100%); null to omit Actual Size action */
+    zoom: Float = 1f,
+    onResetZoom: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     ReaderSheet(stringResource(Res.string.display_options), onDismiss, Modifier.verticalScroll(rememberScrollState())) { close ->
         SwitchRow(Res.string.dark_pages, checked = dark, icon = Res.drawable.ic_contrast) { on -> onSettings { it.copy(dark = on) } }
         if (showLinks != null) SwitchRow(Res.string.highlight_links, checked = showLinks, icon = Res.drawable.ic_link, onChange = onShowLinks)
+        if (onResetZoom != null) ActualSizeRow(zoom, onResetZoom)
         if (onRotate != null) RotateRow(onRotate)
 
         Section(Res.string.scrolling) {
@@ -185,6 +191,38 @@ internal fun SwitchRow(
             }
         }
         Switch(checked = checked, onCheckedChange = null)
+    }
+}
+
+/** Resets zoom to 100% (Actual Size), showing current zoom level */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ActualSizeRow(zoom: Float, onResetZoom: () -> Unit) {
+    val percent = (zoom * 100f).roundToInt()
+    val isDefault = percent == 100
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(painterResource(Res.drawable.ic_zoom_reset), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(Res.string.actual_size), style = MaterialTheme.typography.bodyLarge)
+            Text(
+                stringResource(Res.string.zoom_percent, percent),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        FilledTonalButton(
+            onClick = onResetZoom,
+            enabled = !isDefault,
+            shapes = ButtonDefaults.shapes(),
+        ) {
+            Icon(painterResource(Res.drawable.ic_zoom_reset), contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.size(6.dp))
+            Text(stringResource(Res.string.zoom_percent, 100))
+        }
     }
 }
 
@@ -288,16 +326,22 @@ internal fun TextSize(size: Float, onSize: (Float) -> Unit) {
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            val smaller = stringResource(Res.string.smaller)
-            val larger = stringResource(Res.string.larger)
-            Text("A", fontSize = 14.sp, modifier = Modifier.semantics { contentDescription = smaller })
+            Icon(
+                painterResource(Res.drawable.ic_text_decrease),
+                contentDescription = stringResource(Res.string.smaller),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Slider(
                 state = sliderState,
                 onValueChange = { sliderState.value = it },
                 onValueChangeFinished = { onSize(sliderState.value) },
                 modifier = Modifier.weight(1f),
             )
-            Text("A", fontSize = 24.sp, modifier = Modifier.semantics { contentDescription = larger })
+            Icon(
+                painterResource(Res.drawable.ic_text_increase),
+                contentDescription = stringResource(Res.string.larger),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

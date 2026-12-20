@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
@@ -43,7 +44,14 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenuGroup
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -53,6 +61,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.PrimaryTabRow
@@ -61,6 +70,7 @@ import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
@@ -84,13 +94,27 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.arrufat.trapezist.LocalPlatform
 import io.arrufat.trapezist.core.Annot
 import io.arrufat.trapezist.core.OutlineItem
 import io.arrufat.trapezist.core.Layer
+import io.arrufat.trapezist.core.SignatureInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 private val PaneWidth = 360.dp
+
+/** Per-thumbnail page actions offered in the PDF page grid context menu. */
+internal class PageMenuActions(
+    val onRotateLeft: (Int) -> Unit,
+    val onRotateRight: (Int) -> Unit,
+    val onDelete: (Int) -> Unit,
+    val onCrop: (Int) -> Unit,
+    val onNumberFromHere: (Int) -> Unit,
+    val onExtract: (Int) -> Unit,
+    val onInsertHere: (Int) -> Unit,
+    val onOrganize: (Int) -> Unit,
+)
 
 /** What the panel shows, as a pane beside the pages or a sheet over them */
 internal class PanelContent(
@@ -110,15 +134,23 @@ internal class PanelContent(
     /** A PDF's layers, to show or hide; empty for none */
     val layers: List<Layer> = emptyList(),
     val onToggleLayer: (Int) -> Unit = {},
+    /** Signed certificate signatures in the PDF; empty when unsigned */
+    val signatures: List<SignatureInfo> = emptyList(),
+    val onRemoveLatestSignature: (() -> Unit)? = null,
+    /** Per-thumbnail context menu actions for PDFs */
+    val pageMenu: PageMenuActions? = null,
 ) {
     fun label(page: Int): String = labels.pageLabel(page)
 }
 
-internal enum class PanelTab { Contents, Pages, Annotations, Layers, Results }
+internal enum class PanelTab { Contents, Pages, Annotations, Layers, Signatures, Results }
 
-/** Annotations only in PDFs, Layers only in those that have them, Results only while searching */
+/** Annotations only in PDFs, Layers only in those that have them, Signatures when signed, Results only while searching */
 private fun PanelContent.tabs(): List<PanelTab> = PanelTab.entries.filter {
-    (it != PanelTab.Results || search != null) && (it != PanelTab.Annotations || annots != null) && (it != PanelTab.Layers || layers.isNotEmpty())
+    (it != PanelTab.Results || search != null) &&
+        (it != PanelTab.Annotations || annots != null) &&
+        (it != PanelTab.Layers || layers.isNotEmpty()) &&
+        (it != PanelTab.Signatures || signatures.isNotEmpty())
 }
 
 /** A page, and a point down it in points */
@@ -209,6 +241,7 @@ private fun Tabs(content: PanelContent, tab: PanelTab, onTab: (PanelTab) -> Unit
                                 PanelTab.Pages -> Res.string.pages
                                 PanelTab.Annotations -> Res.string.annotations
                                 PanelTab.Layers -> Res.string.layers
+                                PanelTab.Signatures -> Res.string.signatures
                                 PanelTab.Results -> Res.string.results
                             },
                         ),
@@ -234,6 +267,7 @@ private fun Body(content: PanelContent, tab: PanelTab, onJump: Jump, onResult: (
         tab == PanelTab.Annotations && annots != null -> AnnotationList(content, annots, onAnnot, modifier)
         tab == PanelTab.Pages -> PageGrid(content, onJump = { onJump(it, 0f) }, modifier)
         tab == PanelTab.Layers && content.layers.isNotEmpty() -> LayerList(content.layers, content.onToggleLayer, modifier)
+        tab == PanelTab.Signatures && content.signatures.isNotEmpty() -> SignatureList(content, onJump = { onJump(it, 0f) }, modifier)
         tab == PanelTab.Results && search != null -> Results(search, content::label, onResult, modifier)
         else -> Contents(content, onJump = { onJump(it.page, it.y) }, modifier)
     }
@@ -270,9 +304,13 @@ private fun PageGrid(content: PanelContent, onJump: (Int) -> Unit, modifier: Mod
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun Thumbnail(content: PanelContent, page: Int, current: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
+    val haptics = LocalHapticFeedback.current
+    val pageMenu = content.pageMenu
+    var menuOpen by remember { mutableStateOf(false) }
     val revision = content.edits.revision(page)
     // The page as it was stays until it's drawn again
     val image by produceState(remember(page, content.dark) { content.thumbnails.cached(page, content.dark) }, page, content.dark, revision) {
@@ -285,7 +323,18 @@ private fun Thumbnail(content: PanelContent, page: Int, current: Boolean, onClic
     val size = content.sizes[page]
     val shape = MaterialTheme.shapes.small
     Column(
-        Modifier.clip(MaterialTheme.shapes.medium).clickable(onClick = onClick).padding(4.dp),
+        Modifier
+            .clip(MaterialTheme.shapes.medium)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = pageMenu?.let {
+                    {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        menuOpen = true
+                    }
+                },
+            )
+            .padding(4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
@@ -307,13 +356,291 @@ private fun Thumbnail(content: PanelContent, page: Int, current: Boolean, onClic
                 Image(it, contentDescription = null, contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize())
             }
         }
-        Text(
-            content.label(page),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (current) FontWeight.Bold else null,
-            color = if (current) colors.primary else colors.onSurfaceVariant,
-            maxLines = 1,
-            modifier = Modifier.padding(top = 6.dp),
+        Row(
+            Modifier.fillMaxWidth().padding(top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                content.label(page),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (current) FontWeight.Bold else null,
+                color = if (current) colors.primary else colors.onSurfaceVariant,
+                maxLines = 1,
+                modifier = if (pageMenu != null) Modifier.padding(start = 24.dp) else Modifier,
+            )
+            if (pageMenu != null) {
+                Box {
+                    IconButton(
+                        onClick = { menuOpen = true },
+                        shapes = IconButtonDefaults.shapes(),
+                        modifier = Modifier.size(28.dp),
+                    ) {
+                        Icon(
+                            painterResource(Res.drawable.ic_more_vert),
+                            contentDescription = stringResource(Res.string.page_options),
+                            modifier = Modifier.size(16.dp),
+                            tint = colors.onSurfaceVariant,
+                        )
+                    }
+                    ThumbnailContextMenu(
+                        expanded = menuOpen,
+                        page = page,
+                        canDelete = content.sizes.size > 1,
+                        actions = pageMenu,
+                        onDismiss = { menuOpen = false },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ThumbnailContextMenu(
+    expanded: Boolean,
+    page: Int,
+    canDelete: Boolean,
+    actions: PageMenuActions,
+    onDismiss: () -> Unit,
+) {
+    DropdownMenuPopup(expanded = expanded, onDismissRequest = onDismiss) {
+        DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 4)) {
+            DropdownMenuItem(
+                onClick = {
+                    onDismiss()
+                    actions.onRotateLeft(page)
+                },
+                text = { Text(stringResource(Res.string.rotate_left)) },
+                leadingIcon = { Icon(painterResource(Res.drawable.ic_rotate_left), contentDescription = null) },
+                shape = MenuDefaults.itemShape(0, 2).shape,
+            )
+            DropdownMenuItem(
+                onClick = {
+                    onDismiss()
+                    actions.onRotateRight(page)
+                },
+                text = { Text(stringResource(Res.string.rotate_right)) },
+                leadingIcon = { Icon(painterResource(Res.drawable.ic_rotate_right), contentDescription = null) },
+                shape = MenuDefaults.itemShape(1, 2).shape,
+            )
+        }
+        Spacer(Modifier.height(MenuDefaults.GroupSpacing))
+        DropdownMenuGroup(shapes = MenuDefaults.groupShape(1, 4)) {
+            DropdownMenuItem(
+                onClick = {
+                    onDismiss()
+                    actions.onCrop(page)
+                },
+                text = { Text(stringResource(Res.string.crop_page)) },
+                leadingIcon = { Icon(painterResource(Res.drawable.ic_crop), contentDescription = null) },
+                shape = MenuDefaults.itemShape(0, 2).shape,
+            )
+            DropdownMenuItem(
+                onClick = {
+                    onDismiss()
+                    actions.onNumberFromHere(page)
+                },
+                text = { Text(stringResource(Res.string.number_from_here)) },
+                leadingIcon = { Icon(painterResource(Res.drawable.ic_format_list_numbered), contentDescription = null) },
+                shape = MenuDefaults.itemShape(1, 2).shape,
+            )
+        }
+        Spacer(Modifier.height(MenuDefaults.GroupSpacing))
+        DropdownMenuGroup(shapes = MenuDefaults.groupShape(2, 4)) {
+            DropdownMenuItem(
+                onClick = {
+                    onDismiss()
+                    actions.onExtract(page)
+                },
+                text = { Text(stringResource(Res.string.extract_page)) },
+                leadingIcon = { Icon(painterResource(Res.drawable.ic_file_export), contentDescription = null) },
+                shape = MenuDefaults.itemShape(0, 3).shape,
+            )
+            DropdownMenuItem(
+                onClick = {
+                    onDismiss()
+                    actions.onInsertHere(page)
+                },
+                text = { Text(stringResource(Res.string.insert_pages_here)) },
+                leadingIcon = { Icon(painterResource(Res.drawable.ic_add), contentDescription = null) },
+                shape = MenuDefaults.itemShape(1, 3).shape,
+            )
+            DropdownMenuItem(
+                onClick = {
+                    onDismiss()
+                    actions.onOrganize(page)
+                },
+                text = { Text(stringResource(Res.string.organize_pages)) },
+                leadingIcon = { Icon(painterResource(Res.drawable.ic_edit_document), contentDescription = null) },
+                shape = MenuDefaults.itemShape(2, 3).shape,
+            )
+        }
+        Spacer(Modifier.height(MenuDefaults.GroupSpacing))
+        DropdownMenuGroup(shapes = MenuDefaults.groupShape(3, 4)) {
+            DropdownMenuItem(
+                onClick = {
+                    onDismiss()
+                    actions.onDelete(page)
+                },
+                text = {
+                    Text(
+                        stringResource(Res.string.delete_page),
+                        color = if (canDelete) MaterialTheme.colorScheme.error else Color.Unspecified,
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        painterResource(Res.drawable.ic_delete),
+                        contentDescription = null,
+                        tint = if (canDelete) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                    )
+                },
+                shape = MenuDefaults.itemShape(0, 1).shape,
+                enabled = canDelete,
+            )
+        }
+    }
+}
+
+/** Certificate signatures listed in the sidebar, with status badges and Remove Latest Signature. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun SignatureList(content: PanelContent, onJump: (Int) -> Unit, modifier: Modifier = Modifier) {
+    val signatures = content.signatures
+    if (signatures.isEmpty()) {
+        PanelEmptyState(Res.string.no_signatures_doc, modifier, icon = Res.drawable.ic_verified_user)
+        return
+    }
+    val platform = LocalPlatform.current
+    val colors = MaterialTheme.colorScheme
+    var confirmRemove by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = panelListPadding(horizontal = 12.dp, top = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        items(signatures) { sig ->
+            val (statusLabel, badgeBg, badgeFg) = when (sig.status) {
+                SignatureInfo.STATUS_VALID -> Triple(Res.string.sig_status_valid, colors.primaryContainer, colors.onPrimaryContainer)
+                SignatureInfo.STATUS_UNTRUSTED -> Triple(Res.string.sig_status_untrusted, colors.tertiaryContainer, colors.onTertiaryContainer)
+                SignatureInfo.STATUS_INVALID -> Triple(Res.string.sig_status_invalid, colors.errorContainer, colors.onErrorContainer)
+                else -> Triple(Res.string.sig_status_unchecked, colors.surfaceContainerHighest, colors.onSurfaceVariant)
+            }
+            Card(
+                onClick = { if (sig.page >= 0) onJump(sig.page) },
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = colors.surfaceContainerHigh),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            painterResource(Res.drawable.ic_verified_user),
+                            contentDescription = null,
+                            tint = badgeFg,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            sig.signer.ifBlank { stringResource(Res.string.sig_unknown_signer) },
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (sig.page >= 0) {
+                            Text(
+                                content.label(sig.page),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Surface(shape = MaterialTheme.shapes.small, color = badgeBg) {
+                        Text(
+                            stringResource(statusLabel),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = badgeFg,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                    if (sig.detail.isNotBlank()) {
+                        Text(sig.detail, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    }
+                    if (sig.date > 0L) {
+                        Text(
+                            stringResource(Res.string.sig_signed_on, platform.formatDateTime(sig.date)),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                    if (sig.reason.isNotBlank()) {
+                        Text(
+                            stringResource(Res.string.sig_reason, sig.reason),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                    if (sig.location.isNotBlank()) {
+                        Text(
+                            stringResource(Res.string.sig_location, sig.location),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                    val remove = content.onRemoveLatestSignature
+                    if (sig.removable && remove != null) {
+                        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End) {
+                            FilledTonalButton(
+                                onClick = { confirmRemove = true },
+                                shapes = ButtonDefaults.shapes(),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = colors.errorContainer,
+                                    contentColor = colors.onErrorContainer,
+                                ),
+                            ) {
+                                Icon(painterResource(Res.drawable.ic_delete), contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text(stringResource(Res.string.remove_latest_signature))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (confirmRemove) {
+        AlertDialog(
+            onDismissRequest = { confirmRemove = false },
+            title = { Text(stringResource(Res.string.remove_signature_title)) },
+            text = { Text(stringResource(Res.string.remove_signature_body)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmRemove = false
+                        content.onRemoveLatestSignature?.invoke()
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.error,
+                        contentColor = colors.onError,
+                    ),
+                ) {
+                    Text(stringResource(Res.string.remove))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRemove = false }, shapes = ButtonDefaults.shapes()) {
+                    Text(stringResource(Res.string.cancel))
+                }
+            },
         )
     }
 }

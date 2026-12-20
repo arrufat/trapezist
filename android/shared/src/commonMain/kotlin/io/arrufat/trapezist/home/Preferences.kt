@@ -1,12 +1,15 @@
 package io.arrufat.trapezist.home
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -14,19 +17,23 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -36,10 +43,13 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import io.arrufat.trapezist.LocalPlatform
 import io.arrufat.trapezist.canKeepScreenOn
 import io.arrufat.trapezist.data.Flow
 import io.arrufat.trapezist.data.Settings
+import io.arrufat.trapezist.data.SignatureInk
 import io.arrufat.trapezist.fullScreenDialog
+import io.arrufat.trapezist.reader.AboutDialog
 import io.arrufat.trapezist.reader.BookLayout
 import io.arrufat.trapezist.reader.Choice
 import io.arrufat.trapezist.reader.ConnectedChoices
@@ -47,8 +57,17 @@ import io.arrufat.trapezist.reader.Flows
 import io.arrufat.trapezist.reader.Section
 import io.arrufat.trapezist.reader.SwitchRow
 import io.arrufat.trapezist.resources.*
+import kotlinx.io.IOException
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
+
+/** Signature ink colors matching GTK `Settings.signatureInk` */
+private val SignatureInks = listOf(
+    Choice(SignatureInk.AsDrawn, Res.string.signature_ink_as_drawn),
+    Choice(SignatureInk.Black, Res.string.signature_ink_black),
+    Choice(SignatureInk.Blue, Res.string.signature_ink_blue),
+    Choice(SignatureInk.DarkBlue, Res.string.signature_ink_dark_blue),
+)
 
 /** Dark pages follow the system's theme unless chosen */
 private val Themes = listOf(
@@ -71,6 +90,20 @@ private val BookFlows = listOf(
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun Preferences(settings: Settings, onSettings: ((Settings) -> Settings) -> Unit, onDismiss: () -> Unit) {
+    val documents = LocalPlatform.current.documents
+    var showAbout by remember { mutableStateOf(false) }
+    val ocrLanguages by produceState<List<String>>(emptyList(), documents.ocrAvailable) {
+        value = if (!documents.ocrAvailable) {
+            emptyList()
+        } else {
+            try {
+                documents.ocrLanguages()
+            } catch (_: IOException) {
+                emptyList()
+            }
+        }
+    }
+
     Dialog(onDismissRequest = onDismiss, properties = fullScreenDialog()) {
         val bar = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
         Scaffold(
@@ -135,10 +168,66 @@ internal fun Preferences(settings: Settings, onSettings: ((Settings) -> Settings
                     HorizontalDivider()
                     Heading(Res.string.annotations_heading)
                     Author(settings.author) { name -> onSettings { it.copy(author = name) } }
+                    Section(Res.string.signature_ink) {
+                        ConnectedChoices(SignatureInks, settings.signatureInk) { ink ->
+                            onSettings { it.copy(signatureInk = ink) }
+                        }
+                    }
+
+                    if (documents.ocrAvailable) {
+                        HorizontalDivider()
+                        Heading(Res.string.ocr_heading)
+                        Section(Res.string.ocr_default_language) {
+                            if (ocrLanguages.isEmpty()) {
+                                Text(
+                                    stringResource(Res.string.ocr_no_languages),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            } else {
+                                Row(
+                                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    for (lang in ocrLanguages) {
+                                        val selected = settings.ocrLanguage == lang
+                                        FilterChip(
+                                            selected = selected,
+                                            onClick = { onSettings { it.copy(ocrLanguage = lang) } },
+                                            label = { Text(lang) },
+                                            leadingIcon = if (selected) {
+                                                { Icon(painterResource(Res.drawable.ic_check), contentDescription = null, modifier = Modifier.size(18.dp)) }
+                                            } else {
+                                                null
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider()
+                    Heading(Res.string.about_heading)
+                    SegmentedListItem(
+                        onClick = { showAbout = true },
+                        shapes = ListItemDefaults.segmentedShapes(0, 1),
+                        colors = ListItemDefaults.segmentedColors(),
+                        leadingContent = {
+                            Icon(painterResource(Res.drawable.ic_info), contentDescription = null)
+                        },
+                        supportingContent = {
+                            Text(stringResource(Res.string.about_version, documents.appVersion))
+                        },
+                        content = {
+                            Text(stringResource(Res.string.about_trapezist))
+                        },
+                    )
                 }
             }
         }
     }
+    if (showAbout) AboutDialog(onDismiss = { showAbout = false })
 }
 
 @Composable

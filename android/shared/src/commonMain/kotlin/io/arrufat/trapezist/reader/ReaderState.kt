@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import io.arrufat.trapezist.LocalPlatform
 import io.arrufat.trapezist.Opened
+import io.arrufat.trapezist.Place
 import io.arrufat.trapezist.Platform
 import io.arrufat.trapezist.core.Annot
 import io.arrufat.trapezist.core.AttachmentInfo
@@ -42,6 +43,7 @@ import io.arrufat.trapezist.core.SearchMatch
 import io.arrufat.trapezist.core.Selection
 import io.arrufat.trapezist.core.Shape
 import io.arrufat.trapezist.core.Signature
+import io.arrufat.trapezist.core.SignatureInfo
 import io.arrufat.trapezist.core.Size
 import io.arrufat.trapezist.core.TextFont
 import io.arrufat.trapezist.data.Position
@@ -343,8 +345,30 @@ internal class ReaderState(
 
     var properties by mutableStateOf(false)
 
-    /** The PDF tools sheet */
+    /** The PDF tools sheet, with optional direct tool/page target (e.g. "Number from here") */
     var tools by mutableStateOf(false)
+    var initialTool by mutableStateOf<ToolId?>(null)
+    var initialToolPage by mutableStateOf<Int?>(null)
+
+    /** Keyboard shortcuts, About, and Form Data Export dialogs */
+    var showShortcuts by mutableStateOf(false)
+    var showAbout by mutableStateOf(false)
+    var exportFormDataDialog by mutableStateOf(false)
+
+    /** Whether the open PDF contains fillable form fields */
+    var hasFormFields by mutableStateOf(false)
+
+    /** Certificate signatures in the open PDF */
+    var signatures by mutableStateOf<List<SignatureInfo>>(emptyList())
+
+    /** Removes the latest removable certificate signature via ViewerModel */
+    var onRemoveLatestSignature by mutableStateOf<(() -> Unit)?>(null)
+
+    /** Pending single-page extract/insert from thumbnail context menu */
+    var pendingExtractPage by mutableStateOf<Int?>(null)
+    var launchExtractPage: (name: String) -> Unit = {}
+    var pendingInsertAt by mutableStateOf<Int?>(null)
+    var launchInsertPages: () -> Unit = {}
 
     /** Whether this reader offers the PDF tools */
     var canRunTools by mutableStateOf(false)
@@ -361,10 +385,27 @@ internal class ReaderState(
     /** The bars stay whatever happens, as on tablets */
     var keepsChrome by mutableStateOf(false)
 
-    /** Kept in view while searching or annotating */
-    val chromeVisible: Boolean get() = chrome || keepsChrome || search.active || annotating
+    /** Explicit Ctrl+H chrome toggle on tablet/desktop */
+    var chromeHidden by mutableStateOf(false)
 
-    val shownTab: PanelTab get() = if (tab == PanelTab.Results && !search.active) PanelTab.Contents else tab
+    /** Kept in view while searching or annotating */
+    val chromeVisible: Boolean
+        get() = if (keepsChrome) !chromeHidden || search.active || annotating else chrome || search.active || annotating
+
+    /** Toggles top bar visibility on tablet/desktop (`Ctrl+H`) or phone */
+    fun toggleChrome() {
+        if (keepsChrome) chromeHidden = !chromeHidden else chrome = !chrome
+    }
+
+    /** Whether jump history can move forward */
+    val canGoForward: Boolean get() = forwardHistory.isNotEmpty()
+
+    val shownTab: PanelTab
+        get() = when {
+            tab == PanelTab.Results && !search.active -> PanelTab.Contents
+            tab == PanelTab.Signatures && signatures.isEmpty() -> PanelTab.Contents
+            else -> tab
+        }
 
     val canUndo: Boolean get() = opened.edits.canUndo || sketch?.isEmpty == false || polygonDraft?.corners?.isNotEmpty() == true
     val canRedo: Boolean get() = opened.edits.canRedo && sketch == null && polygonDraft == null
@@ -1531,31 +1572,100 @@ internal class ReaderState(
     }
 
     fun panelContent(): PanelContent = PanelContent(
-        outline,
-        labels,
-        currentPage.value,
-        document.pageSizes,
-        opened.thumbnails,
-        opened.edits,
-        dark,
-        search.takeIf { it.active },
-        document::annots.takeIf { document.isPdf },
-        organize,
-        bookmarks,
-        layers,
-        ::toggleLayer,
+        outline = outline,
+        labels = labels,
+        page = currentPage.value,
+        sizes = document.pageSizes,
+        thumbnails = opened.thumbnails,
+        edits = opened.edits,
+        dark = dark,
+        search = search.takeIf { it.active },
+        annots = document::annots.takeIf { document.isPdf },
+        onOrganize = organize,
+        bookmarks = bookmarks,
+        layers = layers,
+        onToggleLayer = ::toggleLayer,
+        signatures = signatures,
+        onRemoveLatestSignature = onRemoveLatestSignature,
+        pageMenu = if (document.isPdf) {
+            PageMenuActions(
+                onRotateLeft = { rotateSinglePage(it, -90) },
+                onRotateRight = { rotateSinglePage(it, 90) },
+                onDelete = ::deleteSinglePage,
+                onCrop = { page ->
+                    cropPage = page
+                    cropSheet = true
+                },
+                onNumberFromHere = { page ->
+                    initialTool = ToolId.NumberPages
+                    initialToolPage = page
+                    tools = true
+                },
+                onExtract = { page ->
+                    pendingExtractPage = page
+                    launchExtractPage("${document.name}-p${page + 1}.pdf")
+                },
+                onInsertHere = { page ->
+                    pendingInsertAt = page + 1
+                    launchInsertPages()
+                },
+                onOrganize = { page ->
+                    settle()
+                    scope.launch {
+                        editing.withLock {}
+                        actions?.onOrganize(page)
+                    }
+                },
+            )
+        } else {
+            null
+        },
     )
 
-    /** A PDF's metadata changed, by key; saved with the document */
-    suspend fun setProperties(changed: Map<String, String>) {
+    fun rotateSinglePage(page: Int, degrees: Int) {
+        settle()
+        edit { apply(document.rotatePages(intArrayOf(page), degrees)) }
+    }
+
+    fun deleteSinglePage(page: Int) {
+        if (document.pageCount <= 1) return
+        settle()
+        edit { apply(document.deletePages(intArrayOf(page))) }
+    }
+
+    fun extractSinglePage(page: Int, target: Place) {
+        scope.launch {
+            try {
+                editing.withLock {
+                    document.extractPages(intArrayOf(page)).use { platform.documents.write(it, target) }
+                }
+                platform.notify(getString(Res.string.pages_saved))
+            } catch (e: IOException) {
+                notifyFailed(e)
+            }
+        }
+    }
+
+    fun insertPagesFromPlace(at: Int, source: Place) {
+        settle()
+        edit {
+            platform.documents.fetch(source).use { document.insertPages(at.coerceIn(0, document.pageCount), it) }
+            apply(Changed(null, pages = true))
+        }
+    }
+
+    /** A PDF's metadata changed, by key (text and/or UTC epoch-second dates); saved with the document */
+    suspend fun setProperties(textChanged: Map<String, String>, dateChanged: Map<String, Long?>) {
         tryEdit {
-            for ((key, value) in changed) document.setMetadata(key, value)
+            for ((key, value) in textChanged) document.setMetadata(key, value)
+            for ((key, epoch) in dateChanged) document.setMetadataDate(key, epoch)
             apply(Changed(null, metadata = true))
         }
     }
 
-    /** The Crop margins sheet, and whether it's cropping */
+    /** The Crop margins sheet, optional target page from thumbnail menu, and whether it's cropping */
     var cropSheet by mutableStateOf(false)
+    var cropPage by mutableStateOf<Int?>(null)
     var cropBusy by mutableStateOf(false)
 
     fun crop(choice: CropChoice) {
@@ -1722,6 +1832,20 @@ internal fun rememberReaderState(opened: Opened, settings: Settings, rows: Rows,
         }
     }.value
     state.labels = produceState<List<String?>?>(null, document, opened.edits.changes) { value = document.pageLabels() }.value
+    state.hasFormFields = produceState(false, document, opened.edits.changes) {
+        value = if (!document.isPdf) false else try {
+            document.hasFormFields()
+        } catch (_: IOException) {
+            false
+        }
+    }.value
+    state.signatures = produceState(emptyList(), document) {
+        value = if (!document.isPdf) emptyList() else try {
+            document.signatures()
+        } catch (_: IOException) {
+            emptyList()
+        }
+    }.value
     LaunchedEffect(state, rows) { state.follow() }
     return state
 }

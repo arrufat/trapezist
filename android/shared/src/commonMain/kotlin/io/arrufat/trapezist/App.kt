@@ -100,7 +100,12 @@ fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides
             is PendingToolSave.SplitSingle -> model.runSplitSingle(pending.request, target, pending.name)
             is PendingToolSave.CompareReport -> model.runCompareReport(pending.request, target, pending.name)
             is PendingToolSave.Sign -> model.runSignPdf(pending.request, target, pending.name)
+            is PendingToolSave.RemoveSignature -> model.removeLatestSignature(target, pending.name)
         }
+    }
+    val formDataSavedMsg = stringResource(Res.string.form_data_exported)
+    val formDataSaver = rememberSaveBytes { ok ->
+        if (ok) model.platform.notify(formDataSavedMsg)
     }
     // Sequential save queue for multi-file Split PDF outputs (EveryN / EachPage)
     var splitQueue by remember { mutableStateOf<Pair<List<Pair<String, Copy>>, Int>?>(null) }
@@ -265,6 +270,17 @@ fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides
                                         toolProgress = model.toolProgress,
                                         toolsHost = toolsHost,
                                         onToolsClosed = model::dismissTool,
+                                        onExportFormData = { format ->
+                                            model.exportFormData(format) { name, mime, bytes ->
+                                                formDataSaver(name, mime, bytes)
+                                            }
+                                        },
+                                        onImportFormData = model::importFormData,
+                                        onRemoveLatestSignature = {
+                                            val name = "${target.document.name}-unsigned.pdf"
+                                            pendingSave = PendingToolSave.RemoveSignature(name)
+                                            toolSaver(name, "application/pdf")
+                                        },
                                         searchOnOpen = model.searchOnOpen,
                                         onSearchStarted = model::searchStarted,
                                     )
@@ -437,4 +453,5 @@ private sealed interface PendingToolSave {
     class SplitSingle(val request: SplitRequest, val name: String) : PendingToolSave
     class CompareReport(val request: CompareRequest, val name: String) : PendingToolSave
     class Sign(val request: SignRequest, val name: String) : PendingToolSave
+    class RemoveSignature(val name: String) : PendingToolSave
 }

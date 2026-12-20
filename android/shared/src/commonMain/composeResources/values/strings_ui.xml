@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Reader Chrome & Form Data -->
+    <string name="actual_size">Actual size (100%)</string>
+    <string name="zoom_percent">%1$d%%</string>
+    <string name="forward">Forward</string>
+    <string name="forward_to">Forward to %1$s</string>
+    <string name="fullscreen">Fullscreen</string>
+    <string name="keyboard_shortcuts">Keyboard shortcuts</string>
+    <string name="about_trapezist">About Trapezist</string>
+    <string name="export_form_data">Export form data…</string>
+    <string name="import_form_data">Import form data…</string>
+    <string name="export_form_data_title">Export form data</string>
+    <string name="export_form_data_prompt">Choose the file format for the exported form values.</string>
+    <string name="form_format_fdf">FDF (Forms Data Format)</string>
+    <string name="form_format_xfdf">XFDF (XML Forms Data)</string>
+
+    <!-- Search -->
+    <string name="regular_expression">Regular expression</string>
+    <string name="invalid_regex">Invalid regular expression</string>
+
+    <!-- Sidebar Signatures & Thumbnail Context Menu -->
+    <string name="no_signatures_doc">This document has no certificate signatures</string>
+    <string name="remove_latest_signature">Remove latest signature…</string>
+    <string name="remove_signature_title">Remove latest signature?</string>
+    <string name="remove_signature_body">Creates an unsigned copy with the most recent signature revision removed.</string>
+    <string name="sig_status_valid">Valid signature</string>
+    <string name="sig_status_untrusted">Untrusted certificate</string>
+    <string name="sig_status_invalid">Invalid or modified</string>
+    <string name="sig_status_unchecked">Not verified</string>
+    <string name="sig_unknown_signer">Unknown signer</string>
+    <string name="sig_signed_on">Signed %1$s</string>
+    <string name="sig_reason">Reason: %1$s</string>
+    <string name="sig_location">Location: %1$s</string>
+    <string name="delete_page">Delete page</string>
+    <string name="crop_page">Crop page…</string>
+    <string name="number_from_here">Number from here…</string>
+    <string name="extract_page">Extract page…</string>
+    <string name="insert_pages_here">Insert pages here…</string>
+    <string name="page_options">Page options</string>
+
+    <!-- Properties (3 tabs: Details, Fonts, Attachments) -->
+    <string name="prop_tab_details">Details</string>
+    <string name="prop_tab_fonts">Fonts</string>
+    <string name="prop_tab_attachments">Attachments</string>
+    <string name="orientation_portrait">Portrait</string>
+    <string name="orientation_landscape">Landscape</string>
+    <string name="orientation_square">Square</string>
+    <string name="size_mm_named">%1$d × %2$d mm (%3$s, %4$s)</string>
+    <string name="size_mm_oriented">%1$d × %2$d mm (%3$s)</string>
+    <string name="date_hint">YYYY-MM-DD (blank to clear)</string>
+    <string name="date_invalid">Use YYYY-MM-DD format</string>
+    <string name="no_fonts">No fonts listed in this document</string>
+    <string name="font_embedded">Embedded</string>
+    <string name="font_subset">Subset</string>
+    <string name="font_not_embedded">Not embedded</string>
+    <string name="no_attachments">No attached files</string>
+    <string name="attachment_document">Document attachment</string>
+    <string name="attachment_page">Page %1$d attachment</string>
+    <string name="remove_attachment">Remove attachment</string>
+    <string name="attachment_added">File attached</string>
+    <string name="attachment_removed">Attachment removed</string>
+
+    <!-- Organize -->
+    <string name="insert_blank_page">Insert blank page</string>
+
+    <!-- Keyboard Shortcuts & About Dialogs -->
+    <string name="shortcuts_nav">Navigation</string>
+    <string name="shortcuts_view">View &amp; Zoom</string>
+    <string name="shortcuts_search">Search</string>
+    <string name="shortcuts_annotate">Editing &amp; Annotations</string>
+    <string name="shortcuts_document">Document &amp; Window</string>
+    <string name="shortcut_scroll">Scroll up / down</string>
+    <string name="shortcut_page_turn">Previous / next page or screen</string>
+    <string name="shortcut_first_last">First / last page</string>
+    <string name="shortcut_go_to">Go to page</string>
+    <string name="shortcut_history">Jump history back / forward</string>
+    <string name="shortcut_zoom">Zoom in / out</string>
+    <string name="shortcut_actual_size">Actual size (100%)</string>
+    <string name="shortcut_rotate">Rotate view clockwise / counterclockwise</string>
+    <string name="shortcut_links">Toggle link highlights</string>
+    <string name="shortcut_chrome">Toggle top bar visibility</string>
+    <string name="shortcut_fullscreen">Toggle fullscreen</string>
+    <string name="shortcut_find">Search in document</string>
+    <string name="shortcut_find_next">Next / previous match</string>
+    <string name="shortcut_toggle_annotate">Toggle annotation mode</string>
+    <string name="shortcut_undo_redo">Undo / redo</string>
+    <string name="shortcut_clipboard">Copy / cut / paste annotation</string>
+    <string name="shortcut_delete_annot">Delete selected annotation</string>
+    <string name="shortcut_open">Open document</string>
+    <string name="shortcut_save">Save changes</string>
+    <string name="shortcut_organize">Organize pages</string>
+    <string name="shortcut_close">Close document</string>
+    <string name="shortcut_dismiss">Dismiss active mode or dialog</string>
+    <string name="shortcut_help">Show keyboard shortcuts</string>
+    <string name="about_description">Fast, clean document reader and PDF editor powered by MuPDF.</string>
+    <string name="about_version">Version %1$s</string>
+    <string name="about_license_label">License</string>
+    <string name="about_license_value">GNU Affero General Public License v3.0 (AGPL-3.0)</string>
+    <string name="about_engine_label">Rendering engine</string>
+    <string name="about_engine_value">MuPDF by Artifex Software</string>
+
+    <!-- Home Screen Layout, Filters, Cover Size & Sort -->
+    <string name="home_layout">Layout</string>
+    <string name="home_layout_covers">Covers</string>
+    <string name="home_layout_list">List</string>
+    <string name="home_cover_size">Cover size</string>
+    <string name="cover_size_small">Small</string>
+    <string name="cover_size_medium">Medium</string>
+    <string name="cover_size_large">Large</string>
+    <string name="sort_name_asc">Name (A–Z)</string>
+    <string name="sort_name_desc">Name (Z–A)</string>
+    <string name="filter_all">All</string>
+    <string name="filter_pdfs">PDFs</string>
+    <string name="filter_books">Books</string>
+    <string name="filter_in_progress">In progress</string>
+    <string name="no_filter_matches">No recent documents in this category</string>
+
+    <!-- Preferences -->
+    <string name="signature_ink">Signature ink color</string>
+    <string name="signature_ink_as_drawn">As drawn</string>
+    <string name="signature_ink_black">Black</string>
+    <string name="signature_ink_blue">Blue</string>
+    <string name="signature_ink_dark_blue">Dark blue</string>
+    <string name="ocr_heading">Text recognition</string>
+    <string name="ocr_default_language">Default OCR language</string>
+    <string name="about_heading">About</string>
+</resources>

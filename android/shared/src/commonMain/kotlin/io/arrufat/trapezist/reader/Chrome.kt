@@ -19,18 +19,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import io.arrufat.trapezist.LocalToggleFullscreen
 import io.arrufat.trapezist.statusBarsAlways
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -44,6 +47,7 @@ import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -238,6 +242,8 @@ internal fun TabletTopBar(
     sidebar: Boolean,
     onSidebar: (Boolean) -> Unit,
     onBack: () -> Unit,
+    canGoForward: Boolean = false,
+    onForward: () -> Unit = {},
     onSave: () -> Unit,
     onCounter: () -> Unit,
     onZoom: (Float) -> Unit,
@@ -256,6 +262,11 @@ internal fun TabletTopBar(
                 }
                 IconToggleButton(checked = sidebar, onCheckedChange = onSidebar, shapes = IconButtonDefaults.toggleableShapes()) {
                     Icon(painterResource(Res.drawable.ic_toc), contentDescription = stringResource(Res.string.sidebar))
+                }
+                if (canGoForward) {
+                    IconButton(onClick = onForward, shapes = IconButtonDefaults.shapes()) {
+                        Icon(painterResource(Res.drawable.ic_arrow_forward), contentDescription = stringResource(Res.string.forward))
+                    }
                 }
             }
         },
@@ -293,51 +304,82 @@ internal fun TabletTopBar(
     )
 }
 
-/** What the more menu offers; null where the document can't */
+/** What the more menu offers; null where the document or platform doesn't support it */
 internal class MenuActions(
     val open: () -> Unit,
     val saveCopy: (() -> Unit)?,
     val share: (() -> Unit)?,
-    val organize: (() -> Unit)?,
-    val crop: (() -> Unit)?,
     val print: (() -> Unit)?,
+    val organize: (() -> Unit)?,
+    val exportFormData: (() -> Unit)?,
+    val importFormData: (() -> Unit)?,
     val tools: (() -> Unit)?,
+    val actualSize: () -> Unit,
     val properties: () -> Unit,
+    val shortcuts: () -> Unit,
+    val about: () -> Unit,
+)
+
+private data class MenuEntry(
+    val text: StringResource,
+    val icon: DrawableResource,
+    val action: () -> Unit,
 )
 
 /**
- * What there's no room for in a bar: opening another document unless [withOpen] is false, saving
- * a copy, sharing, organizing, and the document's properties
+ * Material 3 Expressive grouped menu:
+ * - Group 1: File actions (Open, Save a copy, Share, Print)
+ * - Group 2: Page / Form / Tools actions (Organize pages, Export/Import Form Data, Tools)
+ * - Group 3: View / Info / App actions (Actual Size, Fullscreen, Properties, Keyboard Shortcuts, About)
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun MoreMenu(actions: MenuActions, withOpen: Boolean = true) {
     var menu by remember { mutableStateOf(false) }
-    val items = listOf(
-        Triple(Res.string.open, Res.drawable.ic_folder_open, actions.open.takeIf { withOpen }),
-        Triple(Res.string.save_copy, Res.drawable.ic_save_as, actions.saveCopy),
-        Triple(Res.string.share, Res.drawable.ic_share, actions.share),
-        Triple(Res.string.organize_pages, Res.drawable.ic_edit_document, actions.organize),
-        Triple(Res.string.crop_margins, Res.drawable.ic_crop, actions.crop),
-        Triple(Res.string.print, Res.drawable.ic_print, actions.print),
-        Triple(Res.string.tools, Res.drawable.ic_build, actions.tools),
-        Triple(Res.string.properties, Res.drawable.ic_description, actions.properties),
-    )
+    val toggleFullscreen = LocalToggleFullscreen.current
+    val fileGroup = buildList {
+        if (withOpen) add(MenuEntry(Res.string.open, Res.drawable.ic_folder_open, actions.open))
+        actions.saveCopy?.let { add(MenuEntry(Res.string.save_copy, Res.drawable.ic_save_as, it)) }
+        actions.share?.let { add(MenuEntry(Res.string.share, Res.drawable.ic_share, it)) }
+        actions.print?.let { add(MenuEntry(Res.string.print, Res.drawable.ic_print, it)) }
+    }
+    val documentGroup = buildList {
+        actions.organize?.let { add(MenuEntry(Res.string.organize_pages, Res.drawable.ic_edit_document, it)) }
+        actions.exportFormData?.let { add(MenuEntry(Res.string.export_form_data, Res.drawable.ic_download, it)) }
+        actions.importFormData?.let { add(MenuEntry(Res.string.import_form_data, Res.drawable.ic_upload, it)) }
+        actions.tools?.let { add(MenuEntry(Res.string.tools, Res.drawable.ic_build, it)) }
+    }
+    val infoGroup = buildList {
+        add(MenuEntry(Res.string.actual_size, Res.drawable.ic_zoom_reset, actions.actualSize))
+        if (toggleFullscreen != null) {
+            add(MenuEntry(Res.string.fullscreen, Res.drawable.ic_fullscreen, toggleFullscreen))
+        }
+        add(MenuEntry(Res.string.properties, Res.drawable.ic_description, actions.properties))
+        add(MenuEntry(Res.string.keyboard_shortcuts, Res.drawable.ic_keyboard, actions.shortcuts))
+        add(MenuEntry(Res.string.about_trapezist, Res.drawable.ic_info, actions.about))
+    }
+    val groups = listOf(fileGroup, documentGroup, infoGroup).filter { it.isNotEmpty() }
+
     Box {
         IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
             Icon(painterResource(Res.drawable.ic_more_vert), contentDescription = stringResource(Res.string.more_options))
         }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            for ((text, icon, action) in items) {
-                if (action == null) continue
-                DropdownMenuItem(
-                    text = { Text(stringResource(text)) },
-                    leadingIcon = { Icon(painterResource(icon), contentDescription = null) },
-                    onClick = {
-                        menu = false
-                        action()
-                    },
-                )
+        DropdownMenuPopup(expanded = menu, onDismissRequest = { menu = false }) {
+            groups.forEachIndexed { groupIndex, entries ->
+                if (groupIndex > 0) Spacer(Modifier.height(MenuDefaults.GroupSpacing))
+                DropdownMenuGroup(shapes = MenuDefaults.groupShape(groupIndex, groups.size)) {
+                    entries.forEachIndexed { itemIndex, entry ->
+                        DropdownMenuItem(
+                            onClick = {
+                                menu = false
+                                entry.action()
+                            },
+                            text = { Text(stringResource(entry.text)) },
+                            leadingIcon = { Icon(painterResource(entry.icon), contentDescription = null) },
+                            shape = MenuDefaults.itemShape(itemIndex, entries.size).shape,
+                        )
+                    }
+                }
             }
         }
     }

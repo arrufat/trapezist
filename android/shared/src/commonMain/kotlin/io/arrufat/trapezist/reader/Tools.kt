@@ -345,12 +345,13 @@ internal fun ToolsSheet(
     progress: ToolProgress?,
     host: ToolsHost,
     reader: ReaderToolsCallbacks,
+    initialTool: ToolId? = null,
     onDismiss: () -> Unit,
 ) {
     val platform = LocalPlatform.current
     val documents = platform.documents
     val document = opened.document
-    var chosen by remember { mutableStateOf<ToolId?>(null) }
+    var chosen by remember(initialTool) { mutableStateOf(initialTool) }
 
     val encrypted by produceState(false, document) {
         value = if (!document.isPdf) {

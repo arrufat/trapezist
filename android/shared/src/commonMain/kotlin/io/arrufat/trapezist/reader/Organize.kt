@@ -435,6 +435,26 @@ fun OrganizePages(opened: Opened, page: Int, dark: Boolean, onDone: (Int) -> Uni
                 }
                 IconButton(
                     onClick = {
+                        val indices = selectedIndices()
+                        val at = indices.maxOrNull()?.plus(1) ?: items.size
+                        val refIndex = indices.lastOrNull() ?: page.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+                        val refSize = items.getOrNull(refIndex)?.size ?: Size(595.28f, 841.89f)
+                        act {
+                            edits.apply(document.insertBlankPage(at, refSize.width, refSize.height))
+                            val added = PageItem(ids.next(), document.pageSizes[at])
+                            items.add(at, added)
+                            selected.clear()
+                            selected.add(added.id)
+                            grid.animateScrollToItem(at)
+                        }
+                    },
+                    enabled = !busy,
+                    shapes = IconButtonDefaults.shapes(),
+                ) {
+                    Icon(painterResource(Res.drawable.ic_note_add), contentDescription = stringResource(Res.string.insert_blank_page))
+                }
+                IconButton(
+                    onClick = {
                         extracting = selectedIndices()
                         extractor("$extractName.pdf")
                     },

@@ -1,12 +1,17 @@
 package io.arrufat.trapezist.reader
 
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -77,31 +82,52 @@ internal fun BookmarkNameDialog(naming: Naming, onDone: (String) -> Unit, onDism
     LaunchedEffect(Unit) { focus.requestFocus() }
 }
 
-private val MenuEdits = listOf(
-    BookmarkEdit.Rename to Res.string.rename,
-    BookmarkEdit.MoveUp to Res.string.move_up,
-    BookmarkEdit.MoveDown to Res.string.move_down,
-    BookmarkEdit.Indent to Res.string.indent,
-    BookmarkEdit.Outdent to Res.string.outdent,
-    BookmarkEdit.Remove to Res.string.delete,
+private val BookmarkGroups: List<List<Pair<BookmarkEdit, StringResource>>> = listOf(
+    listOf(BookmarkEdit.Rename to Res.string.rename),
+    listOf(
+        BookmarkEdit.MoveUp to Res.string.move_up,
+        BookmarkEdit.MoveDown to Res.string.move_down,
+        BookmarkEdit.Indent to Res.string.indent,
+        BookmarkEdit.Outdent to Res.string.outdent,
+    ),
+    listOf(BookmarkEdit.Remove to Res.string.delete),
 )
 
 /** The edits bookmark [index] can take, those it can't greyed */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun BookmarkMenu(index: Int, actions: BookmarkActions, expanded: Boolean, onDismiss: () -> Unit) {
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+    DropdownMenuPopup(expanded = expanded, onDismissRequest = onDismiss) {
         val possible by produceState(emptySet<BookmarkEdit>(), index, expanded) {
             if (expanded) value = actions.can(index)
         }
-        for ((edit, label: StringResource) in MenuEdits) {
-            DropdownMenuItem(
-                text = { Text(stringResource(label)) },
-                enabled = edit in possible,
-                onClick = {
-                    onDismiss()
-                    actions.edit(index, edit)
-                },
-            )
+        val groupCount = BookmarkGroups.size
+        BookmarkGroups.forEachIndexed { groupIndex, group ->
+            if (groupIndex > 0) Spacer(Modifier.height(MenuDefaults.GroupSpacing))
+            DropdownMenuGroup(shapes = MenuDefaults.groupShape(groupIndex, groupCount)) {
+                group.forEachIndexed { itemIndex, (edit, label) ->
+                    val enabled = edit in possible
+                    val destructive = edit == BookmarkEdit.Remove
+                    DropdownMenuItem(
+                        onClick = {
+                            onDismiss()
+                            actions.edit(index, edit)
+                        },
+                        text = {
+                            Text(
+                                stringResource(label),
+                                color = if (destructive && enabled) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    androidx.compose.ui.graphics.Color.Unspecified
+                                },
+                            )
+                        },
+                        shape = MenuDefaults.itemShape(itemIndex, group.size).shape,
+                        enabled = enabled,
+                    )
+                }
+            }
         }
     }
 }

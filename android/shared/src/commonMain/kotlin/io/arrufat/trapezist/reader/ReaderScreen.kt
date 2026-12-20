@@ -7,13 +7,16 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,10 +25,17 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -56,18 +66,23 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.ImmersiveBars
 import io.arrufat.trapezist.KeepScreenOn
+import io.arrufat.trapezist.LocalToggleFullscreen
 import io.arrufat.trapezist.Opened
 import io.arrufat.trapezist.WindowLayout
 import io.arrufat.trapezist.core.Annot
+import io.arrufat.trapezist.core.FormDataFormat
 import io.arrufat.trapezist.data.Fit
 import io.arrufat.trapezist.data.Flow
 import io.arrufat.trapezist.data.Position
 import io.arrufat.trapezist.data.Settings
 import io.arrufat.trapezist.data.Spreads
 import io.arrufat.trapezist.navigationBarsAlways
+import io.arrufat.trapezist.rememberOpenDocument
+import io.arrufat.trapezist.rememberPickFile
 import io.arrufat.trapezist.rememberPickImage
 import io.arrufat.trapezist.rememberPrint
 import io.arrufat.trapezist.rememberSaveBytes
+import io.arrufat.trapezist.rememberSaveCopy
 import io.arrufat.trapezist.rememberWindowLayout
 import io.arrufat.trapezist.resources.*
 import io.arrufat.trapezist.statusBarsAlways
@@ -123,6 +138,12 @@ fun Reader(
     /** Runs copy-writing, export, merge, split, compare and signing tools; null where unavailable */
     toolsHost: ToolsHost? = null,
     onToolsClosed: () -> Unit = {},
+    /** Exports PDF form data as FDF or XFDF; null where unavailable */
+    onExportFormData: ((FormDataFormat) -> Unit)? = null,
+    /** Imports PDF form data from FDF or XFDF bytes; null where unavailable */
+    onImportFormData: ((ByteArray) -> Unit)? = null,
+    /** Removes the latest removable certificate signature via ViewerModel */
+    onRemoveLatestSignature: (() -> Unit)? = null,
     /** Text to look for at once, found in the document from Home */
     searchOnOpen: SearchOnOpen? = null,
     onSearchStarted: () -> Unit = {},
@@ -235,8 +256,36 @@ fun Reader(
     val keys = remember { FocusRequester() }
     val typing = search.active || state.goTo || state.display || state.noting != null || state.writing != null ||
         state.editingText != null || state.editingFieldProps != null || state.linkingSelection != null ||
-        state.editingRedactOverlay || state.signing || state.signingPad
+        state.editingRedactOverlay || state.signing || state.signingPad || state.showShortcuts || state.showAbout ||
+        state.exportFormDataDialog
     LaunchedEffect(typing) { if (!typing) keys.requestFocus() }
+
+    val toggleFullscreen = LocalToggleFullscreen.current
+    val importFormFile = rememberPickFile(
+        listOf("application/vnd.fdf", "application/vnd.adobe.xfdf", "application/xml", "text/xml", "*/*"),
+    ) { picked ->
+        if (picked != null) onImportFormData?.invoke(picked.bytes)
+    }
+    val extractPageSaver = rememberSaveCopy { target ->
+        val page = state.pendingExtractPage
+        state.pendingExtractPage = null
+        if (target != null && page != null) state.extractSinglePage(page, target)
+    }
+    val insertPagesPicker = rememberOpenDocument { source ->
+        val at = state.pendingInsertAt
+        state.pendingInsertAt = null
+        if (at != null) state.insertPagesFromPlace(at, source)
+    }
+    val onExportFormAction: (() -> Unit)? = if (onExportFormData != null && state.hasFormFields) {
+        { state.exportFormDataDialog = true }
+    } else {
+        null
+    }
+    val onImportFormAction: (() -> Unit)? = if (onImportFormData != null && state.hasFormFields) {
+        importFormFile
+    } else {
+        null
+    }
 
     val annotRowActions = remember(state) {
         AnnotRowActions(
@@ -254,12 +303,20 @@ fun Reader(
             Modifier
                 .fillMaxSize()
                 .focusRequester(keys)
-                .onKeyEvent { state.onKey(it, onOpen, onSave, onBack) }
+                .onKeyEvent { state.onKey(it, onOpen, onSave, onBack, toggleFullscreen) }
                 .focusable(),
         ) {
-            if (tablet) TabletBar(state, opened, onBack, onOpen, onSave, onSaveCopy)
+            if (tablet) {
+                AnimatedVisibility(
+                    visible = state.chromeVisible,
+                    enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+                    exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+                ) {
+                    TabletBar(state, opened, onBack, onOpen, onSave, onSaveCopy, onExportFormAction, onImportFormAction)
+                }
+            }
             // The top bar took the status bar's room, so the pane doesn't again
-            Row(Modifier.weight(1f).consumeWindowInsets(if (tablet) WindowInsets.statusBarsAlways else WindowInsets(0))) {
+            Row(Modifier.weight(1f).consumeWindowInsets(if (tablet && state.chromeVisible) WindowInsets.statusBarsAlways else WindowInsets(0))) {
                 AnimatedVisibility(
                     visible = wide && state.panel,
                     enter = expandHorizontally(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
@@ -289,7 +346,7 @@ fun Reader(
                     if (tablet) {
                         TabletOverlays(state, settings, bottomInset, onUpdateSettings)
                     } else {
-                        PhoneChrome(state, opened, settings, bottomInset, statusBar, onBack, onOpen, onSave, onSaveCopy, onUpdateSettings)
+                        PhoneChrome(state, opened, settings, bottomInset, statusBar, onBack, onOpen, onSave, onSaveCopy, onExportFormAction, onImportFormAction, onUpdateSettings)
                     }
                     // R3: Main annotation toolbar ALWAYS anchored on the RIGHT, options bar TOP (tablet) / BOTTOM (phone)
                     AnnotationOverlays(
@@ -321,8 +378,24 @@ fun Reader(
             state.share = onShare
             state.pickPicture = pickPicture
             state.saveBytes = saveBytes
+            state.onRemoveLatestSignature = onRemoveLatestSignature
+            state.launchExtractPage = extractPageSaver
+            state.launchInsertPages = insertPagesPicker
         }
-        if (state.cropSheet) CropSheet(document, state.currentPage.value, state.cropBusy, onCrop = state::crop, onDismiss = { if (!state.cropBusy) state.cropSheet = false })
+        if (state.cropSheet) {
+            CropSheet(
+                document,
+                state.cropPage ?: state.currentPage.value,
+                state.cropBusy,
+                onCrop = state::crop,
+                onDismiss = {
+                    if (!state.cropBusy) {
+                        state.cropSheet = false
+                        state.cropPage = null
+                    }
+                },
+            )
+        }
         if (state.confirmingRedactions) ApplyRedactionsDialog(onApply = state::applyRedactions, onDismiss = { state.confirmingRedactions = false })
         if (state.editingRedactOverlay) {
             RedactOverlayTextDialog(
@@ -422,16 +495,30 @@ fun Reader(
             }
             ToolsSheet(
                 opened = state.opened,
-                currentPage = state.currentPage.value,
+                currentPage = state.initialToolPage ?: state.currentPage.value,
                 progress = toolProgress,
                 host = toolsHost,
                 reader = readerTools,
+                initialTool = state.initialTool,
                 onDismiss = {
                     state.tools = false
+                    state.initialTool = null
+                    state.initialToolPage = null
                     onToolsClosed()
                 },
             )
         }
+        if (state.exportFormDataDialog && onExportFormData != null) {
+            ExportFormDataDialog(
+                onExport = { format ->
+                    state.exportFormDataDialog = false
+                    onExportFormData(format)
+                },
+                onDismiss = { state.exportFormDataDialog = false },
+            )
+        }
+        if (state.showShortcuts) ShortcutsDialog(onDismiss = { state.showShortcuts = false })
+        if (state.showAbout) AboutDialog(onDismiss = { state.showAbout = false })
     }
 }
 
@@ -648,6 +735,8 @@ private fun BoxScope.PhoneChrome(
     onOpen: () -> Unit,
     onSave: () -> Unit,
     onSaveCopy: () -> Unit,
+    onExportFormData: (() -> Unit)?,
+    onImportFormData: (() -> Unit)?,
     onUpdateSettings: ((Settings) -> Settings) -> Unit,
 ) {
     val document = opened.document
@@ -676,9 +765,14 @@ private fun BoxScope.PhoneChrome(
     val labels = state.labels
     BackPill(
         label = state.history.lastOrNull()?.let { labels?.getOrNull(it.page) ?: stringResource(Res.string.page_short, it.page + 1) },
+        forwardLabel = state.forwardHistory.lastOrNull()?.let { labels?.getOrNull(it.page) ?: stringResource(Res.string.page_short, it.page + 1) },
         bottom = backPillBottom,
         onBack = state::back,
-        onForget = { state.history.clear() },
+        onForward = state::forward,
+        onForget = {
+            state.history.clear()
+            state.forwardHistory.clear()
+        },
     )
 
     // The page a moment after each turn while the bars are away
@@ -692,7 +786,7 @@ private fun BoxScope.PhoneChrome(
     }
     // Above the way back, when there's one
     val pillBottom by animateDpAsState(
-        if (state.history.isEmpty()) bottomInset + 16.dp else backPillBottom + ToolbarClearance,
+        if (state.history.isEmpty() && state.forwardHistory.isEmpty()) bottomInset + 16.dp else backPillBottom + ToolbarClearance,
         MaterialTheme.motionScheme.defaultSpatialSpec(),
         label = "pagePillBottom",
     )
@@ -768,7 +862,7 @@ private fun BoxScope.PhoneChrome(
                         onSearch = { search.active = true },
                         onDisplay = { state.display = true },
                         onAnnotate = if (document.isPdf) ({ state.annotating = true }) else null,
-                        menu = menuActions(state, onOpen, onSaveCopy),
+                        menu = menuActions(state, onOpen, onSaveCopy, onExportFormData, onImportFormData),
                         modifier = toolbarModifier,
                     )
                 }
@@ -850,6 +944,8 @@ private fun TabletBar(
     onOpen: () -> Unit,
     onSave: () -> Unit,
     onSaveCopy: () -> Unit,
+    onExportFormData: (() -> Unit)?,
+    onImportFormData: (() -> Unit)?,
 ) {
     val document = opened.document
     val search = state.search
@@ -884,13 +980,15 @@ private fun TabletBar(
                     sidebar = state.panel,
                     onSidebar = { state.panel = it },
                     onBack = onBack,
+                    canGoForward = state.canGoForward,
+                    onForward = state::forward,
                     onSave = onSave,
                     onCounter = { state.goTo = true },
                     onZoom = { state.zoomStep(it) },
                     onSearch = { search.active = true },
                     onDisplay = { state.display = true },
                     onAnnotate = if (document.isPdf) ({ state.annotating = true }) else null,
-                    menu = menuActions(state, onOpen, onSaveCopy),
+                    menu = menuActions(state, onOpen, onSaveCopy, onExportFormData, onImportFormData),
                 )
             }
         }
@@ -917,9 +1015,14 @@ private fun BoxScope.TabletOverlays(
     val labels = state.labels
     BackPill(
         label = state.history.lastOrNull()?.let { labels?.getOrNull(it.page) ?: stringResource(Res.string.page_short, it.page + 1) },
+        forwardLabel = state.forwardHistory.lastOrNull()?.let { labels?.getOrNull(it.page) ?: stringResource(Res.string.page_short, it.page + 1) },
         bottom = bottomInset + FloatingToolbarDefaults.ScreenOffset + if (search.showsToolbar) ToolbarClearance else 0.dp,
         onBack = state::back,
-        onForget = { state.history.clear() },
+        onForward = state::forward,
+        onForget = {
+            state.history.clear()
+            state.forwardHistory.clear()
+        },
     )
     ShownSearchToolbar(
         search,
@@ -1010,6 +1113,8 @@ private fun ReaderDialogs(
             showLinks = state.showLinks.takeUnless { document.isReflowable },
             onShowLinks = { state.showLinks = it },
             onRotate = if (document.isReflowable) null else state.rotateBy,
+            zoom = state.zoom.zoom,
+            onResetZoom = { state.zoomStep(1 / state.zoom.zoom) },
             onBookLayout = if (document.isReflowable) {
                 { change ->
                     state.display = false
@@ -1039,18 +1144,62 @@ private fun ReaderDialogs(
 
 /** The more menu's actions, as the document allows them */
 @Composable
-private fun menuActions(state: ReaderState, onOpen: () -> Unit, onSaveCopy: () -> Unit): MenuActions {
+private fun menuActions(
+    state: ReaderState,
+    onOpen: () -> Unit,
+    onSaveCopy: () -> Unit,
+    onExportFormData: (() -> Unit)?,
+    onImportFormData: (() -> Unit)?,
+): MenuActions {
     val document = state.document
     val pdf = document.isPdf
     return MenuActions(
         open = onOpen,
         saveCopy = onSaveCopy.takeIf { pdf },
         share = state.share,
-        organize = state.organize,
-        crop = if (pdf) ({ state.cropSheet = true }) else null,
         print = rememberPrint()?.let { print -> { print(document) } },
+        organize = state.organize,
+        exportFormData = onExportFormData,
+        importFormData = onImportFormData,
         tools = if (state.canRunTools) ({ state.tools = true }) else null,
+        actualSize = { state.zoomStep(1 / state.zoom.zoom) },
         properties = { state.properties = true },
+        shortcuts = { state.showShortcuts = true },
+        about = { state.showAbout = true },
+    )
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ExportFormDataDialog(onExport: (FormDataFormat) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(Res.string.export_form_data_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(Res.string.export_form_data_prompt), style = MaterialTheme.typography.bodyMedium)
+                FilledTonalButton(
+                    onClick = { onExport(FormDataFormat.Fdf) },
+                    shapes = ButtonDefaults.shapes(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(Res.string.form_format_fdf))
+                }
+                FilledTonalButton(
+                    onClick = { onExport(FormDataFormat.Xfdf) },
+                    shapes = ButtonDefaults.shapes(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(Res.string.form_format_xfdf))
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) {
+                Text(stringResource(Res.string.cancel))
+            }
+        },
     )
 }
 
