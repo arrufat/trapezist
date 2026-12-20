@@ -39,12 +39,17 @@ kotlin {
         browser()
     }
 
-    // jniMain: what Android and the desktop JVM share, the JNI bindings
+    // jniMain: what Android and the desktop JVM share, the JNI bindings; skikoMain: what the
+    // desktop JVM and the web share, Skia drawing text
     @OptIn(ExperimentalKotlinGradlePluginApi::class)
     applyDefaultHierarchyTemplate {
         common {
             group("jni") {
                 withCompilations { it.platformType == KotlinPlatformType.jvm || it.platformType == KotlinPlatformType.androidJvm }
+            }
+            group("skiko") {
+                withJvm()
+                withWasmJs()
             }
         }
     }
