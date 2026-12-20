@@ -368,11 +368,6 @@ fn fileDest(path: [:0]const u8) capi.Dest {
 
 // ---- Errors ----
 
-/// With an OutOfMemoryError thrown
-fn outOfMemory(env: Env) void {
-    _ = jni(env, "ThrowNew", .{ J.out_of_memory, "Out of memory" });
-}
-
 fn throwMessage(env: Env, ex: Exception, msg: [*:0]const u8) void {
     const text = cString(env, msg);
     defer dropLocal(env, text);
@@ -1345,25 +1340,17 @@ const Native = struct {
         defer dropLocal(env, text);
         const w = b.wrap;
         const runs = b.runs[0..@intCast(b.n_runs)];
-        var ints: std.ArrayList(c.jint) = .empty;
-        defer ints.deinit(allocator);
-        var fl: std.ArrayList(c.jfloat) = .empty;
-        defer fl.deinit(allocator);
-        for (runs) |r| {
-            const i = styleInts(r);
-            const f = styleFloats(r);
-            ints.appendSlice(allocator, &i) catch {
-                outOfMemory(env);
-                return null;
-            };
-            fl.appendSlice(allocator, &f) catch {
-                outOfMemory(env);
-                return null;
-            };
+        const ints = allocOrThrow(env, c.jint, runs.len * style_ints) orelse return null;
+        defer allocator.free(ints);
+        const fl = allocOrThrow(env, c.jfloat, runs.len * style_floats) orelse return null;
+        defer allocator.free(fl);
+        for (runs, 0..) |r, k| {
+            ints[k * style_ints ..][0..style_ints].* = styleInts(r);
+            fl[k * style_floats ..][0..style_floats].* = styleFloats(r);
         }
-        const run_ints = primitiveArray(env, c.jint, ints.items) orelse return null;
+        const run_ints = primitiveArray(env, c.jint, ints) orelse return null;
         defer dropLocal(env, run_ints);
-        const run_floats = primitiveArray(env, c.jfloat, fl.items) orelse return null;
+        const run_floats = primitiveArray(env, c.jfloat, fl) orelse return null;
         defer dropLocal(env, run_floats);
         const names = objects(env, J.string, runs, struct {
             fn make(e: Env, r: capi.StyleRun) !Object {
@@ -1408,15 +1395,9 @@ const Native = struct {
             throwMessage(env, J.argument_exception, "Style runs don't match");
             return 0;
         }
-        const runs = allocator.alloc(capi.StyleRun, n_runs) catch {
-            outOfMemory(env);
-            return 0;
-        };
+        const runs = allocOrThrow(env, capi.StyleRun, n_runs) orelse return 0;
         defer allocator.free(runs);
-        const names = allocator.alloc(?[:0]u8, n_runs) catch {
-            outOfMemory(env);
-            return 0;
-        };
+        const names = allocOrThrow(env, ?[:0]u8, n_runs) orelse return 0;
         @memset(names, null);
         defer {
             for (names) |n| free(n);
@@ -1424,7 +1405,7 @@ const Native = struct {
         }
         for (runs, names, 0..) |*run, *name, k| {
             name.* = optUtf8At(env, run_names, k) catch {
-                outOfMemory(env);
+                throwStatus(env, .out_of_memory, null, "Out of memory");
                 return 0;
             };
             run.* = styleRun(ints.items[k * style_ints ..][0..style_ints].*, fl.items[k * style_floats ..][0..style_floats].*, if (name.*) |n| n.ptr else null);
@@ -1450,10 +1431,7 @@ const Native = struct {
         defer release(families);
         // Each family's name, then its regular face's file
         const list = cSlice(families, n);
-        const strings = allocator.alloc([*:0]const u8, list.len * 2) catch {
-            outOfMemory(env);
-            return null;
-        };
+        const strings = allocOrThrow(env, [*:0]const u8, list.len * 2) orelse return null;
         defer allocator.free(strings);
         for (list, 0..) |f, i| {
             strings[2 * i] = f.name;
