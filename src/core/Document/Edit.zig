@@ -293,14 +293,13 @@ pub fn editAnnot(self: Edit, page_index: usize, obj_num: i32, fields: Fields, sp
     const annot = try self.findAnnot(page, obj_num);
     if (fields.image) {
         if (try self.annotType(annot) != mc.PDF_ANNOT_STAMP) return self.fail("Not an image");
-        const path = spec.image_path.?;
-        const image: *mc.fz_image = (try self.call(.fz_new_image_from_file, .{path})).?;
+        const image = try self.newImage(spec) orelse return self.fail("Bad image");
         defer mc.fz_drop_image(self.fz, image);
         const size = mupdf.imageSize(image);
         const r = try self.call(.pdf_annot_rect, .{annot});
         if (size.x > 0 and size.y > 0)
             try self.call(.pdf_set_annot_rect, .{ annot, makeRect(r.x0, r.y0, r.x1, r.y0 + (r.x1 - r.x0) * size.y / size.x) });
-        try self.setStampImage(annot, image, path);
+        try self.setStampImage(annot, image, spec.image_path);
     }
     if (fields.rect) try self.call(.pdf_set_annot_rect, .{ annot, spec.rect.? });
     if (fields.font) try self.call(.pdf_set_annot_default_appearance, .{ annot, spec.font.?.name, spec.font.?.size, @as(c_int, 3), &spec.rgb.? });

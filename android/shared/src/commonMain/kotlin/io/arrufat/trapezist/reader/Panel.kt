@@ -44,8 +44,6 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -70,7 +68,6 @@ import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import io.arrufat.trapezist.Tooltip
 import io.arrufat.trapezist.TooltipPosition
 import androidx.compose.material3.rememberBottomSheetState
@@ -623,30 +620,15 @@ private fun SignatureList(content: PanelContent, onJump: (Int) -> Unit, modifier
     }
 
     if (confirmRemove) {
-        AlertDialog(
-            onDismissRequest = { confirmRemove = false },
-            title = { Text(stringResource(Res.string.remove_signature_title)) },
-            text = { Text(stringResource(Res.string.remove_signature_body)) },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        confirmRemove = false
-                        content.onRemoveLatestSignature?.invoke()
-                    },
-                    shapes = ButtonDefaults.shapes(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.error,
-                        contentColor = colors.onError,
-                    ),
-                ) {
-                    Text(stringResource(Res.string.remove))
-                }
+        ConfirmDestructiveDialog(
+            title = Res.string.remove_signature_title,
+            body = Res.string.remove_signature_body,
+            confirm = Res.string.remove,
+            onConfirm = {
+                confirmRemove = false
+                content.onRemoveLatestSignature?.invoke()
             },
-            dismissButton = {
-                TextButton(onClick = { confirmRemove = false }, shapes = ButtonDefaults.shapes()) {
-                    Text(stringResource(Res.string.cancel))
-                }
-            },
+            onDismiss = { confirmRemove = false },
         )
     }
 }

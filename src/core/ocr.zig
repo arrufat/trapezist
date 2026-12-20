@@ -52,10 +52,23 @@ pub const Options = struct {
     area: ?Rect = null,
 };
 
+/// `probeEngine`'s answer: -1 not asked yet, 0 no, 1 yes
+var engine_state: std.atomic.Value(i8) = .init(-1);
+
 /// Whether MuPDF was built with Tesseract: without, it has the device but it fails. Probed
-/// in a bare context, without a store, locks or document handlers
+/// once, then kept
 pub fn engineAvailable() bool {
     if (comptime !built_in) return false;
+    var state = engine_state.load(.acquire);
+    if (state < 0) {
+        state = @intFromBool(probeEngine());
+        engine_state.store(state, .release);
+    }
+    return state == 1;
+}
+
+/// `engineAvailable`, asked in a bare context, without a store, locks or document handlers
+fn probeEngine() bool {
     const fz = mc.fz_new_context_imp(null, null, 1, mupdf.version) orelse return false;
     defer mc.fz_drop_context(fz);
     const target = mupdf.call(fz, .fz_new_device_of_size, .{@as(c_int, @sizeOf(mc.fz_device))}) catch return false;

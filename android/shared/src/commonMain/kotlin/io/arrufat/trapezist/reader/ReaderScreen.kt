@@ -276,14 +276,17 @@ fun Reader(
     ) { picked ->
         if (picked != null) onImportFormData?.invoke(picked.bytes)
     }
+    // The page to extract, or where to insert pages, while a place is chosen
+    var extractingPage by remember { mutableStateOf<Int?>(null) }
     val extractPageSaver = rememberSaveCopy { target ->
-        val page = state.pendingExtractPage
-        state.pendingExtractPage = null
+        val page = extractingPage
+        extractingPage = null
         if (target != null && page != null) state.extractSinglePage(page, target)
     }
+    var insertingAt by remember { mutableStateOf<Int?>(null) }
     val insertPagesPicker = rememberOpenDocument { source ->
-        val at = state.pendingInsertAt
-        state.pendingInsertAt = null
+        val at = insertingAt
+        insertingAt = null
         if (at != null) state.insertPagesFromPlace(at, source)
     }
     val onExportFormAction: (() -> Unit)? = if (onExportFormData != null && state.hasFormFields) {
@@ -307,7 +310,18 @@ fun Reader(
         )
     }
 
-    val panel = state.panelContent()
+    val panel = state.panelContent(
+        onRemoveLatestSignature,
+        onExtractPage = { page ->
+            extractingPage = page
+            extractPageSaver("${document.name}-p${page + 1}.pdf")
+        },
+        onInsertPagesAt = { at ->
+            insertingAt = at
+            insertPagesPicker()
+        },
+    )
+    val menu = menuActions(state, onOpen, onSaveCopy, onShare, toolsHost != null, onExportFormAction, onImportFormAction)
     CompositionLocalProvider(LocalAnnotRowActions provides annotRowActions) {
         Column(
             Modifier
@@ -322,7 +336,7 @@ fun Reader(
                     enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
                     exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
                 ) {
-                    TabletBar(state, opened, onBack, onOpen, onSave, onSaveCopy, onExportFormAction, onImportFormAction)
+                    TabletBar(state, opened, onBack, onSave, menu)
                 }
             }
             // The top bar took the status bar's room, so the pane doesn't again
@@ -356,7 +370,7 @@ fun Reader(
                     if (tablet) {
                         TabletOverlays(state, settings, bottomInset, onUpdateSettings)
                     } else {
-                        PhoneChrome(state, opened, settings, bottomInset, statusBar, onBack, onOpen, onSave, onSaveCopy, onExportFormAction, onImportFormAction, onUpdateSettings)
+                        PhoneChrome(state, opened, settings, bottomInset, statusBar, onBack, onSave, menu, onUpdateSettings)
                     }
                     // R3: Main annotation toolbar ALWAYS anchored on the RIGHT, options bar TOP (tablet) / BOTTOM (phone)
                     AnnotationOverlays(
@@ -390,27 +404,17 @@ fun Reader(
             if (ok) state.platform.notify(savedMessage)
         }
         SideEffect {
-            state.canRunTools = toolsHost != null
-            state.share = onShare
             state.pickPicture = pickPicture
             state.pickAttachment = pickAttachment
             state.saveBytes = saveBytes
-            state.onRemoveLatestSignature = onRemoveLatestSignature
-            state.launchExtractPage = extractPageSaver
-            state.launchInsertPages = insertPagesPicker
         }
-        if (state.cropSheet) {
+        state.cropping?.let { page ->
             CropSheet(
                 document,
-                state.cropPage ?: state.currentPage.value,
+                page,
                 state.cropBusy,
                 onCrop = state::crop,
-                onDismiss = {
-                    if (!state.cropBusy) {
-                        state.cropSheet = false
-                        state.cropPage = null
-                    }
-                },
+                onDismiss = { if (!state.cropBusy) state.cropping = null },
             )
         }
         if (state.confirmingRedactions) ApplyRedactionsDialog(onApply = state::applyRedactions, onDismiss = { state.confirmingRedactions = false })
@@ -498,10 +502,11 @@ fun Reader(
         ReaderDialogs(state, settings, panel, window, sheetPanel = !wide && state.panel, onUpdateSettings) { change ->
             onBookLayout(change, positionOf(list, rows) ?: Position())
         }
-        if (state.tools && toolsHost != null) {
+        val toolsTarget = state.tools
+        if (toolsTarget != null && toolsHost != null) {
             val readerTools = remember(state, settings.ocrLanguage) {
                 ReaderToolsCallbacks(
-                    onCropMargins = { state.cropSheet = true },
+                    onCropMargins = { state.cropping = state.currentPage.value },
                     onJump = { page, y -> state.jump(page, y) },
                     onNumberPages = state::setPageNumbering,
                     onRemoveNumbering = state::removePageNumbering,
@@ -512,15 +517,13 @@ fun Reader(
             }
             ToolsSheet(
                 opened = state.opened,
-                currentPage = state.initialToolPage ?: state.currentPage.value,
+                currentPage = toolsTarget.page ?: state.currentPage.value,
                 progress = toolProgress,
                 host = toolsHost,
                 reader = readerTools,
-                initialTool = state.initialTool,
+                initialTool = toolsTarget.tool,
                 onDismiss = {
-                    state.tools = false
-                    state.initialTool = null
-                    state.initialToolPage = null
+                    state.tools = null
                     onToolsClosed()
                 },
             )
@@ -749,11 +752,8 @@ private fun BoxScope.PhoneChrome(
     bottomInset: Dp,
     statusBar: Dp,
     onBack: () -> Unit,
-    onOpen: () -> Unit,
     onSave: () -> Unit,
-    onSaveCopy: () -> Unit,
-    onExportFormData: (() -> Unit)?,
-    onImportFormData: (() -> Unit)?,
+    menu: MenuActions,
     onUpdateSettings: ((Settings) -> Settings) -> Unit,
 ) {
     val document = opened.document
@@ -882,7 +882,7 @@ private fun BoxScope.PhoneChrome(
                         onSearch = { search.active = true },
                         onDisplay = { state.display = true },
                         onAnnotate = if (document.isPdf) ({ state.annotating = true }) else null,
-                        menu = menuActions(state, onOpen, onSaveCopy, onExportFormData, onImportFormData),
+                        menu = menu,
                         modifier = toolbarModifier,
                     )
                 }
@@ -961,11 +961,8 @@ private fun TabletBar(
     state: ReaderState,
     opened: Opened,
     onBack: () -> Unit,
-    onOpen: () -> Unit,
     onSave: () -> Unit,
-    onSaveCopy: () -> Unit,
-    onExportFormData: (() -> Unit)?,
-    onImportFormData: (() -> Unit)?,
+    menu: MenuActions,
 ) {
     val document = opened.document
     val search = state.search
@@ -1011,7 +1008,7 @@ private fun TabletBar(
                     onSearch = { search.active = true },
                     onDisplay = { state.display = true },
                     onAnnotate = if (document.isPdf) ({ state.annotating = true }) else null,
-                    menu = menuActions(state, onOpen, onSaveCopy, onExportFormData, onImportFormData),
+                    menu = menu,
                 )
             }
         }
@@ -1150,7 +1147,7 @@ private fun ReaderDialogs(
         )
     }
     if (state.properties) {
-        PropertiesSheet(state.opened, onSave = state::setProperties.takeIf { document.isPdf }, onDismiss = { state.properties = false })
+        PropertiesSheet(state, onSave = state::setProperties.takeIf { document.isPdf }, onDismiss = { state.properties = false })
     }
     if (state.goTo) {
         GoToPage(
@@ -1171,6 +1168,8 @@ private fun menuActions(
     state: ReaderState,
     onOpen: () -> Unit,
     onSaveCopy: () -> Unit,
+    onShare: (() -> Unit)?,
+    canRunTools: Boolean,
     onExportFormData: (() -> Unit)?,
     onImportFormData: (() -> Unit)?,
 ): MenuActions {
@@ -1179,12 +1178,12 @@ private fun menuActions(
     return MenuActions(
         open = onOpen,
         saveCopy = onSaveCopy.takeIf { pdf },
-        share = state.share,
+        share = onShare,
         print = rememberPrint()?.let { print -> { print(document) } },
         organize = state.organize,
         exportFormData = onExportFormData,
         importFormData = onImportFormData,
-        tools = if (state.canRunTools) ({ state.tools = true }) else null,
+        tools = if (canRunTools) ({ state.tools = ToolsTarget() }) else null,
         actualSize = { state.zoomStep(1 / state.zoom.zoom) },
         properties = { state.properties = true },
         shortcuts = { state.showShortcuts = true },

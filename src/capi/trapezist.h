@@ -375,12 +375,13 @@ tpz_status tpz_update_free_text(tpz_document *doc, int32_t page, int32_t id, con
                                 int32_t font, float font_size, const float rgb[3]);
 
 /* A picture of a signature from the image file at path, fitted in the box at (x, y), max_w by
- * max_h, keeping its proportions */
+ * max_h, keeping its proportions; every pixel in ink (RGB, 0 to 1) unless ink is NULL */
 tpz_status tpz_add_signature(tpz_document *doc, int32_t page, const char *path, float x, float y,
-                             float max_w, float max_h, int32_t *id);
+                             float max_w, float max_h, const float *ink, int32_t *id);
 /* The same from an image file's len bytes at data, PNG or JPEG, which stay the caller's */
 tpz_status tpz_add_signature_memory(tpz_document *doc, int32_t page, const uint8_t *data, size_t len,
-                                    float x, float y, float max_w, float max_h, int32_t *id);
+                                    float x, float y, float max_w, float max_h, const float *ink,
+                                    int32_t *id);
 /* A picture from an image file's len bytes at data, PNG or JPEG, which stay the caller's, fitted
  * in the box at (x, y), max_w by max_h, keeping its proportions */
 tpz_status tpz_add_image_stamp_memory(tpz_document *doc, int32_t page, const uint8_t *data, size_t len,
@@ -580,8 +581,6 @@ tpz_status tpz_add_field(tpz_document *doc, int32_t page, int32_t kind, float x0
                          float x1, float y1, int32_t join, int32_t *id);
 /* *out is one block for tpz_free */
 tpz_status tpz_field_props(tpz_document *doc, int32_t page, int32_t id, tpz_field_props **out);
-tpz_status tpz_choice_options(tpz_document *doc, int32_t page, int32_t id,
-                              tpz_choice_option **out, int32_t *count);
 tpz_status tpz_set_field_props(tpz_document *doc, int32_t page, int32_t id,
                                const tpz_field_props *props, bool has_options);
 tpz_status tpz_set_choice_value(tpz_document *doc, int32_t page, int32_t id, const char *value);
@@ -711,7 +710,6 @@ tpz_status tpz_remove_recognized_text(tpz_document *doc, const int32_t *pages, i
 
 /* Repair and permission queries */
 bool tpz_needs_repair(tpz_document *doc);
-tpz_status tpz_needs_repair_memory(const uint8_t *data, size_t len, const char *password, bool *out);
 tpz_status tpz_is_unrestricted(const char *path, const char *password, bool *out);
 tpz_status tpz_is_unrestricted_memory(const uint8_t *data, size_t len, const char *password, bool *out);
 

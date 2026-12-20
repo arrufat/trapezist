@@ -29,6 +29,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -127,6 +128,22 @@ internal fun resolvePageScope(
     }
 }
 
+/** Which of [pageCount] pages a tool works on: all, the current one, or a typed range */
+@Stable
+internal class PageScopeState(val pageCount: Int) {
+    var scope by mutableStateOf(PageScope.All)
+    var rangeText by mutableStateOf(wholeRange(pageCount))
+
+    /** Whether the pages chosen are valid, and which, 0-based; null for all when [nullForAll] */
+    fun resolve(currentPage: Int, nullForAll: Boolean) = resolvePageScope(scope, rangeText, currentPage, pageCount, nullForAll)
+}
+
+@Composable
+internal fun rememberPageScope(pageCount: Int) = remember { PageScopeState(pageCount) }
+
+/** Every page of [pageCount], as a range to type over */
+internal fun wholeRange(pageCount: Int) = if (pageCount > 1) "1-$pageCount" else "1"
+
 /** Paper sizes matching GTK `tools.zig` (`papers`), portrait width/height in points */
 enum class PaperSize(val label: StringResource, val width: Float, val height: Float) {
     A4(Res.string.tool_paper_a4, 595.28f, 841.89f),
@@ -158,11 +175,10 @@ internal fun ExportToolView(
 ) {
     val running = progress == ToolProgress.Running
     var format by remember { mutableStateOf(if (document.isPdf) ExportFormat.Png else ExportFormat.Pdf) }
-    var scope by remember { mutableStateOf(PageScope.All) }
-    var rangeText by remember { mutableStateOf(if (document.pageCount > 1) "1-${document.pageCount}" else "1") }
+    val pages = rememberPageScope(document.pageCount)
     var dpi by remember { mutableFloatStateOf(150f) }
 
-    val (pagesValid, resolvedPages) = resolvePageScope(scope, rangeText, currentPage, document.pageCount, nullForAll = true)
+    val (pagesValid, resolvedPages) = pages.resolve(currentPage, nullForAll = true)
 
     Section(Res.string.format) {
         Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
@@ -196,15 +212,7 @@ internal fun ExportToolView(
     }
 
     if (document.pageCount > 1) {
-        PageScopePicker(
-            scope = scope,
-            onScope = { scope = it },
-            rangeText = rangeText,
-            onRangeText = { rangeText = it },
-            pageCount = document.pageCount,
-            valid = pagesValid,
-            enabled = !running,
-        )
+        PageScopePicker(pages, valid = pagesValid, enabled = !running)
     }
 
     ToolStatusBar(progress)
@@ -219,34 +227,46 @@ internal fun ExportToolView(
 }
 
 @Composable
-internal fun PageScopePicker(
-    scope: PageScope,
-    onScope: (PageScope) -> Unit,
+internal fun PageScopePicker(pages: PageScopeState, valid: Boolean, enabled: Boolean = true) {
+    Section(Res.string.tool_pages_scope) {
+        ConnectedChoices(PageScopes, pages.scope) { if (enabled) pages.scope = it }
+        AnimatedVisibility(pages.scope == PageScope.Range, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+            PageRangeField(
+                pages.rangeText,
+                onRangeText = { pages.rangeText = it },
+                pageCount = pages.pageCount,
+                valid = valid,
+                enabled = enabled,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+    }
+}
+
+/** Pages typed as ranges, as `1-3, 5`, saying so when they're not of [pageCount] */
+@Composable
+internal fun PageRangeField(
     rangeText: String,
     onRangeText: (String) -> Unit,
     pageCount: Int,
     valid: Boolean,
-    enabled: Boolean = true,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
 ) {
-    Section(Res.string.tool_pages_scope) {
-        ConnectedChoices(PageScopes, scope) { if (enabled) onScope(it) }
-        AnimatedVisibility(scope == PageScope.Range, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-            OutlinedTextField(
-                value = rangeText,
-                onValueChange = onRangeText,
-                enabled = enabled,
-                singleLine = true,
-                label = { Text(stringResource(Res.string.tool_range_label)) },
-                isError = !valid && rangeText.isNotBlank(),
-                supportingText = if (!valid && rangeText.isNotBlank()) {
-                    { Text(stringResource(Res.string.tool_range_invalid, pageCount)) }
-                } else {
-                    null
-                },
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-            )
-        }
-    }
+    OutlinedTextField(
+        value = rangeText,
+        onValueChange = onRangeText,
+        enabled = enabled,
+        singleLine = true,
+        label = { Text(stringResource(Res.string.tool_range_label)) },
+        isError = !valid && rangeText.isNotBlank(),
+        supportingText = if (!valid && rangeText.isNotBlank()) {
+            { Text(stringResource(Res.string.tool_range_invalid, pageCount)) }
+        } else {
+            null
+        },
+        modifier = modifier.fillMaxWidth(),
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

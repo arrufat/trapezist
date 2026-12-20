@@ -318,7 +318,7 @@ internal fun PageAttachmentSheet(
                     Text(info.description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (info.size > 0L) {
-                    Text(formatAttachmentSize(info.size), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(byteSize(info.size), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -343,10 +343,4 @@ internal fun PageAttachmentSheet(
             }
         }
     }
-}
-
-private fun formatAttachmentSize(bytes: Long): String = when {
-    bytes >= 1024L * 1024L -> "${((bytes * 10L) / (1024L * 1024L)) / 10.0} MB"
-    bytes >= 1024L -> "${(bytes + 512L) / 1024L} KB"
-    else -> "$bytes B"
 }

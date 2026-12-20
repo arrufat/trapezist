@@ -3048,55 +3048,7 @@ pub fn setStampImage(self: *Document, page_index: usize, obj_num: i32, path: [:0
 /// As `setStampImage`, from image file bytes in memory (PNG or JPEG)
 pub fn setStampImageData(self: *Document, page_index: usize, obj_num: i32, data: []const u8) !void {
     if (data.len == 0) return error.AnnotFailed;
-    try self.editStep("Change Image", false, error.AnnotFailed, setStampImageFromData, .{ page_index, obj_num, data });
-    self.edited(page_index);
-}
-
-fn setStampImageFromData(ed: Edit, page_index: usize, obj_num: i32, data: []const u8) Edit.Error!void {
-    const fz = ed.fz;
-    const page = try mupdf.call(fz, .pdf_load_page, .{ ed.pdf, @as(c_int, @intCast(page_index)) }) orelse return mupdf.fail(fz, "No such page");
-    defer mc.pdf_drop_page(fz, page);
-    const annot = mupdf.findAnnot(fz, page, obj_num) orelse return mupdf.fail(fz, "Annotation not found");
-    if (try mupdf.call(fz, .pdf_annot_type, .{annot}) != mc.PDF_ANNOT_STAMP) return mupdf.fail(fz, "Not an image");
-    const buffer = try mupdf.call(fz, .fz_new_buffer_from_copied_data, .{ data.ptr, data.len });
-    defer mc.fz_drop_buffer(fz, buffer);
-    const image = (try mupdf.call(fz, .fz_new_image_from_buffer, .{buffer})) orelse return mupdf.fail(fz, "Bad image");
-    defer mc.fz_drop_image(fz, image);
-    const size = mupdf.imageSize(image);
-    const r = try mupdf.call(fz, .pdf_annot_rect, .{annot});
-    if (size.x > 0 and size.y > 0)
-        try mupdf.call(fz, .pdf_set_annot_rect, .{ annot, mc.fz_rect{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y0 + (r.x1 - r.x0) * size.y / size.x } });
-    try mupdf.call(fz, .pdf_set_annot_stamp_image, .{ annot, image });
-    try mupdf.call(fz, .pdf_update_annot, .{annot});
-    // Preserve rotation if the stamp had /Rotate set
-    const obj = mc.pdf_annot_obj(fz, annot);
-    const deg = try mupdf.call(fz, .pdf_dict_get_real, .{ obj, mupdf.pdfName("Rotate") });
-    if (deg != 0) {
-        if (try mupdf.call(fz, .pdf_annot_stamp_image_obj, .{annot})) |img_obj| {
-            const iw = try mupdf.call(fz, .pdf_dict_get_real, .{ img_obj, mupdf.pdfName("Width") });
-            const ih = try mupdf.call(fz, .pdf_dict_get_real, .{ img_obj, mupdf.pdfName("Height") });
-            const aspect = if (iw > 0 and ih > 0) iw / ih else 1;
-            const cur = try mupdf.call(fz, .pdf_dict_get_rect, .{ obj, mupdf.pdfName("Rect") });
-            const rad = std.math.degreesToRadians(deg);
-            const h = (cur.x1 - cur.x0) / (aspect * @abs(@cos(rad)) + @abs(@sin(rad)));
-            const w = aspect * h;
-            const rot = mc.fz_transform_rect(.{ .x0 = 0, .y0 = 0, .x1 = w, .y1 = h }, mc.fz_rotate(deg));
-            const bw = rot.x1 - rot.x0;
-            const bh = rot.y1 - rot.y0;
-            const cx = (cur.x0 + cur.x1) / 2;
-            const cy = (cur.y0 + cur.y1) / 2;
-            try mupdf.call(fz, .pdf_dict_put_rect, .{ obj, mupdf.pdfName("Rect"), mc.fz_rect{ .x0 = cx - bw / 2, .y0 = cy - bh / 2, .x1 = cx + bw / 2, .y1 = cy + bh / 2 } });
-            const res = (try mupdf.call(fz, .pdf_new_dict, .{ ed.pdf, @as(c_int, 1) })).?;
-            defer mc.pdf_drop_obj(fz, res);
-            const xobjects = try mupdf.call(fz, .pdf_dict_put_dict, .{ res, mupdf.pdfName("XObject"), @as(c_int, 1) });
-            try mupdf.call(fz, .pdf_dict_put, .{ xobjects, mupdf.pdfName("I"), img_obj });
-            var text: [96]u8 = undefined;
-            const content = std.fmt.bufPrint(&text, "q {d} 0 0 {d} 0 0 cm /I Do Q\n", .{ w, h }) catch unreachable;
-            const cbuf = try mupdf.call(fz, .fz_new_buffer_from_copied_data, .{ content.ptr, content.len });
-            defer mc.fz_drop_buffer(fz, cbuf);
-            try mupdf.call(fz, .pdf_set_annot_appearance, .{ annot, "N", null, mc.fz_rotate(deg), mc.fz_rect{ .x0 = 0, .y0 = 0, .x1 = w, .y1 = h }, res, cbuf });
-        }
-    }
+    try self.editAnnot(page_index, obj_num, "Change Image", false, .{ .image = true }, .{ .image_data = data });
 }
 
 /// Icon top-left at the point, kept on the page
@@ -4136,11 +4088,6 @@ pub fn needsRepairOpen(self: *Document) bool {
 pub fn needsRepair(self: *Document, path_z: [:0]const u8, password_z: ?[:0]const u8) !bool {
     const pw = Files.cPassword(password_z);
     return Write.needsRepair(mupdf.context(self.root_ctx), path_z.ptr, pw) catch self.fail(error.OpenFailed);
-}
-
-/// Whether MuPDF had to repair the PDF in `bytes`
-pub fn needsRepairMemory(ctx: *mupdf.Ctx, bytes: []const u8, password_z: ?[:0]const u8) !bool {
-    return Write.needsRepairSource(mupdf.context(ctx), .{ .bytes = bytes }, Files.cPassword(password_z)) catch return error.OpenFailed;
 }
 
 /// No restrictions, or the owner password given; required for `rewrite` to change the

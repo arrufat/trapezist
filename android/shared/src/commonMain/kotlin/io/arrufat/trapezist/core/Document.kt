@@ -236,8 +236,12 @@ abstract class Document : AutoCloseable {
 
     abstract suspend fun fill(page: Int, id: Int, text: String)
 
-    /** [signature]'s picture, fitted in the box at ([x], [y]), [width] by [height] points */
-    abstract suspend fun addSignature(page: Int, signature: Signature, x: Float, y: Float, width: Float, height: Float): Int
+    /**
+     * [signature]'s picture, fitted in the box at ([x], [y]), [width] by [height] points; every
+     * pixel in [ink], 0xRRGGBB, keeping its transparency, or in its own colours if null
+     */
+    suspend fun addSignature(page: Int, signature: Signature, x: Float, y: Float, width: Float, height: Float, ink: Int? = null): Int =
+        addSignature(page, signature, x, y, width, height, ink?.let(::channels))
 
     /** [image] fitted in the box at ([x], [y]); its id */
     abstract suspend fun addImage(page: Int, image: Picture, x: Float, y: Float, maxWidth: Float, maxHeight: Float): Int
@@ -504,6 +508,8 @@ abstract class Document : AutoCloseable {
     protected abstract suspend fun setAnnotStyle(page: Int, id: Int, rgb: FloatArray?, width: Float)
 
     protected abstract suspend fun addRedaction(page: Int, rects: FloatArray, rgb: FloatArray?, text: String, repeat: Boolean): Int
+
+    protected abstract suspend fun addSignature(page: Int, signature: Signature, x: Float, y: Float, width: Float, height: Float, ink: FloatArray?): Int
 
     protected abstract suspend fun insertLinks(page: Int, rects: FloatArray, uri: String)
 

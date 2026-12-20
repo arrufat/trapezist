@@ -233,28 +233,46 @@ internal fun ShapeChoices(
     }
 }
 
-/** As the desktop asks: everything under the marks goes */
+/** Asks before something that can't be undone: [confirm] in the error color, or cancel */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun ApplyRedactionsDialog(onApply: () -> Unit, onDismiss: () -> Unit) {
+internal fun ConfirmDestructiveDialog(
+    title: StringResource,
+    body: StringResource,
+    confirm: StringResource,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    icon: DrawableResource? = null,
+) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(painterResource(Res.drawable.ic_redact), contentDescription = null) },
-        title = { Text(stringResource(Res.string.apply_redactions_title)) },
-        text = { Text(stringResource(Res.string.apply_redactions_body)) },
+        icon = icon?.let { { Icon(painterResource(it), contentDescription = null) } },
+        title = { Text(stringResource(title)) },
+        text = { Text(stringResource(body)) },
         confirmButton = {
             Button(
-                onClick = onApply,
+                onClick = onConfirm,
                 shapes = ButtonDefaults.shapes(),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.error,
                     contentColor = MaterialTheme.colorScheme.onError,
                 ),
-            ) { Text(stringResource(Res.string.apply)) }
+            ) { Text(stringResource(confirm)) }
         },
         dismissButton = { TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text(stringResource(Res.string.cancel)) } },
     )
 }
+
+/** As the desktop asks: everything under the marks goes */
+@Composable
+internal fun ApplyRedactionsDialog(onApply: () -> Unit, onDismiss: () -> Unit) = ConfirmDestructiveDialog(
+    title = Res.string.apply_redactions_title,
+    body = Res.string.apply_redactions_body,
+    confirm = Res.string.apply,
+    onConfirm = onApply,
+    onDismiss = onDismiss,
+    icon = Res.drawable.ic_redact,
+)
 
 /** Dialog to edit the text printed over redacted areas */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)

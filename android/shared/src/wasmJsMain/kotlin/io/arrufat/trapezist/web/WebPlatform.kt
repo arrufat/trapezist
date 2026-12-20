@@ -15,6 +15,7 @@ import io.arrufat.trapezist.core.CompareSummary
 import io.arrufat.trapezist.core.Copy
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.SplitMode
+import io.arrufat.trapezist.core.parts
 import io.arrufat.trapezist.data.JsonStore
 import io.arrufat.trapezist.data.StoreJson
 import io.arrufat.trapezist.data.RecentList
@@ -164,6 +165,7 @@ private object WebDocuments : Documents {
     override suspend fun open(copy: Copy, password: String?, options: Document.Options): Document {
         val bridge = Bridge.get()
         cachedVersion = bridge.version
+        probe(bridge)
         return WebDocument.open(copy as MemoryCopy, password, options)
     }
 
@@ -178,14 +180,34 @@ private object WebDocuments : Documents {
 
     override val appVersion: String get() = cachedVersion
 
-    /** Wasm32-WASI builds without Tesseract OCR or OpenSSL signing */
-    override val ocrAvailable: Boolean = false
+    /** As the module says once loaded; till then as wasm32-wasi builds are, without Tesseract or OpenSSL */
+    override var ocrAvailable: Boolean = false
+        private set
 
-    override suspend fun ocrLanguages(): List<String> = emptyList()
+    override suspend fun ocrLanguages(): List<String> {
+        if (!ocrAvailable) return emptyList()
+        val bridge = Bridge.get()
+        val languages = call { bridge.call("ocrLanguages", jsArrayOf()) } as JsArray<*>
+        return List(languages.length) { (languages[it] as JsString).toString() }
+    }
 
-    override val signingAvailable: Boolean = false
+    override var signingAvailable: Boolean = false
+        private set
 
-    override val recolorAvailable: Boolean = true
+    override var recolorAvailable: Boolean = true
+        private set
+
+    private var probed = false
+
+    /** What the module can do, asked once */
+    private suspend fun probe(bridge: JsTrapezist) {
+        if (probed) return
+        suspend fun ask(method: String) = (call { bridge.call(method, jsArrayOf()) } as JsBoolean).toBoolean()
+        ocrAvailable = ask("ocrAvailable")
+        signingAvailable = ask("signingAvailable")
+        recolorAvailable = ask("recolorAvailable")
+        probed = true
+    }
 
     override suspend fun mergePdfs(copies: List<Copy>, passwords: List<String?>): Copy {
         val bridge = Bridge.get()
@@ -202,29 +224,11 @@ private object WebDocuments : Documents {
     override suspend fun splitPdf(copy: Copy, password: String?, mode: SplitMode): List<Pair<String, Copy>> {
         val bridge = Bridge.get()
         val src = (copy as MemoryCopy).bytes
-        val stem = copy.name.ifBlank { "document" }
         val pw = password?.toJsString()
-        return when (mode) {
-            is SplitMode.Range -> {
-                val out = checkNotNull(call { bridge.call("splitPagesMemory", jsArrayOf(src, pw, ints(mode.pages))) })
-                listOf("$stem-extracted.pdf" to MemoryCopy(out, "$stem-extracted.pdf", "$stem-extracted"))
-            }
-            is SplitMode.EveryN, SplitMode.EachPage -> {
-                val total = (call { bridge.call("memoryPageCount", jsArrayOf(src, pw)) } as JsNumber).toInt()
-                val step = if (mode is SplitMode.EveryN) maxOf(1, mode.count) else 1
-                val label = if (mode is SplitMode.EveryN) "part" else "page"
-                val parts = (total + step - 1) / step
-                val digits = maxOf(1, parts.toString().length)
-                List(parts) { part ->
-                    val start = part * step
-                    val end = minOf(start + step, total)
-                    val pages = IntArray(end - start) { start + it }
-                    val num = (part + 1).toString().padStart(digits, '0')
-                    val name = "$stem-$label-$num"
-                    val out = checkNotNull(call { bridge.call("splitPagesMemory", jsArrayOf(src, pw, ints(pages))) })
-                    "$name.pdf" to MemoryCopy(out, "$name.pdf", name)
-                }
-            }
+        val parts = mode.parts(copy.name) { (call { bridge.call("memoryPageCount", jsArrayOf(src, pw)) } as JsNumber).toInt() }
+        return parts.map { part ->
+            val out = checkNotNull(call { bridge.call("splitPagesMemory", jsArrayOf(src, pw, ints(part.pages))) })
+            "${part.name}.pdf" to MemoryCopy(out, "${part.name}.pdf", part.name)
         }
     }
 

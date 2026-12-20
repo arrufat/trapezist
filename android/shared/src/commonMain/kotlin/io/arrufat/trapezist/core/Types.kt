@@ -221,9 +221,6 @@ class Rewrite(
     /** As the JNI call takes them */
     val flags: Int get() = listOf(flattenAnnots, flattenFields, redrawFields, denyPrint, denyCopy, denyEdit)
         .foldIndexed(0) { i, all, on -> if (on) all or (1 shl i) else all }
-
-    /** True if any extended option beyond the original RewriteOptions is set */
-    val isExtended: Boolean get() = customCompress != null || marks != null || nUp != null || cut != null || poster != null
 }
 
 /** Bookmark edits, in the C API's order */
@@ -342,11 +339,42 @@ enum class ExportFormat(val extension: String, val mimeType: String, val drawn: 
     Odt("odt", "application/vnd.oasis.opendocument.text", false, false),
 }
 
+/**
+ * [pages] of a document [pageCount] pages long, each exported alone by [export], as one zip
+ * whose entries are named [name] and the page's number, padded to the widest
+ */
+inline fun ExportFormat.pagesZip(name: String, pageCount: Int, pages: IntArray, export: (page: Int) -> ByteArray): ByteArray {
+    val digits = maxOf(1, pageCount.toString().length)
+    return Zip.write(pages.map { p -> "$name-${(p + 1).toString().padStart(digits, '0')}.$extension" to export(p) })
+}
+
 /** How to split a PDF into output files */
 sealed interface SplitMode {
     class Range(val pages: IntArray) : SplitMode
     data class EveryN(val count: Int) : SplitMode
     data object EachPage : SplitMode
+}
+
+/** One file of a split: its name, without the extension, and its pages */
+class SplitPart(val name: String, val pages: IntArray)
+
+/**
+ * The files splitting the document [name] makes: one for [SplitMode.Range], else numbered
+ * parts or pages of the [total] pages it reads, padded to the widest
+ */
+inline fun SplitMode.parts(name: String, total: () -> Int): List<SplitPart> {
+    val stem = name.ifBlank { "document" }
+    if (this is SplitMode.Range) return listOf(SplitPart("$stem-extracted", pages))
+    val pageCount = total()
+    val step = if (this is SplitMode.EveryN) maxOf(1, count) else 1
+    val label = if (this is SplitMode.EveryN) "part" else "page"
+    val parts = (pageCount + step - 1) / step
+    val digits = maxOf(1, parts.toString().length)
+    return List(parts) { part ->
+        val start = part * step
+        val end = minOf(start + step, pageCount)
+        SplitPart("$stem-$label-${(part + 1).toString().padStart(digits, '0')}", IntArray(end - start) { start + it })
+    }
 }
 
 /** Summary of textual differences between two PDF versions */

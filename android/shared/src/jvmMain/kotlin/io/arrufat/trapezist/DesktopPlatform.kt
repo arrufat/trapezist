@@ -3,15 +3,10 @@ package io.arrufat.trapezist
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
-import io.arrufat.trapezist.core.CompareResult
 import io.arrufat.trapezist.core.Copy
-import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.FileCopy
-import io.arrufat.trapezist.core.JniDocument
 import io.arrufat.trapezist.core.JniDocuments
-import io.arrufat.trapezist.core.Native
 import io.arrufat.trapezist.core.Signature
-import io.arrufat.trapezist.core.SplitMode
 import io.arrufat.trapezist.data.JsonStore
 import io.arrufat.trapezist.data.RecentList
 import io.arrufat.trapezist.data.Recovery
@@ -203,8 +198,7 @@ private fun moveReplacing(from: File, to: File) {
 }
 
 /** Local files, copied into [copies] for MuPDF to open and checkpoint independently */
-private class DesktopDocuments(private val copies: File) : Documents {
-    override suspend fun setAnnotAuthor(name: String?) = Native.setAnnotAuthor(name)
+private class DesktopDocuments(copies: File) : JniDocuments(copies) {
 
     override suspend fun fetch(place: Place): Copy = withContext(Dispatchers.IO) {
         val source = File(place.key)
@@ -259,14 +253,6 @@ private class DesktopDocuments(private val copies: File) : Documents {
         Unit
     }
 
-    override suspend fun open(copy: Copy, password: String?, options: Document.Options): Document =
-        JniDocument.open(copy as FileCopy, password, options)
-
-    override suspend fun copyOf(key: String, name: String): Copy? = withContext(Dispatchers.IO) {
-        val file = File(key)
-        FileCopy(file, name).takeIf { file.parentFile == copies && file.isFile }?.apply { kept = true }
-    }
-
     override suspend fun sweepCopies(keep: String?) = withContext(Dispatchers.IO) {
         val started = ProcessHandle.current().info().startInstant().map { it.toEpochMilli() }.orElse(System.currentTimeMillis())
         val kept = keep?.let(::File)
@@ -275,30 +261,6 @@ private class DesktopDocuments(private val copies: File) : Documents {
     }
 
     override val maxStore: Long = 256L * 1024L * 1024L
-
-    override val appVersion: String get() = JniDocuments.appVersion
-    override val ocrAvailable: Boolean get() = JniDocuments.ocrAvailable
-    override suspend fun ocrLanguages(): List<String> = JniDocuments.ocrLanguages()
-    override val signingAvailable: Boolean get() = JniDocuments.signingAvailable
-    override val recolorAvailable: Boolean get() = JniDocuments.recolorAvailable
-
-    override suspend fun mergePdfs(copies: List<Copy>, passwords: List<String?>): Copy =
-        JniDocuments.mergePdfs(this.copies, copies, passwords)
-
-    override suspend fun splitPdf(copy: Copy, password: String?, mode: SplitMode): List<Pair<String, Copy>> =
-        JniDocuments.splitPdf(this.copies, copy, password, mode)
-
-    override suspend fun compareAnalyze(oldCopy: Copy, oldPassword: String?, newCopy: Copy, newPassword: String?): CompareResult =
-        JniDocuments.compareAnalyze(oldCopy, oldPassword, newCopy, newPassword)
-
-    override suspend fun compareReport(oldCopy: Copy, oldPassword: String?, newCopy: Copy, newPassword: String?): Copy =
-        JniDocuments.compareReport(this.copies, oldCopy, oldPassword, newCopy, newPassword)
-
-    override suspend fun signPdf(copy: Copy, password: String?, certBytes: ByteArray, certPassword: String, reason: String?, location: String?): Copy =
-        JniDocuments.signPdf(this.copies, copy, password, certBytes, certPassword, reason, location)
-
-    override suspend fun removeLatestSignature(copy: Copy, password: String?): Copy =
-        JniDocuments.removeLatestSignature(this.copies, copy, password)
 }
 
 /** Transparent PNGs in [dir], named for when they were drawn */

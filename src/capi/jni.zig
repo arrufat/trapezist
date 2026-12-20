@@ -277,6 +277,20 @@ fn utf8(env: Env, str: String) ?[:0]u8 {
     return optUtf8(env, str) catch null;
 }
 
+/// The string at `i` of a Java String[], as `optUtf8`
+fn optUtf8At(env: Env, array: c.jobjectArray, i: usize) error{OutOfMemory}!?[:0]u8 {
+    const str = jni(env, "GetObjectArrayElement", .{ array, @as(c.jsize, @intCast(i)) });
+    defer dropLocal(env, str);
+    return optUtf8(env, @ptrCast(str));
+}
+
+/// The string at `i` of a Java String[], as `utf8`
+fn utf8At(env: Env, array: c.jobjectArray, i: usize) ?[:0]u8 {
+    const str = jni(env, "GetObjectArrayElement", .{ array, @as(c.jsize, @intCast(i)) });
+    defer dropLocal(env, str);
+    return utf8(env, @ptrCast(str));
+}
+
 fn free(s: ?[:0]u8) void {
     if (s) |t| allocator.free(t);
 }
@@ -324,6 +338,18 @@ fn throwStatus(env: Env, st: Status, detail: ?[*:0]const u8, fallback: [*:0]cons
         else => throwMessage(env, J.io_exception, msg),
     }
 }
+
+/// Room for the message a call that takes an error buffer leaves when it fails
+const ErrBuf = struct {
+    bytes: [256]u8 = @splat(0),
+
+    /// Whether `st` is ok; if not, throws with the call's message, or `fallback`
+    fn check(self: *const ErrBuf, env: Env, st: Status, fallback: [*:0]const u8) bool {
+        if (st == .ok) return true;
+        throwStatus(env, st, @ptrCast(&self.bytes), fallback);
+        return false;
+    }
+};
 
 /// Whether `st` is ok; if not, throws for a read, with no message of the document's
 fn read(env: Env, st: Status, fallback: [*:0]const u8) bool {
@@ -446,6 +472,13 @@ fn primitiveArray(env: Env, comptime T: type, items: []const T) Return("New" ++ 
     return array;
 }
 
+/// A Java byte array of the `len` bytes at `data`, which a C call returned; frees them
+fn byteArrayOut(env: Env, data: ?[*]u8, len: usize) c.jbyteArray {
+    defer release(data);
+    const bytes: []const c.jbyte = if (data) |d| @as([*]const c.jbyte, @ptrCast(d))[0..len] else &.{};
+    return primitiveArray(env, c.jbyte, bytes);
+}
+
 fn dropLocal(env: Env, ref: Object) void {
     if (ref != null) jni(env, "DeleteLocalRef", .{ref});
 }
@@ -486,11 +519,10 @@ const Native = struct {
             .max_store = if (max_store > 0) @intCast(max_store) else 0,
         };
         var doc: ?*Document = null;
-        var err: [256]u8 = @splat(0);
-        const st = capi.tpz_open_with_options(p.ptr, &options, &doc, &err, err.len);
-        if (st == .ok) return toHandle(doc.?);
-        throwStatus(env, st, @ptrCast(&err), "Can't open this document");
-        return 0;
+        var err: ErrBuf = .{};
+        const st = capi.tpz_open_with_options(p.ptr, &options, &doc, &err.bytes, err.bytes.len);
+        if (!err.check(env, st, "Can't open this document")) return 0;
+        return toHandle(doc.?);
     }
 
     pub fn close(_: Env, _: Class, doc: c.jlong) callconv(.c) void {
@@ -864,11 +896,13 @@ const Native = struct {
         _ = edited(env, capi.tpz_set_text_widget_value(handle(Document, doc), page, id, t.ptr), doc, "Can't fill the field in");
     }
 
-    pub fn addSignature(env: Env, _: Class, doc: c.jlong, page: c.jint, path: String, x: c.jfloat, y: c.jfloat, max_w: c.jfloat, max_h: c.jfloat) callconv(.c) c.jint {
+    /// ink: null for the picture's own colours
+    pub fn addSignature(env: Env, _: Class, doc: c.jlong, page: c.jint, path: String, x: c.jfloat, y: c.jfloat, max_w: c.jfloat, max_h: c.jfloat, ink: c.jfloatArray) callconv(.c) c.jint {
+        const col = optRgb(env, ink) catch return 0;
         const p = utf8(env, path) orelse return 0;
         defer free(p);
         var id: i32 = 0;
-        _ = edited(env, capi.tpz_add_signature(handle(Document, doc), page, p.ptr, x, y, max_w, max_h, &id), doc, "Can't add the signature");
+        _ = edited(env, capi.tpz_add_signature(handle(Document, doc), page, p.ptr, x, y, max_w, max_h, if (col) |*k| k else null, &id), doc, "Can't add the signature");
         return id;
     }
 
@@ -890,19 +924,6 @@ const Native = struct {
         const col = rgb(env, color) orelse return 0;
         var id: i32 = 0;
         _ = edited(env, capi.tpz_add_shape(handle(Document, doc), page, shape, ax, ay, bx, by, &col, width, &id), doc, "Can't draw the shape");
-        return id;
-    }
-
-    /// rects: x0, y0, x1, y1 each; rgb null for black
-    pub fn addRedaction(env: Env, _: Class, doc: c.jlong, page: c.jint, quads: c.jfloatArray, color: c.jfloatArray, text: String) callconv(.c) c.jint {
-        const col = optRgb(env, color) catch return 0;
-        const t = optUtf8(env, text) catch return 0;
-        defer free(t);
-        const r = rectElements(env, quads) orelse return 0;
-        defer r.release(env);
-        var id: i32 = 0;
-        const st = capi.tpz_add_redaction(handle(Document, doc), page, rects(r), @divExact(r.len(), 4), if (col) |*k| k else null, ptr(t), &id);
-        _ = edited(env, st, doc, "Can't mark for redaction");
         return id;
     }
 
@@ -968,36 +989,6 @@ const Native = struct {
         const list = Elements(c.jint).get(env, pages) orelse return;
         defer list.release(env);
         _ = edited(env, capi.tpz_extract_pages(handle(Document, doc), list.ptr(), list.len(), p.ptr), doc, "Can't write the pages");
-    }
-
-    /// flags: 1 flatten annotations, 2 flatten fields, 4 redraw fields, 8 deny printing,
-    /// 16 deny copying, 32 deny editing. Throws with MuPDF's message on failure
-    pub fn rewrite(env: Env, _: Class, src: String, password: String, dst: String, compress: c.jint, flags: c.jint, mode: c.jint, user: String, owner: String) callconv(.c) void {
-        const s = utf8(env, src) orelse return;
-        defer free(s);
-        const d = utf8(env, dst) orelse return;
-        defer free(d);
-        const pw = optUtf8(env, password) catch return;
-        defer freeSecret(pw);
-        const u = optUtf8(env, user) catch return;
-        defer freeSecret(u);
-        const o = optUtf8(env, owner) catch return;
-        defer freeSecret(o);
-        const opts: capi.RewriteOptions = .{
-            .compress = compress,
-            .flatten_annots = flags & 1 != 0,
-            .flatten_fields = flags & 2 != 0,
-            .redraw_fields = flags & 4 != 0,
-            .password = mode,
-            .user_password = ptr(u),
-            .owner_password = ptr(o),
-            .deny_print = flags & 8 != 0,
-            .deny_copy = flags & 16 != 0,
-            .deny_edit = flags & 32 != 0,
-        };
-        var err: [256]u8 = @splat(0);
-        const st = capi.tpz_rewrite(s.ptr, ptr(pw), d.ptr, &opts, &err, err.len);
-        if (st != .ok) throwStatus(env, st, @ptrCast(&err), "Can't write the PDF");
     }
 
     // ---- Undo and saving ----
@@ -1134,9 +1125,7 @@ const Native = struct {
         var data: ?[*]u8 = null;
         var len: usize = 0;
         if (!edited(env, capi.tpz_copy_annot(handle(Document, doc), page, id, &data, &len), doc, "Can't copy annotation")) return null;
-        defer release(data);
-        const bytes: []const c.jbyte = if (data) |d| @as([*]const c.jbyte, @ptrCast(d))[0..len] else &.{};
-        return primitiveArray(env, c.jbyte, bytes);
+        return byteArrayOut(env, data, len);
     }
 
     pub fn pasteAnnot(env: Env, _: Class, doc: c.jlong, page: c.jint, data: c.jbyteArray, has_pos: c.jboolean, x: c.jfloat, y: c.jfloat) callconv(.c) c.jint {
@@ -1232,12 +1221,8 @@ const Native = struct {
                 opt_vals = allocOrThrow(env, []u8, count) orelse return;
                 c_opts = allocOrThrow(env, capi.ChoiceOption, count) orelse return;
                 for (0..count) |idx| {
-                    const jl = jni(env, "GetObjectArrayElement", .{ option_labels, @as(c.jsize, @intCast(idx)) });
-                    defer dropLocal(env, jl);
-                    const jv = jni(env, "GetObjectArrayElement", .{ option_values, @as(c.jsize, @intCast(idx)) });
-                    defer dropLocal(env, jv);
-                    const sl = utf8(env, @ptrCast(jl)) orelse return;
-                    const sv = utf8(env, @ptrCast(jv)) orelse {
+                    const sl = utf8At(env, option_labels, idx) orelse return;
+                    const sv = utf8At(env, option_values, idx) orelse {
                         free(sl);
                         return;
                     };
@@ -1277,9 +1262,7 @@ const Native = struct {
         var data: ?[*]u8 = null;
         var len: usize = 0;
         if (!edited(env, capi.tpz_export_form_data(handle(Document, doc), format, n.ptr, &data, &len), doc, "Can't export form data")) return null;
-        defer release(data);
-        const bytes: []const c.jbyte = if (data) |d| @as([*]const c.jbyte, @ptrCast(d))[0..len] else &.{};
-        return primitiveArray(env, c.jbyte, bytes);
+        return byteArrayOut(env, data, len);
     }
 
     pub fn importFormData(env: Env, _: Class, doc: c.jlong, data: c.jbyteArray) callconv(.c) c.jint {
@@ -1340,9 +1323,8 @@ const Native = struct {
         var len: usize = 0;
         var is_jpeg: bool = false;
         if (!read(env, capi.tpz_extract_image(handle(Document, doc), page, x, y, &data, &len, &is_jpeg), "Can't extract image")) return null;
-        defer release(data);
-        const d = data orelse return null;
-        const arr = primitiveArray(env, c.jbyte, @as([*]const c.jbyte, @ptrCast(d))[0..len]) orelse return null;
+        if (data == null) return null;
+        const arr = byteArrayOut(env, data, len) orelse return null;
         defer dropLocal(env, arr);
         return new(env, J.extracted_image, J.extracted_image_new, .{ arr, jbool(is_jpeg) });
     }
@@ -1351,9 +1333,7 @@ const Native = struct {
         var data: ?[*]u8 = null;
         var len: usize = 0;
         if (!edited(env, capi.tpz_render_area_png(handle(Document, doc), page, x0, y0, x1, y1, scale, &data, &len), doc, "Can't render area")) return null;
-        defer release(data);
-        const bytes: []const c.jbyte = if (data) |d| @as([*]const c.jbyte, @ptrCast(d))[0..len] else &.{};
-        return primitiveArray(env, c.jbyte, bytes);
+        return byteArrayOut(env, data, len);
     }
 
     pub fn pageNumbering(env: Env, _: Class, doc: c.jlong, page: c.jint) callconv(.c) Object {
@@ -1416,9 +1396,7 @@ const Native = struct {
         var data: ?[*]u8 = null;
         var len: usize = 0;
         if (!edited(env, capi.tpz_attachment_data(handle(Document, doc), page, index_or_obj_num, &data, &len), doc, "Can't read attachment")) return null;
-        defer release(data);
-        const bytes: []const c.jbyte = if (data) |d| @as([*]const c.jbyte, @ptrCast(d))[0..len] else &.{};
-        return primitiveArray(env, c.jbyte, bytes);
+        return byteArrayOut(env, data, len);
     }
 
     pub fn addAttachment(env: Env, _: Class, doc: c.jlong, name: String, data: c.jbyteArray) callconv(.c) void {
@@ -1501,6 +1479,8 @@ const Native = struct {
         return jbool(out);
     }
 
+    /// flags: 1 flatten annotations, 2 flatten fields, 4 redraw fields, 8 deny printing,
+    /// 16 deny copying, 32 deny editing. Throws with MuPDF's message on failure
     pub fn rewriteEx(
         env: Env,
         _: Class,
@@ -1593,9 +1573,9 @@ const Native = struct {
             .has_poster = bool_flags & (1 << 13) != 0,
             .poster_marks = bool_flags & (1 << 14) != 0,
         };
-        var err: [256]u8 = @splat(0);
-        const st = capi.tpz_rewrite_ex(s.ptr, ptr(pw), d.ptr, &opts, &err, err.len);
-        if (st != .ok) throwStatus(env, st, @ptrCast(&err), "Can't write the PDF");
+        var err: ErrBuf = .{};
+        const st = capi.tpz_rewrite_ex(s.ptr, ptr(pw), d.ptr, &opts, &err.bytes, err.bytes.len);
+        _ = err.check(env, st, "Can't write the PDF");
     }
 
     pub fn merge(env: Env, _: Class, paths: c.jobjectArray, passwords: c.jobjectArray, dst: String) callconv(.c) void {
@@ -1625,27 +1605,20 @@ const Native = struct {
         };
         const pw_len: usize = if (passwords != null) @intCast(jni(env, "GetArrayLength", .{passwords})) else 0;
         for (0..n) |idx| {
-            const jp = jni(env, "GetObjectArrayElement", .{ paths, @as(c.jsize, @intCast(idx)) });
-            defer dropLocal(env, jp);
-            const sp = utf8(env, @ptrCast(jp)) orelse return;
-            var spw: ?[:0]u8 = null;
-            if (idx < pw_len) {
-                const jpw = jni(env, "GetObjectArrayElement", .{ passwords, @as(c.jsize, @intCast(idx)) });
-                defer dropLocal(env, jpw);
-                spw = optUtf8(env, @ptrCast(jpw)) catch {
-                    free(sp);
-                    return;
-                };
-            }
+            const sp = utf8At(env, paths, idx) orelse return;
+            const spw = if (idx < pw_len) optUtf8At(env, passwords, idx) catch {
+                free(sp);
+                return;
+            } else null;
             owned_paths[idx] = sp;
             owned_pws[idx] = spw;
             c_paths[idx] = sp.ptr;
             c_pws[idx] = ptr(spw);
             made += 1;
         }
-        var err: [256]u8 = @splat(0);
-        const st = capi.tpz_merge(c_paths.ptr, c_pws.ptr, @intCast(n), d.ptr, &err, err.len);
-        if (st != .ok) throwStatus(env, st, @ptrCast(&err), "Can't merge PDFs");
+        var err: ErrBuf = .{};
+        const st = capi.tpz_merge(c_paths.ptr, c_pws.ptr, @intCast(n), d.ptr, &err.bytes, err.bytes.len);
+        _ = err.check(env, st, "Can't merge PDFs");
     }
 
     pub fn splitPages(env: Env, _: Class, src: String, password: String, pages: c.jintArray, dst: String) callconv(.c) void {
@@ -1657,9 +1630,9 @@ const Native = struct {
         defer free(d);
         const list = Elements(c.jint).get(env, pages) orelse return;
         defer list.release(env);
-        var err: [256]u8 = @splat(0);
-        const st = capi.tpz_split_pages(s.ptr, ptr(pw), list.ptr(), list.len(), d.ptr, &err, err.len);
-        if (st != .ok) throwStatus(env, st, @ptrCast(&err), "Can't split PDF");
+        var err: ErrBuf = .{};
+        const st = capi.tpz_split_pages(s.ptr, ptr(pw), list.ptr(), list.len(), d.ptr, &err.bytes, err.bytes.len);
+        _ = err.check(env, st, "Can't split PDF");
     }
 
     pub fn filePageCount(env: Env, _: Class, src: String, password: String) callconv(.c) c.jint {
@@ -1668,12 +1641,9 @@ const Native = struct {
         const pw = optUtf8(env, password) catch return 0;
         defer freeSecret(pw);
         var count: i32 = 0;
-        var err: [256]u8 = @splat(0);
-        const st = capi.tpz_file_page_count(s.ptr, ptr(pw), &count, &err, err.len);
-        if (st != .ok) {
-            throwStatus(env, st, @ptrCast(&err), "Can't open PDF");
-            return 0;
-        }
+        var err: ErrBuf = .{};
+        const st = capi.tpz_file_page_count(s.ptr, ptr(pw), &count, &err.bytes, err.bytes.len);
+        if (!err.check(env, st, "Can't open PDF")) return 0;
         return count;
     }
 
@@ -1691,9 +1661,7 @@ const Native = struct {
         var data: ?[*]u8 = null;
         var len: usize = 0;
         if (!edited(env, capi.tpz_export_memory(handle(Document, doc), format, list.ptr(), list.len(), dpi, &data, &len), doc, "Can't export document")) return null;
-        defer release(data);
-        const bytes: []const c.jbyte = if (data) |d| @as([*]const c.jbyte, @ptrCast(d))[0..len] else &.{};
-        return primitiveArray(env, c.jbyte, bytes);
+        return byteArrayOut(env, data, len);
     }
 
     pub fn compareAnalyze(env: Env, _: Class, old_path: String, old_password: String, new_path: String, new_password: String) callconv(.c) Object {
@@ -1706,12 +1674,9 @@ const Native = struct {
         const npw = optUtf8(env, new_password) catch return null;
         defer freeSecret(npw);
         var res: ?*capi.CompareResult = null;
-        var err: [256]u8 = @splat(0);
-        const st = capi.tpz_compare_analyze(op.ptr, ptr(opw), np.ptr, ptr(npw), &res, &err, err.len);
-        if (st != .ok) {
-            throwStatus(env, st, @ptrCast(&err), "Can't compare PDFs");
-            return null;
-        }
+        var err: ErrBuf = .{};
+        const st = capi.tpz_compare_analyze(op.ptr, ptr(opw), np.ptr, ptr(npw), &res, &err.bytes, err.bytes.len);
+        if (!err.check(env, st, "Can't compare PDFs")) return null;
         defer release(res);
         const r = res orelse return null;
         const changes = objects(env, J.compare_change, cSlice(r.changes, r.change_count), struct {
@@ -1736,9 +1701,9 @@ const Native = struct {
         defer freeSecret(npw);
         const d = utf8(env, dst) orelse return;
         defer free(d);
-        var err: [256]u8 = @splat(0);
-        const st = capi.tpz_compare_report(op.ptr, ptr(opw), np.ptr, ptr(npw), d.ptr, &err, err.len);
-        if (st != .ok) throwStatus(env, st, @ptrCast(&err), "Can't write comparison report");
+        var err: ErrBuf = .{};
+        const st = capi.tpz_compare_report(op.ptr, ptr(opw), np.ptr, ptr(npw), d.ptr, &err.bytes, err.bytes.len);
+        _ = err.check(env, st, "Can't write comparison report");
     }
 
     pub fn signDocument(env: Env, _: Class, src: String, password: String, cert_bytes: c.jbyteArray, cert_password: String, reason: String, location: String, dst: String) callconv(.c) void {
@@ -1756,9 +1721,9 @@ const Native = struct {
         defer free(d);
         const cb = Elements(c.jbyte).get(env, cert_bytes) orelse return;
         defer cb.release(env);
-        var err: [256]u8 = @splat(0);
-        const st: Status = if (cb.items.len == 0) .invalid_argument else capi.tpz_sign_document(s.ptr, ptr(pw), @ptrCast(cb.items.ptr), cb.items.len, ptr(cpw), ptr(r), ptr(l), d.ptr, &err, err.len);
-        if (st != .ok) throwStatus(env, st, @ptrCast(&err), "Can't sign PDF");
+        var err: ErrBuf = .{};
+        const st: Status = if (cb.items.len == 0) .invalid_argument else capi.tpz_sign_document(s.ptr, ptr(pw), @ptrCast(cb.items.ptr), cb.items.len, ptr(cpw), ptr(r), ptr(l), d.ptr, &err.bytes, err.bytes.len);
+        _ = err.check(env, st, "Can't sign PDF");
     }
 
     pub fn removeLatestSignature(env: Env, _: Class, src: String, password: String, dst: String) callconv(.c) void {
@@ -1768,9 +1733,9 @@ const Native = struct {
         defer freeSecret(pw);
         const d = utf8(env, dst) orelse return;
         defer free(d);
-        var err: [256]u8 = @splat(0);
-        const st = capi.tpz_remove_latest_signature(s.ptr, ptr(pw), d.ptr, &err, err.len);
-        if (st != .ok) throwStatus(env, st, @ptrCast(&err), "Can't remove signature");
+        var err: ErrBuf = .{};
+        const st = capi.tpz_remove_latest_signature(s.ptr, ptr(pw), d.ptr, &err.bytes, err.bytes.len);
+        _ = err.check(env, st, "Can't remove signature");
     }
 };
 

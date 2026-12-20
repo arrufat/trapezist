@@ -54,7 +54,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import io.arrufat.trapezist.Tooltip
 import io.arrufat.trapezist.TooltipPosition
@@ -98,7 +97,8 @@ import io.arrufat.trapezist.documentBounds
 import io.arrufat.trapezist.reader.AboutDialog
 import io.arrufat.trapezist.reader.Choice
 import io.arrufat.trapezist.reader.ConnectedChoices
-import io.arrufat.trapezist.reader.SearchOptionsPopup
+import io.arrufat.trapezist.reader.BarTextFieldColors
+import io.arrufat.trapezist.reader.SearchOptionsMenu
 import io.arrufat.trapezist.reader.ShortcutsDialog
 import io.arrufat.trapezist.rememberWindowLayout
 import io.arrufat.trapezist.resources.*
@@ -615,14 +615,7 @@ private fun RecentSearch(
                     placeholder = { Text(stringResource(if (inText) Res.string.search_recent_text else Res.string.search_recents)) },
                     isError = status?.invalidRegex == true,
                     singleLine = true,
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        errorContainerColor = Color.Transparent,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                        errorIndicatorColor = Color.Transparent,
-                    ),
+                    colors = BarTextFieldColors,
                     modifier = Modifier.weight(1f).focusRequester(focus),
                 )
                 if (inText) SearchOptionsMenu(options, onOptions)
@@ -632,26 +625,6 @@ private fun RecentSearch(
             }
             if (status != null) FullTextStatus(status)
         }
-    }
-}
-
-/** Matching case, whole words, ignoring accents, and regular expression, as in a document */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun SearchOptionsMenu(options: SearchOptions, onOptions: (SearchOptions) -> Unit) {
-    var menu by remember { mutableStateOf(false) }
-    Box(Modifier.padding(end = 4.dp)) {
-        Tooltip(Res.string.search_options, TooltipPosition.Below, enabled = !menu) {
-            IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
-                Icon(painterResource(Res.drawable.ic_tune), contentDescription = stringResource(Res.string.search_options))
-            }
-        }
-        SearchOptionsPopup(
-            expanded = menu,
-            options = options,
-            onOptions = onOptions,
-            onDismiss = { menu = false },
-        )
     }
 }
 

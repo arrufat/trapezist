@@ -83,6 +83,9 @@ internal class DrawSession(
     var marked: Pair<Offset, Offset>? = null,
 )
 
+/** What the PDF tools sheet opens on: a [tool] at a [page] (as "Number from here"), or its list at the page read */
+internal class ToolsTarget(val tool: ToolId? = null, val page: Int? = null)
+
 /** What a reader's owner does for it */
 internal class ReaderActions(
     val onUpdateSettings: ((Settings) -> Settings) -> Unit,
@@ -352,10 +355,8 @@ internal class ReaderState(
 
     var properties by mutableStateOf(false)
 
-    /** The PDF tools sheet, with optional direct tool/page target (e.g. "Number from here") */
-    var tools by mutableStateOf(false)
-    var initialTool by mutableStateOf<ToolId?>(null)
-    var initialToolPage by mutableStateOf<Int?>(null)
+    /** The PDF tools sheet when open, with what it opens on */
+    var tools by mutableStateOf<ToolsTarget?>(null)
 
     /** Keyboard shortcuts, About, and Form Data Export dialogs */
     var showShortcuts by mutableStateOf(false)
@@ -367,21 +368,6 @@ internal class ReaderState(
 
     /** Certificate signatures in the open PDF */
     var signatures by mutableStateOf<List<SignatureInfo>>(emptyList())
-
-    /** Removes the latest removable certificate signature via ViewerModel */
-    var onRemoveLatestSignature by mutableStateOf<(() -> Unit)?>(null)
-
-    /** Pending single-page extract/insert from thumbnail context menu */
-    var pendingExtractPage by mutableStateOf<Int?>(null)
-    var launchExtractPage: (name: String) -> Unit = {}
-    var pendingInsertAt by mutableStateOf<Int?>(null)
-    var launchInsertPages: () -> Unit = {}
-
-    /** Whether this reader offers the PDF tools */
-    var canRunTools by mutableStateOf(false)
-
-    /** Sends the document to another app; null where it can't */
-    var share by mutableStateOf<(() -> Unit)?>(null)
 
     /** Turns the view clockwise by as many degrees, a multiple of 90; the pages stay as they are */
     var rotateBy: (Int) -> Unit = {}
@@ -445,6 +431,22 @@ internal class ReaderState(
 
     /** A failed edit's message, or that it couldn't be made */
     private suspend fun notifyFailed(e: IOException) = platform.notify(e.message ?: getString(Res.string.cant_edit))
+
+    /** Does [block], saying why if it fails, then [after] unless it was cancelled */
+    private fun attempt(after: () -> Unit = {}, block: suspend () -> Unit) {
+        scope.launch {
+            try {
+                block()
+            } catch (e: IOException) {
+                notifyFailed(e)
+            }
+            after()
+        }
+    }
+
+    /** Puts the picture [bytes] on the clipboard, saying whether it could */
+    private suspend fun copyImage(bytes: ByteArray) =
+        platform.notify(getString(if (platform.copyImageToClipboard(bytes)) Res.string.image_copied else Res.string.copy_image_unsupported))
 
     /** [block] alone with the document, saying why if it fails; whether it went through */
     suspend fun tryEdit(block: suspend () -> Unit): Boolean = try {
@@ -770,25 +772,8 @@ internal class ReaderState(
             editPage(done.page) {
                 val (x0, y0, x1, y1) = done.box
                 if (done.id == 0) {
-                    val original = done.signature!!
-                    val tintColor = settings.signatureInk.color
-                    val signatures = platform.signatures
-                    if (tintColor != null && signatures != null) {
-                        val source = signatures.picture(original)
-                        val tinted = source?.let { tintSignatureBitmap(it, tintColor) }
-                        val temp = tinted?.let { signatures.save(it) }
-                        if (temp != null) {
-                            try {
-                                document.addSignature(done.page, temp, x0, y0, x1 - x0, y1 - y0)
-                            } finally {
-                                if (temp.key != original.key) signatures.delete(temp)
-                            }
-                        } else {
-                            document.addSignature(done.page, original, x0, y0, x1 - x0, y1 - y0)
-                        }
-                    } else {
-                        document.addSignature(done.page, original, x0, y0, x1 - x0, y1 - y0)
-                    }
+                    val ink = settings.signatureInk.color?.and(0xFFFFFF)
+                    document.addSignature(done.page, done.signature!!, x0, y0, x1 - x0, y1 - y0, ink = ink)
                 } else {
                     document.reframe(done.page, done.id, done.from, done.box)
                 }
@@ -1016,27 +1001,40 @@ internal class ReaderState(
         noting = listed.annot.noting(listed.page)
     }
 
-    private fun openAttachmentAnnot(page: Int, annotId: Int) {
+    private fun openAttachmentAnnot(page: Int, annotId: Int) = attempt {
+        val info = document.attachments().firstOrNull { it.page == page && it.indexOrObjNum == annotId }
+            ?: AttachmentInfo("", "", 0L, page, annotId)
+        viewingAttachment = PageAttachmentViewing(page, annotId, info)
+    }
+
+    fun savePageAttachment(viewing: PageAttachmentViewing) = saveAttachment(viewing.info)
+
+    /** Asks where to save [info]'s file, then saves it there */
+    fun saveAttachment(info: AttachmentInfo) = attempt {
+        val bytes = document.attachmentData(info)
+        val fileName = info.name.ifBlank { "${document.name}-attachment" }
+        saveBytes(fileName, "application/octet-stream", bytes)
+    }
+
+    /** Attaches the file [name], its [bytes], to the document as a whole */
+    fun addAttachment(name: String, bytes: ByteArray) {
         scope.launch {
-            try {
-                val info = document.attachments().firstOrNull { it.page == page && it.indexOrObjNum == annotId }
-                    ?: AttachmentInfo("", "", 0L, page, annotId)
-                viewingAttachment = PageAttachmentViewing(page, annotId, info)
-            } catch (e: IOException) {
-                notifyFailed(e)
+            val added = tryEdit {
+                document.addAttachment(name, bytes)
+                opened.edits.apply(Changed(null))
             }
+            if (added) platform.notify(getString(Res.string.attachment_added))
         }
     }
 
-    fun savePageAttachment(viewing: PageAttachmentViewing) {
+    /** Takes [info]'s file out of the document, from its page if it's on one */
+    fun removeAttachment(info: AttachmentInfo) {
         scope.launch {
-            try {
-                val bytes = document.attachmentData(viewing.info)
-                val fileName = viewing.info.name.ifBlank { "${document.name}-attachment" }
-                saveBytes(fileName, "application/octet-stream", bytes)
-            } catch (e: IOException) {
-                notifyFailed(e)
+            val removed = tryEdit {
+                document.removeAttachment(info)
+                opened.edits.apply(Changed(info.page.takeIf { it >= 0 }))
             }
+            if (removed) platform.notify(getString(Res.string.attachment_removed))
         }
     }
 
@@ -1060,32 +1058,16 @@ internal class ReaderState(
         }
     }
 
-    fun copyAreaImage(area: AreaSelection) {
-        scope.launch {
-            try {
-                val png = document.renderAreaPng(area.page, area.box[0], area.box[1], area.box[2], area.box[3], 2f)
-                if (platform.copyImageToClipboard(png)) {
-                    platform.notify(getString(Res.string.image_copied))
-                } else {
-                    platform.notify(getString(Res.string.copy_image_unsupported))
-                }
-            } catch (e: IOException) {
-                notifyFailed(e)
-            }
-            areaSelection = null
-        }
+    /** [area] as a PNG picture at twice its size */
+    private suspend fun areaPng(area: AreaSelection) =
+        document.renderAreaPng(area.page, area.box[0], area.box[1], area.box[2], area.box[3], 2f)
+
+    fun copyAreaImage(area: AreaSelection) = attempt(after = { areaSelection = null }) {
+        copyImage(areaPng(area))
     }
 
-    fun saveAreaImage(area: AreaSelection) {
-        scope.launch {
-            try {
-                val png = document.renderAreaPng(area.page, area.box[0], area.box[1], area.box[2], area.box[3], 2f)
-                saveBytes("${document.name}-p${area.page + 1}.png", "image/png", png)
-            } catch (e: IOException) {
-                notifyFailed(e)
-            }
-            areaSelection = null
-        }
+    fun saveAreaImage(area: AreaSelection) = attempt(after = { areaSelection = null }) {
+        saveBytes("${document.name}-p${area.page + 1}.png", "image/png", areaPng(area))
     }
 
     fun redactArea(area: AreaSelection) {
@@ -1095,65 +1077,30 @@ internal class ReaderState(
         }
     }
 
-    fun copyTableAt(page: Int, x: Float, y: Float) {
-        scope.launch {
-            try {
-                val tsv = document.tableAt(page, x, y, csv = false)
-                if (!tsv.isNullOrBlank()) {
-                    platform.copyText(document.name, tsv)
-                    platform.notify(getString(Res.string.table_copied))
-                }
-            } catch (e: IOException) {
-                notifyFailed(e)
-            }
+    fun copyTableAt(page: Int, x: Float, y: Float) = attempt {
+        val tsv = document.tableAt(page, x, y, csv = false)
+        if (!tsv.isNullOrBlank()) {
+            platform.copyText(document.name, tsv)
+            platform.notify(getString(Res.string.table_copied))
         }
     }
 
-    fun saveTableCsvAt(page: Int, x: Float, y: Float) {
-        scope.launch {
-            try {
-                val csv = document.tableAt(page, x, y, csv = true)
-                if (!csv.isNullOrBlank()) {
-                    saveBytes("${document.name}-table.csv", "text/csv", csv.encodeToByteArray())
-                }
-            } catch (e: IOException) {
-                notifyFailed(e)
-            }
+    fun saveTableCsvAt(page: Int, x: Float, y: Float) = attempt {
+        val csv = document.tableAt(page, x, y, csv = true)
+        if (!csv.isNullOrBlank()) {
+            saveBytes("${document.name}-table.csv", "text/csv", csv.encodeToByteArray())
         }
     }
 
-    fun copyEmbeddedImage(hit: EmbeddedImageHit) {
-        scope.launch {
-            try {
-                val extracted = document.extractImage(hit.page, hit.x, hit.y)
-                if (extracted != null) {
-                    if (platform.copyImageToClipboard(extracted.bytes)) {
-                        platform.notify(getString(Res.string.image_copied))
-                    } else {
-                        platform.notify(getString(Res.string.copy_image_unsupported))
-                    }
-                }
-            } catch (e: IOException) {
-                notifyFailed(e)
-            }
-            imageHit = null
-        }
+    fun copyEmbeddedImage(hit: EmbeddedImageHit) = attempt(after = { imageHit = null }) {
+        document.extractImage(hit.page, hit.x, hit.y)?.let { copyImage(it.bytes) }
     }
 
-    fun saveEmbeddedImage(hit: EmbeddedImageHit) {
-        scope.launch {
-            try {
-                val extracted = document.extractImage(hit.page, hit.x, hit.y)
-                if (extracted != null) {
-                    val ext = if (extracted.isJpeg) "jpg" else "png"
-                    val mime = if (extracted.isJpeg) "image/jpeg" else "image/png"
-                    saveBytes("${document.name}-image.$ext", mime, extracted.bytes)
-                }
-            } catch (e: IOException) {
-                notifyFailed(e)
-            }
-            imageHit = null
-        }
+    fun saveEmbeddedImage(hit: EmbeddedImageHit) = attempt(after = { imageHit = null }) {
+        val extracted = document.extractImage(hit.page, hit.x, hit.y) ?: return@attempt
+        val ext = if (extracted.isJpeg) "jpg" else "png"
+        val mime = if (extracted.isJpeg) "image/jpeg" else "image/png"
+        saveBytes("${document.name}-image.$ext", mime, extracted.bytes)
     }
 
     fun openLink(uri: String) {
@@ -1524,17 +1471,18 @@ internal class ReaderState(
                     val box = drafted.box
                     val cx = (box[0] + box[2]) / 2f
                     val cy = (box[1] + box[3]) / 2f
-                    scope.launch {
-                        val hasTable = if (document.isPdf) {
-                            try {
+                    val area = AreaSelection(drafted.page, box)
+                    areaSelection = area
+                    // Its table actions come once found, if it's still the one chosen
+                    if (document.isPdf) {
+                        scope.launch {
+                            val hasTable = try {
                                 !document.tableAt(drafted.page, cx, cy, csv = false).isNullOrBlank()
                             } catch (_: IOException) {
                                 false
                             }
-                        } else {
-                            false
+                            if (hasTable && areaSelection === area) areaSelection = AreaSelection(drafted.page, box, hasTable = true)
                         }
-                        areaSelection = AreaSelection(drafted.page, box, hasTable)
                     }
                 }
                 DraftKind.FormField -> {
@@ -1610,7 +1558,15 @@ internal class ReaderState(
         return tool.drags != null && (tool.drags != Drag.Stroke || stylus || !stylusSeen)
     }
 
-    fun panelContent(): PanelContent = PanelContent(
+    /**
+     * The side panel's content; [onExtractPage] and [onInsertPagesAt] ask where to put a page
+     * or what to insert before acting
+     */
+    fun panelContent(
+        onRemoveLatestSignature: (() -> Unit)?,
+        onExtractPage: (page: Int) -> Unit,
+        onInsertPagesAt: (at: Int) -> Unit,
+    ): PanelContent = PanelContent(
         outline = outline,
         labels = labels,
         page = currentPage.value,
@@ -1631,23 +1587,10 @@ internal class ReaderState(
                 onRotateLeft = { rotateSinglePage(it, -90) },
                 onRotateRight = { rotateSinglePage(it, 90) },
                 onDelete = ::deleteSinglePage,
-                onCrop = { page ->
-                    cropPage = page
-                    cropSheet = true
-                },
-                onNumberFromHere = { page ->
-                    initialTool = ToolId.NumberPages
-                    initialToolPage = page
-                    tools = true
-                },
-                onExtract = { page ->
-                    pendingExtractPage = page
-                    launchExtractPage("${document.name}-p${page + 1}.pdf")
-                },
-                onInsertHere = { page ->
-                    pendingInsertAt = page + 1
-                    launchInsertPages()
-                },
+                onCrop = { page -> cropping = page },
+                onNumberFromHere = { page -> tools = ToolsTarget(ToolId.NumberPages, page) },
+                onExtract = onExtractPage,
+                onInsertHere = { page -> onInsertPagesAt(page + 1) },
                 onOrganize = { page ->
                     settle()
                     scope.launch {
@@ -1672,17 +1615,11 @@ internal class ReaderState(
         edit { apply(document.deletePages(intArrayOf(page))) }
     }
 
-    fun extractSinglePage(page: Int, target: Place) {
-        scope.launch {
-            try {
-                editing.withLock {
-                    document.extractPages(intArrayOf(page)).use { platform.documents.write(it, target) }
-                }
-                platform.notify(getString(Res.string.pages_saved))
-            } catch (e: IOException) {
-                notifyFailed(e)
-            }
+    fun extractSinglePage(page: Int, target: Place) = attempt {
+        editing.withLock {
+            document.extractPages(intArrayOf(page)).use { platform.documents.write(it, target) }
         }
+        platform.notify(getString(Res.string.pages_saved))
     }
 
     fun insertPagesFromPlace(at: Int, source: Place) {
@@ -1702,9 +1639,8 @@ internal class ReaderState(
         }
     }
 
-    /** The Crop margins sheet, optional target page from thumbnail menu, and whether it's cropping */
-    var cropSheet by mutableStateOf(false)
-    var cropPage by mutableStateOf<Int?>(null)
+    /** The page the Crop margins sheet is open on, if it is, and whether it's cropping */
+    var cropping by mutableStateOf<Int?>(null)
     var cropBusy by mutableStateOf(false)
 
     fun crop(choice: CropChoice) {
@@ -1720,7 +1656,7 @@ internal class ReaderState(
                 cropBusy = false
             }
             if (changed == null) return@launch
-            cropSheet = false
+            cropping = null
             apply(changed)
         }
     }

@@ -57,6 +57,7 @@ import io.arrufat.trapezist.rememberOpenDocument
 import io.arrufat.trapezist.rememberOpenDocuments
 import io.arrufat.trapezist.resources.*
 import kotlinx.coroutines.launch
+import io.arrufat.trapezist.core.PasswordException
 import kotlinx.io.IOException
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -240,7 +241,7 @@ internal fun SplitPdfToolView(
     val running = progress == ToolProgress.Running
     val pageCount = maxOf(1, document.pageCount)
     var choice by remember { mutableStateOf(SplitChoice.Range) }
-    var rangeText by remember { mutableStateOf(if (pageCount > 1) "1-$pageCount" else "1") }
+    var rangeText by remember { mutableStateOf(wholeRange(pageCount)) }
     var everyN by remember { mutableIntStateOf(minOf(2, pageCount)) }
 
     val parsedRange = remember(rangeText, pageCount) { parsePageRange(rangeText, pageCount) }
@@ -255,20 +256,7 @@ internal fun SplitPdfToolView(
     }
 
     AnimatedVisibility(choice == SplitChoice.Range, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-        OutlinedTextField(
-            value = rangeText,
-            onValueChange = { rangeText = it },
-            enabled = !running,
-            singleLine = true,
-            label = { Text(stringResource(Res.string.tool_range_label)) },
-            isError = parsedRange == null && rangeText.isNotBlank(),
-            supportingText = if (parsedRange == null && rangeText.isNotBlank()) {
-                { Text(stringResource(Res.string.tool_range_invalid, pageCount)) }
-            } else {
-                null
-            },
-            modifier = Modifier.fillMaxWidth(),
-        )
+        PageRangeField(rangeText, onRangeText = { rangeText = it }, pageCount = pageCount, valid = parsedRange != null, enabled = !running)
     }
 
     AnimatedVisibility(choice == SplitChoice.EveryN, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
@@ -459,7 +447,7 @@ internal fun CompareFilesToolView(
                 try {
                     result = onAnalyze(req)
                 } catch (e: IOException) {
-                    if (e.message?.contains("password", ignoreCase = true) == true) showPasswords = true
+                    if (e is PasswordException) showPasswords = true
                     analysisError = e.message ?: "Comparison failed"
                 } catch (e: IllegalArgumentException) {
                     analysisError = e.message ?: "Comparison failed"

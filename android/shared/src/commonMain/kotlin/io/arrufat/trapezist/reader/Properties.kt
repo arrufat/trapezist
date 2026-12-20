@@ -49,18 +49,15 @@ import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.LocalPlatform
 import io.arrufat.trapezist.Opened
 import io.arrufat.trapezist.core.AttachmentInfo
-import io.arrufat.trapezist.core.Changed
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.FontInfo
 import io.arrufat.trapezist.rememberPickFile
-import io.arrufat.trapezist.rememberSaveBytes
 import io.arrufat.trapezist.resources.*
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import kotlinx.io.IOException
 import org.jetbrains.compose.resources.StringResource
-import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -151,10 +148,11 @@ internal fun parseIsoDateToEpochSeconds(input: String): Long? {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun PropertiesSheet(
-    opened: Opened,
+    state: ReaderState,
     onSave: (suspend (textChanged: Map<String, String>, dateChanged: Map<String, Long?>) -> Unit)?,
     onDismiss: () -> Unit,
 ) {
+    val opened = state.opened
     val document = opened.document
     var tab by remember { mutableStateOf(PropertiesTab.Details) }
     val tabs = remember(document.isPdf) {
@@ -186,7 +184,7 @@ internal fun PropertiesSheet(
             when (tab) {
                 PropertiesTab.Details -> DetailsTab(opened, onSave)
                 PropertiesTab.Fonts -> FontsTab(document)
-                PropertiesTab.Attachments -> AttachmentsTab(opened)
+                PropertiesTab.Attachments -> AttachmentsTab(state)
             }
         }
     }
@@ -417,34 +415,17 @@ private fun FontsTab(document: Document) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun AttachmentsTab(opened: Opened) {
-    val document = opened.document
-    val platform = LocalPlatform.current
-    val scope = rememberCoroutineScope()
-    var version by remember { mutableIntStateOf(0) }
-    val attachments by produceState<List<AttachmentInfo>?>(null, document, version, opened.edits.changes) {
+private fun AttachmentsTab(state: ReaderState) {
+    val document = state.document
+    val attachments by produceState<List<AttachmentInfo>?>(null, document, state.opened.edits.changes) {
         value = try {
             document.attachments()
         } catch (_: IOException) {
             emptyList()
         }
     }
-    val savedMsg = stringResource(Res.string.attachment_saved)
-    val saveBytes = rememberSaveBytes { ok ->
-        if (ok) platform.notify(savedMsg)
-    }
     val pickFile = rememberPickFile(listOf("*/*")) { picked ->
-        if (picked == null) return@rememberPickFile
-        scope.launch {
-            try {
-                document.addAttachment(picked.name, picked.bytes)
-                opened.edits.apply(Changed(null))
-                version++
-                platform.notify(getString(Res.string.attachment_added))
-            } catch (e: IOException) {
-                platform.notify(e.message ?: getString(Res.string.cant_edit))
-            }
-        }
+        if (picked != null) state.addAttachment(picked.name, picked.bytes)
     }
 
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -517,17 +498,7 @@ private fun AttachmentsTab(opened: Opened) {
             }
             Tooltip(Res.string.save_attachment) {
                 IconButton(
-                    onClick = {
-                        scope.launch {
-                            try {
-                                val bytes = document.attachmentData(attachment)
-                                val fileName = attachment.name.ifBlank { "${document.name}-attachment" }
-                                saveBytes(fileName, "application/octet-stream", bytes)
-                            } catch (e: IOException) {
-                                platform.notify(e.message ?: getString(Res.string.cant_edit))
-                            }
-                        }
-                    },
+                    onClick = { state.saveAttachment(attachment) },
                     shapes = IconButtonDefaults.shapes(),
                 ) {
                     Icon(painterResource(Res.drawable.ic_download), contentDescription = stringResource(Res.string.save_attachment))
@@ -535,18 +506,7 @@ private fun AttachmentsTab(opened: Opened) {
             }
             Tooltip(Res.string.remove_attachment) {
                 IconButton(
-                    onClick = {
-                        scope.launch {
-                            try {
-                                document.removeAttachment(attachment)
-                                opened.edits.apply(Changed(attachment.page.takeIf { it >= 0 }))
-                                version++
-                                platform.notify(getString(Res.string.attachment_removed))
-                            } catch (e: IOException) {
-                                platform.notify(e.message ?: getString(Res.string.cant_edit))
-                            }
-                        }
-                    },
+                    onClick = { state.removeAttachment(attachment) },
                     shapes = IconButtonDefaults.shapes(),
                 ) {
                     Icon(
@@ -582,7 +542,7 @@ private suspend fun readProperties(document: Document, formatDate: (Long) -> Str
 }
 
 /** In kB or MB, as file managers show sizes */
-private fun byteSize(bytes: Long): String = when {
+internal fun byteSize(bytes: Long): String = when {
     bytes < 1000 -> "$bytes B"
     bytes < 1_000_000 -> "${(bytes / 100) / 10.0} kB"
     else -> "${(bytes / 100_000) / 10.0} MB"

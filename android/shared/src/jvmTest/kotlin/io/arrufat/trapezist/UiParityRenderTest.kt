@@ -16,11 +16,8 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Paint
-import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import io.arrufat.trapezist.resources.Res
@@ -63,7 +60,6 @@ import io.arrufat.trapezist.data.Position
 import io.arrufat.trapezist.data.RecentList
 import io.arrufat.trapezist.data.Recovery
 import io.arrufat.trapezist.data.Settings
-import io.arrufat.trapezist.data.SignatureInk
 import io.arrufat.trapezist.reader.AnnotateMainToolbar
 import io.arrufat.trapezist.reader.AnnotateOptionsBar
 import io.arrufat.trapezist.reader.OptionsBarActions
@@ -72,7 +68,6 @@ import io.arrufat.trapezist.reader.Tool
 import io.arrufat.trapezist.reader.ToolsHost
 import io.arrufat.trapezist.reader.ToolsSheet
 import io.arrufat.trapezist.reader.optionsKindFor
-import io.arrufat.trapezist.reader.tintSignatureBitmap
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.util.zip.ZipInputStream
@@ -115,30 +110,6 @@ class UiParityRenderTest {
             assertEquals(entries[i].first, decoded[i].first)
             assertContentEquals(entries[i].second, decoded[i].second)
         }
-    }
-
-    @Test
-    fun tintSignatureBitmapPreservesTransparentBackgroundAndRecolorsStrokes() {
-        val source = ImageBitmap(16, 16)
-        val canvas = Canvas(source)
-        val strokePaint = Paint().apply { color = Color(0xFF112233.toInt()) }
-        canvas.drawRect(4f, 4f, 12f, 12f, strokePaint)
-
-        val blue = assertNotNull(SignatureInk.Blue.color)
-        val tinted = tintSignatureBitmap(source, blue)
-        val pixels = tinted.toPixelMap()
-
-        // Corner background pixel stays fully transparent
-        val bg = pixels[0, 0]
-        assertEquals(0f, bg.alpha, 0.01f, "Transparent background must remain alpha == 0")
-
-        // Interior stroke pixel adopts SignatureInk.Blue RGB while staying opaque
-        val expected = Color(blue)
-        val stroke = pixels[8, 8]
-        assertEquals(1f, stroke.alpha, 0.01f, "Opaque stroke must remain opaque")
-        assertEquals(expected.red, stroke.red, 0.02f, "Stroke red channel mismatch")
-        assertEquals(expected.green, stroke.green, 0.02f, "Stroke green channel mismatch")
-        assertEquals(expected.blue, stroke.blue, 0.02f, "Stroke blue channel mismatch")
     }
 
     @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -548,7 +519,7 @@ class UiParityRenderTest {
         override suspend fun addReply(page: Int, parent: Int, text: String): Int = 0
         override suspend fun toggle(page: Int, id: Int) {}
         override suspend fun fill(page: Int, id: Int, text: String) {}
-        override suspend fun addSignature(page: Int, signature: Signature, x: Float, y: Float, width: Float, height: Float): Int = 0
+        override suspend fun addSignature(page: Int, signature: Signature, x: Float, y: Float, width: Float, height: Float, ink: FloatArray?): Int = 0
         override suspend fun addImage(page: Int, image: Picture, x: Float, y: Float, maxWidth: Float, maxHeight: Float): Int = 0
         override suspend fun setStampImage(page: Int, id: Int, image: Picture) {}
         override suspend fun setOverlayText(page: Int, id: Int, text: String) {}

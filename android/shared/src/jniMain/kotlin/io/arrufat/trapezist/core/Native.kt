@@ -44,14 +44,9 @@ internal object Native {
 
     @JvmStatic external fun addShape(doc: Long, page: Int, shape: Int, ax: Float, ay: Float, bx: Float, by: Float, rgb: FloatArray, width: Float): Int
 
-    @JvmStatic external fun addRedaction(doc: Long, page: Int, rects: FloatArray, rgb: FloatArray?, text: String): Int
-
     @JvmStatic external fun hasRedactions(doc: Long): Boolean
 
     @JvmStatic external fun applyRedactions(doc: Long): Int
-
-    /** A new PDF at [dst] from the one at [src], as [io.arrufat.trapezist.core.Rewrite] says; flags as [Rewrite.flags] */
-    @JvmStatic external fun rewrite(src: String, password: String?, dst: String, compress: Int, flags: Int, mode: Int, user: String?, owner: String?)
 
     /** Where it went in [outline] */
     @JvmStatic external fun addBookmark(doc: Long, title: String, page: Int, y: Float): Int
@@ -125,7 +120,8 @@ internal object Native {
 
     @JvmStatic external fun setTextWidgetValue(doc: Long, page: Int, id: Int, text: String)
 
-    @JvmStatic external fun addSignature(doc: Long, page: Int, path: String, x: Float, y: Float, maxW: Float, maxH: Float): Int
+    /** [ink]: null for the picture's own colours */
+    @JvmStatic external fun addSignature(doc: Long, page: Int, path: String, x: Float, y: Float, maxW: Float, maxH: Float, ink: FloatArray?): Int
 
     @JvmStatic external fun transformAnnot(doc: Long, page: Int, id: Int, matrix: FloatArray, borderScale: Float)
 
@@ -304,6 +300,7 @@ internal object Native {
 
     @JvmStatic external fun isUnrestricted(path: String, password: String?): Boolean
 
+    /** A new PDF at [dst] from the one at [src], as [io.arrufat.trapezist.core.Rewrite] says; flags as [Rewrite.flags] */
     @JvmStatic external fun rewriteEx(
         src: String,
         password: String?,

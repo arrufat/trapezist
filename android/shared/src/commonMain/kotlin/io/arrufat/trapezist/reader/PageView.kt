@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.io.IOException
 
@@ -41,6 +42,9 @@ internal val ReadingWidth = 840.dp
 
 private const val MaxSearchFromSelection = 100
 private const val DoubleTapZoom = 2.5f
+
+/** How long a text selection stays put before its table is looked for, in milliseconds */
+private const val SelectionSettles = 150L
 private val Whitespace = Regex("\\s+")
 private val PageGap = 12.dp
 
@@ -279,7 +283,11 @@ private fun BoxScope.PageOverlays(state: ReaderState, clearTop: Dp) {
     state.selection?.let { selected ->
         val midX = (selected.ax + selected.bx) / 2f
         val midY = (selected.ay + selected.by) / 2f
-        val hasTable by produceState(false, document, selected.page, midX, midY) {
+        // Looked for once the selection settles, not on every move of a handle or the marker
+        val dragging = state.dragging
+        val hasTable by produceState(false, document, selected.page, midX, midY, dragging) {
+            if (dragging) return@produceState
+            delay(SelectionSettles)
             value = if (document.isPdf) {
                 try {
                     !document.tableAt(selected.page, midX, midY, csv = false).isNullOrBlank()

@@ -28,8 +28,8 @@ import io.arrufat.trapezist.core.Signature
 import io.arrufat.trapezist.core.SignatureInfo
 import io.arrufat.trapezist.core.Size
 import io.arrufat.trapezist.core.TextBlock
-import io.arrufat.trapezist.core.Zip
 import io.arrufat.trapezist.core.channels
+import io.arrufat.trapezist.core.pagesZip
 import kotlinx.io.IOException
 import org.khronos.webgl.Float32Array
 import org.khronos.webgl.Int32Array
@@ -135,47 +135,32 @@ internal class WebDocument private constructor(
     override suspend fun rewrite(rewrite: Rewrite, password: String?): Copy {
         val bridge = Bridge.get()
         val pw = (password ?: this.password)?.toJsString()
-        val bytes = if (!rewrite.isExtended) {
-            val options = rewriteOptions(
-                rewrite.compression.ordinal, rewrite.flattenAnnots, rewrite.flattenFields, rewrite.redrawFields,
-                rewrite.password.ordinal, rewrite.userPassword, rewrite.ownerPassword, rewrite.denyPrint, rewrite.denyCopy, rewrite.denyEdit,
-            )
-            call { bridge.call("rewriteMemory", jsArrayOf(copy.bytes, pw, options)) }
-        } else {
-            val cc = rewrite.customCompress
-            val mk = rewrite.marks
-            val nup = rewrite.nUp
-            val cut = rewrite.cut
-            val pst = rewrite.poster
-            val markRgb = mk?.let { channels(it.color) } ?: floatArrayOf(0.5f, 0.5f, 0.5f)
-            val options = rewriteOptions(
-                rewrite.compression.ordinal, rewrite.flattenAnnots, rewrite.flattenFields, rewrite.redrawFields,
-                rewrite.password.ordinal, rewrite.userPassword, rewrite.ownerPassword, rewrite.denyPrint, rewrite.denyCopy, rewrite.denyEdit,
-            )
-            if (cc != null) {
-                setCustomCompress(options, cc.garbage, cc.objectStreams, cc.maxEffort, cc.cleanContent, cc.sanitize, cc.subsetFonts, cc.imageDpi, cc.jpegQuality, cc.grayscale)
-            }
-            if (mk != null) {
-                setMarkOptions(
-                    options, mk.text, mk.size.toDouble(), markRgb[0].toDouble(), markRgb[1].toDouble(), markRgb[2].toDouble(),
-                    mk.opacity.toDouble(), mk.placement.ordinal, mk.margin.toDouble(), mk.atX.toDouble(), mk.atY.toDouble(),
-                    mk.batesStart != null, (mk.batesStart ?: 1L).toDouble(), mk.batesDigits,
-                )
-            }
-            if (nup != null) {
-                setNUpOptions(options, nup.perSheet, nup.sheetWidth.toDouble(), nup.sheetHeight.toDouble(), nup.margin.toDouble(), nup.borders)
-            }
-            if (cut != null) {
-                setCutOptions(options, cut.cols, cut.rows, cut.overlap.toDouble(), cut.rtl)
-            }
-            if (pst != null) {
-                setPosterOptions(
-                    options, pst.sheetWidth.toDouble(), pst.sheetHeight.toDouble(), pst.scale.toDouble(),
-                    pst.fitAxis, pst.fitCount, pst.margin.toDouble(), pst.overlap.toDouble(), pst.marks,
-                )
-            }
-            call { bridge.call("rewriteExMemory", jsArrayOf(copy.bytes, pw, options)) }
+        val options = rewriteOptions(
+            rewrite.compression.ordinal, rewrite.flattenAnnots, rewrite.flattenFields, rewrite.redrawFields,
+            rewrite.password.ordinal, rewrite.userPassword, rewrite.ownerPassword, rewrite.denyPrint, rewrite.denyCopy, rewrite.denyEdit,
+        )
+        rewrite.customCompress?.let { cc ->
+            setCustomCompress(options, cc.garbage, cc.objectStreams, cc.maxEffort, cc.cleanContent, cc.sanitize, cc.subsetFonts, cc.imageDpi, cc.jpegQuality, cc.grayscale)
         }
+        rewrite.marks?.let { mk ->
+            val markRgb = channels(mk.color)
+            setMarkOptions(
+                options, mk.text, mk.size.toDouble(), markRgb[0].toDouble(), markRgb[1].toDouble(), markRgb[2].toDouble(),
+                mk.opacity.toDouble(), mk.placement.ordinal, mk.margin.toDouble(), mk.atX.toDouble(), mk.atY.toDouble(),
+                mk.batesStart != null, (mk.batesStart ?: 1L).toDouble(), mk.batesDigits,
+            )
+        }
+        rewrite.nUp?.let { nup ->
+            setNUpOptions(options, nup.perSheet, nup.sheetWidth.toDouble(), nup.sheetHeight.toDouble(), nup.margin.toDouble(), nup.borders)
+        }
+        rewrite.cut?.let { cut -> setCutOptions(options, cut.cols, cut.rows, cut.overlap.toDouble(), cut.rtl) }
+        rewrite.poster?.let { pst ->
+            setPosterOptions(
+                options, pst.sheetWidth.toDouble(), pst.sheetHeight.toDouble(), pst.scale.toDouble(),
+                pst.fitAxis, pst.fitCount, pst.margin.toDouble(), pst.overlap.toDouble(), pst.marks,
+            )
+        }
+        val bytes = call { bridge.call("rewriteExMemory", jsArrayOf(copy.bytes, pw, options)) }
         return MemoryCopy(checkNotNull(bytes), copy.fileName, "rewritten")
     }
 
@@ -288,10 +273,10 @@ internal class WebDocument private constructor(
         js.invoke("setTextWidgetValue", page.toJsNumber(), id.toJsNumber(), text.toJsString())
     }
 
-    /** The web keeps no signatures yet: the core takes them from a file */
-    override suspend fun addSignature(page: Int, signature: Signature, x: Float, y: Float, width: Float, height: Float): Int {
+    /** The web keeps no signature files: the core takes the picture's bytes */
+    override suspend fun addSignature(page: Int, signature: Signature, x: Float, y: Float, width: Float, height: Float, ink: FloatArray?): Int {
         val png = WebSignatures.png(signature) ?: throw IOException("The signature is gone")
-        return int(js.invoke("addSignature", page.toJsNumber(), bytes(png), x.js, y.js, width.js, height.js))
+        return int(js.invoke("addSignature", page.toJsNumber(), bytes(png), x.js, y.js, width.js, height.js, ink?.let(::floats)))
     }
 
     override suspend fun addImage(page: Int, image: Picture, x: Float, y: Float, maxWidth: Float, maxHeight: Float): Int {
@@ -452,13 +437,10 @@ internal class WebDocument private constructor(
     override suspend fun export(format: ExportFormat, pages: IntArray?, dpi: Int): Copy {
         val chosen = pages?.takeIf { it.isNotEmpty() } ?: IntArray(pageCount) { it }
         if (format.perPage && chosen.size > 1) {
-            val digits = maxOf(1, pageCount.toString().length)
-            val entries = chosen.map { p ->
-                val label = (p + 1).toString().padStart(digits, '0')
-                val data = byteArrayOf(js.invoke("exportMemory", format.ordinal.toJsNumber(), ints(intArrayOf(p)), dpi.toJsNumber()) as Uint8Array)
-                "$name-$label.${format.extension}" to data
+            val zip = format.pagesZip(name, pageCount, chosen) { p ->
+                byteArrayOf(js.invoke("exportMemory", format.ordinal.toJsNumber(), ints(intArrayOf(p)), dpi.toJsNumber()) as Uint8Array)
             }
-            return MemoryCopy(bytes(Zip.write(entries)), "$name.zip", name)
+            return MemoryCopy(bytes(zip), "$name.zip", name)
         }
         val out = checkNotNull(js.invoke("exportMemory", format.ordinal.toJsNumber(), ints(chosen), dpi.toJsNumber()))
         return MemoryCopy(out, "$name.${format.extension}", name)

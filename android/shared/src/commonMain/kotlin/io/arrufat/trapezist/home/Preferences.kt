@@ -46,6 +46,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import io.arrufat.trapezist.LocalPlatform
+import io.arrufat.trapezist.reader.tools.ocrLanguageDisplayName
 import io.arrufat.trapezist.canKeepScreenOn
 import io.arrufat.trapezist.data.Flow
 import io.arrufat.trapezist.data.Settings
@@ -198,7 +199,7 @@ internal fun Preferences(settings: Settings, onSettings: ((Settings) -> Settings
                                         FilterChip(
                                             selected = selected,
                                             onClick = { onSettings { it.copy(ocrLanguage = lang) } },
-                                            label = { Text(lang) },
+                                            label = { Text(ocrLanguageDisplayName(lang)) },
                                             leadingIcon = if (selected) {
                                                 { Icon(painterResource(Res.drawable.ic_check), contentDescription = null, modifier = Modifier.size(18.dp)) }
                                             } else {

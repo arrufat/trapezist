@@ -331,199 +331,178 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         private set
 
     /**
-     * Writes a copy of the document at [to] as [run] says, saving its changes first, then opens
-     * the copy; where a copy is a download, only says so
+     * Runs a tool on the open document: saves its changes first where [saveFirst] says so, then
+     * [retry]s; otherwise marks the tool running and does [work]. A failure
+     * discards [discarding], when there is one, and is told through [toolProgress].
      */
-    fun runTool(run: ToolRun, to: Place, name: String) {
+    private fun startTool(
+        retry: () -> Unit,
+        discarding: Place?,
+        saveFirst: (Opened) -> Boolean = { it.edits.unsaved },
+        work: suspend (Opened) -> Unit,
+    ) {
         val opened = (viewing as? Viewing.Open)?.opened ?: return
         if (opened.edits.saving || toolProgress == ToolProgress.Running) return
-        if (opened.edits.unsaved) {
-            save(then = { runTool(run, to, name) })
+        if (saveFirst(opened)) {
+            save(then = retry)
             return
         }
         toolProgress = ToolProgress.Running
         viewModelScope.launch {
             try {
-                val written = withContext(NonCancellable) {
-                    val copy = opened.document.rewrite(run.rewrite, run.password)
-                    try {
-                        documents.writeAsCopy(copy, to)
-                    } catch (e: Exception) {
-                        copy.close()
-                        throw e
-                    }
-                }
-                toolProgress = null
-                if (platform.savesByDownload) {
-                    written.close()
-                    platform.notify(getString(Res.string.tool_wrote, name))
-                } else {
-                    open(to, copy = written)
-                }
+                work(opened)
             } catch (e: IOException) {
-                withContext(NonCancellable) { documents.discard(to) }
-                toolProgress = ToolProgress.Failed(e.message)
+                toolFailed(discarding, e)
             } catch (e: IllegalArgumentException) {
-                withContext(NonCancellable) { documents.discard(to) }
-                toolProgress = ToolProgress.Failed(e.message)
+                toolFailed(discarding, e)
             }
         }
     }
+
+    private suspend fun toolFailed(discarding: Place?, e: Exception) {
+        if (discarding != null) withContext(NonCancellable) { documents.discard(discarding) }
+        toolProgress = ToolProgress.Failed(e.message)
+    }
+
+    /**
+     * Runs a tool whose [make] writes a new copy at [to] (through [writeOwned]), then opens the
+     * copy; where a copy is a download, only says so
+     */
+    private fun runCopyTool(
+        to: Place,
+        name: String,
+        retry: () -> Unit,
+        saveFirst: (Opened) -> Boolean = { it.edits.unsaved },
+        make: suspend (Opened) -> Copy,
+    ): Unit = startTool(retry, discarding = to, saveFirst) { opened ->
+        val written = withContext(NonCancellable) { make(opened) }
+        toolProgress = null
+        deliver(written, to, name)
+    }
+
+    /** Writes [copy] as a copy at [to], closing it if that fails */
+    private suspend fun writeOwned(copy: Copy, to: Place): Copy = try {
+        documents.writeAsCopy(copy, to)
+    } catch (e: Exception) {
+        copy.close()
+        throw e
+    }
+
+    /** Opens the copy [written] at [to]; where a copy is a download, only says it was written */
+    private suspend fun deliver(written: Copy, to: Place, name: String) {
+        if (platform.savesByDownload) {
+            written.close()
+            platform.notify(getString(Res.string.tool_wrote, name))
+        } else {
+            open(to, copy = written)
+        }
+    }
+
+    /** Runs [block] with a way to fetch other documents, closing what it fetched once done */
+    private suspend fun <T> fetching(block: suspend (fetch: suspend (Place) -> Copy) -> T): T {
+        val fetched = mutableListOf<Copy>()
+        try {
+            return block { place -> documents.fetch(place).also { fetched += it } }
+        } finally {
+            fetched.forEach { it.close() }
+        }
+    }
+
+    /** Both sides of [request] with their passwords, the open document's own where it is a side */
+    private suspend fun <T> comparing(
+        opened: Opened,
+        request: CompareRequest,
+        block: suspend (oldCopy: Copy, oldPassword: String?, newCopy: Copy, newPassword: String?) -> T,
+    ): T = fetching { fetch ->
+        suspend fun copyOf(side: CompareSide) = when (side) {
+            is CompareSide.OpenDocument -> opened.document.copy
+            is CompareSide.External -> fetch(side.place)
+        }
+        fun passwordOf(side: CompareSide, given: String?) = when (side) {
+            is CompareSide.OpenDocument -> opened.document.openPassword
+            is CompareSide.External -> given
+        }
+        val oldCopy = copyOf(request.old)
+        val newCopy = copyOf(request.new)
+        block(oldCopy, passwordOf(request.old, request.oldPassword), newCopy, passwordOf(request.new, request.newPassword))
+    }
+
+    /**
+     * Writes a copy of the document at [to] as [run] says, saving its changes first, then opens
+     * the copy; where a copy is a download, only says so
+     */
+    fun runTool(run: ToolRun, to: Place, name: String): Unit =
+        runCopyTool(to, name, retry = { runTool(run, to, name) }) { opened ->
+            writeOwned(opened.document.rewrite(run.rewrite, run.password), to)
+        }
 
     fun dismissTool() {
         if (toolProgress != ToolProgress.Running) toolProgress = null
     }
 
     /** Exports the open document (PDF or non-PDF) to [to] in the chosen format */
-    fun runExport(request: ExportRequest, to: Place, name: String) {
-        val opened = (viewing as? Viewing.Open)?.opened ?: return
-        if (opened.edits.saving || toolProgress == ToolProgress.Running) return
-        if (opened.document.isPdf && opened.edits.unsaved) {
-            save(then = { runExport(request, to, name) })
-            return
-        }
-        toolProgress = ToolProgress.Running
-        viewModelScope.launch {
+    fun runExport(request: ExportRequest, to: Place, name: String): Unit = startTool(
+        retry = { runExport(request, to, name) },
+        discarding = to,
+        saveFirst = { it.document.isPdf && it.edits.unsaved },
+    ) { opened ->
+        withContext(NonCancellable) {
+            val copy = opened.document.export(request.format, request.pages, request.dpi)
             try {
-                withContext(NonCancellable) {
-                    val copy = opened.document.export(request.format, request.pages, request.dpi)
-                    try {
-                        documents.write(copy, to)
-                    } finally {
-                        copy.close()
-                    }
-                }
-                toolProgress = null
-                platform.notify(getString(Res.string.tool_wrote, name))
-            } catch (e: IOException) {
-                withContext(NonCancellable) { documents.discard(to) }
-                toolProgress = ToolProgress.Failed(e.message)
-            } catch (e: IllegalArgumentException) {
-                withContext(NonCancellable) { documents.discard(to) }
-                toolProgress = ToolProgress.Failed(e.message)
+                documents.write(copy, to)
+            } finally {
+                copy.close()
             }
         }
+        toolProgress = null
+        platform.notify(getString(Res.string.tool_wrote, name))
     }
 
     /** Merges the ordered PDFs in [request] into [to] and opens the merged copy */
-    fun runMerge(request: MergeRequest, to: Place, name: String) {
-        val opened = (viewing as? Viewing.Open)?.opened ?: return
-        if (opened.edits.saving || toolProgress == ToolProgress.Running) return
-        if (request.usesOpenDocument && opened.edits.unsaved) {
-            save(then = { runMerge(request, to, name) })
-            return
-        }
-        toolProgress = ToolProgress.Running
-        viewModelScope.launch {
-            try {
-                val written = withContext(NonCancellable) {
-                    val fetched = mutableListOf<Copy>()
-                    try {
-                        val copies = request.sources.map { source ->
-                            when (source) {
-                                is MergeSource.OpenDocument -> opened.document.copy
-                                is MergeSource.External -> documents.fetch(source.place).also { fetched += it }
-                            }
-                        }
-                        val passwords = request.sources.map { source ->
-                            when (source) {
-                                is MergeSource.OpenDocument -> opened.document.openPassword
-                                is MergeSource.External -> null
-                            }
-                        }
-                        val merged = documents.mergePdfs(copies, passwords)
-                        try {
-                            documents.writeAsCopy(merged, to)
-                        } catch (e: Exception) {
-                            merged.close()
-                            throw e
-                        }
-                    } finally {
-                        fetched.forEach { it.close() }
-                    }
+    fun runMerge(request: MergeRequest, to: Place, name: String): Unit = runCopyTool(
+        to,
+        name,
+        retry = { runMerge(request, to, name) },
+        saveFirst = { request.usesOpenDocument && it.edits.unsaved },
+    ) { opened ->
+        fetching { fetch ->
+            val copies = request.sources.map { source ->
+                when (source) {
+                    is MergeSource.OpenDocument -> opened.document.copy
+                    is MergeSource.External -> fetch(source.place)
                 }
-                toolProgress = null
-                if (platform.savesByDownload) {
-                    written.close()
-                    platform.notify(getString(Res.string.tool_wrote, name))
-                } else {
-                    open(to, copy = written)
-                }
-            } catch (e: IOException) {
-                withContext(NonCancellable) { documents.discard(to) }
-                toolProgress = ToolProgress.Failed(e.message)
-            } catch (e: IllegalArgumentException) {
-                withContext(NonCancellable) { documents.discard(to) }
-                toolProgress = ToolProgress.Failed(e.message)
             }
+            val passwords = request.sources.map { source ->
+                when (source) {
+                    is MergeSource.OpenDocument -> opened.document.openPassword
+                    is MergeSource.External -> null
+                }
+            }
+            writeOwned(documents.mergePdfs(copies, passwords), to)
         }
     }
 
     /** Splits a single page-range PDF to [to] and opens it */
-    fun runSplitSingle(request: SplitRequest, to: Place, name: String) {
-        val opened = (viewing as? Viewing.Open)?.opened ?: return
-        if (opened.edits.saving || toolProgress == ToolProgress.Running) return
-        if (opened.edits.unsaved) {
-            save(then = { runSplitSingle(request, to, name) })
-            return
+    fun runSplitSingle(request: SplitRequest, to: Place, name: String): Unit =
+        runCopyTool(to, name, retry = { runSplitSingle(request, to, name) }) { opened ->
+            val parts = documents.splitPdf(opened.document.copy, opened.document.openPassword, request.mode)
+            val first = parts.firstOrNull()?.second ?: throw IOException("No pages to split")
+            parts.drop(1).forEach { it.second.close() }
+            writeOwned(first, to)
         }
-        toolProgress = ToolProgress.Running
-        viewModelScope.launch {
-            try {
-                val written = withContext(NonCancellable) {
-                    val parts = documents.splitPdf(opened.document.copy, opened.document.openPassword, request.mode)
-                    val first = parts.firstOrNull()?.second ?: throw IOException("No pages to split")
-                    parts.drop(1).forEach { it.second.close() }
-                    try {
-                        documents.writeAsCopy(first, to)
-                    } catch (e: Exception) {
-                        first.close()
-                        throw e
-                    }
-                }
-                toolProgress = null
-                if (platform.savesByDownload) {
-                    written.close()
-                    platform.notify(getString(Res.string.tool_wrote, name))
-                } else {
-                    open(to, copy = written)
-                }
-            } catch (e: IOException) {
-                withContext(NonCancellable) { documents.discard(to) }
-                toolProgress = ToolProgress.Failed(e.message)
-            } catch (e: IllegalArgumentException) {
-                withContext(NonCancellable) { documents.discard(to) }
-                toolProgress = ToolProgress.Failed(e.message)
-            }
-        }
-    }
 
     /** Produces multi-file split outputs and passes them to [onReady] for sequential saving */
-    fun prepareMultiSplit(request: SplitRequest, onReady: (List<Pair<String, Copy>>) -> Unit) {
-        val opened = (viewing as? Viewing.Open)?.opened ?: return
-        if (opened.edits.saving || toolProgress == ToolProgress.Running) return
-        if (opened.edits.unsaved) {
-            save(then = { prepareMultiSplit(request, onReady) })
-            return
-        }
-        toolProgress = ToolProgress.Running
-        viewModelScope.launch {
-            try {
-                val parts = withContext(NonCancellable) {
-                    documents.splitPdf(opened.document.copy, opened.document.openPassword, request.mode)
-                }
-                if (parts.isEmpty()) {
-                    toolProgress = ToolProgress.Failed(null)
-                } else {
-                    onReady(parts)
-                }
-            } catch (e: IOException) {
-                toolProgress = ToolProgress.Failed(e.message)
-            } catch (e: IllegalArgumentException) {
-                toolProgress = ToolProgress.Failed(e.message)
+    fun prepareMultiSplit(request: SplitRequest, onReady: (List<Pair<String, Copy>>) -> Unit): Unit =
+        startTool(retry = { prepareMultiSplit(request, onReady) }, discarding = null) { opened ->
+            val parts = withContext(NonCancellable) {
+                documents.splitPdf(opened.document.copy, opened.document.openPassword, request.mode)
+            }
+            if (parts.isEmpty()) {
+                toolProgress = ToolProgress.Failed(null)
+            } else {
+                onReady(parts)
             }
         }
-    }
 
     /** Writes one part of a multi-file split to [to], closing its temporary [copy] */
     fun writeSplitPart(copy: Copy, to: Place, onDone: (Boolean) -> Unit) {
@@ -538,12 +517,10 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
                 }
                 onDone(true)
             } catch (e: IOException) {
-                withContext(NonCancellable) { documents.discard(to) }
-                toolProgress = ToolProgress.Failed(e.message)
+                toolFailed(to, e)
                 onDone(false)
             } catch (e: IllegalArgumentException) {
-                withContext(NonCancellable) { documents.discard(to) }
-                toolProgress = ToolProgress.Failed(e.message)
+                toolFailed(to, e)
                 onDone(false)
             }
         }
@@ -564,132 +541,37 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
     suspend fun analyzeCompare(request: CompareRequest): CompareResult {
         val opened = (viewing as? Viewing.Open)?.opened ?: throw IOException("No document open")
         return withContext(NonCancellable) {
-            val fetched = mutableListOf<Copy>()
-            try {
-                val oldCopy = when (val side = request.old) {
-                    is CompareSide.OpenDocument -> opened.document.copy
-                    is CompareSide.External -> documents.fetch(side.place).also { fetched += it }
-                }
-                val newCopy = when (val side = request.new) {
-                    is CompareSide.OpenDocument -> opened.document.copy
-                    is CompareSide.External -> documents.fetch(side.place).also { fetched += it }
-                }
-                val oldPassword = when (request.old) {
-                    is CompareSide.OpenDocument -> opened.document.openPassword
-                    is CompareSide.External -> request.oldPassword
-                }
-                val newPassword = when (request.new) {
-                    is CompareSide.OpenDocument -> opened.document.openPassword
-                    is CompareSide.External -> request.newPassword
-                }
+            comparing(opened, request) { oldCopy, oldPassword, newCopy, newPassword ->
                 documents.compareAnalyze(oldCopy, oldPassword, newCopy, newPassword)
-            } finally {
-                fetched.forEach { it.close() }
             }
         }
     }
 
     /** Generates a side-by-side comparison report PDF at [to] and opens it */
-    fun runCompareReport(request: CompareRequest, to: Place, name: String) {
-        val opened = (viewing as? Viewing.Open)?.opened ?: return
-        if (opened.edits.saving || toolProgress == ToolProgress.Running) return
-        if (request.usesOpenDocument && opened.edits.unsaved) {
-            save(then = { runCompareReport(request, to, name) })
-            return
-        }
-        toolProgress = ToolProgress.Running
-        viewModelScope.launch {
-            try {
-                val written = withContext(NonCancellable) {
-                    val fetched = mutableListOf<Copy>()
-                    try {
-                        val oldCopy = when (val side = request.old) {
-                            is CompareSide.OpenDocument -> opened.document.copy
-                            is CompareSide.External -> documents.fetch(side.place).also { fetched += it }
-                        }
-                        val newCopy = when (val side = request.new) {
-                            is CompareSide.OpenDocument -> opened.document.copy
-                            is CompareSide.External -> documents.fetch(side.place).also { fetched += it }
-                        }
-                        val oldPassword = when (request.old) {
-                            is CompareSide.OpenDocument -> opened.document.openPassword
-                            is CompareSide.External -> request.oldPassword
-                        }
-                        val newPassword = when (request.new) {
-                            is CompareSide.OpenDocument -> opened.document.openPassword
-                            is CompareSide.External -> request.newPassword
-                        }
-                        val report = documents.compareReport(oldCopy, oldPassword, newCopy, newPassword)
-                        try {
-                            documents.writeAsCopy(report, to)
-                        } catch (e: Exception) {
-                            report.close()
-                            throw e
-                        }
-                    } finally {
-                        fetched.forEach { it.close() }
-                    }
-                }
-                toolProgress = null
-                if (platform.savesByDownload) {
-                    written.close()
-                    platform.notify(getString(Res.string.tool_wrote, name))
-                } else {
-                    open(to, copy = written)
-                }
-            } catch (e: IOException) {
-                withContext(NonCancellable) { documents.discard(to) }
-                toolProgress = ToolProgress.Failed(e.message)
-            } catch (e: IllegalArgumentException) {
-                withContext(NonCancellable) { documents.discard(to) }
-                toolProgress = ToolProgress.Failed(e.message)
-            }
+    fun runCompareReport(request: CompareRequest, to: Place, name: String): Unit = runCopyTool(
+        to,
+        name,
+        retry = { runCompareReport(request, to, name) },
+        saveFirst = { request.usesOpenDocument && it.edits.unsaved },
+    ) { opened ->
+        comparing(opened, request) { oldCopy, oldPassword, newCopy, newPassword ->
+            writeOwned(documents.compareReport(oldCopy, oldPassword, newCopy, newPassword), to)
         }
     }
 
     /** Signs the open PDF with a PKCS#12 certificate into [to] and opens the signed copy */
-    fun runSignPdf(request: SignRequest, to: Place, name: String) {
-        val opened = (viewing as? Viewing.Open)?.opened ?: return
-        if (opened.edits.saving || toolProgress == ToolProgress.Running) return
-        if (opened.edits.unsaved) {
-            save(then = { runSignPdf(request, to, name) })
-            return
+    fun runSignPdf(request: SignRequest, to: Place, name: String): Unit =
+        runCopyTool(to, name, retry = { runSignPdf(request, to, name) }) { opened ->
+            val signed = documents.signPdf(
+                opened.document.copy,
+                opened.document.openPassword,
+                request.certBytes,
+                request.certPassword,
+                request.reason,
+                request.location,
+            )
+            writeOwned(signed, to)
         }
-        toolProgress = ToolProgress.Running
-        viewModelScope.launch {
-            try {
-                val written = withContext(NonCancellable) {
-                    val signed = documents.signPdf(
-                        opened.document.copy,
-                        opened.document.openPassword,
-                        request.certBytes,
-                        request.certPassword,
-                        request.reason,
-                        request.location,
-                    )
-                    try {
-                        documents.writeAsCopy(signed, to)
-                    } catch (e: Exception) {
-                        signed.close()
-                        throw e
-                    }
-                }
-                toolProgress = null
-                if (platform.savesByDownload) {
-                    written.close()
-                    platform.notify(getString(Res.string.tool_wrote, name))
-                } else {
-                    open(to, copy = written)
-                }
-            } catch (e: IOException) {
-                withContext(NonCancellable) { documents.discard(to) }
-                toolProgress = ToolProgress.Failed(e.message)
-            } catch (e: IllegalArgumentException) {
-                withContext(NonCancellable) { documents.discard(to) }
-                toolProgress = ToolProgress.Failed(e.message)
-            }
-        }
-    }
 
     private var removingSignature = false
 
@@ -705,20 +587,9 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         viewModelScope.launch {
             try {
                 val written = withContext(NonCancellable) {
-                    val unsigned = documents.removeLatestSignature(opened.document.copy, opened.document.openPassword)
-                    try {
-                        documents.writeAsCopy(unsigned, to)
-                    } catch (e: Exception) {
-                        unsigned.close()
-                        throw e
-                    }
+                    writeOwned(documents.removeLatestSignature(opened.document.copy, opened.document.openPassword), to)
                 }
-                if (platform.savesByDownload) {
-                    written.close()
-                    platform.notify(getString(Res.string.tool_wrote, name))
-                } else {
-                    open(to, copy = written)
-                }
+                deliver(written, to, name)
             } catch (e: IOException) {
                 withContext(NonCancellable) { documents.discard(to) }
                 platform.notify(e.message ?: getString(Res.string.tool_failed))

@@ -63,28 +63,24 @@ export class Core {
      */
     open(bytes, name, options = {}) {
         const x = this.#x;
-        const strings = [];
-        const str = (s) => {
-            if (s == null) return 0;
-            const p = this.#cString(s);
-            strings.push(p);
-            return p;
-        };
-        const opts = this.#malloc(20);
-        const errBuf = this.#malloc(256);
-        try {
-            const v = this.#view();
-            v.setUint32(opts, str(options.password), true);
-            v.setFloat32(opts + 4, options.em ?? 0, true);
-            v.setUint8(opts + 8, options.publisherStyles === false ? 0 : 1);
-            v.setInt32(opts + 12, options.bookFont ?? 0, true);
-            v.setUint32(opts + 16, options.maxStore ?? 0, true);
-            const magic = str(name);
-            // Last, as tpz_open_memory takes it whatever happens
-            const data = this.#malloc(bytes.length);
-            this.#bytes().set(bytes, data);
-            const status = x.tpz_open_memory(data, bytes.length, magic, opts, this.#scratch, errBuf, 256);
-            if (status !== 0) throw new TrapezistError(statuses[status], this.#string(errBuf));
+        return this.#withSecret(options.password, (pw) => this.#withString(name, (magic) => {
+            const opts = this.#malloc(20);
+            try {
+                const v = this.#view();
+                v.setUint32(opts, pw, true);
+                v.setFloat32(opts + 4, options.em ?? 0, true);
+                v.setUint8(opts + 8, options.publisherStyles === false ? 0 : 1);
+                v.setInt32(opts + 12, options.bookFont ?? 0, true);
+                v.setUint32(opts + 16, options.maxStore ?? 0, true);
+                this.#withErr((err, len) => {
+                    // Last, as tpz_open_memory takes it whatever happens
+                    const data = this.#malloc(bytes.length);
+                    this.#bytes().set(bytes, data);
+                    return x.tpz_open_memory(data, bytes.length, magic, opts, this.#scratch, err, len);
+                });
+            } finally {
+                x.free(opts);
+            }
             const handle = this.#view().getUint32(this.#scratch, true);
             return {
                 handle,
@@ -93,9 +89,7 @@ export class Core {
                 isReflowable: !!x.tpz_is_reflowable(handle),
                 pageSizes: this.pageSizes(handle),
             };
-        } finally {
-            for (const p of [opts, errBuf, ...strings]) x.free(p);
-        }
+        }));
     }
 
     close(handle) {
@@ -196,45 +190,6 @@ export class Core {
     /** Edits outline item index, title only to rename; where it went */
     editBookmark(handle, index, edit, title) {
         return this.#withString(title, (t) => this.#id(handle, (at) => this.#x.tpz_edit_bookmark(handle, index, edit, t, at)));
-    }
-
-    /**
-     * A new PDF from a PDF file's bytes, as tpz_rewrite_memory: options { compress (as
-     * TPZ_COMPRESS_*), flattenAnnots, flattenFields, redrawFields, password (as
-     * TPZ_PASSWORD_*), userPassword, ownerPassword, denyPrint, denyCopy, denyEdit }
-     */
-    rewriteMemory(bytes, password, options = {}) {
-        const data = this.#malloc(bytes.length);
-        const strings = [password, options.userPassword, options.ownerPassword].map((s) => (s ? this.#cString(s) : 0));
-        // tpz_rewrite_options, then the error
-        const opts = this.#malloc(24 + 256);
-        try {
-            this.#bytes().set(bytes, data);
-            const v = this.#view();
-            v.setInt32(opts, options.compress ?? 0, true);
-            v.setUint8(opts + 4, options.flattenAnnots ? 1 : 0);
-            v.setUint8(opts + 5, options.flattenFields ? 1 : 0);
-            v.setUint8(opts + 6, options.redrawFields ? 1 : 0);
-            v.setInt32(opts + 8, options.password ?? 0, true);
-            v.setUint32(opts + 12, strings[1], true);
-            v.setUint32(opts + 16, strings[2], true);
-            v.setUint8(opts + 20, options.denyPrint ? 1 : 0);
-            v.setUint8(opts + 21, options.denyCopy ? 1 : 0);
-            v.setUint8(opts + 22, options.denyEdit ? 1 : 0);
-            const err = opts + 24;
-            const out = this.#scratch;
-            const status = this.#x.tpz_rewrite_memory(data, bytes.length, strings[0], opts, out, out + 4, err, 256);
-            if (status !== 0) throw new TrapezistError(statuses[status] ?? String(status), this.#string(err));
-            return this.#takeBytes();
-        } finally {
-            // Passwords wiped before they're freed
-            for (const s of strings) if (s) {
-                this.#cBytes(s).fill(0);
-                this.#x.free(s);
-            }
-            this.#x.free(opts);
-            this.#x.free(data);
-        }
     }
 
     /** Each page's label, null for a page without one; null if the document has none */
@@ -407,9 +362,10 @@ export class Core {
     }
 
     /** A picture of a signature from an image file's bytes, PNG or JPEG, fitted in the box at
-     * (x, y) maxW by maxH; its id */
-    addSignature(handle, page, image, x, y, maxW, maxH) {
-        return this.#withBytes(image, (data) => this.#id(handle, (id) => this.#x.tpz_add_signature_memory(handle, page, data, image.length, x, y, maxW, maxH, id)));
+     * (x, y) maxW by maxH, every pixel in ink ([r, g, b], 0 to 1) unless null; its id */
+    addSignature(handle, page, image, x, y, maxW, maxH, ink = null) {
+        return this.#withBytes(image, (data) => this.#withFloats([ink ?? []], ([c]) =>
+            this.#id(handle, (id) => this.#x.tpz_add_signature_memory(handle, page, data, image.length, x, y, maxW, maxH, ink ? c : 0, id))));
     }
 
     /** A picture from an image file's bytes, PNG or JPEG, fitted in the box at (x, y); its id */
@@ -422,14 +378,7 @@ export class Core {
         return this.#withFloats([rgb], ([c]) => this.#id(handle, (id) => this.#x.tpz_add_shape(handle, page, shape, ax, ay, bx, by, c, width, id)));
     }
 
-    /** Marks rects, a flat [x0, y0, x1, y1, ...], for redaction; its id. rgb covers the
-     * area, null for black; text is drawn on it, null or empty for none */
-    addRedaction(handle, page, rects, rgb = null, text = null) {
-        return this.#withString(text, (t) => this.#withFloats([rects, rgb ?? []], ([r, c]) =>
-            this.#id(handle, (id) => this.#x.tpz_add_redaction(handle, page, r, rects.length / 4, rgb ? c : 0, t, id))));
-    }
-
-    /** Removes what's under rects at once, covered as addRedaction's rgb and text ask */
+    /** Removes what's under rects at once, covered as addRedactionEx's rgb and text ask */
     redact(handle, page, rects, rgb = null, text = null) {
         this.#withString(text, (t) => this.#withFloats([rects, rgb ?? []], ([r, c]) =>
             this.#check(this.#x.tpz_redact(handle, page, r, rects.length / 4, rgb ? c : 0, t), handle)));
@@ -622,6 +571,8 @@ export class Core {
         this.#withBytes(image, (data) => this.#check(this.#x.tpz_set_stamp_image_memory(handle, page, id, data, image.length), handle));
     }
 
+    /** Marks rects, a flat [x0, y0, x1, y1, ...], for redaction; its id. rgb covers the
+     * area, null for black; text is drawn on it, null or empty for none, tiled if repeat */
     addRedactionEx(handle, page, rects, rgb = null, text = null, repeat = false) {
         return this.#withString(text, (t) => this.#withFloats([rects, rgb ?? []], ([r, c]) =>
             this.#id(handle, (id) => this.#x.tpz_add_redaction_ex(handle, page, r, rects.length / 4, rgb ? c : 0, t, repeat ? 1 : 0, id))));
@@ -910,7 +861,7 @@ export class Core {
     }
 
     isUnrestrictedMemory(bytes, password = null) {
-        return this.#withBytes(bytes, (d) => this.#withString(password, (pw) => {
+        return this.#withBytes(bytes, (d) => this.#withSecret(password, (pw) => {
             this.#check(this.#x.tpz_is_unrestricted_memory(d, bytes.length, pw, this.#scratch), 0);
             return !!this.#view().getUint8(this.#scratch);
         }));
@@ -927,85 +878,84 @@ export class Core {
         return this.#takeBytes();
     }
 
+    /**
+     * A new PDF from a PDF file's bytes, as tpz_rewrite_ex_memory: options { compress (as
+     * TPZ_COMPRESS_*), flattenAnnots, flattenFields, redrawFields, password (as
+     * TPZ_PASSWORD_*), userPassword, ownerPassword, denyPrint, denyCopy, denyEdit }, and the
+     * extended ones each has* flag turns on, as tpz_rewrite_ex_options
+     */
     rewriteExMemory(bytes, password, options = {}) {
-        const data = this.#malloc(bytes.length);
-        const secrets = [password, options.userPassword, options.ownerPassword].map((s) => (s ? this.#cString(s) : 0));
-        const markTextPtr = options.markText ? this.#cString(options.markText) : 0;
-        const opts = this.#malloc(160 + 256);
-        try {
-            this.#bytes().set(bytes, data);
-            this.#bytes().fill(0, opts, opts + 160);
-            const v = this.#view();
-            // base tpz_rewrite_options (0..24)
-            v.setInt32(opts + 0, options.compress ?? 0, true);
-            v.setUint8(opts + 4, options.flattenAnnots ? 1 : 0);
-            v.setUint8(opts + 5, options.flattenFields ? 1 : 0);
-            v.setUint8(opts + 6, options.redrawFields ? 1 : 0);
-            v.setInt32(opts + 8, options.password ?? 0, true);
-            v.setUint32(opts + 12, secrets[1], true);
-            v.setUint32(opts + 16, secrets[2], true);
-            v.setUint8(opts + 20, options.denyPrint ? 1 : 0);
-            v.setUint8(opts + 21, options.denyCopy ? 1 : 0);
-            v.setUint8(opts + 22, options.denyEdit ? 1 : 0);
-            // extended fields (24..160)
-            v.setBigInt64(opts + 24, BigInt(Math.trunc(options.batesStart ?? 1)), true);
-            v.setUint32(opts + 32, markTextPtr, true);
-            v.setInt32(opts + 36, options.garbage ?? 3, true);
-            v.setInt32(opts + 40, options.imageDpi ?? 0, true);
-            v.setInt32(opts + 44, options.jpegQuality ?? 0, true);
-            v.setFloat32(opts + 48, options.markSize ?? 72, true);
-            v.setFloat32(opts + 52, options.markR ?? 0.5, true);
-            v.setFloat32(opts + 56, options.markG ?? 0.5, true);
-            v.setFloat32(opts + 60, options.markB ?? 0.5, true);
-            v.setFloat32(opts + 64, options.markOpacity ?? 0.3, true);
-            v.setInt32(opts + 68, options.markPlacement ?? 0, true);
-            v.setFloat32(opts + 72, options.markMargin ?? 36, true);
-            v.setFloat32(opts + 76, options.markAtX ?? 0.5, true);
-            v.setFloat32(opts + 80, options.markAtY ?? 0.5, true);
-            v.setInt32(opts + 84, options.batesDigits ?? 6, true);
-            v.setInt32(opts + 88, options.nUpPerSheet ?? 2, true);
-            v.setFloat32(opts + 92, options.nUpSheetW ?? 0, true);
-            v.setFloat32(opts + 96, options.nUpSheetH ?? 0, true);
-            v.setFloat32(opts + 100, options.nUpMargin ?? 0, true);
-            v.setInt32(opts + 104, options.cutCols ?? 0, true);
-            v.setInt32(opts + 108, options.cutRows ?? 0, true);
-            v.setFloat32(opts + 112, options.cutOverlap ?? 0, true);
-            v.setFloat32(opts + 116, options.posterSheetW ?? 595.28, true);
-            v.setFloat32(opts + 120, options.posterSheetH ?? 841.89, true);
-            v.setFloat32(opts + 124, options.posterScale ?? 2, true);
-            v.setInt32(opts + 128, options.posterFitAxis ?? 0, true);
-            v.setInt32(opts + 132, options.posterFitCount ?? 0, true);
-            v.setFloat32(opts + 136, options.posterMargin ?? 28.35, true);
-            v.setFloat32(opts + 140, options.posterOverlap ?? 28.35, true);
-            v.setUint8(opts + 144, options.hasCustomCompress ? 1 : 0);
-            v.setUint8(opts + 145, options.objectStreams !== false ? 1 : 0);
-            v.setUint8(opts + 146, options.maxEffort ? 1 : 0);
-            v.setUint8(opts + 147, options.cleanContent ? 1 : 0);
-            v.setUint8(opts + 148, options.sanitize ? 1 : 0);
-            v.setUint8(opts + 149, options.subsetFonts ? 1 : 0);
-            v.setUint8(opts + 150, options.grayscale ? 1 : 0);
-            v.setUint8(opts + 151, options.hasMark ? 1 : 0);
-            v.setUint8(opts + 152, options.isBates ? 1 : 0);
-            v.setUint8(opts + 153, options.hasNUp ? 1 : 0);
-            v.setUint8(opts + 154, options.nUpBorders ? 1 : 0);
-            v.setUint8(opts + 155, options.hasCut ? 1 : 0);
-            v.setUint8(opts + 156, options.cutRtl ? 1 : 0);
-            v.setUint8(opts + 157, options.hasPoster ? 1 : 0);
-            v.setUint8(opts + 158, options.posterMarks !== false ? 1 : 0);
-            const err = opts + 160;
-            const out = this.#scratch;
-            const status = this.#x.tpz_rewrite_ex_memory(data, bytes.length, secrets[0], opts, out, out + 4, err, 256);
-            if (status !== 0) throw new TrapezistError(statuses[status] ?? String(status), this.#string(err));
-            return this.#takeBytes();
-        } finally {
-            for (const s of secrets) if (s) {
-                this.#cBytes(s).fill(0);
-                this.#x.free(s);
-            }
-            if (markTextPtr) this.#x.free(markTextPtr);
-            this.#x.free(opts);
-            this.#x.free(data);
-        }
+        // Empty passwords count as none
+        return this.#withBytes(bytes, (data) => this.#withSecret(password || null, (pw) =>
+            this.#withSecret(options.userPassword || null, (user) => this.#withSecret(options.ownerPassword || null, (owner) =>
+                this.#withString(options.markText || null, (markText) => {
+                    const opts = this.#malloc(160);
+                    try {
+                        this.#bytes().fill(0, opts, opts + 160);
+                        const v = this.#view();
+                        // base tpz_rewrite_options (0..24)
+                        v.setInt32(opts + 0, options.compress ?? 0, true);
+                        v.setUint8(opts + 4, options.flattenAnnots ? 1 : 0);
+                        v.setUint8(opts + 5, options.flattenFields ? 1 : 0);
+                        v.setUint8(opts + 6, options.redrawFields ? 1 : 0);
+                        v.setInt32(opts + 8, options.password ?? 0, true);
+                        v.setUint32(opts + 12, user, true);
+                        v.setUint32(opts + 16, owner, true);
+                        v.setUint8(opts + 20, options.denyPrint ? 1 : 0);
+                        v.setUint8(opts + 21, options.denyCopy ? 1 : 0);
+                        v.setUint8(opts + 22, options.denyEdit ? 1 : 0);
+                        // extended fields (24..160)
+                        v.setBigInt64(opts + 24, BigInt(Math.trunc(options.batesStart ?? 1)), true);
+                        v.setUint32(opts + 32, markText, true);
+                        v.setInt32(opts + 36, options.garbage ?? 3, true);
+                        v.setInt32(opts + 40, options.imageDpi ?? 0, true);
+                        v.setInt32(opts + 44, options.jpegQuality ?? 0, true);
+                        v.setFloat32(opts + 48, options.markSize ?? 72, true);
+                        v.setFloat32(opts + 52, options.markR ?? 0.5, true);
+                        v.setFloat32(opts + 56, options.markG ?? 0.5, true);
+                        v.setFloat32(opts + 60, options.markB ?? 0.5, true);
+                        v.setFloat32(opts + 64, options.markOpacity ?? 0.3, true);
+                        v.setInt32(opts + 68, options.markPlacement ?? 0, true);
+                        v.setFloat32(opts + 72, options.markMargin ?? 36, true);
+                        v.setFloat32(opts + 76, options.markAtX ?? 0.5, true);
+                        v.setFloat32(opts + 80, options.markAtY ?? 0.5, true);
+                        v.setInt32(opts + 84, options.batesDigits ?? 6, true);
+                        v.setInt32(opts + 88, options.nUpPerSheet ?? 2, true);
+                        v.setFloat32(opts + 92, options.nUpSheetW ?? 0, true);
+                        v.setFloat32(opts + 96, options.nUpSheetH ?? 0, true);
+                        v.setFloat32(opts + 100, options.nUpMargin ?? 0, true);
+                        v.setInt32(opts + 104, options.cutCols ?? 0, true);
+                        v.setInt32(opts + 108, options.cutRows ?? 0, true);
+                        v.setFloat32(opts + 112, options.cutOverlap ?? 0, true);
+                        v.setFloat32(opts + 116, options.posterSheetW ?? 595.28, true);
+                        v.setFloat32(opts + 120, options.posterSheetH ?? 841.89, true);
+                        v.setFloat32(opts + 124, options.posterScale ?? 2, true);
+                        v.setInt32(opts + 128, options.posterFitAxis ?? 0, true);
+                        v.setInt32(opts + 132, options.posterFitCount ?? 0, true);
+                        v.setFloat32(opts + 136, options.posterMargin ?? 28.35, true);
+                        v.setFloat32(opts + 140, options.posterOverlap ?? 28.35, true);
+                        v.setUint8(opts + 144, options.hasCustomCompress ? 1 : 0);
+                        v.setUint8(opts + 145, options.objectStreams !== false ? 1 : 0);
+                        v.setUint8(opts + 146, options.maxEffort ? 1 : 0);
+                        v.setUint8(opts + 147, options.cleanContent ? 1 : 0);
+                        v.setUint8(opts + 148, options.sanitize ? 1 : 0);
+                        v.setUint8(opts + 149, options.subsetFonts ? 1 : 0);
+                        v.setUint8(opts + 150, options.grayscale ? 1 : 0);
+                        v.setUint8(opts + 151, options.hasMark ? 1 : 0);
+                        v.setUint8(opts + 152, options.isBates ? 1 : 0);
+                        v.setUint8(opts + 153, options.hasNUp ? 1 : 0);
+                        v.setUint8(opts + 154, options.nUpBorders ? 1 : 0);
+                        v.setUint8(opts + 155, options.hasCut ? 1 : 0);
+                        v.setUint8(opts + 156, options.cutRtl ? 1 : 0);
+                        v.setUint8(opts + 157, options.hasPoster ? 1 : 0);
+                        v.setUint8(opts + 158, options.posterMarks !== false ? 1 : 0);
+                        const s = this.#scratch;
+                        this.#withErr((err, len) => this.#x.tpz_rewrite_ex_memory(data, bytes.length, pw, opts, s, s + 4, err, len));
+                        return this.#takeBytes();
+                    } finally {
+                        this.#x.free(opts);
+                    }
+                })))));
     }
 
     mergeMemory(byteArrays, passwords = []) {
@@ -1015,7 +965,6 @@ export class Core {
         const datasArr = this.#malloc(n * 4);
         const lensArr = this.#malloc(n * 4);
         const pwsArr = this.#malloc(n * 4);
-        const err = this.#malloc(256);
         try {
             for (let i = 0; i < n; i++) {
                 const b = byteArrays[i];
@@ -1031,118 +980,83 @@ export class Core {
                 v.setUint32(lensArr + i * 4, byteArrays[i].length, true);
                 v.setUint32(pwsArr + i * 4, pwPtrs[i], true);
             }
-            const out = this.#scratch;
-            const status = this.#x.tpz_merge_memory(datasArr, lensArr, pwsArr, n, out, out + 4, err, 256);
-            if (status !== 0) throw new TrapezistError(statuses[status] ?? String(status), this.#string(err));
+            const s = this.#scratch;
+            this.#withErr((err, len) => this.#x.tpz_merge_memory(datasArr, lensArr, pwsArr, n, s, s + 4, err, len));
             return this.#takeBytes();
         } finally {
-            for (const p of pwPtrs) if (p) {
-                this.#cBytes(p).fill(0);
-                this.#x.free(p);
-            }
+            for (const p of pwPtrs) this.#freeSecret(p);
             for (const p of dataPtrs) this.#x.free(p);
             this.#x.free(datasArr);
             this.#x.free(lensArr);
             this.#x.free(pwsArr);
-            this.#x.free(err);
         }
     }
 
     splitPagesMemory(bytes, password, pages) {
-        const err = this.#malloc(256);
-        try {
-            return this.#withBytes(bytes, (d) => this.#withString(password, (pw) => this.#withInts(pages, (p) => {
-                const out = this.#scratch;
-                const status = this.#x.tpz_split_pages_memory(d, bytes.length, pw, p, pages.length, out, out + 4, err, 256);
-                if (status !== 0) throw new TrapezistError(statuses[status] ?? String(status), this.#string(err));
-                return this.#takeBytes();
-            })));
-        } finally {
-            this.#x.free(err);
-        }
+        return this.#withBytes(bytes, (d) => this.#withSecret(password, (pw) => this.#withInts(pages, (p) => {
+            const s = this.#scratch;
+            this.#withErr((err, len) => this.#x.tpz_split_pages_memory(d, bytes.length, pw, p, pages.length, s, s + 4, err, len));
+            return this.#takeBytes();
+        })));
     }
 
     memoryPageCount(bytes, password = null) {
-        const err = this.#malloc(256);
-        try {
-            return this.#withBytes(bytes, (d) => this.#withString(password, (pw) => {
-                const status = this.#x.tpz_memory_page_count(d, bytes.length, pw, this.#scratch, err, 256);
-                if (status !== 0) throw new TrapezistError(statuses[status] ?? String(status), this.#string(err));
-                return this.#view().getInt32(this.#scratch, true);
-            }));
-        } finally {
-            this.#x.free(err);
-        }
+        return this.#withBytes(bytes, (d) => this.#withSecret(password, (pw) => {
+            this.#withErr((err, len) => this.#x.tpz_memory_page_count(d, bytes.length, pw, this.#scratch, err, len));
+            return this.#view().getInt32(this.#scratch, true);
+        }));
     }
 
     compareAnalyzeMemory(oldBytes, oldPassword, newBytes, newPassword) {
-        const err = this.#malloc(256);
-        try {
-            return this.#withBytes(oldBytes, (od) => this.#withBytes(newBytes, (nd) =>
-                this.#withString(oldPassword, (opw) => this.#withString(newPassword, (npw) => {
-                    const status = this.#x.tpz_compare_analyze_memory(od, oldBytes.length, opw, nd, newBytes.length, npw, this.#scratch, err, 256);
-                    if (status !== 0) throw new TrapezistError(statuses[status] ?? String(status), this.#string(err));
-                    const p = this.#view().getUint32(this.#scratch, true);
-                    try {
-                        const v = this.#view();
-                        const chPtr = v.getUint32(p + 20, true);
-                        const chCount = v.getInt32(p + 24, true);
-                        const changes = [];
-                        for (let i = 0; i < chCount; i++) {
-                            const c = chPtr + i * 20;
-                            changes.push({
-                                kind: v.getInt32(c, true),
-                                oldPage: v.getInt32(c + 4, true),
-                                newPage: v.getInt32(c + 8, true),
-                                label: this.#string(v.getUint32(c + 12, true)),
-                                y: v.getFloat32(c + 16, true),
-                            });
-                        }
-                        return {
-                            inserted: v.getInt32(p, true),
-                            deleted: v.getInt32(p + 4, true),
-                            replaced: v.getInt32(p + 8, true),
-                            pagesAdded: v.getInt32(p + 12, true),
-                            pagesRemoved: v.getInt32(p + 16, true),
-                            changes,
-                        };
-                    } finally {
-                        this.#x.tpz_free(p);
+        return this.#withBytes(oldBytes, (od) => this.#withBytes(newBytes, (nd) =>
+            this.#withSecret(oldPassword, (opw) => this.#withSecret(newPassword, (npw) => {
+                this.#withErr((err, len) => this.#x.tpz_compare_analyze_memory(od, oldBytes.length, opw, nd, newBytes.length, npw, this.#scratch, err, len));
+                const p = this.#view().getUint32(this.#scratch, true);
+                try {
+                    const v = this.#view();
+                    const chPtr = v.getUint32(p + 20, true);
+                    const chCount = v.getInt32(p + 24, true);
+                    const changes = [];
+                    for (let i = 0; i < chCount; i++) {
+                        const c = chPtr + i * 20;
+                        changes.push({
+                            kind: v.getInt32(c, true),
+                            oldPage: v.getInt32(c + 4, true),
+                            newPage: v.getInt32(c + 8, true),
+                            label: this.#string(v.getUint32(c + 12, true)),
+                            y: v.getFloat32(c + 16, true),
+                        });
                     }
-                }))));
-        } finally {
-            this.#x.free(err);
-        }
+                    return {
+                        inserted: v.getInt32(p, true),
+                        deleted: v.getInt32(p + 4, true),
+                        replaced: v.getInt32(p + 8, true),
+                        pagesAdded: v.getInt32(p + 12, true),
+                        pagesRemoved: v.getInt32(p + 16, true),
+                        changes,
+                    };
+                } finally {
+                    this.#x.tpz_free(p);
+                }
+            }))));
     }
 
     compareReportMemory(oldBytes, oldPassword, oldName, newBytes, newPassword, newName) {
-        const err = this.#malloc(256);
-        try {
-            return this.#withBytes(oldBytes, (od) => this.#withBytes(newBytes, (nd) =>
-                this.#withString(oldPassword, (opw) => this.#withString(oldName, (on) =>
-                    this.#withString(newPassword, (npw) => this.#withString(newName, (nn) => {
-                        const s = this.#scratch;
-                        const status = this.#x.tpz_compare_report_memory(od, oldBytes.length, opw, on, nd, newBytes.length, npw, nn, s, s + 4, err, 256);
-                        if (status !== 0) throw new TrapezistError(statuses[status] ?? String(status), this.#string(err));
-                        return this.#takeBytes();
-                    }))))));
-        } finally {
-            this.#x.free(err);
-        }
+        return this.#withBytes(oldBytes, (od) => this.#withBytes(newBytes, (nd) =>
+            this.#withSecret(oldPassword, (opw) => this.#withString(oldName, (on) =>
+                this.#withSecret(newPassword, (npw) => this.#withString(newName, (nn) => {
+                    const s = this.#scratch;
+                    this.#withErr((err, len) => this.#x.tpz_compare_report_memory(od, oldBytes.length, opw, on, nd, newBytes.length, npw, nn, s, s + 4, err, len));
+                    return this.#takeBytes();
+                }))))));
     }
 
     removeLatestSignatureMemory(bytes, password = null) {
-        const err = this.#malloc(256);
-        try {
-            return this.#withBytes(bytes, (d) => this.#withString(password, (pw) => {
-                const s = this.#scratch;
-                const status = this.#x.tpz_remove_latest_signature_memory(d, bytes.length, pw, s, s + 4, err, 256);
-                if (status !== 0) throw new TrapezistError(statuses[status] ?? String(status), this.#string(err));
-                return this.#takeBytes();
-            }));
-        } finally {
-            this.#x.free(err);
-        }
+        return this.#withBytes(bytes, (d) => this.#withSecret(password, (pw) => {
+            const s = this.#scratch;
+            this.#withErr((err, len) => this.#x.tpz_remove_latest_signature_memory(d, bytes.length, pw, s, s + 4, err, len));
+            return this.#takeBytes();
+        }));
     }
 
     // ---- Memory ----
@@ -1267,6 +1181,35 @@ export class Core {
             return call(p);
         } finally {
             if (p) this.#x.free(p);
+        }
+    }
+
+    /** Calls call with a secret, as #withString, wiped before it's freed */
+    #withSecret(s, call) {
+        const p = s == null ? 0 : this.#cString(s);
+        try {
+            return call(p);
+        } finally {
+            this.#freeSecret(p);
+        }
+    }
+
+    #freeSecret(p) {
+        if (!p) return;
+        this.#cBytes(p).fill(0);
+        this.#x.free(p);
+    }
+
+    /** Calls call with room for an error message and its size; throws with the message for
+     * the failed status call returns */
+    #withErr(call) {
+        const err = this.#malloc(256);
+        try {
+            this.#bytes()[err] = 0;
+            const status = call(err, 256);
+            if (status !== 0) throw new TrapezistError(statuses[status] ?? String(status), this.#string(err));
+        } finally {
+            this.#x.free(err);
         }
     }
 

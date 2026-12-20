@@ -441,45 +441,6 @@ fn convertTo(
     ex.end(allocator, fz) catch return error.ExportFailed;
 }
 
-/// Convert `pages` (null = all pages) of document bytes `src` (format named by `magic`) to
-/// bytes from malloc (`out` for `std.c.free`). For PNG/SVG, `pages` must have one page.
-pub fn convertMemory(
-    allocator: Allocator,
-    ctx: *mupdf.Ctx,
-    src: []const u8,
-    magic: [:0]const u8,
-    password_z: ?[:0]const u8,
-    pages: ?[]const usize,
-    to: Conversion,
-) ![]u8 {
-    const fz = mupdf.context(ctx);
-    const stm = (mupdf.call(fz, .fz_open_memory, .{ src.ptr, src.len }) catch return error.ExportFailed) orelse return error.ExportFailed;
-    defer mc.fz_drop_stream(fz, stm);
-    const doc = (mupdf.call(fz, .fz_open_document_with_stream, .{ magic.ptr, stm }) catch return error.ExportFailed) orelse return error.ExportFailed;
-    defer mc.fz_drop_document(fz, doc);
-    if ((mupdf.call(fz, .fz_needs_password, .{doc}) catch 0) != 0) {
-        const ok = if (cPassword(password_z)) |p|
-            (mupdf.call(fz, .fz_authenticate_password, .{ doc, p }) catch 0) != 0
-        else
-            false;
-        if (!ok) return mupdf.fail(fz, "Document requires a password") catch return error.ExportFailed;
-    }
-    if ((mupdf.call(fz, .fz_is_document_reflowable, .{doc}) catch 0) != 0) {
-        mupdf.call(fz, .fz_layout_document, .{ doc, @as(f32, 595), @as(f32, 842), @as(f32, 12) }) catch return error.ExportFailed;
-    }
-    const count: usize = @intCast(mupdf.call(fz, .fz_count_pages, .{doc}) catch return error.ExportFailed);
-    if (count == 0) return error.ExportFailed;
-    const all = if (pages == null) try allocator.alloc(usize, count) else null;
-    defer if (all) |a| allocator.free(a);
-    if (all) |a| for (a, 0..) |*p, i| {
-        p.* = i;
-    };
-    const chosen = pages orelse all.?;
-    var out: []u8 = &.{};
-    Write.exportDocToMemory(fz, doc, chosen, to, &out) catch return error.ExportFailed;
-    return out;
-}
-
 /// What a file is, read without laying out its pages
 pub const Properties = struct {
     is_pdf: bool = false,

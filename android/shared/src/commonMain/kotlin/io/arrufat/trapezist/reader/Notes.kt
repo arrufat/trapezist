@@ -239,8 +239,29 @@ internal class Listed(val page: Int, val annot: Annot, val replyCount: Int = 0)
 /** Not form fields, links or popups, nor replies */
 private fun Annot.isListed() = type != Annot.WIDGET && type != Annot.LINK && type != Annot.POPUP && inReplyTo == 0
 
-private fun listedWithReplies(page: Int, all: List<Annot>): List<Listed> =
-    all.filter { it.isListed() }.map { Listed(page, it, threadOf(all, it.id).size) }
+private fun listedWithReplies(page: Int, all: List<Annot>): List<Listed> {
+    val listed = all.filter { it.isListed() }
+    val replies = all.filter { it.inReplyTo != 0 }.groupBy { it.inReplyTo }
+    if (replies.isEmpty()) return listed.map { Listed(page, it) }
+    return listed.map { Listed(page, it, replyCount(replies, it.id)) }
+}
+
+/** How many of [replies], by what they answer, answer [id], replies to replies too, as [threadOf] finds them */
+private fun replyCount(replies: Map<Int, List<Annot>>, id: Int): Int {
+    if (id == 0) return 0
+    val seen = hashSetOf(id)
+    val answered = ArrayDeque(listOf(id))
+    var count = 0
+    while (answered.isNotEmpty()) {
+        for (reply in replies[answered.removeFirst()].orEmpty()) {
+            if (seen.add(reply.id)) {
+                count++
+                answered += reply.id
+            }
+        }
+    }
+    return count
+}
 
 /** Every annotation, page by page, found again after each edit */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)

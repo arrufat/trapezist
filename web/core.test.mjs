@@ -150,6 +150,10 @@ test('signs from an image\'s bytes, undoes, redoes and keeps it saved', () => {
         assert.equal(signature(), undefined);
         core.redo(doc.handle);
         assert.ok(signature());
+        // In ink, as handwriting is
+        const inked = core.addSignature(doc.handle, 0, image, 100, 400, 100, 100, [0, 0, 1]);
+        assert.equal(core.pageAnnots(doc.handle, 0).find((a) => a.id === inked).contents, 'Signature');
+        core.undo(doc.handle);
         saved = core.save(doc.handle, false);
     } finally {
         core.close(doc.handle);
@@ -200,12 +204,12 @@ test('draws shapes, stamps a picture, and marks and applies a redaction', () => 
         assert.equal(core.pageAnnots(doc.handle, 1).find((a) => a.id === stamp).type, 13);
 
         assert.equal(core.hasRedactions(doc.handle), false);
-        core.addRedaction(doc.handle, 1, [10, 10, 60, 40]);
+        core.addRedactionEx(doc.handle, 1, [10, 10, 60, 40]);
         assert.equal(core.hasRedactions(doc.handle), true);
         assert.equal(core.applyRedactions(doc.handle), 1);
         assert.equal(core.hasRedactions(doc.handle), false);
         core.redact(doc.handle, 0, [10, 10, 60, 40]);
-        core.addRedaction(doc.handle, 1, [10, 10, 60, 40], [1, 0, 0], 'REDACTED');
+        core.addRedactionEx(doc.handle, 1, [10, 10, 60, 40], [1, 0, 0], 'REDACTED');
         core.redact(doc.handle, 0, [10, 10, 60, 40], [1, 0, 0], '');
     } finally {
         core.close(doc.handle);
@@ -265,18 +269,18 @@ test('adds a bookmark, renames and moves it, and undoes', () => {
 });
 
 test('rewrites a PDF from memory: protected with a restriction, then unprotected with the owner\'s password', () => {
-    const locked = core.rewriteMemory(samplePdf(), null, { compress: 2, password: 2, userPassword: 'open', ownerPassword: 'own', denyCopy: true });
+    const locked = core.rewriteExMemory(samplePdf(), null, { compress: 2, password: 2, userPassword: 'open', ownerPassword: 'own', denyCopy: true });
     assert.throws(() => core.open(locked, 'locked.pdf'), (e) => e instanceof TrapezistError && e.status === 'needs_password');
-    assert.throws(() => core.rewriteMemory(locked, 'open', { password: 1 }),
+    assert.throws(() => core.rewriteExMemory(locked, 'open', { password: 1 }),
         (e) => e instanceof TrapezistError && e.status === 'save_failed' && e.message.length > 0);
-    const open = core.rewriteMemory(locked, 'own', { password: 1 });
+    const open = core.rewriteExMemory(locked, 'own', { password: 1 });
     const doc = core.open(open, 'open.pdf');
     try {
         assert.equal(doc.pageCount, 2);
     } finally {
         core.close(doc.handle);
     }
-    assert.throws(() => core.rewriteMemory(samplePdf(), null, { compress: 9 }),
+    assert.throws(() => core.rewriteExMemory(samplePdf(), null, { compress: 9 }),
         (e) => e instanceof TrapezistError && e.status === 'invalid_argument');
 });
 

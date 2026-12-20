@@ -73,13 +73,7 @@ import io.arrufat.trapezist.reader.LeaveDialog
 import io.arrufat.trapezist.reader.OrganizePages
 import io.arrufat.trapezist.reader.Reader
 import io.arrufat.trapezist.reader.SaveProblemDialog
-import io.arrufat.trapezist.reader.ToolRun
 import io.arrufat.trapezist.reader.ToolsHost
-import io.arrufat.trapezist.reader.tools.CompareRequest
-import io.arrufat.trapezist.reader.tools.ExportRequest
-import io.arrufat.trapezist.reader.tools.MergeRequest
-import io.arrufat.trapezist.reader.tools.SignRequest
-import io.arrufat.trapezist.reader.tools.SplitRequest
 
 @Composable
 fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides model.platform) {
@@ -87,21 +81,17 @@ fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides
     val copier = rememberSaveCopy { target ->
         if (target != null) model.save(to = target) else model.dismissSaveProblem()
     }
-    // A tool's output while a destination place is chosen
-    var pendingSave by remember { mutableStateOf<PendingToolSave?>(null) }
+    // What runs a tool once its output's destination place is chosen
+    var pendingSave by remember { mutableStateOf<((Place) -> Unit)?>(null) }
     val toolSaver = rememberSaveCopyAs { target ->
         val pending = pendingSave ?: return@rememberSaveCopyAs
         pendingSave = null
-        if (target == null) return@rememberSaveCopyAs
-        when (pending) {
-            is PendingToolSave.RewriteRun -> model.runTool(pending.run, target, pending.name)
-            is PendingToolSave.Export -> model.runExport(pending.request, target, pending.name)
-            is PendingToolSave.Merge -> model.runMerge(pending.request, target, pending.name)
-            is PendingToolSave.SplitSingle -> model.runSplitSingle(pending.request, target, pending.name)
-            is PendingToolSave.CompareReport -> model.runCompareReport(pending.request, target, pending.name)
-            is PendingToolSave.Sign -> model.runSignPdf(pending.request, target, pending.name)
-            is PendingToolSave.RemoveSignature -> model.removeLatestSignature(target, pending.name)
-        }
+        if (target != null) pending(target)
+    }
+    // Asks where to put a tool's output called [name], then runs it there
+    fun saveToolOutput(name: String, mimeType: String = "application/pdf", run: (Place) -> Unit) {
+        pendingSave = run
+        toolSaver(name, mimeType)
     }
     val formDataSavedMsg = stringResource(Res.string.form_data_exported)
     val formDataSaver = rememberSaveBytes { ok ->
@@ -214,26 +204,22 @@ fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides
                                             onRewrite = { run ->
                                                 val suffix = run.tool.suffix ?: "copy"
                                                 val name = "${target.document.name}-$suffix.pdf"
-                                                pendingSave = PendingToolSave.RewriteRun(run, name)
-                                                toolSaver(name, "application/pdf")
+                                                saveToolOutput(name) { model.runTool(run, it, name) }
                                             },
                                             onExport = { req ->
                                                 val ext = req.outputExtension(target.document.pageCount)
                                                 val mime = req.outputMimeType(target.document.pageCount)
                                                 val name = "${target.document.name}.$ext"
-                                                pendingSave = PendingToolSave.Export(req, name)
-                                                toolSaver(name, mime)
+                                                saveToolOutput(name, mime) { model.runExport(req, it, name) }
                                             },
                                             onMerge = { req ->
                                                 val name = "${target.document.name}-merged.pdf"
-                                                pendingSave = PendingToolSave.Merge(req, name)
-                                                toolSaver(name, "application/pdf")
+                                                saveToolOutput(name) { model.runMerge(req, it, name) }
                                             },
                                             onSplit = { req ->
                                                 if (req.mode is SplitMode.Range) {
                                                     val name = "${target.document.name}-split.pdf"
-                                                    pendingSave = PendingToolSave.SplitSingle(req, name)
-                                                    toolSaver(name, "application/pdf")
+                                                    saveToolOutput(name) { model.runSplitSingle(req, it, name) }
                                                 } else {
                                                     model.prepareMultiSplit(req) { parts ->
                                                         splitQueue = parts to 0
@@ -244,13 +230,11 @@ fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides
                                             onCompareAnalyze = model::analyzeCompare,
                                             onCompareReport = { req ->
                                                 val name = "${target.document.name}-comparison.pdf"
-                                                pendingSave = PendingToolSave.CompareReport(req, name)
-                                                toolSaver(name, "application/pdf")
+                                                saveToolOutput(name) { model.runCompareReport(req, it, name) }
                                             },
                                             onSign = { req ->
                                                 val name = "${target.document.name}-signed.pdf"
-                                                pendingSave = PendingToolSave.Sign(req, name)
-                                                toolSaver(name, "application/pdf")
+                                                saveToolOutput(name) { model.runSignPdf(req, it, name) }
                                             },
                                         )
                                     }
@@ -278,8 +262,7 @@ fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides
                                         onImportFormData = model::importFormData,
                                         onRemoveLatestSignature = {
                                             val name = "${target.document.name}-unsigned.pdf"
-                                            pendingSave = PendingToolSave.RemoveSignature(name)
-                                            toolSaver(name, "application/pdf")
+                                            saveToolOutput(name) { model.removeLatestSignature(it, name) }
                                         },
                                         searchOnOpen = model.searchOnOpen,
                                         onSearchStarted = model::searchStarted,
@@ -444,14 +427,3 @@ private fun Prompt(onOpen: () -> Unit, failure: Viewing.Failed? = null) = BoxWit
 
 /** The screen that organizes [opened]'s pages, told apart from reading it */
 private data class Organizing(val opened: Opened)
-
-/** A pending tool output waiting for the platform save destination */
-private sealed interface PendingToolSave {
-    class RewriteRun(val run: ToolRun, val name: String) : PendingToolSave
-    class Export(val request: ExportRequest, val name: String) : PendingToolSave
-    class Merge(val request: MergeRequest, val name: String) : PendingToolSave
-    class SplitSingle(val request: SplitRequest, val name: String) : PendingToolSave
-    class CompareReport(val request: CompareRequest, val name: String) : PendingToolSave
-    class Sign(val request: SignRequest, val name: String) : PendingToolSave
-    class RemoveSignature(val name: String) : PendingToolSave
-}

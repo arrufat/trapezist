@@ -24,7 +24,6 @@ var last: Options = .{};
 
 /// Found by `probe`, for the app's life
 var app_io: std.Io = undefined;
-var engine_available: bool = false;
 var cache_dir_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
 var cache_dir: ?[:0]const u8 = null;
 
@@ -32,12 +31,12 @@ var cache_dir: ?[:0]const u8 = null;
 pub fn probe(io: std.Io) void {
     app_io = io;
     cache_dir = std.fmt.bufPrintSentinel(&cache_dir_buf, "{s}/trapezist/tessdata", .{std.mem.span(c.g_get_user_cache_dir())}, 0) catch null;
-    engine_available = ocr.engineAvailable();
+    _ = ocr.engineAvailable();
 }
 
 /// Text can be read: MuPDF has Tesseract built in (languages can be downloaded on demand)
 pub fn available() bool {
-    return engine_available;
+    return ocr.engineAvailable();
 }
 
 /// Writable directory where downloaded `.traineddata` files are stored

@@ -46,15 +46,10 @@ import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import io.arrufat.trapezist.core.CompareResult
 import io.arrufat.trapezist.core.Copy
-import io.arrufat.trapezist.core.Native
-import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.FileCopy
-import io.arrufat.trapezist.core.JniDocument
 import io.arrufat.trapezist.core.JniDocuments
 import io.arrufat.trapezist.core.Signature
-import io.arrufat.trapezist.core.SplitMode
 import io.arrufat.trapezist.core.BytePicture
 import io.arrufat.trapezist.core.Picture
 import io.arrufat.trapezist.data.DataStoreJson
@@ -227,13 +222,11 @@ internal fun writeAtomically(file: File, write: (OutputStream) -> Boolean): Bool
     }
 }
 
-/** Content URIs, copied into the app's files for MuPDF to open */
-private class AndroidDocuments(private val context: Context) : Documents {
-    override suspend fun setAnnotAuthor(name: String?) = Native.setAnnotAuthor(name)
-
-    /** In the app's files, which Android doesn't clear as it may a cache, for copies to outlive the process */
-    private val copies = File(context.filesDir, "open")
-
+/**
+ * Content URIs, copied into the app's files for MuPDF to open: there, which Android doesn't
+ * clear as it may a cache, copies outlive the process
+ */
+private class AndroidDocuments(private val context: Context) : JniDocuments(File(context.filesDir, "open")) {
     override suspend fun fetch(place: Place): Copy = withContext(Dispatchers.IO) {
         val uri = place.key.toUri()
         try {
@@ -293,14 +286,6 @@ private class AndroidDocuments(private val context: Context) : Documents {
         Unit
     }
 
-    override suspend fun open(copy: Copy, password: String?, options: Document.Options): Document =
-        JniDocument.open(copy as FileCopy, password, options)
-
-    override suspend fun copyOf(key: String, name: String): Copy? = withContext(Dispatchers.IO) {
-        val file = File(key)
-        FileCopy(file, name).takeIf { file.parentFile == copies && file.isFile }?.apply { kept = true }
-    }
-
     /**
      * Deletes the copies a process that died left behind: those older than this one, so never
      * a copy that is being made or is open, and all but [keep].
@@ -319,30 +304,6 @@ private class AndroidDocuments(private val context: Context) : Documents {
         val megabytes = (context.getSystemService(ActivityManager::class.java).memoryClass / 2).coerceIn(32, 256)
         megabytes * 1024L * 1024L
     }
-
-    override val appVersion: String get() = JniDocuments.appVersion
-    override val ocrAvailable: Boolean get() = JniDocuments.ocrAvailable
-    override suspend fun ocrLanguages(): List<String> = JniDocuments.ocrLanguages()
-    override val signingAvailable: Boolean get() = JniDocuments.signingAvailable
-    override val recolorAvailable: Boolean get() = JniDocuments.recolorAvailable
-
-    override suspend fun mergePdfs(copies: List<Copy>, passwords: List<String?>): Copy =
-        JniDocuments.mergePdfs(this.copies, copies, passwords)
-
-    override suspend fun splitPdf(copy: Copy, password: String?, mode: SplitMode): List<Pair<String, Copy>> =
-        JniDocuments.splitPdf(this.copies, copy, password, mode)
-
-    override suspend fun compareAnalyze(oldCopy: Copy, oldPassword: String?, newCopy: Copy, newPassword: String?): CompareResult =
-        JniDocuments.compareAnalyze(oldCopy, oldPassword, newCopy, newPassword)
-
-    override suspend fun compareReport(oldCopy: Copy, oldPassword: String?, newCopy: Copy, newPassword: String?): Copy =
-        JniDocuments.compareReport(this.copies, oldCopy, oldPassword, newCopy, newPassword)
-
-    override suspend fun signPdf(copy: Copy, password: String?, certBytes: ByteArray, certPassword: String, reason: String?, location: String?): Copy =
-        JniDocuments.signPdf(this.copies, copy, password, certBytes, certPassword, reason, location)
-
-    override suspend fun removeLatestSignature(copy: Copy, password: String?): Copy =
-        JniDocuments.removeLatestSignature(this.copies, copy, password)
 }
 
 /**

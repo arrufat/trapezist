@@ -44,6 +44,7 @@ import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.material3.TextFieldDefaults
 import io.arrufat.trapezist.Tooltip
 import io.arrufat.trapezist.TooltipPosition
@@ -288,7 +289,6 @@ internal fun DrawScope.drawMatches(matches: List<SearchMatch>, current: SearchMa
 @Composable
 internal fun SearchTopBar(search: SearchState, pageCount: Int, onSubmit: () -> Unit, modifier: Modifier = Modifier) {
     val focus = remember { FocusRequester() }
-    var menu by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { if (search.query.isEmpty()) focus.requestFocus() }
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -311,14 +311,7 @@ internal fun SearchTopBar(search: SearchState, pageCount: Int, onSubmit: () -> U
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
-                        colors = TextFieldDefaults.colors(
-                            focusedContainerColor = Color.Transparent,
-                            unfocusedContainerColor = Color.Transparent,
-                            errorContainerColor = Color.Transparent,
-                            focusedIndicatorColor = Color.Transparent,
-                            unfocusedIndicatorColor = Color.Transparent,
-                            errorIndicatorColor = Color.Transparent,
-                        ),
+                        colors = BarTextFieldColors,
                         modifier = Modifier.weight(1f).focusRequester(focus),
                     )
                     if (search.query.isNotEmpty()) {
@@ -334,19 +327,7 @@ internal fun SearchTopBar(search: SearchState, pageCount: Int, onSubmit: () -> U
                             }
                         }
                     }
-                    Box(Modifier.padding(end = 4.dp)) {
-                        Tooltip(Res.string.search_options, TooltipPosition.Below, enabled = !menu) {
-                            IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
-                                Icon(painterResource(Res.drawable.ic_tune), contentDescription = stringResource(Res.string.search_options))
-                            }
-                        }
-                        SearchOptionsPopup(
-                            expanded = menu,
-                            options = search.options,
-                            onOptions = { search.options = it },
-                            onDismiss = { menu = false },
-                        )
-                    }
+                    SearchOptionsMenu(search.options, onOptions = { search.options = it })
                 }
                 if (search.scanning && pageCount > 0) {
                     LinearWavyProgressIndicator(
@@ -380,6 +361,37 @@ internal fun SearchTopBar(search: SearchState, pageCount: Int, onSubmit: () -> U
                 }
             }
         }
+    }
+}
+
+/** A text field drawn on the bar it's in: no container, no indicator line */
+internal val BarTextFieldColors: TextFieldColors
+    @Composable get() = TextFieldDefaults.colors(
+        focusedContainerColor = Color.Transparent,
+        unfocusedContainerColor = Color.Transparent,
+        errorContainerColor = Color.Transparent,
+        focusedIndicatorColor = Color.Transparent,
+        unfocusedIndicatorColor = Color.Transparent,
+        errorIndicatorColor = Color.Transparent,
+    )
+
+/** Matching case, whole words, ignoring accents, and regular expression, behind a button */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun SearchOptionsMenu(options: SearchOptions, onOptions: (SearchOptions) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Box(Modifier.padding(end = 4.dp)) {
+        Tooltip(Res.string.search_options, TooltipPosition.Below, enabled = !menu) {
+            IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
+                Icon(painterResource(Res.drawable.ic_tune), contentDescription = stringResource(Res.string.search_options))
+            }
+        }
+        SearchOptionsPopup(
+            expanded = menu,
+            options = options,
+            onOptions = onOptions,
+            onDismiss = { menu = false },
+        )
     }
 }
 

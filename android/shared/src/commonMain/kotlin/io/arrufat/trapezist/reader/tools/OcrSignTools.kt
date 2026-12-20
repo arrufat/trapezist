@@ -36,6 +36,7 @@ import io.arrufat.trapezist.rememberPickFile
 import io.arrufat.trapezist.resources.*
 import kotlinx.coroutines.launch
 import kotlinx.io.IOException
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
 /** Certificate signing request passed to ViewerModel */
@@ -108,7 +109,6 @@ internal fun RecognizeTextToolView(
     onBack: () -> Unit,
 ) {
     val platform = LocalPlatform.current
-    val scope = rememberCoroutineScope()
     val languages by produceState<List<String>?>(null, platform) {
         value = try {
             platform.documents.ocrLanguages()
@@ -128,92 +128,56 @@ internal fun RecognizeTextToolView(
         }
     }
 
-    var pageScope by remember { mutableStateOf(PageScope.All) }
-    var rangeText by remember { mutableStateOf(if (document.pageCount > 1) "1-${document.pageCount}" else "1") }
     var skipText by remember { mutableStateOf(true) }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    val (pagesValid, resolvedPages) = resolvePageScope(pageScope, rangeText, currentPage, document.pageCount, nullForAll = false)
     val installed = languages.orEmpty()
 
-    Text(
-        stringResource(Res.string.ocr_hint),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-
-    Section(Res.string.ocr_language) {
-        when {
-            languages == null -> LinearWavyProgressIndicator(Modifier.fillMaxWidth())
-            installed.isEmpty() -> Text(
-                stringResource(Res.string.ocr_no_languages),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error,
-            )
-            else -> FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                installed.forEach { code ->
-                    FilterChip(
-                        selected = language == code,
-                        onClick = { if (!busy) language = code },
-                        enabled = !busy,
-                        label = { Text(ocrLanguageDisplayName(code)) },
-                    )
-                }
-            }
-        }
-    }
-
-    if (document.pageCount > 1) {
-        PageScopePicker(
-            scope = pageScope,
-            onScope = { pageScope = it },
-            rangeText = rangeText,
-            onRangeText = { rangeText = it },
-            pageCount = document.pageCount,
-            valid = pagesValid,
-            enabled = !busy,
-        )
-    }
-
-    SwitchRow(
-        Res.string.ocr_skip_text,
-        Res.string.ocr_skip_text_detail,
-        checked = skipText,
-        onChange = { if (!busy) skipText = it },
-    )
-
-    if (busy) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
-    error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
-
-    ToolActionRow(
-        actionLabel = stringResource(Res.string.tool_recognize_action),
-        enabled = !busy && installed.isNotEmpty() && pagesValid && resolvedPages != null,
-        running = busy,
+    PagesInPlaceTool(
+        document = document,
+        currentPage = currentPage,
+        hint = Res.string.ocr_hint,
+        actionLabel = Res.string.tool_recognize_action,
+        failed = "Text recognition failed",
+        ready = installed.isNotEmpty(),
+        onDone = onDone,
         onBack = onBack,
-        onAction = {
-            val pages = resolvedPages ?: return@ToolActionRow
-            busy = true
-            error = null
-            scope.launch {
-                try {
-                    val _ = onRecognize(pages, language, skipText)
-                    onDone()
-                } catch (e: IOException) {
-                    error = e.message ?: "Text recognition failed"
-                } finally {
-                    busy = false
+        run = { pages -> val _ = onRecognize(pages, language, skipText) },
+        beforePages = { busy ->
+            Section(Res.string.ocr_language) {
+                when {
+                    languages == null -> LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+                    installed.isEmpty() -> Text(
+                        stringResource(Res.string.ocr_no_languages),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    else -> FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        installed.forEach { code ->
+                            FilterChip(
+                                selected = language == code,
+                                onClick = { if (!busy) language = code },
+                                enabled = !busy,
+                                label = { Text(ocrLanguageDisplayName(code)) },
+                            )
+                        }
+                    }
                 }
             }
+        },
+        afterPages = { busy ->
+            SwitchRow(
+                Res.string.ocr_skip_text,
+                Res.string.ocr_skip_text_detail,
+                checked = skipText,
+                onChange = { if (!busy) skipText = it },
+            )
         },
     )
 }
 
 /** Remove Recognized Text tool — works on ALL platforms (Android, Desktop, Web) without Tesseract */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun RemoveRecognizedTextToolView(
     document: Document,
@@ -221,39 +185,61 @@ internal fun RemoveRecognizedTextToolView(
     onRemove: suspend (pages: IntArray) -> Int,
     onDone: () -> Unit,
     onBack: () -> Unit,
+) = PagesInPlaceTool(
+    document = document,
+    currentPage = currentPage,
+    hint = Res.string.remove_ocr_hint,
+    actionLabel = Res.string.tool_remove_ocr_action,
+    failed = "Couldn't remove recognized text",
+    onDone = onDone,
+    onBack = onBack,
+    run = { pages -> val _ = onRemove(pages) },
+)
+
+/**
+ * A tool that changes the pages chosen in place, with undo: its [hint], what it asks before and
+ * after the pages, then [run] on them, busy meanwhile; [failed] if it fails without saying why
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun PagesInPlaceTool(
+    document: Document,
+    currentPage: Int,
+    hint: StringResource,
+    actionLabel: StringResource,
+    failed: String,
+    onDone: () -> Unit,
+    onBack: () -> Unit,
+    run: suspend (pages: IntArray) -> Unit,
+    ready: Boolean = true,
+    beforePages: @Composable (busy: Boolean) -> Unit = {},
+    afterPages: @Composable (busy: Boolean) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
-    var pageScope by remember { mutableStateOf(PageScope.All) }
-    var rangeText by remember { mutableStateOf(if (document.pageCount > 1) "1-${document.pageCount}" else "1") }
+    val pageScope = rememberPageScope(document.pageCount)
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    val (pagesValid, resolvedPages) = resolvePageScope(pageScope, rangeText, currentPage, document.pageCount, nullForAll = false)
+    val (pagesValid, resolvedPages) = pageScope.resolve(currentPage, nullForAll = false)
 
     Text(
-        stringResource(Res.string.remove_ocr_hint),
+        stringResource(hint),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 
-    if (document.pageCount > 1) {
-        PageScopePicker(
-            scope = pageScope,
-            onScope = { pageScope = it },
-            rangeText = rangeText,
-            onRangeText = { rangeText = it },
-            pageCount = document.pageCount,
-            valid = pagesValid,
-            enabled = !busy,
-        )
-    }
+    beforePages(busy)
+
+    if (document.pageCount > 1) PageScopePicker(pageScope, valid = pagesValid, enabled = !busy)
+
+    afterPages(busy)
 
     if (busy) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
     error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
 
     ToolActionRow(
-        actionLabel = stringResource(Res.string.tool_remove_ocr_action),
-        enabled = !busy && pagesValid && resolvedPages != null,
+        actionLabel = stringResource(actionLabel),
+        enabled = !busy && ready && pagesValid && resolvedPages != null,
         running = busy,
         onBack = onBack,
         onAction = {
@@ -262,10 +248,10 @@ internal fun RemoveRecognizedTextToolView(
             error = null
             scope.launch {
                 try {
-                    val _ = onRemove(pages)
+                    run(pages)
                     onDone()
                 } catch (e: IOException) {
-                    error = e.message ?: "Couldn't remove recognized text"
+                    error = e.message ?: failed
                 } finally {
                     busy = false
                 }

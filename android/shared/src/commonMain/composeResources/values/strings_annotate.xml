@@ -90,7 +90,6 @@
     <!-- Page-Level Attachment Annotation -->
     <string name="attachment">Attachment</string>
     <string name="save_attachment">Save Attachment…</string>
-    <string name="attachment_saved">Attachment saved</string>
     <string name="attach_file">Attach File…</string>
 
     <!-- Font size controls -->
