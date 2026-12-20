@@ -15,7 +15,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -72,6 +73,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -607,7 +617,7 @@ private fun FontMenu(
                 open = false
                 query = ""
             },
-            modifier = Modifier.heightIn(max = 420.dp).widthIn(min = 260.dp),
+            modifier = Modifier.heightIn(max = 420.dp),
         ) {
             OutlinedTextField(
                 value = query,
@@ -618,10 +628,12 @@ private fun FontMenu(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth(),
             )
             val q = query.trim()
-            val shown = (document.map { it.name } + own.map { it.first }).mapTo(mutableSetOf()) { it.lowercase() }
-            val documentShown = document.filter { it.name.contains(q, ignoreCase = true) }
-            val ownShown = own.filter { it.first.contains(q, ignoreCase = true) }
-            val installedShown = installed.filter { it.name.lowercase() !in shown && it.name.contains(q, ignoreCase = true) }
+            val documentShown = remember(q, document) { document.filter { it.name.contains(q, ignoreCase = true) } }
+            val ownShown = remember(q, own) { own.filter { it.first.contains(q, ignoreCase = true) } }
+            val installedShown = remember(q, document, own, installed) {
+                val shown = (document.map { it.name } + own.map { it.first }).mapTo(mutableSetOf()) { it.lowercase() }
+                installed.filter { it.name.lowercase() !in shown && it.name.contains(q, ignoreCase = true) }
+            }
             fun close() {
                 open = false
                 query = ""
@@ -630,28 +642,58 @@ private fun FontMenu(
                 close()
                 onFamily(name, family)
             }
-            if (documentShown.isNotEmpty()) {
-                MenuHeader(Res.string.fonts_in_document)
-                for (f in documentShown) {
-                    DropdownMenuItem(
-                        text = { Text(f.name) },
-                        onClick = {
-                            close()
-                            onDocumentFamily(f)
-                        },
-                    )
+            // Lazy, as there may be thousands installed
+            LazyColumn(Modifier.lazyInMenu(280.dp, 340.dp).fillMaxWidth().heightIn(max = 340.dp)) {
+                if (documentShown.isNotEmpty()) {
+                    item { MenuHeader(Res.string.fonts_in_document) }
+                    items(documentShown) { f ->
+                        DropdownMenuItem(
+                            text = { Text(f.name) },
+                            onClick = {
+                                close()
+                                onDocumentFamily(f)
+                            },
+                        )
+                    }
                 }
-            }
-            if (ownShown.isNotEmpty()) {
-                MenuHeader(Res.string.fonts_in_text)
-                for ((name, family) in ownShown) DropdownMenuItem(text = { Text(name) }, onClick = { pick(name, family) })
-            }
-            if (installedShown.isNotEmpty()) {
-                MenuHeader(Res.string.fonts_installed)
-                for (font in installedShown) DropdownMenuItem(text = { Text(font.name) }, onClick = { pick(font.name, null) })
+                if (ownShown.isNotEmpty()) {
+                    item { MenuHeader(Res.string.fonts_in_text) }
+                    items(ownShown) { (name, family) -> DropdownMenuItem(text = { Text(name) }, onClick = { pick(name, family) }) }
+                }
+                if (installedShown.isNotEmpty()) {
+                    item { MenuHeader(Res.string.fonts_installed) }
+                    items(installedShown) { font -> DropdownMenuItem(text = { Text(font.name) }, onClick = { pick(font.name, null) }) }
+                }
             }
         }
     }
+}
+
+/**
+ * Answers a menu, which asks its items' intrinsic sizes to take the widest's width, for a lazy
+ * list, which can't: [width] wide (DropdownMenuItem's widest), [height] tall
+ */
+private fun Modifier.lazyInMenu(width: Dp, height: Dp) = this then LazyInMenuElement(width, height)
+
+private data class LazyInMenuElement(val width: Dp, val height: Dp) : ModifierNodeElement<LazyInMenuNode>() {
+    override fun create() = LazyInMenuNode(width, height)
+
+    override fun update(node: LazyInMenuNode) {
+        node.width = width
+        node.height = height
+    }
+}
+
+private class LazyInMenuNode(var width: Dp, var height: Dp) : Modifier.Node(), LayoutModifierNode {
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    }
+
+    override fun IntrinsicMeasureScope.minIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int) = width.roundToPx()
+    override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int) = width.roundToPx()
+    override fun IntrinsicMeasureScope.minIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int) = height.roundToPx()
+    override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int) = height.roundToPx()
 }
 
 @Composable
