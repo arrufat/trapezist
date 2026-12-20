@@ -14,6 +14,7 @@ const DocFonts = @import("DocFonts.zig");
 const lists = @import("lists.zig");
 const FormData = @import("FormData.zig");
 const ocr = @import("../ocr.zig");
+const cff = @import("cff.zig");
 const Edit = @This();
 
 const Rect = mc.fz_rect;
@@ -2467,7 +2468,7 @@ pub const RetypedLine = struct {
 };
 
 /// Installed face `face`'s size in bytes if MuPDF can't reduce it to its glyphs for
-/// `chars`, as it can't some CID-keyed CFF fonts such as Noto CJK's for some glyphs, so
+/// `chars`, as it can't many glyph sets of CID-keyed CFF fonts such as Noto CJK's, so
 /// retyped text adds it whole; else null
 pub fn wholeFontSize(self: Edit, face: installed_fonts.FaceKey, chars: []const u21) Error!?usize {
     var inst = try LineWriter.Installed.open(self, face.path, face.index, null) orelse return null;
@@ -3047,6 +3048,10 @@ const LineWriter = struct {
         fn open(edit: Edit, path: [*:0]const u8, index: c_int, as: ?[]const u8) Error!?Installed {
             const read = try edit.call(.fz_read_file, .{path}) orelse return null;
             defer mc.fz_drop_buffer(edit.fz, read);
+            // Embedded and subset by glyph id, which a CID-keyed CFF font's CIDs are made
+            var data: [*c]u8 = undefined;
+            const len = mc.fz_buffer_storage(edit.fz, read, &data);
+            if (std.math.cast(u32, index)) |face| _ = cff.identityCharset(data[0..len], face);
             const given: ?[:0]u8 = if (as) |n| try edit.allocator.dupeSentinel(u8, n, 0) else null;
             errdefer if (given) |n| edit.allocator.free(n);
             const font = try edit.call(.fz_new_font_from_buffer, .{ if (given) |n| n.ptr else null, read, index, @as(c_int, 0) }) orelse {
@@ -3065,8 +3070,12 @@ const LineWriter = struct {
         }
 
         /// Its font program with only glyphs `gids`, keeping their numbers; null if MuPDF
-        /// can't subset it, as some CID-keyed CFF fonts such as Noto CJK's
+        /// can't subset it. MuPDF 1.28's CFF subsetter fails on most glyph sets of
+        /// CID-keyed fonts with several font dicts, such as Noto CJK's: a MuPDF bug in
+        /// subset-cff.c, which scans subroutines apart from the glyphs calling them, with
+        /// the wrong font dict's local ones and without their stem hints.
         fn subset(i: *const Installed, edit: Edit, gids: []c_int) ?*mc.fz_buffer {
+            // A CID-keyed CFF font's glyphs go by CID, which `open` made their ids
             return edit.call(.fz_subset_ttf_for_gids, .{ i.file, gids.ptr, @as(c_int, @intCast(gids.len)), @as(c_int, 0), @as(c_int, 1) }) catch null;
         }
 
@@ -3532,4 +3541,57 @@ const LineWriter = struct {
 
 pub fn redactNow(self: Edit, page_index: usize, spec: AnnotSpec) Error!void {
     try self.redact(page_index, try self.addAnnot(page_index, spec));
+}
+
+test "an installed CID-keyed CFF font is subset to the glyphs drawn, not those of their numbers as CIDs" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    const ctx = mupdf.Ctx.init(io, 0) orelse return error.NoContext;
+    defer ctx.deinit();
+    const fz = mupdf.context(ctx);
+    const edit: Edit = .{ .fz = fz, .pdf = undefined, .allocator = alloc, .now = 0, .author = "" };
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "cid-keyed.otf", .data = @embedFile("cid-keyed.otf") });
+    var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const dir = path_buf[0..try tmp.dir.realPath(io, &path_buf)];
+    const path = try std.fmt.allocPrintSentinel(alloc, "{s}/cid-keyed.otf", .{dir}, 0);
+    defer alloc.free(path);
+    // Noto Sans CJK JP cut to A to z: n is glyph 40 but CID 79, and CID 40 is G, glyph 7.
+    // n is one of the letters MuPDF 1.28 can subset.
+    var inst = try LineWriter.Installed.open(edit, path.ptr, 0, null) orelse return error.TestUnexpectedResult;
+    defer inst.deinit(fz, alloc);
+    var n = try mupdf.call(fz, .fz_encode_character, .{ inst.font, @as(c_int, 'n') });
+    const g = try mupdf.call(fz, .fz_encode_character, .{ inst.font, @as(c_int, 'G') });
+    try std.testing.expectEqual(@as(c_int, 40), n);
+    try std.testing.expectEqual(@as(c_int, 7), g);
+
+    const sub = inst.subset(edit, (&n)[0..1]) orelse return error.TestUnexpectedResult;
+    defer mc.fz_drop_buffer(fz, sub);
+    const subset = try mupdf.call(fz, .fz_new_font_from_buffer, .{ null, sub, @as(c_int, 0), @as(c_int, 0) }) orelse return error.TestUnexpectedResult;
+    defer mc.fz_drop_font(fz, subset);
+    try std.testing.expect(try outlined(fz, subset, n));
+    try std.testing.expect(!try outlined(fz, subset, g));
+}
+
+/// Whether glyph `gid` of `font` draws anything, from its outline: MuPDF bounds some
+/// fonts' glyphs by the font's box
+fn outlined(fz: *mc.fz_context, font: *mc.fz_font, gid: c_int) mupdf.Error!bool {
+    const path = try mupdf.call(fz, .fz_outline_glyph, .{ font, gid, mc.fz_identity }) orelse return false;
+    defer mc.fz_drop_path(fz, path);
+    const Count = struct {
+        fn point(_: ?*mc.fz_context, arg: ?*anyopaque, _: f32, _: f32) callconv(.c) void {
+            const n: *usize = @ptrCast(@alignCast(arg));
+            n.* += 1;
+        }
+        fn curve(_: ?*mc.fz_context, arg: ?*anyopaque, _: f32, _: f32, _: f32, _: f32, _: f32, _: f32) callconv(.c) void {
+            const n: *usize = @ptrCast(@alignCast(arg));
+            n.* += 1;
+        }
+        fn close(_: ?*mc.fz_context, _: ?*anyopaque) callconv(.c) void {}
+    };
+    const walker: mc.fz_path_walker = .{ .moveto = Count.point, .lineto = Count.point, .curveto = Count.curve, .closepath = Count.close, .quadto = null, .curvetov = null, .curvetoy = null, .rectto = null };
+    var segments: usize = 0;
+    try mupdf.call(fz, .fz_walk_path, .{ path, &walker, @as(?*anyopaque, &segments) });
+    return segments > 1;
 }

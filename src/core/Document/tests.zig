@@ -2013,7 +2013,7 @@ test "a font MuPDF can't reduce to the glyphs used is told apart, with its size"
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     // Noto Sans CJK JP (SIL Open Font License) cut to A to z, still CID-keyed CFF, which
-    // MuPDF subsets for some letters but not others
+    // MuPDF 1.28 subsets for some letters, such as n, but not others, such as A
     const cid_keyed = @embedFile("cid-keyed.otf");
     try tmp.dir.writeFile(io, .{ .sub_path = "cid-keyed.otf", .data = cid_keyed });
     var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
@@ -2026,7 +2026,7 @@ test "a font MuPDF can't reduce to the glyphs used is told apart, with its size"
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
-    try std.testing.expectEqual(@as(?usize, null), doc.faceWholeSize(face, &.{ 'A', ' ' }));
+    try std.testing.expectEqual(@as(?usize, null), doc.faceWholeSize(face, &.{ 'n', ' ' }));
     try std.testing.expectEqual(@as(?usize, cid_keyed.len), doc.faceWholeSize(face, &.{ 'A', 'h' }));
     // Nothing it draws
     try std.testing.expectEqual(@as(?usize, null), doc.faceWholeSize(face, &.{ ' ', 0x65E5 }));
