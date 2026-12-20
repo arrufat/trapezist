@@ -253,6 +253,10 @@ pending: [pending_kinds.len]?*c.GtkTextTag = @splat(null),
 hangs_hash: u64 = 0,
 /// An idle call will update them
 hangs_later: bool = false,
+/// The last change to the text put them on anew
+hangs_tagged: bool = false,
+/// An idle call will tell the owner the look changed
+look_later: bool = false,
 /// The states before each step, for Ctrl+Z, and those undone, for Ctrl+Shift+Z
 steps: history.Stack(State) = .{},
 typing: history.Typing = .{},
@@ -529,22 +533,25 @@ fn onInsertText(buffer: *c.GtkTextBuffer, location: *c.GtkTextIter, text: [*c]co
     var b: c.GtkTextIter = undefined;
     c.gtk_text_buffer_get_iter_at_offset(buffer, &a, start);
     c.gtk_text_buffer_get_iter_at_offset(buffer, &b, end);
-    c.gtk_text_buffer_remove_all_tags(buffer, &a, &b);
-    var node = tags;
+    // Hanging indents are the paragraph's, which "changed" put on anew if an item changed;
+    // else the text starts no item, and takes none
+    const own = c.gtk_text_iter_get_tags(&a);
+    defer c.g_slist_free(own);
+    var node = own;
     while (node) |n| : (node = n.*.next) {
         const tag: *c.GtkTextTag = @ptrCast(@alignCast(n.*.data));
-        // Hanging indents are the paragraph's, set anew below
-        if (isHang(tag)) continue;
-        c.gtk_text_buffer_apply_tag(buffer, tag, &a, &b);
+        if (!isHang(tag) or !self.hangs_tagged) c.gtk_text_buffer_remove_tag(buffer, tag, &a, &b);
+    }
+    node = tags;
+    while (node) |n| : (node = n.*.next) {
+        const tag: *c.GtkTextTag = @ptrCast(@alignCast(n.*.data));
+        if (!isHang(tag)) c.gtk_text_buffer_apply_tag(buffer, tag, &a, &b);
     }
     // Typed where a style was chosen with nothing selected
     if (self.pending_at == start) {
         for (self.pending, pending_kinds) |tag, kind| if (tag) |t| self.tagRange(kind, t, start, end);
         self.pending_at = end;
     }
-    _ = self.updateHangs(true);
-    // "changed" showed the look before the text had its tags, as the editor's own
-    if (!self.quiet) self.notifyLook();
     // Tagging invalidates iterators; later handlers expect it at the inserted text's end
     c.gtk_text_buffer_get_iter_at_offset(buffer, location, end);
 }
@@ -578,9 +585,19 @@ fn onFocusEnter(_: *c.GtkEventControllerFocus, userdata: ?*anyopaque) callconv(.
     c.gtk_text_buffer_select_range(buf, &b, &a);
 }
 
+/// Tell the owner the look changed, once, after the change under way has its tags
 fn notifyLook(self: *InlineText) void {
-    if (self.view == null) return;
+    if (self.view == null or self.look_later) return;
+    self.look_later = true;
+    _ = c.g_idle_add_full(c.G_PRIORITY_HIGH_IDLE, &onLookIdle, self, null);
+}
+
+fn onLookIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
+    const self: *InlineText = ui.cast(*InlineText, userdata.?);
+    self.look_later = false;
+    if (self.view == null) return 0;
     if (self.on_look) |f| f(self.owner);
+    return 0;
 }
 
 fn clearPending(self: *InlineText) void {
@@ -971,13 +988,29 @@ fn applyEdits(self: *InlineText, edits: []const lists.Replacement) void {
     }
 }
 
+/// The kind of list item the paragraph at `at` is
+fn listKindAt(self: *InlineText, at: c_int) lists.Kind {
+    var a: c.GtkTextIter = undefined;
+    c.gtk_text_buffer_get_iter_at_offset(self.textBuffer(), &a, at);
+    c.gtk_text_iter_set_line_offset(&a, 0);
+    var b = a;
+    if (c.gtk_text_iter_ends_line(&b) == 0) _ = c.gtk_text_iter_forward_to_line_end(&b);
+    const text = codepointsIn(&a, &b) orelse return .none;
+    defer gpa.free(text);
+    return lists.kindAt(text, 0);
+}
+
 /// The buffer's text, a character each; null if out of memory
 fn codepoints(self: *InlineText) ?[]u21 {
-    const buf = self.textBuffer();
     var a: c.GtkTextIter = undefined;
     var b: c.GtkTextIter = undefined;
-    c.gtk_text_buffer_get_bounds(buf, &a, &b);
-    const raw = c.gtk_text_buffer_get_text(buf, &a, &b, 0);
+    c.gtk_text_buffer_get_bounds(self.textBuffer(), &a, &b);
+    return codepointsIn(&a, &b);
+}
+
+/// Text `a`..`b`, a character each; null if out of memory
+fn codepointsIn(a: *const c.GtkTextIter, b: *const c.GtkTextIter) ?[]u21 {
+    const raw = c.gtk_text_iter_get_text(a, b);
     defer c.g_free(raw);
     const utf8 = std.mem.span(raw);
     const out = gpa.alloc(u21, std.unicode.utf8CountCodepoints(utf8) catch return null) catch return null;
@@ -1065,8 +1098,6 @@ pub fn look(self: *InlineText) ?Look {
         if (self.pending_at == at) for (self.pending) |tag| if (tag) |t| if (changeOf(t)) |ch| applyChange(&first, ch.kind, ch.value);
     }
     const r = self.target.replaces.?;
-    const text = self.codepoints();
-    defer if (text) |s| gpa.free(s);
     return .{
         .family = first.family,
         .size = first.size,
@@ -1078,7 +1109,7 @@ pub fn look(self: *InlineText) ?Look {
         .highlight = first.highlight,
         .alignment = self.alignment orelse if (r.wrap) |w| w.alignment else .left,
         .spacing = self.spacing orelse r.spacing,
-        .list = if (text) |s| lists.kindAt(s, @intCast(at)) else .none,
+        .list = self.listKindAt(at),
     };
 }
 
@@ -1140,7 +1171,7 @@ fn keepName(allocator: Allocator, names: *std.ArrayList([:0]u8), name: []const u
 
 /// Tag list items with a hanging indent, their marker's width, so lines wrap under their
 /// text, as a negative indent indents the lines after the first; unless `force`, only if
-/// one changed. Returns whether any did.
+/// an item, its width or its paragraph's end changed. Returns whether any did.
 fn updateHangs(self: *InlineText, force: bool) bool {
     if (!self.rich or self.font_px <= 0.0) return false;
     const view = self.view orelse return false;
@@ -1158,7 +1189,10 @@ fn updateHangs(self: *InlineText, force: bool) bool {
         c.gtk_text_buffer_get_iter_at_offset(buf, &a, @intCast(m[0]));
         c.gtk_text_buffer_get_iter_at_offset(buf, &b, @intCast(m[1]));
         width.* = @intFromFloat(@round(self.measure(view, &a, &b, null).w));
+        // Text typed in it, or joined to it, takes its indent
+        const end = std.mem.findScalarPos(u21, text, m[1], '\n') orelse text.len;
         hash.update(std.mem.asBytes(&m));
+        hash.update(std.mem.asBytes(&end));
         hash.update(std.mem.asBytes(width));
     }
     const sum = hash.final();
@@ -1432,7 +1466,7 @@ fn insertAttr(attrs: *c.PangoAttrList, attr: [*c]c.PangoAttribute, byte: c_uint,
 fn onBufferChanged(_: *c.GtkTextBuffer, userdata: ?*anyopaque) callconv(.c) void {
     const self: *InlineText = ui.cast(*InlineText, userdata orelse return);
     self.cached_size = null;
-    _ = self.updateHangs(true);
+    self.hangs_tagged = self.updateHangs(false);
     if (self.canvas) |canvas| Canvas.queueDraw(canvas);
     // Undo may have become possible
     if (!self.quiet) self.notifyLook();
