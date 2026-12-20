@@ -1,25 +1,18 @@
 package io.arrufat.trapezist.reader
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.ToggleButton
-import io.arrufat.trapezist.Tooltip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -199,37 +192,6 @@ internal fun BoxScope.PolygonOverlay(draft: PolygonDraft, placement: Placement, 
             drawCircle(Color.White, radius + 1.5.dp.toPx(), pt)
             drawCircle(dotColor, radius, pt)
         }
-    }
-}
-
-/** The shape to draw, its lines' width and its color */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-internal fun ShapeChoices(
-    shape: Shape,
-    width: Float,
-    color: Int,
-    onShape: (Shape) -> Unit,
-    onWidth: (Float) -> Unit,
-    onColor: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
-            Shape.entries.forEachIndexed { index, choice ->
-                Tooltip(choice.label) {
-                    ToggleButton(
-                        checked = choice == shape,
-                        onCheckedChange = { onShape(choice) },
-                        shapes = connectedChoiceShapes(index, Shape.entries.lastIndex),
-                        contentPadding = PaddingValues(horizontal = 12.dp),
-                    ) {
-                        Icon(painterResource(choice.icon), contentDescription = stringResource(choice.label))
-                    }
-                }
-            }
-        }
-        InkChoices(width, color, onWidth, onColor)
     }
 }
 
