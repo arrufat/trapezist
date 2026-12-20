@@ -19,16 +19,6 @@ pub const Family = struct {
     name: [:0]const u8,
     faces: []const Face,
 
-    pub fn hasBold(self: Family) bool {
-        for (self.faces) |f| if (f.bold) return true;
-        return false;
-    }
-
-    pub fn hasItalic(self: Family) bool {
-        for (self.faces) |f| if (f.italic) return true;
-        return false;
-    }
-
     /// The face closest to `bold` and `italic`, and which of them it would have to fake
     pub fn face(self: Family, bold: bool, italic: bool) Match {
         var best: ?Face = null;

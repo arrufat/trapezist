@@ -261,9 +261,6 @@ internal object Native {
         text: String,
         originX: Float,
         originY: Float,
-        font: Int,
-        size: Float,
-        rgb: FloatArray?,
         /** Left, right and pitch, null for one line */
         wrap: FloatArray?,
         alignment: Int,

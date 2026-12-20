@@ -282,9 +282,6 @@ internal class JniDocument private constructor(
         text: String,
         originX: Float,
         originY: Float,
-        font: Int,
-        size: Float,
-        rgb: FloatArray?,
         wrap: TextWrap?,
         recognized: Boolean,
         alignment: Int,
@@ -294,7 +291,7 @@ internal class JniDocument private constructor(
         val edges = wrap?.let { floatArrayOf(it.left, it.right, it.pitch) }
         val (ints, floats, names) = StyleRun.flatten(styles)
         Native.replaceText(
-            handle, page, remove, text, originX, originY, font, size, rgb, edges, wrap?.alignment?.ordinal ?: 0,
+            handle, page, remove, text, originX, originY, edges, wrap?.alignment?.ordinal ?: 0,
             alignment, spacing, ints, floats, names, recognized,
         )
     }

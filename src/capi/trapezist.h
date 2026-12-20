@@ -672,17 +672,16 @@ typedef struct {
 /* *out is one block for tpz_free, NULL if no editable text at (x, y) */
 tpz_status tpz_text_block_at(tpz_document *doc, int32_t page, float x, float y, tpz_text_block **out);
 /* Erase text in remove (a block's band), its underlines, strikethroughs and highlights,
- * and type text from the origin. font < 0 keeps original font, size <= 0 keeps original
- * size, rgb NULL keeps original color, for all text; wrap is the block's when wrapped,
- * else NULL for one line. alignment (as tpz_wrap's) < 0 keeps the paragraph's, or sets a
- * line within remove's width; spacing <= 0 keeps the line spacing, else is in ems of the
- * largest text. runs, n_runs restyle characters of text, others keeping their style. A
+ * and type text from the origin. wrap is the block's when wrapped, else NULL for one
+ * line. alignment (as tpz_wrap's) < 0 keeps the paragraph's, or sets a line within
+ * remove's width; spacing <= 0 keeps the line spacing, else is in ems of the largest
+ * text. runs, n_runs restyle characters of text, others keeping their style: one run over
+ * all of it sets its family, size or colour. A
  * paragraph starting with a list marker ("• ", "1. ", "a) ") wraps under its text.
  * Text below it in its column moves down as far as it grows, to the page's bottom
  * margin; *overflows (if not NULL) is set to whether it didn't fit there. */
 tpz_status tpz_replace_text(tpz_document *doc, int32_t page, const tpz_rect *remove,
                             const char *text, float origin_x, float origin_y,
-                            int32_t font, float size, const float rgb[3],
                             const tpz_wrap *wrap, int32_t alignment, float spacing,
                             const tpz_style_run *runs, int32_t n_runs, bool recognized,
                             bool *overflows);
@@ -692,7 +691,6 @@ typedef struct {
     const char *name;
     /* Its regular face's file, to show text in */
     const char *path;
-    bool has_bold, has_italic;
 } tpz_font_family;
 
 /* The fonts installed in the system's font folders, by family, sorted: *out one block

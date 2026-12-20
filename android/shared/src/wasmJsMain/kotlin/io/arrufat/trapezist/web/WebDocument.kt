@@ -390,9 +390,6 @@ internal class WebDocument private constructor(
         text: String,
         originX: Float,
         originY: Float,
-        font: Int,
-        size: Float,
-        rgb: FloatArray?,
         wrap: TextWrap?,
         recognized: Boolean,
         alignment: Int,
@@ -410,7 +407,7 @@ internal class WebDocument private constructor(
         }
         return (js.invoke(
             "replaceText", page.toJsNumber(), floats(remove), text.toJsString(),
-            originX.js, originY.js, font.toJsNumber(), size.js, rgb?.let(::floats),
+            originX.js, originY.js,
             wrap?.let { textWrapObj(it.left, it.right, it.pitch, it.alignment.ordinal) }, recognized.toJsBoolean(),
             alignment.toJsNumber(), spacing.js, runs,
         ) as JsBoolean?)?.toBoolean() == true

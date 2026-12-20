@@ -482,7 +482,7 @@ internal class ReaderState(
     /** Retype [editing]'s text as [text], saying so if it, and the text it pushes down, no longer fit */
     fun retype(editing: EditingText, text: String, styles: List<StyleRun>?, alignment: TextWrap.Alignment?, spacing: Float?) =
         editPage(editing.page) {
-            if (document.replaceText(editing.page, editing.block, text, null, null, null, styles, alignment, spacing)) {
+            if (document.replaceText(editing.page, editing.block, text, styles, alignment, spacing)) {
                 platform.notify(getString(Res.string.edit_text_overflows))
             }
         }

@@ -1388,9 +1388,6 @@ const Native = struct {
         text: String,
         origin_x: c.jfloat,
         origin_y: c.jfloat,
-        font: c.jint,
-        size: c.jfloat,
-        color: c.jfloatArray,
         wrap: c.jfloatArray,
         alignment: c.jint,
         new_alignment: c.jint,
@@ -1434,7 +1431,6 @@ const Native = struct {
         }
         const t = utf8(env, text) orelse return 0;
         defer free(t);
-        const col = optRgb(env, color) catch return 0;
         const rem: capi.Rect = .{ .x0 = r[0], .y0 = r[1], .x1 = r[2], .y1 = r[3] };
         // Left, right and pitch, or null for one line
         const para: ?capi.Wrap = if (wrap == null) null else blk: {
@@ -1442,7 +1438,7 @@ const Native = struct {
             break :blk .{ .left = w[0], .right = w[1], .pitch = w[2], .alignment = alignment };
         };
         var overflows = false;
-        const st = capi.tpz_replace_text(handle(Document, doc), page, &rem, t.ptr, origin_x, origin_y, font, size, if (col) |*k| k else null, if (para) |*p| p else null, new_alignment, spacing, runs.ptr, @intCast(runs.len), recognized != 0, &overflows);
+        const st = capi.tpz_replace_text(handle(Document, doc), page, &rem, t.ptr, origin_x, origin_y, if (para) |*p| p else null, new_alignment, spacing, runs.ptr, @intCast(runs.len), recognized != 0, &overflows);
         _ = edited(env, st, doc, "Can't edit text on page");
         return jbool(overflows);
     }

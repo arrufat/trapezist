@@ -539,30 +539,24 @@ class CoreParityTest {
             val cy = (matchRect[1] + matchRect[3]) / 2f
             val block = assertNotNull(doc.textBlockAt(0, cx, cy), "Expected text block at ($cx, $cy)")
             assertTrue(block.text.contains("Invoice"), "Unexpected text block: ${block.text}")
-            doc.replaceText(
-                page = 0,
-                block = block,
-                text = "Receipt 999999 Paid",
-                font = TextFont.Sans,
-                size = block.fontSize,
-                color = 0xFF000000.toInt(),
-            )
+            val paid = "Receipt 999999 Paid"
+            doc.replaceText(0, block, paid, listOf(StyleRun(0, paid.length, family = TextFont.Sans, size = block.fontSize, color = 0xFF000000.toInt())))
             assertTrue(doc.search(0, "Receipt", SearchOptions()).isNotEmpty())
             // Retyped in Times, dark red; then with nothing chosen it keeps both
             val red = 0xFF990000.toInt()
             val receipt = assertNotNull(doc.textBlockAt(0, cx, cy))
-            doc.replaceText(0, receipt, "Receipt 999999 Paid", TextFont.Serif, null, red)
+            doc.replaceText(0, receipt, paid, listOf(StyleRun(0, paid.length, family = TextFont.Serif, color = red)))
             val serif = assertNotNull(doc.textBlockAt(0, cx, cy))
             assertEquals(TextFont.Serif, serif.family)
             assertEquals(red, serif.color)
-            doc.replaceText(0, serif, "Receipt 999999 Settled", null, null, null)
+            doc.replaceText(0, serif, "Receipt 999999 Settled")
             val kept = assertNotNull(doc.textBlockAt(0, cx, cy))
             assertEquals("Receipt 999999 Settled", kept.text)
             assertEquals(TextFont.Serif, kept.family)
             assertEquals(red, kept.color)
             assertEquals(kept.text.length, kept.styles.sumOf { it.length })
             // "999999" bold and underlined, the rest kept
-            doc.replaceText(0, kept, "Receipt 999999 Settled", null, null, null, listOf(StyleRun(8, 6, bold = true, underline = true)))
+            doc.replaceText(0, kept, "Receipt 999999 Settled", listOf(StyleRun(8, 6, bold = true, underline = true)))
             val styled = assertNotNull(doc.textBlockAt(0, cx, cy))
             val number = assertNotNull(styled.styles.firstOrNull { it.start == 8 })
             assertEquals(true, number.bold)
@@ -576,7 +570,7 @@ class CoreParityTest {
             assertTrue(styled.styles.all { it.documentFont in ids })
             // "Settled" in the family of the text's own first font, by id
             val first = assertNotNull(styled.styles.first().documentFont)
-            doc.replaceText(0, styled, styled.text, null, null, null, listOf(StyleRun(15, 7, documentFont = first)))
+            doc.replaceText(0, styled, styled.text, listOf(StyleRun(15, 7, documentFont = first)))
             val again = assertNotNull(doc.textBlockAt(0, cx, cy))
             val settled = assertNotNull(again.styles.lastOrNull { it.start <= 15 })
             assertEquals(documentFonts.first { it.id == first }.familyName, doc.documentFamilies().single { family -> family.faces.any { it.id == settled.documentFont } }.name)

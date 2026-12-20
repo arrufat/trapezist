@@ -285,7 +285,7 @@ test('retypes a paragraph wrapping as it did', () => {
         const longer = 'The quick brown fox jumps over the lazy dog, and then it runs far, far away, over the hills and through the fields, into the deep and dark woodland.';
         const band = [tb.band.x0, tb.band.y0, tb.band.x1, tb.band.y1];
         // Room to grow on the page
-        assert.equal(core.replaceText(doc.handle, 0, band, longer, tb.originX, tb.originY, -1, 0, null, tb.wrap, tb.recognized), false);
+        assert.equal(core.replaceText(doc.handle, 0, band, longer, tb.originX, tb.originY, tb.wrap, tb.recognized), false);
         const again = core.textBlockAt(doc.handle, 0, 80, 92);
         assert.equal(again.text, longer);
         assert.ok(again.wrap);
@@ -295,14 +295,13 @@ test('retypes a paragraph wrapping as it did', () => {
         assert.equal(again.runs[0].length, [...longer].length);
         // "quick" bold and underlined on yellow, centred, one and a half spaced
         const againBand = [again.band.x0, again.band.y0, again.band.x1, again.band.y1];
-        core.replaceText(doc.handle, 0, againBand, longer, again.originX, again.originY, -1, 0, null, again.wrap, false, 1, 1.5,
+        core.replaceText(doc.handle, 0, againBand, longer, again.originX, again.originY, again.wrap, false, 1, 1.5,
             [{ start: 4, length: 5, bold: true, underline: true, highlight: [1, 1, 0] }]);
         const styled = core.textBlockAt(doc.handle, 0, (again.wrap.left + again.wrap.right) / 2, 92);
         assert.equal(styled.wrap.alignment, 1);
         assert.ok(Math.abs(styled.spacing - 1.5) < 0.1);
         const quick = styled.runs.find((r) => r.start === 4);
         assert.ok(quick && quick.bold && quick.underline && quick.highlight);
-        assert.deepEqual(core.fontFamilies(), []);
         // Its Helvetica, and the bold one embedded for "quick", by the name people know them
         const families = core.documentFamilies(doc.handle);
         assert.equal(families.length, 1);
@@ -316,7 +315,7 @@ test('retypes a paragraph wrapping as it did', () => {
         assert.equal(styled.runs[0].documentFont, 6);
         // "quick" back in it, by id
         const styledBand = [styled.band.x0, styled.band.y0, styled.band.x1, styled.band.y1];
-        core.replaceText(doc.handle, 0, styledBand, longer, styled.originX, styled.originY, -1, 0, null, styled.wrap, false, -1, 0,
+        core.replaceText(doc.handle, 0, styledBand, longer, styled.originX, styled.originY, styled.wrap, false, -1, 0,
             [{ start: 4, length: 5, bold: false, documentFont: 6 }]);
         const plain = core.textBlockAt(doc.handle, 0, (again.wrap.left + again.wrap.right) / 2, 92);
         assert.ok(plain.runs.every((r) => r.documentFont === 6 && !r.bold));
@@ -510,7 +509,7 @@ test('extended M1 APIs: capabilities, numbering, polygon, caret, forms, attachme
         assert.equal(tb.bold, false);
         assert.equal(tb.italic, false);
         const band = [tb.band.x0, tb.band.y0, tb.band.x1, tb.band.y1];
-        core.replaceText(doc.handle, 0, band, 'Updated text', tb.originX, tb.originY, -1, 0, null, tb.wrap, tb.recognized);
+        core.replaceText(doc.handle, 0, band, 'Updated text', tb.originX, tb.originY, tb.wrap, tb.recognized);
         assert.equal(core.search(doc.handle, 0, 'Updated').length, 1);
     } finally {
         core.close(doc.handle);

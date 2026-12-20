@@ -309,15 +309,11 @@ abstract class Document : AutoCloseable {
         page: Int,
         block: TextBlock,
         text: String,
-        font: TextFont?,
-        size: Float?,
-        color: Int?,
         styles: List<StyleRun>? = null,
         alignment: TextWrap.Alignment? = null,
         spacing: Float? = null,
     ): Boolean = replaceText(
-        page, block.band.toFloatArray(), text, block.originX, block.originY,
-        font?.ordinal ?: -1, size ?: 0f, color?.let(::channels), block.wrap, block.recognized,
+        page, block.band.toFloatArray(), text, block.originX, block.originY, block.wrap, block.recognized,
         alignment?.ordinal ?: -1, spacing ?: 0f, styles.orEmpty(),
     )
 
@@ -555,9 +551,6 @@ abstract class Document : AutoCloseable {
         text: String,
         originX: Float,
         originY: Float,
-        font: Int,
-        size: Float,
-        rgb: FloatArray?,
         wrap: TextWrap?,
         recognized: Boolean,
         alignment: Int,

@@ -770,7 +770,7 @@ export class Core {
      * undefined to keep; documentFont, a face id of documentFamilies', sets them in its family.
      * Text below moves down as far as it grows; returns whether it no longer fits the page.
      */
-    replaceText(handle, page, remove, text, originX, originY, font, size, rgb, wrap, recognized, alignment = -1, spacing = 0, runs = null) {
+    replaceText(handle, page, remove, text, originX, originY, wrap, recognized, alignment = -1, spacing = 0, runs = null) {
         const w = wrap ? [wrap.left, wrap.right, wrap.pitch, 0] : [];
         const list = runs ?? [];
         const names = list.map((r) => (r.familyName == null ? 0 : this.#cString(r.familyName)));
@@ -798,11 +798,11 @@ export class Core {
                 v.setUint16(p + 50, 0, true);
                 v.setInt32(p + 52, r.documentFont ?? 0, true);
             });
-            return this.#withString(text, (t) => this.#withFloats([remove, rgb ?? [], w], ([r, c, wp]) => {
+            return this.#withString(text, (t) => this.#withFloats([remove, w], ([r, wp]) => {
                 // tpz_wrap's alignment is an int32
                 if (wrap) this.#view().setInt32(wp + 12, wrap.alignment, true);
                 this.#view().setUint8(this.#scratch, 0);
-                this.#check(this.#x.tpz_replace_text(handle, page, r, t, originX, originY, font, size, rgb ? c : 0, wrap ? wp : 0,
+                this.#check(this.#x.tpz_replace_text(handle, page, r, t, originX, originY, wrap ? wp : 0,
                     alignment, spacing, list.length ? at : 0, list.length, recognized ? 1 : 0, this.#scratch), handle);
                 return this.#view().getUint8(this.#scratch) !== 0;
             }));
@@ -810,12 +810,6 @@ export class Core {
             this.#x.free(at);
             for (const n of names) if (n) this.#x.free(n);
         }
-    }
-
-    /** The installed font families, as { name, path }: none on the web */
-    fontFamilies() {
-        return this.#list(0, (out, count) => this.#x.tpz_font_families(out, count), 12,
-            (v, p) => ({ name: this.#string(v.getUint32(p, true)), path: this.#string(v.getUint32(p + 4, true)) }));
     }
 
     /**
