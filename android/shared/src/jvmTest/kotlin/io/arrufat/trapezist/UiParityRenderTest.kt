@@ -334,7 +334,10 @@ class UiParityRenderTest {
             onExport = {},
             onMerge = {},
             onSplit = {},
-            onCompareAnalyze = { FakeComparison() },
+            compared = { null },
+            comparing = { false },
+            onCompare = {},
+            onCompareForget = {},
             onCompareReport = {},
             onSign = {},
         )

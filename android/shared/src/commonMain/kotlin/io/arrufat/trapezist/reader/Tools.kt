@@ -47,6 +47,7 @@ import io.arrufat.trapezist.reader.tools.AddBatesNumbersToolView
 import io.arrufat.trapezist.reader.tools.AddWatermarkToolView
 import io.arrufat.trapezist.reader.tools.CompareFilesToolView
 import io.arrufat.trapezist.reader.tools.CompareRequest
+import io.arrufat.trapezist.reader.tools.Compared
 import io.arrufat.trapezist.reader.tools.CutPagesToolView
 import io.arrufat.trapezist.reader.tools.ExportRequest
 import io.arrufat.trapezist.reader.tools.ExportToolView
@@ -136,8 +137,6 @@ enum class ToolId(
         action = Res.string.tool_compare_action,
         icon = Res.drawable.ic_compare,
         suffix = "comparison",
-        // Compares the saved copy, and the report comes from that comparison
-        savesFirst = false,
     ),
 
     // Group 3 — Page Layout (4)
@@ -320,7 +319,13 @@ class ToolsHost(
     val onExport: (ExportRequest) -> Unit,
     val onMerge: (MergeRequest) -> Unit,
     val onSplit: (SplitRequest) -> Unit,
-    val onCompareAnalyze: suspend (CompareRequest) -> Comparison,
+    /** What came of comparing, while the Compare tool is open */
+    val compared: () -> Compared?,
+    /** Whether comparing, or saving the document's changes to compare them */
+    val comparing: () -> Boolean,
+    val onCompare: (CompareRequest) -> Unit,
+    /** Drops what came of comparing, as the Compare tool closes or its files change */
+    val onCompareForget: () -> Unit,
     val onCompareReport: (Comparison) -> Unit,
     val onSign: (SignRequest) -> Unit,
 )
@@ -442,13 +447,19 @@ internal fun ToolsSheet(
                         ToolId.CompareFiles -> CompareFilesToolView(
                             document = document,
                             progress = progress,
-                            onAnalyze = host.onCompareAnalyze,
+                            compared = host.compared(),
+                            comparing = host.comparing(),
+                            onCompare = host.onCompare,
+                            onForget = host.onCompareForget,
                             onSaveReport = host.onCompareReport,
                             onJump = { page, y ->
                                 onDismiss()
                                 reader.onJump(page, y)
                             },
-                            onBack = { chosen = null },
+                            onBack = {
+                                host.onCompareForget()
+                                chosen = null
+                            },
                         )
                         ToolId.CropMargins -> {}
                         ToolId.PagesPerSheet -> PagesPerSheetToolView(

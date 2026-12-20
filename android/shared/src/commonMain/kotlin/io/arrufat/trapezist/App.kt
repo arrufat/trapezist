@@ -227,7 +227,10 @@ fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides
                                                     }
                                                 }
                                             },
-                                            onCompareAnalyze = model::analyzeCompare,
+                                            compared = { model.compared },
+                                            comparing = { model.comparing },
+                                            onCompare = model::compare,
+                                            onCompareForget = model::forgetCompared,
                                             onCompareReport = { comparison ->
                                                 val name = "${target.document.name}-comparison.pdf"
                                                 saveToolOutput(name) { model.runCompareReport(comparison, it, name) }

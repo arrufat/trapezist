@@ -17,6 +17,7 @@ import io.arrufat.trapezist.core.SearchOptions
 import io.arrufat.trapezist.home.FullText
 import io.arrufat.trapezist.home.HomeSearch
 import io.arrufat.trapezist.reader.tools.CompareRequest
+import io.arrufat.trapezist.reader.tools.Compared
 import io.arrufat.trapezist.reader.tools.CompareSide
 import io.arrufat.trapezist.reader.tools.ExportRequest
 import io.arrufat.trapezist.reader.tools.MergeRequest
@@ -419,6 +420,7 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
 
     fun dismissTool() {
         if (toolProgress != ToolProgress.Running) toolProgress = null
+        forgetCompared()
     }
 
     /** Exports the open document (PDF or non-PDF) to [to] in the chosen format */
@@ -518,12 +520,61 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         }
     }
 
+    /** What came of the Compare tool's last request, while the tool is open */
+    var compared by mutableStateOf<Compared?>(null)
+        private set
+
+    /** Whether comparing, or saving the open document's changes to compare them */
+    val comparing: Boolean
+        get() = when (compared) {
+            is Compared.Analyzing -> true
+            // Until saved, or the save stops short
+            is Compared.Saving -> viewing == Viewing.Opening || (viewing as? Viewing.Open)?.opened?.edits?.saving == true
+            else -> false
+        }
+
+    private fun showCompared(shown: Compared?) {
+        (compared as? Compared.Shown)?.comparison?.close()
+        compared = shown
+    }
+
+    /** Drops what came of comparing, as the Compare tool closes or its files change */
+    fun forgetCompared() = showCompared(null)
+
     /**
-     * Compares the two PDFs in [request], the open document's saved copy where it is a side.
-     * The comparison takes the other copies fetched for it.
+     * Compares the two PDFs in [request] into [compared], saving the open document's changes
+     * first where it is a side, so they're compared too
      */
-    suspend fun analyzeCompare(request: CompareRequest): Comparison {
-        val opened = (viewing as? Viewing.Open)?.opened ?: throw IOException("No document open")
+    fun compare(request: CompareRequest) {
+        val opened = (viewing as? Viewing.Open)?.opened ?: return
+        if (opened.edits.saving || comparing) return
+        if (request.usesOpenDocument && opened.edits.unsaved) {
+            // Kept as the document may open again as it's saved, and its tools with it
+            val saving = Compared.Saving(request)
+            showCompared(saving)
+            save(then = { if (compared === saving) compare(request) })
+            return
+        }
+        val analyzing = Compared.Analyzing(request)
+        showCompared(analyzing)
+        viewModelScope.launch {
+            val outcome = try {
+                Compared.Shown(request, analyzeCompare(opened, request))
+            } catch (e: IOException) {
+                Compared.Failed(request, e.message, needsPassword = e is PasswordException)
+            } catch (e: IllegalArgumentException) {
+                Compared.Failed(request, e.message, needsPassword = false)
+            }
+            // Forgotten meanwhile
+            if (compared === analyzing) compared = outcome else (outcome as? Compared.Shown)?.comparison?.close()
+        }
+    }
+
+    /**
+     * Compares the two PDFs in [request], [opened]'s saved copy where it is a side. The
+     * comparison takes the other copies fetched for it.
+     */
+    private suspend fun analyzeCompare(opened: Opened, request: CompareRequest): Comparison {
         // Closed if the caller is gone once it's made
         var made: Comparison? = null
         try {
@@ -935,6 +986,7 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
     private fun close() {
         val was = viewing
         organizing = null
+        forgetCompared()
         viewing = Viewing.Nothing
         discard(was)
     }

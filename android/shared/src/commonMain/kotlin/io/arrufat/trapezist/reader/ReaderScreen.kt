@@ -502,6 +502,10 @@ fun Reader(
         ReaderDialogs(state, settings, panel, window, sheetPanel = !wide && state.panel, onUpdateSettings) { change ->
             onBookLayout(change, positionOf(list, rows) ?: Position())
         }
+        // Opened again as it was saved to compare its changes: back to comparing
+        LaunchedEffect(toolsHost) {
+            if (toolsHost?.compared() != null) state.tools = ToolsTarget(ToolId.CompareFiles)
+        }
         val toolsTarget = state.tools
         if (toolsTarget != null && toolsHost != null) {
             val readerTools = remember(state, settings.ocrLanguage) {

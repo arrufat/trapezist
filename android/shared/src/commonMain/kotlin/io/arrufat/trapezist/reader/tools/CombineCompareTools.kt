@@ -32,13 +32,12 @@ import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import io.arrufat.trapezist.Tooltip
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.ui.Alignment
@@ -58,9 +57,6 @@ import io.arrufat.trapezist.reader.ToolProgress
 import io.arrufat.trapezist.rememberOpenDocument
 import io.arrufat.trapezist.rememberOpenDocuments
 import io.arrufat.trapezist.resources.*
-import kotlinx.coroutines.launch
-import io.arrufat.trapezist.core.PasswordException
-import kotlinx.io.IOException
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -93,7 +89,27 @@ class CompareRequest(
     val new: CompareSide,
     val oldPassword: String? = null,
     val newPassword: String? = null,
-)
+) {
+    val usesOpenDocument: Boolean get() = old is CompareSide.OpenDocument || new is CompareSide.OpenDocument
+}
+
+/**
+ * What came of the Compare tool's last [request], kept while the tool is open, even as the
+ * document opens again on being saved
+ */
+sealed interface Compared {
+    val request: CompareRequest
+
+    /** Once the open document's changes are saved, so they're compared too */
+    class Saving(override val request: CompareRequest) : Compared
+
+    class Analyzing(override val request: CompareRequest) : Compared
+
+    /** Kept to write a report of while shown */
+    class Shown(override val request: CompareRequest, val comparison: Comparison) : Compared
+
+    class Failed(override val request: CompareRequest, val message: String?, val needsPassword: Boolean) : Compared
+}
 
 /** Readable file label from a platform [Place] */
 internal fun placeDisplayName(place: Place): String {
@@ -309,40 +325,35 @@ internal fun SplitPdfToolView(
 internal fun CompareFilesToolView(
     document: Document,
     progress: ToolProgress?,
-    onAnalyze: suspend (CompareRequest) -> Comparison,
+    compared: Compared?,
+    comparing: Boolean,
+    onCompare: (CompareRequest) -> Unit,
+    onForget: () -> Unit,
     onSaveReport: (Comparison) -> Unit,
     onJump: (page: Int, y: Float) -> Unit,
     onBack: () -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
+    // As last asked, when the document opened again as it was saved to compare
+    val asked = compared?.request
     val openSide = remember(document) { CompareSide.OpenDocument("${document.name}.pdf") }
-    var oldSide by remember(document) { mutableStateOf<CompareSide?>(null) }
-    var newSide by remember(document) { mutableStateOf<CompareSide?>(openSide) }
-    val oldPassword = remember { TextFieldState() }
-    val newPassword = remember { TextFieldState() }
-    var showPasswords by remember { mutableStateOf(false) }
-
-    var analyzing by remember { mutableStateOf(false) }
-    var analysisError by remember { mutableStateOf<String?>(null) }
-    // Kept for a report while shown
-    var comparison by remember { mutableStateOf<Comparison?>(null) }
-    fun showing(shown: Comparison?) {
-        comparison?.close()
-        comparison = shown
+    var oldSide by remember(document) { mutableStateOf<CompareSide?>(asked?.old) }
+    var newSide by remember(document) { mutableStateOf<CompareSide?>(asked?.new ?: openSide) }
+    val oldPassword = remember { TextFieldState(asked?.oldPassword.orEmpty()) }
+    val newPassword = remember { TextFieldState(asked?.newPassword.orEmpty()) }
+    var showPasswords by remember { mutableStateOf(asked?.oldPassword != null || asked?.newPassword != null) }
+    LaunchedEffect(compared) {
+        if (compared is Compared.Failed && compared.needsPassword) showPasswords = true
     }
-    DisposableEffect(Unit) { onDispose { comparison?.close() } }
 
-    val running = analyzing || progress == ToolProgress.Running
+    val running = comparing || progress == ToolProgress.Running
 
     val pickOld = rememberOpenDocument { place ->
         oldSide = CompareSide.External(place, placeDisplayName(place))
-        showing(null)
-        analysisError = null
+        onForget()
     }
     val pickNew = rememberOpenDocument { place ->
         newSide = CompareSide.External(place, placeDisplayName(place))
-        showing(null)
-        analysisError = null
+        onForget()
     }
 
     fun currentRequest(): CompareRequest? {
@@ -369,8 +380,7 @@ internal fun CompareFilesToolView(
                     val tmp = oldSide
                     oldSide = newSide
                     newSide = tmp
-                    showing(null)
-                    analysisError = null
+                    onForget()
                 },
                 enabled = !running && (oldSide != null || newSide != null),
                 shapes = IconButtonDefaults.shapes(),
@@ -421,22 +431,22 @@ internal fun CompareFilesToolView(
         }
     }
 
-    if (analyzing) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
-    analysisError?.let { msg ->
-        Text(msg, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+    if (comparing) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+    if (compared is Compared.Failed) {
+        Text(compared.message ?: "Comparison failed", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
     }
     ToolStatusBar(progress)
 
     // Interactive diff results
-    comparison?.let { shown ->
+    if (compared is Compared.Shown) {
         CompareResultSection(
-            result = shown.result,
+            result = compared.comparison.result,
             openIsOld = oldSide is CompareSide.OpenDocument,
             openIsNew = newSide is CompareSide.OpenDocument,
             pageCount = document.pageCount,
             running = running,
             onJump = onJump,
-            onSaveReport = { onSaveReport(shown) },
+            onSaveReport = { onSaveReport(compared.comparison) },
         )
     }
 
@@ -445,23 +455,7 @@ internal fun CompareFilesToolView(
         enabled = !running && oldSide != null && newSide != null,
         running = running,
         onBack = onBack,
-        onAction = {
-            val req = currentRequest() ?: return@ToolActionRow
-            analyzing = true
-            analysisError = null
-            scope.launch {
-                try {
-                    showing(onAnalyze(req))
-                } catch (e: IOException) {
-                    if (e is PasswordException) showPasswords = true
-                    analysisError = e.message ?: "Comparison failed"
-                } catch (e: IllegalArgumentException) {
-                    analysisError = e.message ?: "Comparison failed"
-                } finally {
-                    analyzing = false
-                }
-            }
-        },
+        onAction = { currentRequest()?.let(onCompare) },
     )
 }
 
