@@ -85,7 +85,7 @@ pub const Removal = struct {
 
     /// On its thread
     fn run(self: *Removal) void {
-        self.result = Document.removeLatestSignatureFile(gpa, self.io, self.path, self.path, self.password.nonEmpty());
+        self.result = Document.removeLatestSignature(gpa, self.io, .{ .from = .{ .path = self.path }, .password = self.password.nonEmpty() }, .{ .path = self.path });
         _ = c.g_idle_add_once(&done, self);
     }
 

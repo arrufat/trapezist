@@ -322,6 +322,8 @@ test('adds a bookmark, renames and moves it, and undoes', () => {
 test('rewrites a PDF from memory: protected with a restriction, then unprotected with the owner\'s password', () => {
     const locked = core.rewriteExMemory(samplePdf(), null, { compress: 2, password: 2, userPassword: 'open', ownerPassword: 'own', denyCopy: true });
     assert.throws(() => core.open(locked, 'locked.pdf'), (e) => e instanceof TrapezistError && e.status === 'needs_password');
+    assert.equal(core.isUnrestrictedMemory(locked, 'open'), false);
+    assert.equal(core.isUnrestrictedMemory(locked, 'own'), true);
     assert.throws(() => core.rewriteExMemory(locked, 'open', { password: 1 }),
         (e) => e instanceof TrapezistError && e.status === 'save_failed' && e.message.length > 0);
     const open = core.rewriteExMemory(locked, 'own', { password: 1 });

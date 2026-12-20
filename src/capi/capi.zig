@@ -1112,6 +1112,58 @@ pub export fn tpz_extract_pages(doc: *Document, pages: ?[*]const i32, count: i32
     return .ok;
 }
 
+/// Mirrors `tpz_source`
+pub const Source = extern struct {
+    path: ?[*:0]const u8 = null,
+    data: ?[*]const u8 = null,
+    len: usize = 0,
+    password: ?[*:0]const u8 = null,
+
+    /// As the core reads it; null if it names neither a file nor bytes
+    fn files(src: ?*const Source) ?Document.Files.Source {
+        const s = src orelse return null;
+        const from: Document.Files.Source.From = if (s.path) |p|
+            .{ .path = std.mem.span(p) }
+        else if (s.data) |d|
+            (if (s.len > 0) .{ .bytes = d[0..s.len] } else return null)
+        else
+            return null;
+        return .{ .from = from, .password = optSpan(s.password) };
+    }
+};
+
+/// Mirrors `tpz_dest`
+pub const Dest = extern struct {
+    data: ?[*]u8 = null,
+    len: usize = 0,
+    path: ?[*:0]const u8 = null,
+
+    /// Where the core writes: `dst`'s path, else `bytes`, for `finish`
+    fn begin(dst: *Dest, bytes: *[]u8) Document.Files.Dest {
+        dst.data = null;
+        dst.len = 0;
+        return if (dst.path) |p| .{ .path = std.mem.span(p) } else .{ .bytes = bytes };
+    }
+
+    /// `bytes` written, given to the caller when there's no path
+    fn finish(dst: *Dest, bytes: []u8) void {
+        if (dst.path == null) setBytesOut(bytes, &dst.data, &dst.len);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 4) {
+        std.debug.assert(@offsetOf(Source, "data") == 4);
+        std.debug.assert(@offsetOf(Source, "len") == 8);
+        std.debug.assert(@offsetOf(Source, "password") == 12);
+        std.debug.assert(@sizeOf(Source) == 16);
+        // The bytes where web/core.js reads a call's out pointer and length
+        std.debug.assert(@offsetOf(Dest, "len") == 4);
+        std.debug.assert(@offsetOf(Dest, "path") == 8);
+        std.debug.assert(@sizeOf(Dest) == 12);
+    }
+}
+
 /// Mirrors `tpz_rewrite_options`
 pub const RewriteOptions = extern struct {
     compress: i32 = 0,
@@ -1188,22 +1240,8 @@ fn rewriteFailed(ctx: *mupdf.Ctx, e: anyerror, err: []u8) Status {
 }
 
 /// As `tpz_rewrite_ex` with only the base options
-pub export fn tpz_rewrite(src: [*:0]const u8, password: ?[*:0]const u8, dst: [*:0]const u8, options: ?*const RewriteOptions, err: ?[*]u8, err_len: usize) Status {
-    return tpz_rewrite_ex(src, password, dst, &.{ .base = if (options) |o| o.* else .{} }, err, err_len);
-}
-
-/// As `tpz_rewrite_ex_memory` with only the base options
-pub export fn tpz_rewrite_memory(
-    data: ?[*]const u8,
-    len: usize,
-    password: ?[*:0]const u8,
-    options: ?*const RewriteOptions,
-    out: *?[*]u8,
-    out_len: *usize,
-    err: ?[*]u8,
-    err_len: usize,
-) Status {
-    return tpz_rewrite_ex_memory(data, len, password, &.{ .base = if (options) |o| o.* else .{} }, out, out_len, err, err_len);
+pub export fn tpz_rewrite(src: ?*const Source, dst: ?*Dest, options: ?*const RewriteOptions, err: ?[*]u8, err_len: usize) Status {
+    return tpz_rewrite_ex(src, dst, &.{ .base = if (options) |o| o.* else .{} }, err, err_len);
 }
 
 /// Mirrors `tpz_changed`
@@ -2076,24 +2114,13 @@ fn removeSigErr(e: Document.RemoveSignatureError, buf: []u8) Status {
     return .save_failed;
 }
 
-pub export fn tpz_remove_latest_signature(src: ?[*:0]const u8, password: ?[*:0]const u8, dst: ?[*:0]const u8, err: ?[*]u8, err_len: usize) Status {
+pub export fn tpz_remove_latest_signature(src: ?*const Source, dst: ?*Dest, err: ?[*]u8, err_len: usize) Status {
     const buf = errBuf(err, err_len);
-    const s = std.mem.span(src orelse return .invalid_argument);
-    const d = std.mem.span(dst orelse return .invalid_argument);
-    const pw = optSpan(password);
-    Document.removeLatestSignatureFile(allocator, io(), s, d, pw) catch |e| return removeSigErr(e, buf);
-    return .ok;
-}
-
-pub export fn tpz_remove_latest_signature_memory(data: ?[*]const u8, len: usize, password: ?[*:0]const u8, out: *?[*]u8, out_len: *usize, err: ?[*]u8, err_len: usize) Status {
-    out.* = null;
-    out_len.* = 0;
-    const buf = errBuf(err, err_len);
-    const d = data orelse return .invalid_argument;
-    if (len == 0) return .invalid_argument;
-    const pw = optSpan(password);
-    const bytes = Document.removeLatestSignatureMemory(allocator, io(), d[0..len], pw) catch |e| return removeSigErr(e, buf);
-    setBytesOut(bytes, out, out_len);
+    const s = Source.files(src) orelse return .invalid_argument;
+    const d = dst orelse return .invalid_argument;
+    var bytes: []u8 = &.{};
+    Document.removeLatestSignature(allocator, io(), s, d.begin(&bytes)) catch |e| return removeSigErr(e, buf);
+    d.finish(bytes);
     return .ok;
 }
 
@@ -2205,24 +2232,12 @@ pub export fn tpz_needs_repair(doc: *Document) bool {
     return doc.needsRepairOpen();
 }
 
-pub export fn tpz_is_unrestricted(path: ?[*:0]const u8, password: ?[*:0]const u8, out: *bool) Status {
+pub export fn tpz_is_unrestricted(src: ?*const Source, out: *bool) Status {
     out.* = false;
-    const p = std.mem.span(path orelse return .invalid_argument);
+    const s = Source.files(src) orelse return .invalid_argument;
     const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
     defer ctx.deinit();
-    const pw = optSpan(password);
-    out.* = Document.isUnrestrictedFile(ctx, p, pw) catch return .open_failed;
-    return .ok;
-}
-
-pub export fn tpz_is_unrestricted_memory(data: ?[*]const u8, len: usize, password: ?[*:0]const u8, out: *bool) Status {
-    out.* = false;
-    const d = data orelse return .invalid_argument;
-    if (len == 0) return .invalid_argument;
-    const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
-    defer ctx.deinit();
-    const pw = optSpan(password);
-    out.* = Document.isUnrestrictedMemory(ctx, d[0..len], pw) catch return .open_failed;
+    out.* = Document.Files.isUnrestricted(ctx, s) catch return .open_failed;
     return .ok;
 }
 
@@ -2355,87 +2370,33 @@ fn rewriteExOptions(o: RewriteExOptions) ?Document.Files.RewriteOptions {
     return opts;
 }
 
-pub export fn tpz_rewrite_ex(src: [*:0]const u8, password: ?[*:0]const u8, dst: [*:0]const u8, options: ?*const RewriteExOptions, err: ?[*]u8, err_len: usize) Status {
+pub export fn tpz_rewrite_ex(src: ?*const Source, dst: ?*Dest, options: ?*const RewriteExOptions, err: ?[*]u8, err_len: usize) Status {
     const buf = errBuf(err, err_len);
+    const s = Source.files(src) orelse return .invalid_argument;
+    const d = dst orelse return .invalid_argument;
     const opts = rewriteExOptions(if (options) |o| o.* else .{}) orelse return .invalid_argument;
     const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
     defer ctx.deinit();
-    const pw = optSpan(password);
-    Document.Files.rewrite(io(), ctx, std.mem.span(src), std.mem.span(dst), pw, opts) catch |e| return rewriteFailed(ctx, e, buf);
+    var bytes: []u8 = &.{};
+    Document.Files.rewrite(io(), ctx, s, d.begin(&bytes), opts) catch |e| return rewriteFailed(ctx, e, buf);
+    d.finish(bytes);
     return .ok;
 }
 
-pub export fn tpz_rewrite_ex_memory(
-    data: ?[*]const u8,
-    len: usize,
-    password: ?[*:0]const u8,
-    options: ?*const RewriteExOptions,
-    out: *?[*]u8,
-    out_len: *usize,
-    err: ?[*]u8,
-    err_len: usize,
-) Status {
-    out.* = null;
-    out_len.* = 0;
-    const buf = errBuf(err, err_len);
-    const d = data orelse return .invalid_argument;
-    const opts = rewriteExOptions(if (options) |o| o.* else .{}) orelse return .invalid_argument;
-    const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
-    defer ctx.deinit();
-    const pw = optSpan(password);
-    const bytes = Document.Files.rewriteMemory(ctx, d[0..len], pw, opts) catch |e| return rewriteFailed(ctx, e, buf);
-    setBytesOut(bytes, out, out_len);
-    return .ok;
-}
-
-/// Source `idx`'s password, from `passwords` (null for none) of a merge
-fn sourcePassword(passwords: ?[*]const ?[*:0]const u8, idx: usize) ?[:0]const u8 {
-    return optSpan((passwords orelse return null)[idx]);
-}
-
-pub export fn tpz_merge(paths: ?[*]const [*:0]const u8, passwords: ?[*]const ?[*:0]const u8, count: i32, dst: ?[*:0]const u8, err: ?[*]u8, err_len: usize) Status {
+pub export fn tpz_merge(sources: ?[*]const Source, count: i32, dst: ?*Dest, err: ?[*]u8, err_len: usize) Status {
     const buf = errBuf(err, err_len);
     if (count <= 0) return .invalid_argument;
     const n: usize = @intCast(count);
-    const ps = (paths orelse return .invalid_argument)[0..n];
-    const d = std.mem.span(dst orelse return .invalid_argument);
-    const sources = allocator.alloc(Document.Files.Source, n) catch return .out_of_memory;
-    defer allocator.free(sources);
-    for (ps, sources, 0..) |path, *src, idx| {
-        src.* = .{ .path = std.mem.span(path), .password = sourcePassword(passwords, idx) };
-    }
+    const given = (sources orelse return .invalid_argument)[0..n];
+    const d = dst orelse return .invalid_argument;
+    const list = allocator.alloc(Document.Files.Source, n) catch return .out_of_memory;
+    defer allocator.free(list);
+    for (given, list) |*src, *s| s.* = Source.files(src) orelse return .invalid_argument;
     const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
     defer ctx.deinit();
-    Document.Files.merge(io(), ctx, sources, d) catch return caughtFailed(ctx, buf, .save_failed);
-    return .ok;
-}
-
-pub export fn tpz_merge_memory(
-    datas: ?[*]const [*]const u8,
-    lens: ?[*]const usize,
-    passwords: ?[*]const ?[*:0]const u8,
-    count: i32,
-    out: *?[*]u8,
-    out_len: *usize,
-    err: ?[*]u8,
-    err_len: usize,
-) Status {
-    out.* = null;
-    out_len.* = 0;
-    const buf = errBuf(err, err_len);
-    if (count <= 0) return .invalid_argument;
-    const n: usize = @intCast(count);
-    const ds = (datas orelse return .invalid_argument)[0..n];
-    const ls = (lens orelse return .invalid_argument)[0..n];
-    const sources = allocator.alloc(Document.Files.MemorySource, n) catch return .out_of_memory;
-    defer allocator.free(sources);
-    for (ds, ls, sources, 0..) |ptr, length, *src, idx| {
-        src.* = .{ .bytes = ptr[0..length], .password = sourcePassword(passwords, idx) };
-    }
-    const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
-    defer ctx.deinit();
-    const bytes = Document.Files.mergeMemory(ctx, sources) catch return caughtFailed(ctx, buf, .save_failed);
-    setBytesOut(bytes, out, out_len);
+    var bytes: []u8 = &.{};
+    Document.Files.merge(io(), ctx, list, d.begin(&bytes)) catch return caughtFailed(ctx, buf, .save_failed);
+    d.finish(bytes);
     return .ok;
 }
 
@@ -2443,45 +2404,24 @@ pub export fn tpz_merge_memory(
 pub const Split = struct {
     ctx: *mupdf.Ctx,
     splitter: Document.Files.Splitter,
-    /// The bytes from malloc it was opened from, if any
-    data: ?[]u8,
 };
 
-pub export fn tpz_split_open(src: ?[*:0]const u8, password: ?[*:0]const u8, out: *?*Split, err: ?[*]u8, err_len: usize) Status {
+pub export fn tpz_split_open(src: ?*const Source, out: *?*Split, err: ?[*]u8, err_len: usize) Status {
     out.* = null;
-    const s = src orelse return .invalid_argument;
-    return splitOpen(.{ .path = s }, null, password, out, errBuf(err, err_len));
-}
-
-pub export fn tpz_split_open_memory(data: ?[*]u8, len: usize, password: ?[*:0]const u8, out: *?*Split, err: ?[*]u8, err_len: usize) Status {
-    out.* = null;
-    const d = data orelse return .invalid_argument;
-    if (len == 0) {
-        std.c.free(d);
-        return .invalid_argument;
-    }
-    return splitOpen(.{ .bytes = d[0..len] }, d[0..len], password, out, errBuf(err, err_len));
-}
-
-/// Takes `data`, from malloc, in every case
-fn splitOpen(src: Document.Files.Splitter.From, data: ?[]u8, password: ?[*:0]const u8, out: *?*Split, buf: []u8) Status {
-    const s = allocator.create(Split) catch {
-        if (data) |d| std.c.free(d.ptr);
-        return .out_of_memory;
-    };
+    const buf = errBuf(err, err_len);
+    const from = Source.files(src) orelse return .invalid_argument;
+    const s = allocator.create(Split) catch return .out_of_memory;
     const ctx = Document.Files.newContext(io()) orelse {
-        if (data) |d| std.c.free(d.ptr);
         allocator.destroy(s);
         return .out_of_memory;
     };
-    const splitter = Document.Files.Splitter.open(ctx, src, optSpan(password)) catch {
+    const splitter = Document.Files.Splitter.open(ctx, from) catch {
         const st = caughtFailed(ctx, buf, .open_failed);
         ctx.deinit();
-        if (data) |d| std.c.free(d.ptr);
         allocator.destroy(s);
         return st;
     };
-    s.* = .{ .ctx = ctx, .splitter = splitter, .data = data };
+    s.* = .{ .ctx = ctx, .splitter = splitter };
     out.* = s;
     return .ok;
 }
@@ -2491,25 +2431,15 @@ pub export fn tpz_split_page_count(split: ?*const Split) i32 {
     return @intCast(s.splitter.page_count);
 }
 
-pub export fn tpz_split_part(split: ?*Split, pages: ?[*]const i32, count: i32, dst: ?[*:0]const u8, err: ?[*]u8, err_len: usize) Status {
+pub export fn tpz_split_part(split: ?*Split, pages: ?[*]const i32, count: i32, dst: ?*Dest, err: ?[*]u8, err_len: usize) Status {
     const buf = errBuf(err, err_len);
     const s = split orelse return .invalid_argument;
-    const d = std.mem.span(dst orelse return .invalid_argument);
+    const d = dst orelse return .invalid_argument;
     const idx = pageIndices(pages, count) catch |e| return status(e);
     defer allocator.free(idx);
-    s.splitter.write(allocator, io(), idx, d) catch |e| return splitFailed(s, e, buf);
-    return .ok;
-}
-
-pub export fn tpz_split_part_memory(split: ?*Split, pages: ?[*]const i32, count: i32, out: *?[*]u8, out_len: *usize, err: ?[*]u8, err_len: usize) Status {
-    out.* = null;
-    out_len.* = 0;
-    const buf = errBuf(err, err_len);
-    const s = split orelse return .invalid_argument;
-    const idx = pageIndices(pages, count) catch |e| return status(e);
-    defer allocator.free(idx);
-    const bytes = s.splitter.writeMemory(allocator, idx) catch |e| return splitFailed(s, e, buf);
-    setBytesOut(bytes, out, out_len);
+    var bytes: []u8 = &.{};
+    s.splitter.write(allocator, io(), idx, d.begin(&bytes)) catch |e| return splitFailed(s, e, buf);
+    d.finish(bytes);
     return .ok;
 }
 
@@ -2525,31 +2455,16 @@ pub export fn tpz_split_close(split: ?*Split) void {
     const s = split orelse return;
     s.splitter.deinit();
     s.ctx.deinit();
-    if (s.data) |d| std.c.free(d.ptr);
     allocator.destroy(s);
 }
 
-pub export fn tpz_file_page_count(src: ?[*:0]const u8, password: ?[*:0]const u8, count: *i32, err: ?[*]u8, err_len: usize) Status {
+pub export fn tpz_file_page_count(src: ?*const Source, count: *i32, err: ?[*]u8, err_len: usize) Status {
     count.* = 0;
     const buf = errBuf(err, err_len);
-    const s = std.mem.span(src orelse return .invalid_argument);
+    const s = Source.files(src) orelse return .invalid_argument;
     const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
     defer ctx.deinit();
-    const pw = optSpan(password);
-    const n = Document.Files.pageCount(ctx, s, pw) catch return caughtFailed(ctx, buf, .open_failed);
-    count.* = @intCast(n);
-    return .ok;
-}
-
-pub export fn tpz_memory_page_count(data: ?[*]const u8, len: usize, password: ?[*:0]const u8, count: *i32, err: ?[*]u8, err_len: usize) Status {
-    count.* = 0;
-    const buf = errBuf(err, err_len);
-    const d = data orelse return .invalid_argument;
-    if (len == 0) return .invalid_argument;
-    const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
-    defer ctx.deinit();
-    const pw = optSpan(password);
-    const n = Document.Files.pageCountMemory(ctx, d[0..len], pw) catch return caughtFailed(ctx, buf, .open_failed);
+    const n = Document.Files.pageCount(ctx, s) catch return caughtFailed(ctx, buf, .open_failed);
     count.* = @intCast(n);
     return .ok;
 }
@@ -2569,29 +2484,21 @@ fn exportFormat(format: i32) ?Document.Files.Format {
 }
 
 /// `name` is the stem of the images' names when several pages of a per-page format go in a
-/// zip; null takes `dst`'s
-pub export fn tpz_export(doc: *Document, format: i32, pages: ?[*]const i32, count: i32, dpi: i32, name: ?[*:0]const u8, dst: ?[*:0]const u8) Status {
+/// zip; null takes `dst`'s path's, or "page"
+pub export fn tpz_export(doc: *Document, format: i32, pages: ?[*]const i32, count: i32, dpi: i32, name: ?[*:0]const u8, dst: ?*Dest) Status {
     const fmt = exportFormat(format) orelse return .invalid_argument;
-    const d = std.mem.span(dst orelse return .invalid_argument);
+    const d = dst orelse return .invalid_argument;
     const list = allOrGivenPages(doc, pages, count) catch |e| return status(e);
     defer allocator.free(list);
     if (list.len == 0) return .invalid_argument;
-    const stem = if (name) |n| std.mem.span(n) else std.Io.Dir.path.stem(d);
-    doc.exportToFile(list, d, .{ .format = fmt, .dpi = exportDpi(dpi) }, stem) catch |e| return failed(e, .save_failed);
-    return .ok;
-}
-
-/// As `tpz_export`; null `name` names images "page"
-pub export fn tpz_export_memory(doc: *Document, format: i32, pages: ?[*]const i32, count: i32, dpi: i32, name: ?[*:0]const u8, out: *?[*]u8, out_len: *usize) Status {
-    out.* = null;
-    out_len.* = 0;
-    const fmt = exportFormat(format) orelse return .invalid_argument;
-    const list = allOrGivenPages(doc, pages, count) catch |e| return status(e);
-    defer allocator.free(list);
-    if (list.len == 0) return .invalid_argument;
-    const stem = if (name) |n| std.mem.span(n) else "page";
-    const bytes = doc.exportToMemory(list, .{ .format = fmt, .dpi = exportDpi(dpi) }, stem) catch |e| return failed(e, .save_failed);
-    setBytesOut(bytes, out, out_len);
+    var bytes: []u8 = &.{};
+    const to = d.begin(&bytes);
+    const stem = if (name) |n| std.mem.span(n) else switch (to) {
+        .path => |p| std.Io.Dir.path.stem(p),
+        .bytes => "page",
+    };
+    doc.exportTo(list, to, .{ .format = fmt, .dpi = exportDpi(dpi) }, stem) catch |e| return failed(e, .save_failed);
+    d.finish(bytes);
     return .ok;
 }
 
@@ -2685,12 +2592,21 @@ fn packComparison(comparison: *const Document.Files.Comparison, out: *?*CompareR
 /// bytes
 const Held = struct {
     data: [:0]u8,
+    is_path: bool,
     password: ?[:0]u8,
 
-    fn init(data: []const u8, password: ?[:0]const u8) std.mem.Allocator.Error!Held {
-        const d = try allocator.dupeSentinel(u8, data, 0);
+    fn init(src: Document.Files.Source) std.mem.Allocator.Error!Held {
+        const is_path = src.from == .path;
+        const d = try allocator.dupeSentinel(u8, switch (src.from) {
+            .path => |p| p,
+            .bytes => |b| b,
+        }, 0);
         errdefer allocator.free(d);
-        return .{ .data = d, .password = if (password) |p| try allocator.dupeSentinel(u8, p, 0) else null };
+        return .{ .data = d, .is_path = is_path, .password = if (src.password) |p| try allocator.dupeSentinel(u8, p, 0) else null };
+    }
+
+    fn source(self: Held) Document.Files.Source {
+        return .{ .from = if (self.is_path) .{ .path = self.data } else .{ .bytes = self.data }, .password = self.password };
     }
 
     fn deinit(self: Held) void {
@@ -2706,86 +2622,42 @@ const Held = struct {
 /// opaque `tpz_comparison`.
 pub const Comparison = struct {
     analysis: Document.Files.Comparison,
-    /// Whether `sides` hold bytes rather than paths
-    in_memory: bool,
     sides: [2]Held,
 
-    fn source(self: *const Comparison, i: usize) Document.Files.Source {
-        return .{ .path = self.sides[i].data, .password = self.sides[i].password };
-    }
-
-    fn memorySource(self: *const Comparison, i: usize) Document.Files.MemorySource {
-        return .{ .bytes = self.sides[i].data, .password = self.sides[i].password };
+    fn sources(self: *const Comparison) [2]Document.Files.Source {
+        return .{ self.sides[0].source(), self.sides[1].source() };
     }
 };
 
-/// Compares `sides`, paths or bytes as `in_memory` says, into `out`, which takes them
-fn analyzeHeld(in_memory: bool, sides: [2]Held, out: *?*Comparison, buf: []u8) Status {
-    var taken = false;
-    defer if (!taken) for (sides) |s| s.deinit();
+pub export fn tpz_compare_analyze(old: ?*const Source, new: ?*const Source, out: *?*Comparison, err: ?[*]u8, err_len: usize) Status {
+    out.* = null;
+    const buf = errBuf(err, err_len);
+    const o = Source.files(old) orelse return .invalid_argument;
+    const n = Source.files(new) orelse return .invalid_argument;
     const self = allocator.create(Comparison) catch return .out_of_memory;
-    self.in_memory = in_memory;
-    self.sides = sides;
+    self.sides[0] = Held.init(o) catch {
+        allocator.destroy(self);
+        return .out_of_memory;
+    };
+    self.sides[1] = Held.init(n) catch {
+        self.sides[0].deinit();
+        allocator.destroy(self);
+        return .out_of_memory;
+    };
     const ctx = Document.Files.newContext(io()) orelse {
+        for (self.sides) |s| s.deinit();
         allocator.destroy(self);
         return .out_of_memory;
     };
     defer ctx.deinit();
-    self.analysis = (if (in_memory)
-        Document.Files.analyzeMemory(allocator, io(), ctx, self.memorySource(0), self.memorySource(1), null)
-    else
-        Document.Files.analyze(allocator, io(), ctx, self.source(0), self.source(1), null)) catch |e| {
+    const sides = self.sources();
+    self.analysis = Document.Files.analyze(allocator, io(), ctx, sides[0], sides[1], null) catch |e| {
+        for (self.sides) |s| s.deinit();
         allocator.destroy(self);
         return compareErr(e, ctx, buf);
     };
-    taken = true;
     out.* = self;
     return .ok;
-}
-
-pub export fn tpz_compare_analyze(
-    old_path: ?[*:0]const u8,
-    old_password: ?[*:0]const u8,
-    new_path: ?[*:0]const u8,
-    new_password: ?[*:0]const u8,
-    out: *?*Comparison,
-    err: ?[*]u8,
-    err_len: usize,
-) Status {
-    out.* = null;
-    const buf = errBuf(err, err_len);
-    const op = std.mem.span(old_path orelse return .invalid_argument);
-    const np = std.mem.span(new_path orelse return .invalid_argument);
-    const old = Held.init(op, optSpan(old_password)) catch return .out_of_memory;
-    const new = Held.init(np, optSpan(new_password)) catch {
-        old.deinit();
-        return .out_of_memory;
-    };
-    return analyzeHeld(false, .{ old, new }, out, buf);
-}
-
-pub export fn tpz_compare_analyze_memory(
-    old_data: ?[*]const u8,
-    old_len: usize,
-    old_password: ?[*:0]const u8,
-    new_data: ?[*]const u8,
-    new_len: usize,
-    new_password: ?[*:0]const u8,
-    out: *?*Comparison,
-    err: ?[*]u8,
-    err_len: usize,
-) Status {
-    out.* = null;
-    const buf = errBuf(err, err_len);
-    const od = old_data orelse return .invalid_argument;
-    const nd = new_data orelse return .invalid_argument;
-    if (old_len == 0 or new_len == 0) return .invalid_argument;
-    const old = Held.init(od[0..old_len], optSpan(old_password)) catch return .out_of_memory;
-    const new = Held.init(nd[0..new_len], optSpan(new_password)) catch {
-        old.deinit();
-        return .out_of_memory;
-    };
-    return analyzeHeld(true, .{ old, new }, out, buf);
 }
 
 pub export fn tpz_comparison_result(cmp: ?*const Comparison, out: *?*CompareResult) Status {
@@ -2800,39 +2672,30 @@ fn identicalErr(buf: []u8) Status {
     return .invalid_argument;
 }
 
-pub export fn tpz_comparison_write_report(cmp: ?*const Comparison, dst: ?[*:0]const u8, err: ?[*]u8, err_len: usize) Status {
-    const buf = errBuf(err, err_len);
-    const c = cmp orelse return .invalid_argument;
-    if (c.in_memory) return .invalid_argument;
-    const d = std.mem.span(dst orelse return .invalid_argument);
-    if (c.analysis.summary().identical()) return identicalErr(buf);
-    const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
-    defer ctx.deinit();
-    c.analysis.writeReport(io(), ctx, c.source(0), c.source(1), d, .{}, null) catch |e| return compareErr(e, ctx, buf);
-    return .ok;
-}
-
-pub export fn tpz_comparison_write_report_memory(
+/// Titled with `old_name` and `new_name`, or by default the files' names, else "old.pdf"
+/// and "new.pdf"
+pub export fn tpz_comparison_write_report(
     cmp: ?*const Comparison,
     old_name: ?[*:0]const u8,
     new_name: ?[*:0]const u8,
-    out: *?[*]u8,
-    out_len: *usize,
+    dst: ?*Dest,
     err: ?[*]u8,
     err_len: usize,
 ) Status {
-    out.* = null;
-    out_len.* = 0;
     const buf = errBuf(err, err_len);
     const c = cmp orelse return .invalid_argument;
-    if (!c.in_memory) return .invalid_argument;
+    const d = dst orelse return .invalid_argument;
     if (c.analysis.summary().identical()) return identicalErr(buf);
-    const oname: []const u8 = if (old_name) |n| std.mem.span(n) else "old.pdf";
-    const nname: []const u8 = if (new_name) |n| std.mem.span(n) else "new.pdf";
+    const sides = c.sources();
+    const names: [2][]const u8 = .{
+        if (old_name) |n| std.mem.span(n) else sides[0].name() orelse "old.pdf",
+        if (new_name) |n| std.mem.span(n) else sides[1].name() orelse "new.pdf",
+    };
     const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
     defer ctx.deinit();
-    const bytes = c.analysis.writeReportToMemory(ctx, c.memorySource(0), oname, c.memorySource(1), nname, .{}, null) catch |e| return compareErr(e, ctx, buf);
-    setBytesOut(bytes, out, out_len);
+    var bytes: []u8 = &.{};
+    c.analysis.writeReport(io(), ctx, sides, names, d.begin(&bytes), .{}, null) catch |e| return compareErr(e, ctx, buf);
+    d.finish(bytes);
     return .ok;
 }
 
@@ -2841,6 +2704,16 @@ pub export fn tpz_comparison_free(cmp: ?*Comparison) void {
     c.analysis.deinit();
     for (c.sides) |s| s.deinit();
     allocator.destroy(c);
+}
+
+/// The file at `path` as a source
+fn fileSource(path: [*:0]const u8, password: ?[*:0]const u8) Source {
+    return .{ .path = path, .password = password };
+}
+
+/// `bytes` as a source
+fn bytesSource(bytes: []const u8) Source {
+    return .{ .data = bytes.ptr, .len = bytes.len };
 }
 
 test "C API exports several pages of PNG and SVG as a zip of an image per page" {
@@ -2867,7 +2740,8 @@ test "C API exports several pages of PNG and SVG as a zip of an image per page" 
     };
     for (formats) |f| {
         const format, const ext, const magic = f;
-        try std.testing.expectEqual(Status.ok, tpz_export(d, format, &pages, pages.len, 72, "doc", zip_path.ptr));
+        var to_zip: Dest = .{ .path = zip_path.ptr };
+        try std.testing.expectEqual(Status.ok, tpz_export(d, format, &pages, pages.len, 72, "doc", &to_zip));
         const entries = try tests.readZip(alloc, zip_path);
         defer tests.freeZip(alloc, entries);
         try std.testing.expectEqual(@as(usize, 2), entries.len);
@@ -2878,18 +2752,18 @@ test "C API exports several pages of PNG and SVG as a zip of an image per page" 
         }
 
         // The same archive in memory
-        var mem: ?[*]u8 = null;
-        var mem_len: usize = 0;
-        try std.testing.expectEqual(Status.ok, tpz_export_memory(d, format, &pages, pages.len, 72, "doc", &mem, &mem_len));
-        defer tpz_free(mem);
+        var mem: Dest = .{};
+        try std.testing.expectEqual(Status.ok, tpz_export(d, format, &pages, pages.len, 72, "doc", &mem));
+        defer tpz_free(mem.data);
         const file = try std.Io.Dir.cwd().readFileAlloc(tio, zip_path, alloc, .limited(16 << 20));
         defer alloc.free(file);
-        try std.testing.expectEqualSlices(u8, file, mem.?[0..mem_len]);
+        try std.testing.expectEqualSlices(u8, file, mem.data.?[0..mem.len]);
     }
 
     // One page is its image alone
     const p0 = [_]i32{3};
-    try std.testing.expectEqual(Status.ok, tpz_export(d, 1, &p0, 1, 72, null, one_path.ptr));
+    var to_one: Dest = .{ .path = one_path.ptr };
+    try std.testing.expectEqual(Status.ok, tpz_export(d, 1, &p0, 1, 72, null, &to_one));
     const png = try std.Io.Dir.cwd().readFileAlloc(tio, one_path, alloc, .limited(16 << 20));
     defer alloc.free(png);
     try std.testing.expectEqualSlices(u8, "\x89PNG\r\n\x1a\n", png[0..8]);
@@ -3047,7 +2921,7 @@ test "C API opens a protected PDF only with its password" {
     defer std.Io.Dir.deleteFileAbsolute(std.testing.io, locked) catch {};
     const ctx = Document.Files.newContext(std.testing.io) orelse return error.NoContext;
     defer ctx.deinit();
-    try Document.Files.rewrite(std.testing.io, ctx, plain, locked, null, .{ .encryption = .{ .protect = .{ .user_password = "s\u{e9}same" } } });
+    try Document.Files.rewrite(std.testing.io, ctx, .{ .from = .{ .path = plain } }, .{ .path = locked }, .{ .encryption = .{ .protect = .{ .user_password = "s\u{e9}same" } } });
 
     var doc: ?*Document = null;
     try std.testing.expectEqual(Status.needs_password, tpz_open(locked.ptr, null, &doc, null, 0));
@@ -3780,18 +3654,21 @@ test "C API rewrites a PDF: protected, unprotected, and compressed in memory" {
     defer std.Io.Dir.deleteFileAbsolute(std.testing.io, open_again) catch {};
     var err: [256]u8 = undefined;
 
-    try std.testing.expectEqual(Status.invalid_argument, tpz_rewrite(src.ptr, null, locked.ptr, &.{ .compress = 9 }, &err, err.len));
+    var to_locked: Dest = .{ .path = locked.ptr };
+    try std.testing.expectEqual(Status.invalid_argument, tpz_rewrite(&fileSource(src.ptr, null), &to_locked, &.{ .compress = 9 }, &err, err.len));
+    try std.testing.expectEqual(Status.invalid_argument, tpz_rewrite(&.{}, &to_locked, null, &err, err.len));
     const protect: RewriteOptions = .{ .password = 2, .user_password = "open", .owner_password = "own", .deny_copy = true };
-    try std.testing.expectEqual(Status.ok, tpz_rewrite(src.ptr, null, locked.ptr, &protect, &err, err.len));
+    try std.testing.expectEqual(Status.ok, tpz_rewrite(&fileSource(src.ptr, null), &to_locked, &protect, &err, err.len));
     var doc: ?*Document = null;
     try std.testing.expectEqual(Status.needs_password, tpz_open(locked.ptr, null, &doc, null, 0));
     try std.testing.expectEqual(Status.ok, tpz_open(locked.ptr, "open", &doc, null, 0));
     tpz_close(doc);
 
     // Changing it takes the owner's password; the user's only reads
-    try std.testing.expectEqual(Status.save_failed, tpz_rewrite(locked.ptr, "open", open_again.ptr, &.{ .password = 1 }, &err, err.len));
+    var to_open: Dest = .{ .path = open_again.ptr };
+    try std.testing.expectEqual(Status.save_failed, tpz_rewrite(&fileSource(locked.ptr, "open"), &to_open, &.{ .password = 1 }, &err, err.len));
     try std.testing.expect(std.mem.sliceTo(&err, 0).len > 0);
-    try std.testing.expectEqual(Status.ok, tpz_rewrite(locked.ptr, "own", open_again.ptr, &.{ .password = 1 }, &err, err.len));
+    try std.testing.expectEqual(Status.ok, tpz_rewrite(&fileSource(locked.ptr, "own"), &to_open, &.{ .password = 1 }, &err, err.len));
     try std.testing.expectEqual(Status.ok, tpz_open(open_again.ptr, null, &doc, null, 0));
     try std.testing.expectEqual(@as(i32, 2), tpz_page_count(doc.?));
     tpz_close(doc);
@@ -3799,11 +3676,10 @@ test "C API rewrites a PDF: protected, unprotected, and compressed in memory" {
     // From and to memory, opened from what came back
     const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, src, std.testing.allocator, .unlimited);
     defer std.testing.allocator.free(bytes);
-    var out: ?[*]u8 = null;
-    var out_len: usize = 0;
-    try std.testing.expectEqual(Status.ok, tpz_rewrite_memory(bytes.ptr, bytes.len, null, &.{ .compress = 3, .flatten_annots = true }, &out, &out_len, &err, err.len));
-    try std.testing.expect(out_len > 0);
-    try std.testing.expectEqual(Status.ok, tpz_open_memory(out, out_len, "application/pdf", null, &doc, null, 0));
+    var out: Dest = .{};
+    try std.testing.expectEqual(Status.ok, tpz_rewrite(&bytesSource(bytes), &out, &.{ .compress = 3, .flatten_annots = true }, &err, err.len));
+    try std.testing.expect(out.len > 0);
+    try std.testing.expectEqual(Status.ok, tpz_open_memory(out.data, out.len, "application/pdf", null, &doc, null, 0));
     defer tpz_close(doc);
     try std.testing.expectEqual(@as(i32, 2), tpz_page_count(doc.?));
 }
@@ -3926,7 +3802,7 @@ test "C API capabilities, metadata dates, blank page, numbering, polygon, caret,
 
     try std.testing.expect(!tpz_needs_repair(d));
     var unres: bool = false;
-    try std.testing.expectEqual(Status.ok, tpz_is_unrestricted(path.ptr, null, &unres));
+    try std.testing.expectEqual(Status.ok, tpz_is_unrestricted(&fileSource(path.ptr, null), &unres));
     try std.testing.expect(unres);
 
     // Metadata date set and clear
@@ -4022,12 +3898,11 @@ test "C API capabilities, metadata dates, blank page, numbering, polygon, caret,
 
     // Exporting plain text of a blank page produces empty output with a NULL pointer (safe for tpz_free)
     const blank_p = [_]i32{2};
-    var empty_txt: ?[*]u8 = null;
-    var empty_len: usize = 99;
-    try std.testing.expectEqual(Status.ok, tpz_export_memory(d, 4, &blank_p, 1, 72, null, &empty_txt, &empty_len));
-    try std.testing.expectEqual(@as(usize, 0), empty_len);
-    try std.testing.expect(empty_txt == null);
-    tpz_free(empty_txt);
+    var empty_txt: Dest = .{ .len = 99 };
+    try std.testing.expectEqual(Status.ok, tpz_export(d, 4, &blank_p, 1, 72, null, &empty_txt));
+    try std.testing.expectEqual(@as(usize, 0), empty_txt.len);
+    try std.testing.expect(empty_txt.data == null);
+    tpz_free(empty_txt.data);
 }
 
 test "C API form fields, choice options, form data FDF/XFDF, fonts, attachments, signatures, OCR removal" {
@@ -4305,75 +4180,72 @@ test "C API rewrite_ex, merge, split, export, compare, text edit" {
 
     // Merge (file + memory)
     var err: [256]u8 = undefined;
-    const paths = [_][*:0]const u8{ p1.ptr, p2.ptr };
-    try std.testing.expectEqual(Status.ok, tpz_merge(&paths, null, 2, merged_path.ptr, &err, err.len));
+    const files = [_]Source{ fileSource(p1.ptr, null), fileSource(p2.ptr, null) };
+    var to_merged: Dest = .{ .path = merged_path.ptr };
+    try std.testing.expectEqual(Status.ok, tpz_merge(&files, 2, &to_merged, &err, err.len));
     var pc: i32 = 0;
-    try std.testing.expectEqual(Status.ok, tpz_file_page_count(merged_path.ptr, null, &pc, &err, err.len));
+    try std.testing.expectEqual(Status.ok, tpz_file_page_count(&fileSource(merged_path.ptr, null), &pc, &err, err.len));
     try std.testing.expectEqual(@as(i32, 4), pc);
 
-    const datas = [_][*]const u8{ b1.ptr, b2.ptr };
-    const lens = [_]usize{ b1.len, b2.len };
-    var merged_mem: ?[*]u8 = null;
-    var merged_len: usize = 0;
-    try std.testing.expectEqual(Status.ok, tpz_merge_memory(&datas, &lens, null, 2, &merged_mem, &merged_len, &err, err.len));
-    defer tpz_free(merged_mem);
-    try std.testing.expectEqual(Status.ok, tpz_memory_page_count(merged_mem, merged_len, null, &pc, &err, err.len));
+    // A file and bytes together, into memory
+    const mixed = [_]Source{ fileSource(p1.ptr, null), bytesSource(b2) };
+    var merged_mem: Dest = .{};
+    try std.testing.expectEqual(Status.ok, tpz_merge(&mixed, 2, &merged_mem, &err, err.len));
+    defer tpz_free(merged_mem.data);
+    const merged = merged_mem.data.?[0..merged_mem.len];
+    try std.testing.expectEqual(Status.ok, tpz_file_page_count(&bytesSource(merged), &pc, &err, err.len));
     try std.testing.expectEqual(@as(i32, 4), pc);
+    const no_source = [_]Source{ fileSource(p1.ptr, null), .{} };
+    try std.testing.expectEqual(Status.invalid_argument, tpz_merge(&no_source, 2, &merged_mem, &err, err.len));
 
     // Split (file + memory): opened once, any number of parts
     const split_idx = [_]i32{ 0, 2 };
     var split: ?*Split = null;
-    try std.testing.expectEqual(Status.ok, tpz_split_open(merged_path.ptr, null, &split, &err, err.len));
+    try std.testing.expectEqual(Status.ok, tpz_split_open(&fileSource(merged_path.ptr, null), &split, &err, err.len));
     try std.testing.expectEqual(@as(i32, 4), tpz_split_page_count(split));
-    try std.testing.expectEqual(Status.ok, tpz_split_part(split, &split_idx, 2, split_path.ptr, &err, err.len));
-    try std.testing.expectEqual(Status.ok, tpz_file_page_count(split_path.ptr, null, &pc, &err, err.len));
+    var to_split: Dest = .{ .path = split_path.ptr };
+    try std.testing.expectEqual(Status.ok, tpz_split_part(split, &split_idx, 2, &to_split, &err, err.len));
+    try std.testing.expectEqual(Status.ok, tpz_file_page_count(&fileSource(split_path.ptr, null), &pc, &err, err.len));
     try std.testing.expectEqual(@as(i32, 2), pc);
     const past = [_]i32{4};
-    try std.testing.expectEqual(Status.out_of_range, tpz_split_part(split, &past, 1, split_path.ptr, &err, err.len));
+    try std.testing.expectEqual(Status.out_of_range, tpz_split_part(split, &past, 1, &to_split, &err, err.len));
     tpz_split_close(split);
 
-    const merged_copy: [*]u8 = @ptrCast(std.c.malloc(merged_len) orelse return error.OutOfMemory);
-    @memcpy(merged_copy[0..merged_len], merged_mem.?[0..merged_len]);
-    try std.testing.expectEqual(Status.ok, tpz_split_open_memory(merged_copy, merged_len, null, &split, &err, err.len));
+    try std.testing.expectEqual(Status.ok, tpz_split_open(&bytesSource(merged), &split, &err, err.len));
     defer tpz_split_close(split);
     for ([_][]const i32{ &split_idx, &.{3} }) |part| {
-        var split_mem: ?[*]u8 = null;
-        var split_len: usize = 0;
-        try std.testing.expectEqual(Status.ok, tpz_split_part_memory(split, part.ptr, @intCast(part.len), &split_mem, &split_len, &err, err.len));
-        defer tpz_free(split_mem);
-        try std.testing.expectEqual(Status.ok, tpz_memory_page_count(split_mem, split_len, null, &pc, &err, err.len));
+        var split_mem: Dest = .{};
+        try std.testing.expectEqual(Status.ok, tpz_split_part(split, part.ptr, @intCast(part.len), &split_mem, &err, err.len));
+        defer tpz_free(split_mem.data);
+        try std.testing.expectEqual(Status.ok, tpz_file_page_count(&bytesSource(split_mem.data.?[0..split_mem.len]), &pc, &err, err.len));
         try std.testing.expectEqual(@as(i32, @intCast(part.len)), pc);
     }
     var none: ?*Split = null;
-    const junk: [*]u8 = @ptrCast(std.c.malloc(4) orelse return error.OutOfMemory);
-    @memcpy(junk[0..4], "junk");
-    try std.testing.expectEqual(Status.open_failed, tpz_split_open_memory(junk, 4, null, &none, &err, err.len));
+    try std.testing.expectEqual(Status.open_failed, tpz_split_open(&bytesSource("junk"), &none, &err, err.len));
     try std.testing.expect(none == null);
 
     // RewriteEx: N-up (2-up turns 2 pages into 1), Cut (half turns 2 pages into 4), Poster, Watermark, Bates, Custom compress
-    var nup_out: ?[*]u8 = null;
-    var nup_len: usize = 0;
+    var nup_out: Dest = .{};
     const nup_opts: RewriteExOptions = .{ .has_n_up = true, .n_up_per_sheet = 2, .n_up_borders = true };
-    try std.testing.expectEqual(Status.ok, tpz_rewrite_ex_memory(b1.ptr, b1.len, null, &nup_opts, &nup_out, &nup_len, &err, err.len));
-    defer tpz_free(nup_out);
-    try std.testing.expectEqual(Status.ok, tpz_memory_page_count(nup_out, nup_len, null, &pc, &err, err.len));
+    try std.testing.expectEqual(Status.ok, tpz_rewrite_ex(&bytesSource(b1), &nup_out, &nup_opts, &err, err.len));
+    defer tpz_free(nup_out.data);
+    try std.testing.expectEqual(Status.ok, tpz_file_page_count(&bytesSource(nup_out.data.?[0..nup_out.len]), &pc, &err, err.len));
     try std.testing.expectEqual(@as(i32, 1), pc);
 
     const cut_opts: RewriteExOptions = .{ .has_cut = true, .cut_cols = 2, .cut_rows = 2 };
-    try std.testing.expectEqual(Status.ok, tpz_rewrite_ex(p1.ptr, null, rw_path.ptr, &cut_opts, &err, err.len));
-    try std.testing.expectEqual(Status.ok, tpz_file_page_count(rw_path.ptr, null, &pc, &err, err.len));
+    var to_rw: Dest = .{ .path = rw_path.ptr };
+    try std.testing.expectEqual(Status.ok, tpz_rewrite_ex(&fileSource(p1.ptr, null), &to_rw, &cut_opts, &err, err.len));
+    try std.testing.expectEqual(Status.ok, tpz_file_page_count(&fileSource(rw_path.ptr, null), &pc, &err, err.len));
     try std.testing.expectEqual(@as(i32, 8), pc);
 
-    var poster_out: ?[*]u8 = null;
-    var poster_len: usize = 0;
+    var poster_out: Dest = .{};
     const poster_opts: RewriteExOptions = .{ .has_poster = true, .poster_scale = 2.0, .poster_marks = true };
-    try std.testing.expectEqual(Status.ok, tpz_rewrite_ex_memory(b1.ptr, b1.len, null, &poster_opts, &poster_out, &poster_len, &err, err.len));
-    defer tpz_free(poster_out);
-    try std.testing.expectEqual(Status.ok, tpz_memory_page_count(poster_out, poster_len, null, &pc, &err, err.len));
+    try std.testing.expectEqual(Status.ok, tpz_rewrite_ex(&bytesSource(b1), &poster_out, &poster_opts, &err, err.len));
+    defer tpz_free(poster_out.data);
+    try std.testing.expectEqual(Status.ok, tpz_file_page_count(&bytesSource(poster_out.data.?[0..poster_out.len]), &pc, &err, err.len));
     try std.testing.expect(pc >= 4);
 
-    var mark_out: ?[*]u8 = null;
-    var mark_len: usize = 0;
+    var mark_out: Dest = .{};
     const bates_opts: RewriteExOptions = .{
         .has_mark = true,
         .mark_text = "EX-",
@@ -4386,43 +4258,51 @@ test "C API rewrite_ex, merge, split, export, compare, text edit" {
         .has_custom_compress = true,
         .garbage = 3,
     };
-    try std.testing.expectEqual(Status.ok, tpz_rewrite_ex_memory(b1.ptr, b1.len, null, &bates_opts, &mark_out, &mark_len, &err, err.len));
-    defer tpz_free(mark_out);
-    try std.testing.expect(mark_len > 0);
+    try std.testing.expectEqual(Status.ok, tpz_rewrite_ex(&bytesSource(b1), &mark_out, &bates_opts, &err, err.len));
+    defer tpz_free(mark_out.data);
+    try std.testing.expect(mark_out.len > 0);
 
     // Compare analyze & report (file + memory), the report from the analysis
     var cmp: ?*Comparison = null;
-    try std.testing.expectEqual(Status.ok, tpz_compare_analyze(p1.ptr, null, p2.ptr, null, &cmp, &err, err.len));
+    try std.testing.expectEqual(Status.ok, tpz_compare_analyze(&fileSource(p1.ptr, null), &fileSource(p2.ptr, null), &cmp, &err, err.len));
     defer tpz_comparison_free(cmp);
     var cmp_res: ?*CompareResult = null;
     try std.testing.expectEqual(Status.ok, tpz_comparison_result(cmp, &cmp_res));
     defer tpz_free(cmp_res);
     try std.testing.expect(cmp_res.?.replaced >= 1);
     try std.testing.expect(cmp_res.?.change_count >= 1);
-    try std.testing.expectEqual(Status.ok, tpz_comparison_write_report(cmp, report_path.ptr, &err, err.len));
-    var wrong_len: usize = 0;
-    var wrong: ?[*]u8 = null;
-    try std.testing.expectEqual(Status.invalid_argument, tpz_comparison_write_report_memory(cmp, null, null, &wrong, &wrong_len, &err, err.len));
+    var to_report: Dest = .{ .path = report_path.ptr };
+    try std.testing.expectEqual(Status.ok, tpz_comparison_write_report(cmp, null, null, &to_report, &err, err.len));
+    try std.testing.expectEqual(Status.invalid_argument, tpz_comparison_write_report(cmp, null, null, null, &err, err.len));
+    // Titled with the files' names
+    {
+        var report: ?*Document = null;
+        try std.testing.expectEqual(Status.ok, tpz_open(report_path.ptr, null, &report, null, 0));
+        defer tpz_close(report);
+        var title: [256]u8 = undefined;
+        try std.testing.expect(tpz_metadata(report.?, "info:Title", &title, title.len));
+        const t = std.mem.sliceTo(&title, 0);
+        try std.testing.expect(std.mem.find(u8, t, "trapezist_capi_m1_v1.pdf") != null);
+        try std.testing.expect(std.mem.find(u8, t, "trapezist_capi_m1_v2.pdf") != null);
+    }
 
     var cmp_mem: ?*Comparison = null;
-    try std.testing.expectEqual(Status.ok, tpz_compare_analyze_memory(b1.ptr, b1.len, null, b2.ptr, b2.len, null, &cmp_mem, &err, err.len));
+    try std.testing.expectEqual(Status.ok, tpz_compare_analyze(&bytesSource(b1), &bytesSource(b2), &cmp_mem, &err, err.len));
     defer tpz_comparison_free(cmp_mem);
     var cmp_mem_res: ?*CompareResult = null;
     try std.testing.expectEqual(Status.ok, tpz_comparison_result(cmp_mem, &cmp_mem_res));
     defer tpz_free(cmp_mem_res);
     try std.testing.expectEqual(cmp_res.?.replaced, cmp_mem_res.?.replaced);
 
-    var rep_mem: ?[*]u8 = null;
-    var rep_len: usize = 0;
-    try std.testing.expectEqual(Status.ok, tpz_comparison_write_report_memory(cmp_mem, "v1.pdf", "v2.pdf", &rep_mem, &rep_len, &err, err.len));
-    defer tpz_free(rep_mem);
-    try std.testing.expect(rep_len > 0);
+    var rep_mem: Dest = .{};
+    try std.testing.expectEqual(Status.ok, tpz_comparison_write_report(cmp_mem, "v1.pdf", "v2.pdf", &rep_mem, &err, err.len));
+    defer tpz_free(rep_mem.data);
+    try std.testing.expect(rep_mem.len > 0);
     // Written again from the same analysis
-    var rep_again: ?[*]u8 = null;
-    var rep_again_len: usize = 0;
-    try std.testing.expectEqual(Status.ok, tpz_comparison_write_report_memory(cmp_mem, "v1.pdf", "v2.pdf", &rep_again, &rep_again_len, &err, err.len));
-    defer tpz_free(rep_again);
-    try std.testing.expect(rep_again_len > 0);
+    var rep_again: Dest = .{};
+    try std.testing.expectEqual(Status.ok, tpz_comparison_write_report(cmp_mem, "v1.pdf", "v2.pdf", &rep_again, &err, err.len));
+    defer tpz_free(rep_again.data);
+    try std.testing.expect(rep_again.len > 0);
 
     // Open doc: Export (text, html, png, svg) + Text block edit
     var doc: ?*Document = null;
@@ -4430,25 +4310,23 @@ test "C API rewrite_ex, merge, split, export, compare, text edit" {
     defer tpz_close(doc);
     const d = doc.?;
 
-    try std.testing.expectEqual(Status.ok, tpz_export(d, 4, null, 0, 150, null, txt_path.ptr));
-    var exp_txt: ?[*]u8 = null;
-    var exp_txt_len: usize = 0;
-    try std.testing.expectEqual(Status.ok, tpz_export_memory(d, 4, null, 0, 150, null, &exp_txt, &exp_txt_len));
-    defer tpz_free(exp_txt);
-    try std.testing.expect(std.mem.find(u8, exp_txt.?[0..exp_txt_len], "original") != null);
+    var to_txt: Dest = .{ .path = txt_path.ptr };
+    try std.testing.expectEqual(Status.ok, tpz_export(d, 4, null, 0, 150, null, &to_txt));
+    var exp_txt: Dest = .{};
+    try std.testing.expectEqual(Status.ok, tpz_export(d, 4, null, 0, 150, null, &exp_txt));
+    defer tpz_free(exp_txt.data);
+    try std.testing.expect(std.mem.find(u8, exp_txt.data.?[0..exp_txt.len], "original") != null);
 
     const p0 = [_]i32{0};
-    var exp_png: ?[*]u8 = null;
-    var exp_png_len: usize = 0;
-    try std.testing.expectEqual(Status.ok, tpz_export_memory(d, 1, &p0, 1, 72, null, &exp_png, &exp_png_len));
-    defer tpz_free(exp_png);
-    try std.testing.expectEqualSlices(u8, "\x89PNG\r\n\x1a\n", exp_png.?[0..8]);
+    var exp_png: Dest = .{};
+    try std.testing.expectEqual(Status.ok, tpz_export(d, 1, &p0, 1, 72, null, &exp_png));
+    defer tpz_free(exp_png.data);
+    try std.testing.expectEqualSlices(u8, "\x89PNG\r\n\x1a\n", exp_png.data.?[0..8]);
 
-    var exp_svg: ?[*]u8 = null;
-    var exp_svg_len: usize = 0;
-    try std.testing.expectEqual(Status.ok, tpz_export_memory(d, 2, &p0, 1, 72, null, &exp_svg, &exp_svg_len));
-    defer tpz_free(exp_svg);
-    try std.testing.expect(std.mem.find(u8, exp_svg.?[0..exp_svg_len], "<svg") != null);
+    var exp_svg: Dest = .{};
+    try std.testing.expectEqual(Status.ok, tpz_export(d, 2, &p0, 1, 72, null, &exp_svg));
+    defer tpz_free(exp_svg.data);
+    try std.testing.expect(std.mem.find(u8, exp_svg.data.?[0..exp_svg.len], "<svg") != null);
 
     // Text block at & replace text
     var tb: ?*TextBlock = null;

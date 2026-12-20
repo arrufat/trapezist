@@ -311,7 +311,7 @@ fn onSourcePassword(self: *Tools, pw: [:0]const u8) void {
     const index = self.unlocking;
     const ctx = Document.Files.newContext(self.window().io) orelse return self.forget();
     defer Document.freeContext(ctx);
-    _ = Document.Files.pageCount(ctx, self.sources.items[index], pw) catch {
+    _ = Document.Files.pageCount(ctx, .{ .from = .{ .path = self.sources.items[index] }, .password = pw }) catch {
         self.forget();
         return self.window().showToast(tr("Incorrect password"));
     };
@@ -628,7 +628,7 @@ fn showSplit(self: *Tools) void {
         return w.showToast(tr("Couldn't open the PDF"));
     };
     defer Document.freeContext(ctx);
-    const count = Document.Files.pageCount(ctx, path, self.passwordOf(0)) catch {
+    const count = Document.Files.pageCount(ctx, .{ .from = .{ .path = path }, .password = self.passwordOf(0) }) catch {
         self.forget();
         return w.showToast(tr("Couldn't read the PDF. It may be password protected."));
     };

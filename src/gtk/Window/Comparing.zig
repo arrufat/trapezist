@@ -203,15 +203,15 @@ fn run(self: *Comparing) void {
 fn work(self: *Comparing) void {
     defer self.job.idle.store(c.g_idle_add_once(&onWorked, self), .release);
     const w = self.window();
-    const old: Files.Source = .{ .path = self.old_path.?, .password = self.old_password.nonEmpty() };
-    const new: Files.Source = .{ .path = self.new_path.?, .password = self.new_password.nonEmpty() };
+    const old: Files.Source = .{ .from = .{ .path = self.old_path.? }, .password = self.old_password.nonEmpty() };
+    const new: Files.Source = .{ .from = .{ .path = self.new_path.? }, .password = self.new_password.nonEmpty() };
     self.job.found = Files.analyze(gpa, w.io, self.job.ctx.?, old, new, &self.job.cancel) catch |err| {
         self.job.err = err;
         return;
     };
     if (self.old_doc == null) {
         var err_buf: [256]u8 = @splat(0);
-        self.job.opened = Document.open(w.allocator, w.io, old.path, old.password, &err_buf) catch |err| {
+        self.job.opened = Document.open(w.allocator, w.io, self.old_path.?, old.password, &err_buf) catch |err| {
             self.job.err = err;
             return;
         };

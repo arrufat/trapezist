@@ -1,5 +1,5 @@
-//! Work on PDF files on disk, without a document open: rewriting, merging, splitting and
-//! converting. Each call may run on any thread, with a context of its own from
+//! Work on PDF files, on disk or in memory, without a document open: rewriting, merging,
+//! splitting and converting. Each call may run on any thread, with a context of its own from
 //! `newContext`; read failures with `mupdf.caughtMessage`.
 
 const std = @import("std");
@@ -38,16 +38,63 @@ pub const Beside = struct {
     }
 };
 
-/// A PDF on disk, and the password that opens it if it's protected
+/// A PDF to read, a file or its bytes, which stay the caller's, and the password that opens
+/// it if it's protected
 pub const Source = struct {
-    path: [:0]const u8,
+    from: From,
     password: ?[:0]const u8 = null,
+
+    pub const From = union(enum) {
+        path: [:0]const u8,
+        bytes: []const u8,
+    };
+
+    /// The file's name, as a report titles it; null for bytes
+    pub fn name(s: Source) ?[]const u8 {
+        return switch (s.from) {
+            .path => |p| Io.Dir.path.basename(p),
+            .bytes => null,
+        };
+    }
 };
 
-/// A PDF in memory, and the password that opens it if it's protected
-pub const MemorySource = struct {
-    bytes: []const u8,
-    password: ?[:0]const u8 = null,
+/// Where to write a PDF: a file, or bytes from malloc for the caller
+pub const Dest = Write.Dest;
+
+/// `dest` to write to: bytes as they are, a file beside its path, for `commit` to move over
+/// it, so that a failure leaves it as it was, and it may be the file read
+pub const Out = struct {
+    dest: Dest,
+    beside: Beside = .{},
+
+    pub fn init(io: Io, dest: Dest) error{NameTooLong}!Out {
+        return .{ .dest = dest, .beside = switch (dest) {
+            .path => |p| try .init(io, p),
+            .bytes => .{},
+        } };
+    }
+
+    /// Where to write; points into `o`
+    pub fn to(o: *const Out) Dest {
+        return switch (o.dest) {
+            .path => .{ .path = o.beside.path() },
+            .bytes => o.dest,
+        };
+    }
+
+    pub fn commit(o: *const Out, io: Io) !void {
+        switch (o.dest) {
+            .path => |p| try o.beside.commit(io, p),
+            .bytes => {},
+        }
+    }
+
+    pub fn abandon(o: *const Out, io: Io) void {
+        switch (o.dest) {
+            .path => o.beside.abandon(io),
+            .bytes => {},
+        }
+    }
 };
 
 /// A password for MuPDF
@@ -127,9 +174,8 @@ pub const CompareKind = Compare.Kind;
 
 /// The words of two PDFs compared, to review; on any thread, with its own `ctx`
 pub const analyze = Compare.analyze;
-pub const analyzeMemory = Compare.analyzeMemory;
 
-/// Two PDFs compared by their words, in a report at `dest_path_z`
+/// Two PDFs compared by their words, in a report at `dest`
 pub const compare = Compare.compare;
 
 pub const Encryption = union(enum) {
@@ -164,32 +210,16 @@ pub fn newContext(io: Io) ?*mupdf.Ctx {
     return mupdf.Ctx.init(io, 0);
 }
 
-/// As `rewrite`, on any thread; read failures with `mupdf.caughtMessage`. Written beside
-/// `dest_path_z`, then moved over it, which may be the source
-pub fn rewrite(
-    io: Io,
-    ctx: *mupdf.Ctx,
-    src_path_z: [:0]const u8,
-    dest_path_z: [:0]const u8,
-    password_z: ?[:0]const u8,
-    opts: RewriteOptions,
-) !void {
-    var beside: Beside = try .init(io, dest_path_z);
-    errdefer beside.abandon(io);
-    const tmp = beside.path();
-    try rewriteWith(ctx, .{ .path = src_path_z.ptr }, password_z, .{ .path = tmp.ptr }, opts);
-    beside.commit(io, dest_path_z) catch return error.RewriteFailed;
+/// As `rewrite`, on any thread; read failures with `mupdf.caughtMessage`. A file is
+/// written beside `dest`, then moved over it, which may be the source
+pub fn rewrite(io: Io, ctx: *mupdf.Ctx, src: Source, dest: Dest, opts: RewriteOptions) !void {
+    var out: Out = try .init(io, dest);
+    errdefer out.abandon(io);
+    try rewriteWith(ctx, src, out.to(), opts);
+    out.commit(io) catch return error.RewriteFailed;
 }
 
-/// As `rewrite`, from a PDF file's bytes to new ones from malloc, for the caller; on any
-/// thread
-pub fn rewriteMemory(ctx: *mupdf.Ctx, src: []const u8, password_z: ?[:0]const u8, opts: RewriteOptions) ![]u8 {
-    var out: []u8 = &.{};
-    try rewriteWith(ctx, .{ .bytes = src }, password_z, .{ .bytes = &out }, opts);
-    return out;
-}
-
-fn rewriteWith(ctx: *mupdf.Ctx, src: Write.Source, password_z: ?[:0]const u8, dest: Write.Dest, opts: RewriteOptions) !void {
+fn rewriteWith(ctx: *mupdf.Ctx, src: Source, dest: Dest, opts: RewriteOptions) !void {
     const co = opts.compress;
     var w = mc.pdf_default_write_options;
     defer std.crypto.secureZero(u8, std.mem.asBytes(&w));
@@ -250,25 +280,16 @@ fn rewriteWith(ctx: *mupdf.Ctx, src: Write.Source, password_z: ?[:0]const u8, de
         .cut = opts.cut,
         .impose = opts.impose,
     };
-    const pw = cPassword(password_z);
-    Write.rewrite(mupdf.context(ctx), src, pw, dest, rw, &w) catch return error.RewriteFailed;
+    Write.rewrite(mupdf.context(ctx), src, dest, rw, &w) catch return error.RewriteFailed;
 }
 
-/// Merge all pages of `sources`, in order, into a new PDF at `dest_path_z`, written beside
+/// Merge all pages of `sources`, in order, into a new PDF at `dest`, a file written beside
 /// it, then moved over it; on any thread
-pub fn merge(io: Io, ctx: *mupdf.Ctx, sources: []const Source, dest_path_z: [:0]const u8) !void {
-    var beside: Beside = try .init(io, dest_path_z);
-    errdefer beside.abandon(io);
-    const tmp = beside.path();
-    Write.mergeFiles(mupdf.context(ctx), sources, tmp.ptr) catch return error.MergeFailed;
-    beside.commit(io, dest_path_z) catch return error.MergeFailed;
-}
-
-/// Merge all pages of memory `sources`, in order, into bytes from malloc; on any thread
-pub fn mergeMemory(ctx: *mupdf.Ctx, sources: []const MemorySource) ![]u8 {
-    var out: []u8 = &.{};
-    Write.mergeMemory(mupdf.context(ctx), sources, &out) catch return error.MergeFailed;
-    return out;
+pub fn merge(io: Io, ctx: *mupdf.Ctx, sources: []const Source, dest: Dest) !void {
+    var out: Out = try .init(io, dest);
+    errdefer out.abandon(io);
+    Write.merge(mupdf.context(ctx), sources, out.to()) catch return error.MergeFailed;
+    out.commit(io) catch return error.MergeFailed;
 }
 
 /// A PDF opened once, to write any number of parts of it, each some of its pages, without
@@ -278,12 +299,10 @@ pub const Splitter = struct {
     pdf: *mc.pdf_document,
     page_count: usize,
 
-    /// A path, or bytes that stay the caller's until `deinit`
-    pub const From = Write.Source;
-
-    pub fn open(ctx: *mupdf.Ctx, src: From, password_z: ?[:0]const u8) !Splitter {
+    /// Bytes in `src` stay the caller's until `deinit`
+    pub fn open(ctx: *mupdf.Ctx, src: Source) !Splitter {
         const fz = mupdf.context(ctx);
-        const pdf = Write.openSourceUnlocked(fz, src, cPassword(password_z)) catch return error.OpenFailed;
+        const pdf = Write.openUnlocked(fz, src) catch return error.OpenFailed;
         errdefer mc.pdf_drop_document(fz, pdf);
         const count = mupdf.call(fz, .pdf_count_pages, .{pdf}) catch return error.OpenFailed;
         return .{ .ctx = ctx, .pdf = pdf, .page_count = @intCast(count) };
@@ -293,24 +312,14 @@ pub const Splitter = struct {
         mc.pdf_drop_document(mupdf.context(s.ctx), s.pdf);
     }
 
-    /// 0-based `pages` into a new PDF at `dest_path_z`, written beside it, then moved over it
-    pub fn write(s: *const Splitter, allocator: Allocator, io: Io, pages: []const usize, dest_path_z: [:0]const u8) !void {
+    /// 0-based `pages` into a new PDF at `dest`, a file written beside it, then moved over it
+    pub fn write(s: *const Splitter, allocator: Allocator, io: Io, pages: []const usize, dest: Dest) !void {
         const idx = try s.indices(allocator, pages);
         defer allocator.free(idx);
-        var beside: Beside = try .init(io, dest_path_z);
-        errdefer beside.abandon(io);
-        const tmp = beside.path();
-        Write.extractPages(mupdf.context(s.ctx), s.pdf, idx, tmp.ptr) catch return error.ExtractFailed;
-        beside.commit(io, dest_path_z) catch return error.ExtractFailed;
-    }
-
-    /// 0-based `pages` into a new PDF's bytes, from malloc
-    pub fn writeMemory(s: *const Splitter, allocator: Allocator, pages: []const usize) ![]u8 {
-        const idx = try s.indices(allocator, pages);
-        defer allocator.free(idx);
-        var out: []u8 = &.{};
-        Write.extractPagesToMemory(mupdf.context(s.ctx), s.pdf, idx, &out) catch return error.ExtractFailed;
-        return out;
+        var out: Out = try .init(io, dest);
+        errdefer out.abandon(io);
+        Write.extractPages(mupdf.context(s.ctx), s.pdf, idx, out.to()) catch return error.ExtractFailed;
+        out.commit(io) catch return error.ExtractFailed;
     }
 
     fn indices(s: *const Splitter, allocator: Allocator, pages: []const usize) ![]c_int {
@@ -325,15 +334,15 @@ pub const Splitter = struct {
     }
 };
 
-/// Page count of the PDF at `src_path_z`; on any thread
-pub fn pageCount(ctx: *mupdf.Ctx, src_path_z: [:0]const u8, password_z: ?[:0]const u8) !usize {
-    const pw = cPassword(password_z);
-    return Write.pageCountOfFile(mupdf.context(ctx), src_path_z.ptr, pw) catch return error.OpenFailed;
+/// Page count of `src`; on any thread
+pub fn pageCount(ctx: *mupdf.Ctx, src: Source) !usize {
+    return Write.pageCount(mupdf.context(ctx), src) catch return error.OpenFailed;
 }
 
-/// Page count of the PDF in `src` bytes; on any thread
-pub fn pageCountMemory(ctx: *mupdf.Ctx, src: []const u8, password_z: ?[:0]const u8) !usize {
-    return Write.pageCountOfMemory(mupdf.context(ctx), src, cPassword(password_z)) catch return error.OpenFailed;
+/// No restrictions on `src`, or the owner password given; required for `rewrite` to change
+/// the password. On any thread
+pub fn isUnrestricted(ctx: *mupdf.Ctx, src: Source) !bool {
+    return Write.isUnrestricted(mupdf.context(ctx), src) catch return error.OpenFailed;
 }
 
 /// What `convert` writes, as `mutool convert`
@@ -445,7 +454,7 @@ fn convertTo(
         } else {
             for (idx, 0..) |*dst, i| dst.* = @intCast(i);
         }
-        Write.extractPages(fz, pdf, idx, dest_path_z.ptr) catch return error.ExportFailed;
+        Write.extractPages(fz, pdf, idx, .{ .path = dest_path_z }) catch return error.ExportFailed;
         return;
     };
 
@@ -505,20 +514,20 @@ pub fn destFor(buf: []u8, single: bool, dest: [:0]const u8, comptime fmt: []cons
     return std.fmt.bufPrintSentinel(buf, "{s}/" ++ fmt, .{dest} ++ args, 0) catch null;
 }
 
-/// Rewrite each of `sources`: to `dest` for one, else into the folder `dest`, named after
+/// Rewrite each of `sources`, files: to `dest` for one, else into the folder `dest`, named after
 /// each with `suffix`. Bates numbers go on from one file to the next
 pub fn rewriteAll(io: Io, ctx: *mupdf.Ctx, sources: []const Source, dest: [:0]const u8, suffix: []const u8, given: RewriteOptions) Outcome {
     var opts = given;
     var out: Outcome = .{};
     for (sources) |src| {
         var buf: [Io.Dir.max_path_bytes]u8 = undefined;
-        const path = destFor(&buf, sources.len == 1, dest, "{s}-{s}.pdf", .{ Io.Dir.path.stem(src.path), suffix }) orelse {
+        const path = destFor(&buf, sources.len == 1, dest, "{s}-{s}.pdf", .{ Io.Dir.path.stem(src.from.path), suffix }) orelse {
             out.failed += 1;
             continue;
         };
         var count: usize = 0;
         opts.page_count = &count;
-        const written = rewrite(io, ctx, src.path, path, src.password, opts);
+        const written = rewrite(io, ctx, src, .{ .path = path }, opts);
         if (written) |_| {
             if (opts.marks) |*m| if (m.bates) |*b| {
                 b.start += count;
@@ -542,7 +551,7 @@ pub const Split = union(enum) {
 /// named after `src` and numbered to sort
 pub fn split(allocator: Allocator, io: Io, ctx: *mupdf.Ctx, src: [:0]const u8, password_z: ?[:0]const u8, how: Split, dest: [:0]const u8) Outcome {
     var out: Outcome = .{};
-    const splitter = Splitter.open(ctx, .{ .path = src.ptr }, password_z) catch {
+    const splitter = Splitter.open(ctx, .{ .from = .{ .path = src }, .password = password_z }) catch {
         out.failed += 1;
         return out;
     };
@@ -550,7 +559,7 @@ pub fn split(allocator: Allocator, io: Io, ctx: *mupdf.Ctx, src: [:0]const u8, p
     const page_count = splitter.page_count;
     const step: usize, const label = switch (how) {
         .pages => |pages| {
-            out.count(splitter.write(allocator, io, pages, dest));
+            out.count(splitter.write(allocator, io, pages, .{ .path = dest }));
             return out;
         },
         .every => |n| .{ @max(n, 1), "part" },
@@ -572,7 +581,7 @@ pub fn split(allocator: Allocator, io: Io, ctx: *mupdf.Ctx, src: [:0]const u8, p
             out.failed += 1;
             continue;
         };
-        out.count(splitter.write(allocator, io, pages, path));
+        out.count(splitter.write(allocator, io, pages, .{ .path = path }));
     }
     return out;
 }

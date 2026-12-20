@@ -309,6 +309,16 @@ fn ptr(s: ?[:0]u8) ?[*:0]const u8 {
     return if (s) |t| t.ptr else null;
 }
 
+/// The file at `path` to read, opened with `password`
+fn fileSource(path: [:0]const u8, password: ?[:0]u8) capi.Source {
+    return .{ .path = path.ptr, .password = ptr(password) };
+}
+
+/// The file to write at `path`
+fn fileDest(path: [:0]const u8) capi.Dest {
+    return .{ .path = path.ptr };
+}
+
 // ---- Errors ----
 
 fn throwMessage(env: Env, ex: Exception, msg: [*:0]const u8) void {
@@ -1517,7 +1527,7 @@ const Native = struct {
         const pw = optUtf8(env, password) catch return 0;
         defer freeSecret(pw);
         var out: bool = false;
-        if (!read(env, capi.tpz_is_unrestricted(p.ptr, ptr(pw), &out), "Can't check permissions")) return 0;
+        if (!read(env, capi.tpz_is_unrestricted(&fileSource(p, pw), &out), "Can't check permissions")) return 0;
         return jbool(out);
     }
 
@@ -1616,7 +1626,8 @@ const Native = struct {
             .poster_marks = bool_flags & (1 << 14) != 0,
         };
         var err: ErrBuf = .{};
-        const st = capi.tpz_rewrite_ex(s.ptr, ptr(pw), d.ptr, &opts, &err.bytes, err.bytes.len);
+        var to = fileDest(d);
+        const st = capi.tpz_rewrite_ex(&fileSource(s, pw), &to, &opts, &err.bytes, err.bytes.len);
         _ = err.check(env, st, "Can't write the PDF");
     }
 
@@ -1636,10 +1647,8 @@ const Native = struct {
         defer allocator.free(owned_paths);
         const owned_pws = allocOrThrow(env, ?[:0]u8, n) orelse return;
         defer allocator.free(owned_pws);
-        const c_paths = allocOrThrow(env, [*:0]const u8, n) orelse return;
-        defer allocator.free(c_paths);
-        const c_pws = allocOrThrow(env, ?[*:0]const u8, n) orelse return;
-        defer allocator.free(c_pws);
+        const sources = allocOrThrow(env, capi.Source, n) orelse return;
+        defer allocator.free(sources);
         var made: usize = 0;
         defer for (0..made) |idx| {
             free(owned_paths[idx]);
@@ -1654,12 +1663,12 @@ const Native = struct {
             } else null;
             owned_paths[idx] = sp;
             owned_pws[idx] = spw;
-            c_paths[idx] = sp.ptr;
-            c_pws[idx] = ptr(spw);
+            sources[idx] = fileSource(sp, spw);
             made += 1;
         }
         var err: ErrBuf = .{};
-        const st = capi.tpz_merge(c_paths.ptr, c_pws.ptr, @intCast(n), d.ptr, &err.bytes, err.bytes.len);
+        var to = fileDest(d);
+        const st = capi.tpz_merge(sources.ptr, @intCast(n), &to, &err.bytes, err.bytes.len);
         _ = err.check(env, st, "Can't merge PDFs");
     }
 
@@ -1671,7 +1680,7 @@ const Native = struct {
         defer freeSecret(pw);
         var split: ?*capi.Split = null;
         var err: ErrBuf = .{};
-        const st = capi.tpz_split_open(s.ptr, ptr(pw), &split, &err.bytes, err.bytes.len);
+        const st = capi.tpz_split_open(&fileSource(s, pw), &split, &err.bytes, err.bytes.len);
         if (!err.check(env, st, "Can't open PDF")) return 0;
         return toHandle(split.?);
     }
@@ -1686,7 +1695,8 @@ const Native = struct {
         const list = Elements(c.jint).get(env, pages) orelse return;
         defer list.release(env);
         var err: ErrBuf = .{};
-        const st = capi.tpz_split_part(handle(capi.Split, split), list.ptr(), list.len(), d.ptr, &err.bytes, err.bytes.len);
+        var to = fileDest(d);
+        const st = capi.tpz_split_part(handle(capi.Split, split), list.ptr(), list.len(), &to, &err.bytes, err.bytes.len);
         _ = err.check(env, st, "Can't split PDF");
     }
 
@@ -1702,7 +1712,8 @@ const Native = struct {
         defer free(d);
         const list = Elements(c.jint).get(env, pages) orelse return;
         defer list.release(env);
-        _ = edited(env, capi.tpz_export(handle(Document, doc), format, list.ptr(), list.len(), dpi, n.ptr, d.ptr), doc, "Can't export document");
+        var to = fileDest(d);
+        _ = edited(env, capi.tpz_export(handle(Document, doc), format, list.ptr(), list.len(), dpi, n.ptr, &to), doc, "Can't export document");
     }
 
     /// A tpz_comparison for freeComparison, kept to write a report from
@@ -1717,7 +1728,7 @@ const Native = struct {
         defer freeSecret(npw);
         var cmp: ?*capi.Comparison = null;
         var err: ErrBuf = .{};
-        const st = capi.tpz_compare_analyze(op.ptr, ptr(opw), np.ptr, ptr(npw), &cmp, &err.bytes, err.bytes.len);
+        const st = capi.tpz_compare_analyze(&fileSource(op, opw), &fileSource(np, npw), &cmp, &err.bytes, err.bytes.len);
         if (!err.check(env, st, "Can't compare PDFs")) return 0;
         return toHandle(cmp.?);
     }
@@ -1742,7 +1753,8 @@ const Native = struct {
         const d = utf8(env, dst) orelse return;
         defer free(d);
         var err: ErrBuf = .{};
-        const st = capi.tpz_comparison_write_report(handle(capi.Comparison, cmp), d.ptr, &err.bytes, err.bytes.len);
+        var to = fileDest(d);
+        const st = capi.tpz_comparison_write_report(handle(capi.Comparison, cmp), null, null, &to, &err.bytes, err.bytes.len);
         _ = err.check(env, st, "Can't write comparison report");
     }
 
@@ -1778,7 +1790,8 @@ const Native = struct {
         const d = utf8(env, dst) orelse return;
         defer free(d);
         var err: ErrBuf = .{};
-        const st = capi.tpz_remove_latest_signature(s.ptr, ptr(pw), d.ptr, &err.bytes, err.bytes.len);
+        var to = fileDest(d);
+        const st = capi.tpz_remove_latest_signature(&fileSource(s, pw), &to, &err.bytes, err.bytes.len);
         _ = err.check(env, st, "Can't remove signature");
     }
 };

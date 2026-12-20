@@ -428,6 +428,25 @@ tpz_status tpz_set_text_widget_value(tpz_document *doc, int32_t page, int32_t id
  * flattened, protected or unprotected. The open document isn't involved: save it first for
  * its changes to count. Any thread; each call makes its own context. */
 
+/* A PDF file to read: the file at path, or, with path NULL, its len bytes at data, which
+ * stay the caller's; and the password that opens it, NULL for none. TPZ_INVALID_ARGUMENT
+ * when it names neither. */
+typedef struct {
+    const char *path;
+    const uint8_t *data;
+    size_t len;
+    const char *password;
+} tpz_source;
+
+/* Where to write a file: at path, written beside it, then moved over it, so it may be the
+ * file read; or, with path NULL, into data, len bytes for tpz_free, which the call sets
+ * (NULL and 0 on failure, or when there's nothing). Zero it, then set path if any. */
+typedef struct {
+    uint8_t *data;
+    size_t len;
+    const char *path;
+} tpz_dest;
+
 /* How much to compress, each level smaller than the one before */
 enum {
     TPZ_COMPRESS_NONE = 0,     /* only what any rewrite does: unused objects dropped */
@@ -457,14 +476,9 @@ typedef struct {
     bool deny_edit;      /* annotating, filling forms and changing pages */
 } tpz_rewrite_options;
 
-/* From the PDF at src, opened with password (NULL for none), to dst, which may be src:
- * written beside it, then moved over it. On failure, MuPDF's message in err. */
-tpz_status tpz_rewrite(const char *src, const char *password, const char *dst, const tpz_rewrite_options *opts,
-                       char *err, size_t err_len);
-/* The same from a PDF file's len bytes at data, which stay the caller's, to *out, *out_len
- * bytes for tpz_free */
-tpz_status tpz_rewrite_memory(const uint8_t *data, size_t len, const char *password, const tpz_rewrite_options *opts,
-                              uint8_t **out, size_t *out_len, char *err, size_t err_len);
+/* From src to dst; opts may be NULL. On failure, MuPDF's message in err. */
+tpz_status tpz_rewrite(const tpz_source *src, tpz_dest *dst, const tpz_rewrite_options *opts, char *err,
+                       size_t err_len);
 
 /* ---- Pages ----
  * PDFs only. Each edit is one undo step, whose undo or redo comes back as TPZ_CHANGED_PAGES.
@@ -767,10 +781,8 @@ tpz_status tpz_check_signatures(const char *path, const char *password, tpz_sign
 tpz_status tpz_sign_document(const char *src, const char *password, const uint8_t *cert_bytes,
                              size_t cert_len, const char *cert_password, const char *reason,
                              const char *location, const char *dst, char *err, size_t err_len);
-tpz_status tpz_remove_latest_signature(const char *src, const char *password, const char *dst,
-                                       char *err, size_t err_len);
-tpz_status tpz_remove_latest_signature_memory(const uint8_t *data, size_t len, const char *password,
-                                              uint8_t **out, size_t *out_len, char *err, size_t err_len);
+/* src as it was before its latest signature, byte for byte, to dst */
+tpz_status tpz_remove_latest_signature(const tpz_source *src, tpz_dest *dst, char *err, size_t err_len);
 
 /* OCR / Text recognition */
 tpz_status tpz_ocr_languages(const char ***out, int32_t *count);
@@ -792,8 +804,8 @@ tpz_status tpz_remove_recognized_text(tpz_document *doc, const int32_t *pages, i
 
 /* Repair and permission queries */
 bool tpz_needs_repair(tpz_document *doc);
-tpz_status tpz_is_unrestricted(const char *path, const char *password, bool *out);
-tpz_status tpz_is_unrestricted_memory(const uint8_t *data, size_t len, const char *password, bool *out);
+/* Whether src has no restrictions, or its password is the owner's */
+tpz_status tpz_is_unrestricted(const tpz_source *src, bool *out);
 
 /* Extended rewrite: custom compression, watermarks/Bates, N-up, Cut, Poster */
 enum {
@@ -854,39 +866,24 @@ typedef struct {
     bool poster_marks;
 } tpz_rewrite_ex_options;
 
-tpz_status tpz_rewrite_ex(const char *src, const char *password, const char *dst,
-                          const tpz_rewrite_ex_options *opts, char *err, size_t err_len);
-tpz_status tpz_rewrite_ex_memory(const uint8_t *data, size_t len, const char *password,
-                                 const tpz_rewrite_ex_options *opts, uint8_t **out, size_t *out_len,
-                                 char *err, size_t err_len);
+/* As tpz_rewrite; opts may be NULL */
+tpz_status tpz_rewrite_ex(const tpz_source *src, tpz_dest *dst, const tpz_rewrite_ex_options *opts,
+                          char *err, size_t err_len);
 
 /* Merge & Split */
-tpz_status tpz_merge(const char *const *paths, const char *const *passwords, int32_t count,
-                     const char *dst, char *err, size_t err_len);
-tpz_status tpz_merge_memory(const uint8_t *const *datas, const size_t *lens,
-                            const char *const *passwords, int32_t count,
-                            uint8_t **out, size_t *out_len, char *err, size_t err_len);
+/* All pages of the count sources, in order, into a new PDF at dst */
+tpz_status tpz_merge(const tpz_source *sources, int32_t count, tpz_dest *dst, char *err, size_t err_len);
 /* A PDF opened, unlocked and parsed once, to write any number of parts of it, each some of
  * its pages. Calls on one come from one thread at a time; close it with tpz_split_close. */
 typedef struct tpz_split tpz_split;
-/* By path: the file must stay as it is until closed */
-tpz_status tpz_split_open(const char *src, const char *password, tpz_split **out,
-                          char *err, size_t err_len);
-/* In memory: data comes from malloc and is the split's in every case, failure included */
-tpz_status tpz_split_open_memory(uint8_t *data, size_t len, const char *password, tpz_split **out,
-                                 char *err, size_t err_len);
+/* src's file or bytes must stay as they are until closed */
+tpz_status tpz_split_open(const tpz_source *src, tpz_split **out, char *err, size_t err_len);
 int32_t tpz_split_page_count(const tpz_split *split);
 /* 0-based pages, in this order, into a new PDF at dst; TPZ_OUT_OF_RANGE for a page past the end */
-tpz_status tpz_split_part(tpz_split *split, const int32_t *pages, int32_t count, const char *dst,
+tpz_status tpz_split_part(tpz_split *split, const int32_t *pages, int32_t count, tpz_dest *dst,
                           char *err, size_t err_len);
-/* The same into *out, for tpz_free */
-tpz_status tpz_split_part_memory(tpz_split *split, const int32_t *pages, int32_t count,
-                                 uint8_t **out, size_t *out_len, char *err, size_t err_len);
 void tpz_split_close(tpz_split *split);
-tpz_status tpz_file_page_count(const char *src, const char *password, int32_t *count,
-                               char *err, size_t err_len);
-tpz_status tpz_memory_page_count(const uint8_t *data, size_t len, const char *password,
-                                 int32_t *count, char *err, size_t err_len);
+tpz_status tpz_file_page_count(const tpz_source *src, int32_t *count, char *err, size_t err_len);
 
 /* Export formats (matching Files.Format) */
 enum {
@@ -900,13 +897,11 @@ enum {
     TPZ_EXPORT_ODT = 7,
 };
 
-/* Per-page formats (PNG, SVG): a dst naming pages with %d is a file per page; else one page is
- * its image and several a zip of an image per page, named after name (NULL: dst's stem, or
- * "page" in memory), a dash and the page number */
+/* Per-page formats (PNG, SVG): a dst path naming pages with %d is a file per page; else one
+ * page is its image and several a zip of an image per page, named after name (NULL: dst's
+ * stem, or "page" in memory), a dash and the page number */
 tpz_status tpz_export(tpz_document *doc, int32_t format, const int32_t *pages, int32_t count,
-                      int32_t dpi, const char *name, const char *dst);
-tpz_status tpz_export_memory(tpz_document *doc, int32_t format, const int32_t *pages, int32_t count,
-                             int32_t dpi, const char *name, uint8_t **out, size_t *out_len);
+                      int32_t dpi, const char *name, tpz_dest *dst);
 
 /* Compare */
 enum {
@@ -937,22 +932,16 @@ typedef struct {
  * come from one thread at a time; free it with tpz_comparison_free. */
 typedef struct tpz_comparison tpz_comparison;
 
-/* By path: the comparison keeps the paths, so the files must stay as they are until it's freed */
-tpz_status tpz_compare_analyze(const char *old_path, const char *old_password,
-                               const char *new_path, const char *new_password,
-                               tpz_comparison **out, char *err, size_t err_len);
-/* In memory: the comparison keeps a copy of the bytes */
-tpz_status tpz_compare_analyze_memory(const uint8_t *old_data, size_t old_len, const char *old_password,
-                                      const uint8_t *new_data, size_t new_len, const char *new_password,
-                                      tpz_comparison **out, char *err, size_t err_len);
+/* The comparison keeps a copy of each source: a file's path, so the file must stay as it is
+ * until it's freed, or the bytes */
+tpz_status tpz_compare_analyze(const tpz_source *old_src, const tpz_source *new_src, tpz_comparison **out,
+                               char *err, size_t err_len);
 /* What changed: *out is one block for tpz_free */
 tpz_status tpz_comparison_result(const tpz_comparison *cmp, tpz_compare_result **out);
-/* A report at dst of a comparison by path; TPZ_INVALID_ARGUMENT when the texts are identical */
-tpz_status tpz_comparison_write_report(const tpz_comparison *cmp, const char *dst, char *err, size_t err_len);
-/* A report in memory of a comparison in memory, titled with the names (old.pdf and new.pdf if
- * NULL); TPZ_INVALID_ARGUMENT when the texts are identical */
-tpz_status tpz_comparison_write_report_memory(const tpz_comparison *cmp, const char *old_name, const char *new_name,
-                                              uint8_t **out, size_t *out_len, char *err, size_t err_len);
+/* A report to dst, titled with the names: NULL for the file's name, or old.pdf and new.pdf
+ * for bytes; TPZ_INVALID_ARGUMENT when the texts are identical */
+tpz_status tpz_comparison_write_report(const tpz_comparison *cmp, const char *old_name, const char *new_name,
+                                       tpz_dest *dst, char *err, size_t err_len);
 void tpz_comparison_free(tpz_comparison *cmp);
 
 #ifdef __cplusplus

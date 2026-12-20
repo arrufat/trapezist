@@ -23,6 +23,11 @@ pub fn tmpPath(comptime name: []const u8) [:0]const u8 {
     return std.Io.Dir.path.joinZ(std.heap.page_allocator, &.{ dir, name }) catch @panic("OOM");
 }
 
+/// The file at `path` to read, opened with `password`
+fn onDisk(path: [:0]const u8, password: ?[:0]const u8) Document.Files.Source {
+    return .{ .from = .{ .path = path }, .password = password };
+}
+
 test "Matrix rotates and scales about a point" {
     const r = mupdf.transformPoint(.{ .x = 20.0, .y = 10.0 }, mupdf.rotateAbout(90.0, 10.0, 10.0));
     try std.testing.expectApproxEqAbs(@as(f32, 10.0), r.x, 1e-4);
@@ -2010,7 +2015,7 @@ test "pages are extracted to a new PDF, leaving the document as it was" {
     try std.testing.expect(out.textAt(1, 80, 85));
 }
 
-test "Files.merge and Files.Splitter operate on PDFs on disk" {
+test "Files.merge and Files.Splitter operate on PDFs on disk and in memory" {
     const alloc = std.testing.allocator;
     const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
@@ -2028,26 +2033,40 @@ test "Files.merge and Files.Splitter operate on PDFs on disk" {
     const ctx = Document.Files.newContext(io).?;
     defer Document.freeContext(ctx);
 
-    try std.testing.expectEqual(@as(usize, 4), try Document.Files.pageCount(ctx, src_a, null));
+    try std.testing.expectEqual(@as(usize, 4), try Document.Files.pageCount(ctx, onDisk(src_a, null)));
     {
-        const a = try Document.Files.Splitter.open(ctx, .{ .path = src_a.ptr }, null);
+        const a = try Document.Files.Splitter.open(ctx, onDisk(src_a, null));
         defer a.deinit();
         try std.testing.expectEqual(@as(usize, 4), a.page_count);
-        try a.write(alloc, io, &.{ 0, 3 }, src_b);
-        try std.testing.expectError(error.InvalidPage, a.write(alloc, io, &.{4}, src_b));
+        try a.write(alloc, io, &.{ 0, 3 }, .{ .path = src_b });
+        try std.testing.expectError(error.InvalidPage, a.write(alloc, io, &.{4}, .{ .path = src_b }));
     }
-    try Document.Files.merge(io, ctx, &.{ .{ .path = src_b }, .{ .path = src_a } }, merged);
+    try Document.Files.merge(io, ctx, &.{ onDisk(src_b, null), onDisk(src_a, null) }, .{ .path = merged });
 
     const out = try Document.open(alloc, io, merged, null, &err_buf);
     defer out.deinit();
     try expectWidths(out, &.{ 100, 400, 100, 200, 300, 400 });
 
-    const m = try Document.Files.Splitter.open(ctx, .{ .path = merged.ptr }, null);
+    const m = try Document.Files.Splitter.open(ctx, onDisk(merged, null));
     defer m.deinit();
-    try m.write(alloc, io, &.{ 1, 2 }, split);
+    try m.write(alloc, io, &.{ 1, 2 }, .{ .path = split });
     const split_doc = try Document.open(alloc, io, split, null, &err_buf);
     defer split_doc.deinit();
     try expectWidths(split_doc, &.{ 400, 100 });
+
+    // Bytes in and out, beside a file
+    const split_bytes = try std.Io.Dir.cwd().readFileAlloc(io, split, alloc, .unlimited);
+    defer alloc.free(split_bytes);
+    var merged_bytes: []u8 = &.{};
+    try Document.Files.merge(io, ctx, &.{ .{ .from = .{ .bytes = split_bytes } }, onDisk(src_b, null) }, .{ .bytes = &merged_bytes });
+    defer std.c.free(merged_bytes.ptr);
+    try std.testing.expectEqual(@as(usize, 4), try Document.Files.pageCount(ctx, .{ .from = .{ .bytes = merged_bytes } }));
+    const mem = try Document.Files.Splitter.open(ctx, .{ .from = .{ .bytes = merged_bytes } });
+    defer mem.deinit();
+    var part: []u8 = &.{};
+    try mem.write(alloc, io, &.{ 0, 3 }, .{ .bytes = &part });
+    defer std.c.free(part.ptr);
+    try std.testing.expectEqual(@as(usize, 2), try Document.Files.pageCount(ctx, .{ .from = .{ .bytes = part } }));
 }
 
 test "Files.merge opens each protected PDF with its own password" {
@@ -2065,10 +2084,10 @@ test "Files.merge opens each protected PDF with its own password" {
 
     const ctx = Document.Files.newContext(io).?;
     defer Document.freeContext(ctx);
-    try Document.Files.rewrite(io, ctx, plain, locked, null, .{ .encryption = .{ .protect = .{ .user_password = "secret" } } });
+    try Document.Files.rewrite(io, ctx, onDisk(plain, null), .{ .path = locked }, .{ .encryption = .{ .protect = .{ .user_password = "secret" } } });
 
-    try std.testing.expectError(error.MergeFailed, Document.Files.merge(io, ctx, &.{ .{ .path = locked }, .{ .path = plain } }, merged));
-    try Document.Files.merge(io, ctx, &.{ .{ .path = locked, .password = "secret" }, .{ .path = plain } }, merged);
+    try std.testing.expectError(error.MergeFailed, Document.Files.merge(io, ctx, &.{ onDisk(locked, null), onDisk(plain, null) }, .{ .path = merged }));
+    try Document.Files.merge(io, ctx, &.{ onDisk(locked, "secret"), onDisk(plain, null) }, .{ .path = merged });
     {
         const doc = try Document.open(alloc, io, merged, null, &err_buf);
         defer doc.deinit();
@@ -2078,9 +2097,9 @@ test "Files.merge opens each protected PDF with its own password" {
     // Each with its own password
     const other = tmpPath("trapezist_merge_other.pdf");
     defer std.Io.Dir.deleteFileAbsolute(io, other) catch {};
-    try Document.Files.rewrite(io, ctx, plain, other, null, .{ .encryption = .{ .protect = .{ .user_password = "other" } } });
-    try std.testing.expectError(error.MergeFailed, Document.Files.merge(io, ctx, &.{ .{ .path = locked, .password = "secret" }, .{ .path = other, .password = "secret" } }, merged));
-    try Document.Files.merge(io, ctx, &.{ .{ .path = locked, .password = "secret" }, .{ .path = other, .password = "other" } }, merged);
+    try Document.Files.rewrite(io, ctx, onDisk(plain, null), .{ .path = other }, .{ .encryption = .{ .protect = .{ .user_password = "other" } } });
+    try std.testing.expectError(error.MergeFailed, Document.Files.merge(io, ctx, &.{ onDisk(locked, "secret"), onDisk(other, "secret") }, .{ .path = merged }));
+    try Document.Files.merge(io, ctx, &.{ onDisk(locked, "secret"), onDisk(other, "other") }, .{ .path = merged });
     const doc = try Document.open(alloc, io, merged, null, &err_buf);
     defer doc.deinit();
     try expectWidths(doc, &.{ 100, 200, 300, 400, 100, 200, 300, 400 });
@@ -2124,7 +2143,7 @@ test "Files.rewrite writes over its own source, leaving nothing beside it" {
 
     const ctx = Document.Files.newContext(io).?;
     defer Document.freeContext(ctx);
-    try Document.Files.rewrite(io, ctx, path, path, null, .{});
+    try Document.Files.rewrite(io, ctx, onDisk(path, null), .{ .path = path }, .{});
 
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
@@ -4027,7 +4046,7 @@ test "a rewritten copy gets Bates numbers on every page, and tells its page coun
     var count: usize = 0;
     const ctx = Document.Files.newContext(io).?;
     defer Document.freeContext(ctx);
-    try Document.Files.rewrite(io, ctx, src, dst, null, .{ .marks = marks, .page_count = &count });
+    try Document.Files.rewrite(io, ctx, onDisk(src, null), .{ .path = dst }, .{ .marks = marks, .page_count = &count });
     try std.testing.expectEqual(2, count);
 
     const doc = try Document.open(alloc, io, dst, null, &err_buf);
@@ -4077,7 +4096,7 @@ test "pages laid out four to a sheet land in rows from the top left, turned as s
     marks.setText("Number");
     const ctx = Document.Files.newContext(io).?;
     defer Document.freeContext(ctx);
-    try Document.Files.rewrite(io, ctx, src, dst, null, .{ .marks = marks, .impose = .{ .n_up = .{ .per_sheet = 4, .margin = 10, .borders = true } } });
+    try Document.Files.rewrite(io, ctx, onDisk(src, null), .{ .path = dst }, .{ .marks = marks, .impose = .{ .n_up = .{ .per_sheet = 4, .margin = 10, .borders = true } } });
 
     const doc = try Document.open(alloc, io, dst, null, &err_buf);
     defer doc.deinit();
@@ -4288,7 +4307,7 @@ test "cutting a PDF splits upright and rotated pages in order with overlap and R
 
     const ctx = Document.Files.newContext(io).?;
     defer Document.freeContext(ctx);
-    try Document.Files.rewrite(io, ctx, src, dst, null, .{
+    try Document.Files.rewrite(io, ctx, onDisk(src, null), .{ .path = dst }, .{
         .cut = .{ .grid = .{ 2, 2 }, .overlap = 20 },
     });
 
@@ -4320,7 +4339,7 @@ test "cutting a PDF splits upright and rotated pages in order with overlap and R
     }
 
     // Right-to-left swaps columns within each row
-    try Document.Files.rewrite(io, ctx, src, dst_rtl, null, .{
+    try Document.Files.rewrite(io, ctx, onDisk(src, null), .{ .path = dst_rtl }, .{
         .cut = .{ .grid = .{ 2, 2 }, .rtl = true },
     });
     const rtl_doc = try Document.open(alloc, io, dst_rtl, null, &err_buf);
@@ -4355,7 +4374,7 @@ test "cut pages keep bookmarks leading to them, and annotations on their piece" 
 
     const ctx = Document.Files.newContext(io).?;
     defer Document.freeContext(ctx);
-    try Document.Files.rewrite(io, ctx, src, dst, null, .{ .cut = .{} });
+    try Document.Files.rewrite(io, ctx, onDisk(src, null), .{ .path = dst }, .{ .cut = .{} });
 
     const doc = try Document.open(alloc, io, dst, null, &err_buf);
     defer doc.deinit();
@@ -4389,7 +4408,7 @@ test "a poster prints each part of the page on its own sheet, labelled" {
 
     const ctx = Document.Files.newContext(io).?;
     defer Document.freeContext(ctx);
-    try Document.Files.rewrite(io, ctx, src, dst, null, .{ .impose = .{ .poster = .{ .scale = 2, .margin = 28.35, .overlap = 28.35 } } });
+    try Document.Files.rewrite(io, ctx, onDisk(src, null), .{ .path = dst }, .{ .impose = .{ .poster = .{ .scale = 2, .margin = 28.35, .overlap = 28.35 } } });
 
     const doc = try Document.open(alloc, io, dst, null, &err_buf);
     defer doc.deinit();
@@ -4756,10 +4775,10 @@ test "Files.compare marks replacements, insertions, and removed pages with annot
     const ctx = Document.Files.newContext(io) orelse return error.OutOfMemory;
     defer Document.freeContext(ctx);
 
-    try std.testing.expectError(error.OpenFailed, Document.Files.compare(io, ctx, .{ .path = tmpPath("trapezist_does_not_exist.pdf") }, .{ .path = new_path }, out_path, .{}, null));
-    try std.testing.expectError(error.NoText, Document.Files.compare(io, ctx, .{ .path = empty_path }, .{ .path = new_path }, out_path, .{}, null));
+    try std.testing.expectError(error.OpenFailed, Document.Files.compare(io, ctx, onDisk(tmpPath("trapezist_does_not_exist.pdf"), null), onDisk(new_path, null), .{ .path = out_path }, .{}, null));
+    try std.testing.expectError(error.NoText, Document.Files.compare(io, ctx, onDisk(empty_path, null), onDisk(new_path, null), .{ .path = out_path }, .{}, null));
 
-    const summary = try Document.Files.compare(io, ctx, .{ .path = old_path }, .{ .path = new_path }, out_path, .{}, null);
+    const summary = try Document.Files.compare(io, ctx, onDisk(old_path, null), onDisk(new_path, null), .{ .path = out_path }, .{}, null);
     try std.testing.expectEqual(@as(usize, 1), summary.replaced);
     try std.testing.expectEqual(@as(usize, 1), summary.inserted);
     try std.testing.expectEqual(@as(usize, 1), summary.deleted);
@@ -4832,7 +4851,7 @@ test "Files.analyze places changes, follows unchanged text across pages, and ign
 
     const ctx = Document.Files.newContext(io) orelse return error.OutOfMemory;
     defer Document.freeContext(ctx);
-    var cmp = try Document.Files.analyze(alloc, io, ctx, .{ .path = old_path }, .{ .path = new_path }, null);
+    var cmp = try Document.Files.analyze(alloc, io, ctx, onDisk(old_path, null), onDisk(new_path, null), null);
     defer cmp.deinit();
 
     // The cover, "eta" deleted, "nu" inserted; the note's words aren't a change
@@ -4910,7 +4929,7 @@ test "Files.compare joins hyphenated words across line breaks and honors custom 
     const ctx = Document.Files.newContext(io) orelse return error.OutOfMemory;
     defer Document.freeContext(ctx);
 
-    const same = try Document.Files.compare(io, ctx, .{ .path = hyph_path }, .{ .path = flat_path }, out_path, .{}, null);
+    const same = try Document.Files.compare(io, ctx, onDisk(hyph_path, null), onDisk(flat_path, null), .{ .path = out_path }, .{}, null);
     try std.testing.expect(same.identical());
     // Nothing written for identical files
     try std.testing.expectError(error.FileNotFound, std.Io.Dir.accessAbsolute(io, out_path, .{}));
@@ -4920,7 +4939,7 @@ test "Files.compare joins hyphenated words across line breaks and honors custom 
         .replaced = "New %2$s (was %1$s)",
         .page_pair = "S %d/%d",
     };
-    const changed = try Document.Files.compare(io, ctx, .{ .path = hyph_path }, .{ .path = diff_path }, out_path, labels, null);
+    const changed = try Document.Files.compare(io, ctx, onDisk(hyph_path, null), onDisk(diff_path, null), .{ .path = out_path }, labels, null);
     try std.testing.expectEqual(@as(usize, 1), changed.replaced);
 
     const report = try Document.open(alloc, io, out_path, null, &err_buf);
@@ -5467,21 +5486,29 @@ test "only the latest signature is removed, going back to the file before it" {
         try std.testing.expectEqual(1, removable);
     }
     const read = std.Io.Dir.cwd();
-    try Document.removeLatestSignatureFile(alloc, io, twice, back, null);
+    try Document.removeLatestSignature(alloc, io, onDisk(twice, null), .{ .path = back });
     const once_bytes = try read.readFileAlloc(io, signed, alloc, .unlimited);
     defer alloc.free(once_bytes);
     const back_bytes = try read.readFileAlloc(io, back, alloc, .unlimited);
     defer alloc.free(back_bytes);
     try std.testing.expectEqualSlices(u8, once_bytes, back_bytes);
 
+    // The same in memory
+    const twice_bytes = try read.readFileAlloc(io, twice, alloc, .unlimited);
+    defer alloc.free(twice_bytes);
+    var trimmed: []u8 = &.{};
+    try Document.removeLatestSignature(alloc, io, .{ .from = .{ .bytes = twice_bytes } }, .{ .bytes = &trimmed });
+    defer std.c.free(trimmed.ptr);
+    try std.testing.expectEqualSlices(u8, once_bytes, trimmed);
+
     // In place, back to the blank file, which has none to remove
-    try Document.removeLatestSignatureFile(alloc, io, back, back, null);
+    try Document.removeLatestSignature(alloc, io, onDisk(back, null), .{ .path = back });
     const blank_bytes = try read.readFileAlloc(io, path, alloc, .unlimited);
     defer alloc.free(blank_bytes);
     const none_bytes = try read.readFileAlloc(io, back, alloc, .unlimited);
     defer alloc.free(none_bytes);
     try std.testing.expectEqualSlices(u8, blank_bytes, none_bytes);
-    try std.testing.expectError(error.NotRemovable, Document.removeLatestSignatureFile(alloc, io, back, back, null));
+    try std.testing.expectError(error.NotRemovable, Document.removeLatestSignature(alloc, io, onDisk(back, null), .{ .path = back }));
 }
 
 test "a signature in the file as first saved isn't removable" {
@@ -5513,7 +5540,7 @@ test "a signature in the file as first saved isn't removable" {
     defer Document.freeSignatures(alloc, sigs);
     try std.testing.expectEqual(1, sigs.len);
     try std.testing.expect(!sigs[0].removable);
-    try std.testing.expectError(error.NotRemovable, Document.removeLatestSignatureFile(alloc, io, whole, whole, null));
+    try std.testing.expectError(error.NotRemovable, Document.removeLatestSignature(alloc, io, onDisk(whole, null), .{ .path = whole }));
 }
 
 test "a signed field isn't deleted, as its signature covers it" {

@@ -121,10 +121,15 @@ fn password(job: *const Job, index: usize) ?[:0]const u8 {
     return job.passwords[index].nonEmpty();
 }
 
+/// Source `index` with its password
+fn source(job: *const Job, index: usize) Document.Files.Source {
+    return .{ .from = .{ .path = job.sources[index] }, .password = job.password(index) };
+}
+
 /// The sources with their passwords; caller frees
 fn withPasswords(job: *const Job) ?[]Document.Files.Source {
     const list = job.allocator.alloc(Document.Files.Source, job.sources.len) catch return null;
-    for (list, job.sources, 0..) |*s, path, i| s.* = .{ .path = path, .password = job.password(i) };
+    for (list, 0..) |*s, i| s.* = job.source(i);
     return list;
 }
 
@@ -230,7 +235,7 @@ fn runMerge(job: *Job) void {
         return;
     };
     defer job.allocator.free(sources);
-    Document.Files.merge(job.io, job.ctx, sources, job.dest) catch {
+    Document.Files.merge(job.io, job.ctx, sources, .{ .path = job.dest }) catch {
         job.failed = 1;
         job.setError();
         return;
@@ -256,9 +261,9 @@ fn runCompare(job: *Job, labels: Document.Files.CompareLabels) void {
     const summary = Document.Files.compare(
         job.io,
         job.ctx,
-        .{ .path = job.sources[0], .password = job.password(0) },
-        .{ .path = job.sources[1], .password = job.password(1) },
-        job.dest,
+        job.source(0),
+        job.source(1),
+        .{ .path = job.dest },
         labels,
         &job.cancel,
     ) catch |err| {

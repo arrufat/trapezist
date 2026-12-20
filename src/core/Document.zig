@@ -1266,9 +1266,34 @@ fn authPdf(fz: *mc.fz_context, pdf: *mc.pdf_document, password_z: ?[:0]const u8)
     return .{ .fz = fz, .doc = &pdf.super, .pdf = pdf };
 }
 
-/// The PDF `bytes` without its latest signature, as `Signature.removable` says,
-/// returned as a new slice owned by `allocator`.
-pub fn removeLatestSignatureMemory(allocator: Allocator, io: Io, bytes: []const u8, password_z: ?[:0]const u8) RemoveSignatureError![]u8 {
+/// `src` without its latest signature, as `Signature.removable` says, written to `dest`,
+/// which may be the same file: the file as it was before it was signed, byte for byte, so
+/// the other signatures hold as they did. A file is read with `allocator`; paths are
+/// absolute.
+pub fn removeLatestSignature(allocator: Allocator, io: Io, src: Files.Source, dest: Files.Dest) RemoveSignatureError!void {
+    const bytes = switch (src.from) {
+        .bytes => |b| b,
+        .path => |p| Io.Dir.cwd().readFileAlloc(io, p, allocator, .unlimited) catch |e| return switch (e) {
+            error.OutOfMemory => error.OutOfMemory,
+            else => error.OpenFailed,
+        },
+    };
+    defer if (src.from == .path) allocator.free(bytes);
+    const trimmed = bytes[0..try beforeLatestSignature(io, bytes, src.password)];
+    switch (dest) {
+        .bytes => |out| out.* = try std.heap.c_allocator.dupe(u8, trimmed),
+        .path => |p| {
+            const work = Files.Beside.init(io, p) catch return error.SaveFailed;
+            errdefer work.abandon(io);
+            Io.Dir.cwd().writeFile(io, .{ .sub_path = work.path(), .data = trimmed }) catch return error.SaveFailed;
+            work.commit(io, p) catch return error.SaveFailed;
+        },
+    }
+}
+
+/// Where the version of `bytes` before its latest signature, as `Signature.removable`
+/// says, ends
+fn beforeLatestSignature(io: Io, bytes: []const u8, password_z: ?[:0]const u8) RemoveSignatureError!usize {
     const ctx = mupdf.Ctx.init(io, 0) orelse return error.ContextInitFailed;
     defer ctx.deinit();
     const fz = mupdf.context(ctx);
@@ -1282,27 +1307,7 @@ pub fn removeLatestSignatureMemory(allocator: Allocator, io: Io, bytes: []const 
         break :blk (r.removableSignature() catch return error.NotRemovable) orelse return error.NotRemovable;
     };
 
-    const end = versionBefore(fz, bytes[0..@min(latest.start, bytes.len)], password_z, latest.prior) orelse return error.NoVersionBefore;
-    return allocator.dupe(u8, bytes[0..end]);
-}
-
-/// The PDF `src_path_z` without its latest signature, as `Signature.removable` says,
-/// written to `dest_path_z`, which may be the same: the file as it was before it was
-/// signed, byte for byte, so the other signatures hold as they did. Paths are absolute.
-pub fn removeLatestSignatureFile(allocator: Allocator, io: Io, src_path_z: [:0]const u8, dest_path_z: [:0]const u8, password_z: ?[:0]const u8) RemoveSignatureError!void {
-    const bytes = Io.Dir.cwd().readFileAlloc(io, src_path_z, allocator, .unlimited) catch |e| return switch (e) {
-        error.OutOfMemory => error.OutOfMemory,
-        else => error.OpenFailed,
-    };
-    defer allocator.free(bytes);
-
-    const trimmed = try removeLatestSignatureMemory(allocator, io, bytes, password_z);
-    defer allocator.free(trimmed);
-
-    const work = Files.Beside.init(io, dest_path_z) catch return error.SaveFailed;
-    errdefer work.abandon(io);
-    Io.Dir.cwd().writeFile(io, .{ .sub_path = work.path(), .data = trimmed }) catch return error.SaveFailed;
-    work.commit(io, dest_path_z) catch return error.SaveFailed;
+    return versionBefore(fz, bytes[0..@min(latest.start, bytes.len)], password_z, latest.prior) orelse error.NoVersionBefore;
 }
 
 /// Where the version of the file before `head`, all of it up to a signature's value,
@@ -2991,7 +2996,7 @@ pub fn insertData(self: *Document, at: usize, data: []const u8) !usize {
 pub fn extractPages(self: *Document, pages: []const usize, dest: [:0]const u8) !void {
     const idx = try self.pageIndices(pages);
     defer self.allocator.free(idx);
-    try self.withPdf(error.ExtractFailed, Write.extractPages, .{ idx, dest.ptr });
+    try self.withPdf(error.ExtractFailed, Write.extractPages, .{ idx, Files.Dest{ .path = dest } });
 }
 
 /// As `extractPages`, to a new PDF's bytes, for `std.c.free`
@@ -2999,7 +3004,7 @@ pub fn extractPagesToMemory(self: *Document, pages: []const usize) ![]u8 {
     const idx = try self.pageIndices(pages);
     defer self.allocator.free(idx);
     var bytes: []u8 = &.{};
-    try self.withPdf(error.ExtractFailed, Write.extractPagesToMemory, .{ idx, &bytes });
+    try self.withPdf(error.ExtractFailed, Write.extractPages, .{ idx, Files.Dest{ .bytes = &bytes } });
     return bytes;
 }
 
@@ -3718,7 +3723,7 @@ pub fn setAnnotStyle(
 }
 
 /// Also deletes replies, recursively. A signed field stays: its signature, which covers
-/// it, goes only by `removeLatestSignatureFile`.
+/// it, goes only by `removeLatestSignature`.
 pub fn deleteAnnot(
     self: *Document,
     page_index: usize,
@@ -4114,7 +4119,7 @@ pub fn rewrite(
     password_z: ?[:0]const u8,
     opts: Files.RewriteOptions,
 ) !void {
-    Files.rewrite(self.io, self.root_ctx, src_path_z, dest_path_z, password_z, opts) catch |e| return switch (e) {
+    Files.rewrite(self.io, self.root_ctx, .{ .from = .{ .path = src_path_z }, .password = password_z }, .{ .path = dest_path_z }, opts) catch |e| return switch (e) {
         error.RewriteFailed => self.fail(e),
         else => e,
     };
@@ -4148,32 +4153,31 @@ pub fn exportAbandon(self: *Document, ex: Export) void {
     ex.abandon(self.allocator, mupdf.context(self.root_ctx));
 }
 
-/// Export `pages` of this open document to bytes from malloc (for `std.c.free`). Per-page
-/// formats (PNG, SVG) over several pages are a zip of an image per page named after `stem`
-pub fn exportToMemory(self: *Document, pages: []const usize, to: Files.Conversion, stem: []const u8) ![]u8 {
-    self.doc.lock(self.io);
-    defer self.doc.unlock(self.io);
-    var out: []u8 = &.{};
-    Write.exportDocToMemory(mupdf.context(self.root_ctx), self.doc.fz, pages, to, stem, &out) catch return self.fail(error.ExportFailed);
-    return out;
-}
-
-/// Export `pages` of this open document to `dest_path_z` (written beside it then committed
-/// for single-file formats). Per-page formats (PNG, SVG) are a file per page where `%d` in
-/// the path is the page number; else one page is its image, several a zip of an image per
-/// page named after `stem`
-pub fn exportToFile(self: *Document, pages: []const usize, dest_path_z: [:0]const u8, to: Files.Conversion, stem: []const u8) !void {
+/// Export `pages` of this open document to `dest`: a file is written beside it, then moved
+/// over it, bytes come from malloc (for `std.c.free`). Per-page formats (PNG, SVG) are a
+/// file per page where `%d` in a path is the page number; else one page is its image,
+/// several a zip of an image per page named after `stem`
+pub fn exportTo(self: *Document, pages: []const usize, dest: Files.Dest, to: Files.Conversion, stem: []const u8) !void {
+    const path = switch (dest) {
+        .bytes => |out| {
+            self.doc.lock(self.io);
+            defer self.doc.unlock(self.io);
+            Write.exportDocToMemory(mupdf.context(self.root_ctx), self.doc.fz, pages, to, stem, out) catch return self.fail(error.ExportFailed);
+            return;
+        },
+        .path => |p| p,
+    };
     if (to.format == .pdf and self.isPdf()) {
-        return self.extractPages(pages, dest_path_z);
+        return self.extractPages(pages, path);
     }
-    if (to.format.perPage() and std.mem.findScalar(u8, dest_path_z, '%') != null) {
-        const ex = try self.exportBegin(dest_path_z, to);
+    if (to.format.perPage() and std.mem.findScalar(u8, path, '%') != null) {
+        const ex = try self.exportBegin(path, to);
         errdefer self.exportAbandon(ex);
         for (pages) |p| try self.exportPage(ex, p);
         try self.exportEnd(ex);
         return;
     }
-    var beside: Files.Beside = try .init(self.io, dest_path_z);
+    var beside: Files.Beside = try .init(self.io, path);
     errdefer beside.abandon(self.io);
     if (to.format.perPage()) {
         self.doc.lock(self.io);
@@ -4185,7 +4189,7 @@ pub fn exportToFile(self: *Document, pages: []const usize, dest_path_z: [:0]cons
         for (pages) |p| try self.exportPage(ex, p);
         try self.exportEnd(ex);
     }
-    beside.commit(self.io, dest_path_z) catch return error.ExportFailed;
+    beside.commit(self.io, path) catch return error.ExportFailed;
 }
 
 /// Whether MuPDF had to repair this open PDF
@@ -4199,25 +4203,13 @@ pub fn needsRepairOpen(self: *Document) bool {
 
 /// Whether MuPDF had to repair the file; `rewrite` then writes a fixed one
 pub fn needsRepair(self: *Document, path_z: [:0]const u8, password_z: ?[:0]const u8) !bool {
-    const pw = Files.cPassword(password_z);
-    return Write.needsRepair(mupdf.context(self.root_ctx), path_z.ptr, pw) catch self.fail(error.OpenFailed);
+    return Write.needsRepair(mupdf.context(self.root_ctx), .{ .from = .{ .path = path_z }, .password = password_z }) catch self.fail(error.OpenFailed);
 }
 
 /// No restrictions, or the owner password given; required for `rewrite` to change the
 /// password
 pub fn isUnrestricted(self: *Document, path_z: [:0]const u8, password_z: ?[:0]const u8) !bool {
-    const pw = Files.cPassword(password_z);
-    return Write.isUnrestricted(mupdf.context(self.root_ctx), path_z.ptr, pw) catch self.fail(error.OpenFailed);
-}
-
-/// As `isUnrestricted`, using a standalone context on a path
-pub fn isUnrestrictedFile(ctx: *mupdf.Ctx, path_z: [:0]const u8, password_z: ?[:0]const u8) !bool {
-    return Write.isUnrestricted(mupdf.context(ctx), path_z.ptr, Files.cPassword(password_z)) catch return error.OpenFailed;
-}
-
-/// As `isUnrestricted`, using a standalone context on memory bytes
-pub fn isUnrestrictedMemory(ctx: *mupdf.Ctx, bytes: []const u8, password_z: ?[:0]const u8) !bool {
-    return Write.isUnrestrictedSource(mupdf.context(ctx), .{ .bytes = bytes }, Files.cPassword(password_z)) catch return error.OpenFailed;
+    return Write.isUnrestricted(mupdf.context(self.root_ctx), .{ .from = .{ .path = path_z }, .password = password_z }) catch self.fail(error.OpenFailed);
 }
 
 /// Per-thread context sharing the document's resource store

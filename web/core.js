@@ -7,11 +7,15 @@ import { TrapezistError, statuses } from './error.js';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+/** sizeof(tpz_source) on wasm32 */
+const SOURCE_SIZE = 16;
 
 export class Core {
     #x;
     /** Room for out-parameters, which no call needs more than 32 bytes of */
     #scratch;
+    /** Each open split's bytes, freed when it closes */
+    #splitData = new Map();
     /** Each document's render context, made on its first render */
     #contexts = new Map();
 
@@ -892,35 +896,34 @@ export class Core {
     }
 
     isUnrestrictedMemory(bytes, password = null) {
-        return this.#withBytes(bytes, (d) => this.#withSecret(password, (pw) => {
-            this.#check(this.#x.tpz_is_unrestricted_memory(d, bytes.length, pw, this.#scratch), 0);
+        return this.#withSource(bytes, password, (src) => {
+            this.#check(this.#x.tpz_is_unrestricted(src, this.#scratch), 0);
             return !!this.#view().getUint8(this.#scratch);
-        }));
+        });
     }
 
     /** Several pages of PNG or SVG are a zip of an image per page named after name */
     exportMemory(handle, format, pages, dpi, name = null) {
-        const s = this.#scratch;
         const list = pages && pages.length > 0 ? pages : null;
         this.#withString(name, (n) => {
             if (!list) {
-                this.#check(this.#x.tpz_export_memory(handle, format, 0, 0, dpi, n, s, s + 4), handle);
+                this.#check(this.#x.tpz_export(handle, format, 0, 0, dpi, n, this.#memoryDest()), handle);
             } else {
-                this.#withInts(list, (p) => this.#check(this.#x.tpz_export_memory(handle, format, p, list.length, dpi, n, s, s + 4), handle));
+                this.#withInts(list, (p) => this.#check(this.#x.tpz_export(handle, format, p, list.length, dpi, n, this.#memoryDest()), handle));
             }
         });
         return this.#takeBytes();
     }
 
     /**
-     * A new PDF from a PDF file's bytes, as tpz_rewrite_ex_memory: options { compress (as
+     * A new PDF from a PDF file's bytes, as tpz_rewrite_ex: options { compress (as
      * TPZ_COMPRESS_*), flattenAnnots, flattenFields, redrawFields, password (as
      * TPZ_PASSWORD_*), userPassword, ownerPassword, denyPrint, denyCopy, denyEdit }, and the
      * extended ones each has* flag turns on, as tpz_rewrite_ex_options
      */
     rewriteExMemory(bytes, password, options = {}) {
         // Empty passwords count as none
-        return this.#withBytes(bytes, (data) => this.#withSecret(password || null, (pw) =>
+        return this.#withSource(bytes, password || null, (src) =>
             this.#withSecret(options.userPassword || null, (user) => this.#withSecret(options.ownerPassword || null, (owner) =>
                 this.#withString(options.markText || null, (markText) => {
                     const opts = this.#malloc(160);
@@ -983,46 +986,34 @@ export class Core {
                         v.setUint8(opts + 156, options.cutRtl ? 1 : 0);
                         v.setUint8(opts + 157, options.hasPoster ? 1 : 0);
                         v.setUint8(opts + 158, options.posterMarks !== false ? 1 : 0);
-                        const s = this.#scratch;
-                        this.#withErr((err, len) => this.#x.tpz_rewrite_ex_memory(data, bytes.length, pw, opts, s, s + 4, err, len));
+                        this.#withErr((err, len) => this.#x.tpz_rewrite_ex(src, this.#memoryDest(), opts, err, len));
                         return this.#takeBytes();
                     } finally {
                         this.#x.free(opts);
                     }
-                })))));
+                }))));
     }
 
     mergeMemory(byteArrays, passwords = []) {
         const n = byteArrays.length;
         const dataPtrs = [];
         const pwPtrs = [];
-        const datasArr = this.#malloc(n * 4);
-        const lensArr = this.#malloc(n * 4);
-        const pwsArr = this.#malloc(n * 4);
+        const sources = this.#malloc(n * SOURCE_SIZE);
         try {
             for (let i = 0; i < n; i++) {
                 const b = byteArrays[i];
                 const dp = this.#malloc(b.length);
                 this.#bytes().set(b, dp);
                 dataPtrs.push(dp);
-                const pw = passwords[i] ? this.#cString(passwords[i]) : 0;
-                pwPtrs.push(pw);
+                pwPtrs.push(passwords[i] ? this.#cString(passwords[i]) : 0);
+                this.#setSource(sources + i * SOURCE_SIZE, dp, b.length, pwPtrs[i]);
             }
-            const v = this.#view();
-            for (let i = 0; i < n; i++) {
-                v.setUint32(datasArr + i * 4, dataPtrs[i], true);
-                v.setUint32(lensArr + i * 4, byteArrays[i].length, true);
-                v.setUint32(pwsArr + i * 4, pwPtrs[i], true);
-            }
-            const s = this.#scratch;
-            this.#withErr((err, len) => this.#x.tpz_merge_memory(datasArr, lensArr, pwsArr, n, s, s + 4, err, len));
+            this.#withErr((err, len) => this.#x.tpz_merge(sources, n, this.#memoryDest(), err, len));
             return this.#takeBytes();
         } finally {
             for (const p of pwPtrs) this.#freeSecret(p);
             for (const p of dataPtrs) this.#x.free(p);
-            this.#x.free(datasArr);
-            this.#x.free(lensArr);
-            this.#x.free(pwsArr);
+            this.#x.free(sources);
         }
     }
 
@@ -1031,45 +1022,56 @@ export class Core {
      * Returns { handle, pageCount }.
      */
     openSplitMemory(bytes, password = null) {
-        return this.#withSecret(password, (pw) => {
-            this.#withErr((err, len) => {
-                // tpz_split_open_memory takes the copy whatever happens
-                const data = this.#malloc(bytes.length);
-                this.#bytes().set(bytes, data);
-                return this.#x.tpz_split_open_memory(data, bytes.length, pw, this.#scratch, err, len);
+        // The split reads this copy until closed
+        const data = this.#malloc(bytes.length);
+        this.#bytes().set(bytes, data);
+        try {
+            const handle = this.#withSecret(password, (pw) => {
+                const src = this.#malloc(SOURCE_SIZE);
+                try {
+                    this.#setSource(src, data, bytes.length, pw);
+                    this.#withErr((err, len) => this.#x.tpz_split_open(src, this.#scratch, err, len));
+                } finally {
+                    this.#x.free(src);
+                }
+                return this.#view().getUint32(this.#scratch, true);
             });
-            const handle = this.#view().getUint32(this.#scratch, true);
+            this.#splitData.set(handle, data);
             return { handle, pageCount: this.#x.tpz_split_page_count(handle) };
-        });
+        } catch (e) {
+            this.#x.free(data);
+            throw e;
+        }
     }
 
     /** A new PDF of 0-based pages of openSplitMemory's PDF, in this order */
     splitPartMemory(handle, pages) {
         return this.#withInts(pages, (p) => {
-            const s = this.#scratch;
-            this.#withErr((err, len) => this.#x.tpz_split_part_memory(handle, p, pages.length, s, s + 4, err, len));
+            this.#withErr((err, len) => this.#x.tpz_split_part(handle, p, pages.length, this.#memoryDest(), err, len));
             return this.#takeBytes();
         });
     }
 
     closeSplit(handle) {
         this.#x.tpz_split_close(handle);
+        const data = this.#splitData.get(handle);
+        this.#splitData.delete(handle);
+        if (data) this.#x.free(data);
     }
 
     memoryPageCount(bytes, password = null) {
-        return this.#withBytes(bytes, (d) => this.#withSecret(password, (pw) => {
-            this.#withErr((err, len) => this.#x.tpz_memory_page_count(d, bytes.length, pw, this.#scratch, err, len));
+        return this.#withSource(bytes, password, (src) => {
+            this.#withErr((err, len) => this.#x.tpz_file_page_count(src, this.#scratch, err, len));
             return this.#view().getInt32(this.#scratch, true);
-        }));
+        });
     }
 
     /** What changed, and a handle for comparisonReportMemory, kept until freeComparison */
     compareAnalyzeMemory(oldBytes, oldPassword, newBytes, newPassword) {
-        const handle = this.#withBytes(oldBytes, (od) => this.#withBytes(newBytes, (nd) =>
-            this.#withSecret(oldPassword, (opw) => this.#withSecret(newPassword, (npw) => {
-                this.#withErr((err, len) => this.#x.tpz_compare_analyze_memory(od, oldBytes.length, opw, nd, newBytes.length, npw, this.#scratch, err, len));
-                return this.#view().getUint32(this.#scratch, true);
-            }))));
+        const handle = this.#withSource(oldBytes, oldPassword, (o) => this.#withSource(newBytes, newPassword, (n) => {
+            this.#withErr((err, len) => this.#x.tpz_compare_analyze(o, n, this.#scratch, err, len));
+            return this.#view().getUint32(this.#scratch, true);
+        }));
         try {
             this.#check(this.#x.tpz_comparison_result(handle, this.#scratch));
             const p = this.#view().getUint32(this.#scratch, true);
@@ -1109,8 +1111,7 @@ export class Core {
     /** A report PDF of compareAnalyzeMemory's comparison, titled with the files' names */
     comparisonReportMemory(handle, oldName, newName) {
         return this.#withString(oldName, (on) => this.#withString(newName, (nn) => {
-            const s = this.#scratch;
-            this.#withErr((err, len) => this.#x.tpz_comparison_write_report_memory(handle, on, nn, s, s + 4, err, len));
+            this.#withErr((err, len) => this.#x.tpz_comparison_write_report(handle, on, nn, this.#memoryDest(), err, len));
             return this.#takeBytes();
         }));
     }
@@ -1120,11 +1121,10 @@ export class Core {
     }
 
     removeLatestSignatureMemory(bytes, password = null) {
-        return this.#withBytes(bytes, (d) => this.#withSecret(password, (pw) => {
-            const s = this.#scratch;
-            this.#withErr((err, len) => this.#x.tpz_remove_latest_signature_memory(d, bytes.length, pw, s, s + 4, err, len));
+        return this.#withSource(bytes, password, (src) => {
+            this.#withErr((err, len) => this.#x.tpz_remove_latest_signature(src, this.#memoryDest(), err, len));
             return this.#takeBytes();
-        }));
+        });
     }
 
     // ---- Memory ----
@@ -1290,6 +1290,34 @@ export class Core {
         } finally {
             this.#x.free(p);
         }
+    }
+
+    /** A tpz_source of a copy of bytes, opened with password, for call */
+    #withSource(bytes, password, call) {
+        return this.#withBytes(bytes, (data) => this.#withSecret(password, (pw) => {
+            const src = this.#malloc(SOURCE_SIZE);
+            try {
+                this.#setSource(src, data, bytes.length, pw);
+                return call(src);
+            } finally {
+                this.#x.free(src);
+            }
+        }));
+    }
+
+    /** The tpz_source at src: len bytes at data, opened with the password at pw */
+    #setSource(src, data, len, pw) {
+        const v = this.#view();
+        v.setUint32(src, 0, true);
+        v.setUint32(src + 4, data, true);
+        v.setUint32(src + 8, len, true);
+        v.setUint32(src + 12, pw, true);
+    }
+
+    /** A tpz_dest in scratch for bytes, which #takeBytes takes after the call */
+    #memoryDest() {
+        this.#bytes().fill(0, this.#scratch, this.#scratch + 12);
+        return this.#scratch;
     }
 
     /** The bytes a call left in scratch, a pointer and a length, for tpz_free */
