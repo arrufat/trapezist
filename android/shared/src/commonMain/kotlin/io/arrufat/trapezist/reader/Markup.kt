@@ -27,6 +27,8 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
+import io.arrufat.trapezist.TooltipPosition
+import io.arrufat.trapezist.Tooltip
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -192,16 +194,22 @@ private fun nearSegment(x: Float, y: Float, ax: Float, ay: Float, bx: Float, by:
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun MarkupKindButtons(kind: Markup, onKind: (Markup) -> Unit) {
+internal fun MarkupKindButtons(
+    kind: Markup,
+    onKind: (Markup) -> Unit,
+    tooltipPosition: TooltipPosition = TooltipPosition.Above,
+) {
     Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
         Markup.entries.forEachIndexed { index, choice ->
-            ToggleButton(
-                checked = choice == kind,
-                onCheckedChange = { onKind(choice) },
-                shapes = connectedChoiceShapes(index, Markup.entries.lastIndex),
-                contentPadding = PaddingValues(horizontal = 10.dp),
-            ) {
-                Icon(painterResource(choice.icon), contentDescription = stringResource(choice.label))
+            Tooltip(choice.label, tooltipPosition) {
+                ToggleButton(
+                    checked = choice == kind,
+                    onCheckedChange = { onKind(choice) },
+                    shapes = connectedChoiceShapes(index, Markup.entries.lastIndex),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                ) {
+                    Icon(painterResource(choice.icon), contentDescription = stringResource(choice.label))
+                }
             }
         }
     }
@@ -209,23 +217,29 @@ internal fun MarkupKindButtons(kind: Markup, onKind: (Markup) -> Unit) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun StrokeWidthButtons(width: Float, onWidth: (Float) -> Unit) {
+internal fun StrokeWidthButtons(
+    width: Float,
+    onWidth: (Float) -> Unit,
+    tooltipPosition: TooltipPosition = TooltipPosition.Above,
+) {
     Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
         PenWidths.forEachIndexed { index, choice ->
             val label = pluralStringResource(Res.plurals.width_points, choice.roundToInt(), choice.roundToInt())
-            ToggleButton(
-                checked = kotlin.math.abs(choice - width) < 0.25f,
-                onCheckedChange = { onWidth(choice) },
-                shapes = connectedChoiceShapes(index, PenWidths.lastIndex),
-                contentPadding = PaddingValues(horizontal = 10.dp),
-                modifier = Modifier.semantics { contentDescription = label },
-            ) {
-                Box(
-                    Modifier
-                        .size((3 + choice * 2).dp)
-                        .clip(CircleShape)
-                        .background(LocalContentColor.current),
-                )
+            Tooltip(label, tooltipPosition) {
+                ToggleButton(
+                    checked = kotlin.math.abs(choice - width) < 0.25f,
+                    onCheckedChange = { onWidth(choice) },
+                    shapes = connectedChoiceShapes(index, PenWidths.lastIndex),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    modifier = Modifier.semantics { contentDescription = label },
+                ) {
+                    Box(
+                        Modifier
+                            .size((3 + choice * 2).dp)
+                            .clip(CircleShape)
+                            .background(LocalContentColor.current),
+                    )
+                }
             }
         }
     }
@@ -233,16 +247,22 @@ internal fun StrokeWidthButtons(width: Float, onWidth: (Float) -> Unit) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun ShapeKindButtons(shape: Shape, onShape: (Shape) -> Unit) {
+internal fun ShapeKindButtons(
+    shape: Shape,
+    onShape: (Shape) -> Unit,
+    tooltipPosition: TooltipPosition = TooltipPosition.Above,
+) {
     Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
         Shape.entries.forEachIndexed { index, choice ->
-            ToggleButton(
-                checked = choice == shape,
-                onCheckedChange = { onShape(choice) },
-                shapes = connectedChoiceShapes(index, Shape.entries.lastIndex),
-                contentPadding = PaddingValues(horizontal = 10.dp),
-            ) {
-                Icon(painterResource(choice.icon), contentDescription = stringResource(choice.label))
+            Tooltip(choice.label, tooltipPosition) {
+                ToggleButton(
+                    checked = choice == shape,
+                    onCheckedChange = { onShape(choice) },
+                    shapes = connectedChoiceShapes(index, Shape.entries.lastIndex),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                ) {
+                    Icon(painterResource(choice.icon), contentDescription = stringResource(choice.label))
+                }
             }
         }
     }
@@ -267,16 +287,22 @@ internal fun FontFamilyButtons(font: TextFont, onFont: (TextFont) -> Unit) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun FieldKindButtons(kind: FieldKind, onKind: (FieldKind) -> Unit) {
+internal fun FieldKindButtons(
+    kind: FieldKind,
+    onKind: (FieldKind) -> Unit,
+    tooltipPosition: TooltipPosition = TooltipPosition.Above,
+) {
     Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
         FieldKind.entries.forEachIndexed { index, choice ->
-            ToggleButton(
-                checked = choice == kind,
-                onCheckedChange = { onKind(choice) },
-                shapes = connectedChoiceShapes(index, FieldKind.entries.lastIndex),
-                contentPadding = PaddingValues(horizontal = 10.dp),
-            ) {
-                Icon(painterResource(choice.icon), contentDescription = stringResource(choice.label))
+            Tooltip(choice.label, tooltipPosition) {
+                ToggleButton(
+                    checked = choice == kind,
+                    onCheckedChange = { onKind(choice) },
+                    shapes = connectedChoiceShapes(index, FieldKind.entries.lastIndex),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                ) {
+                    Icon(painterResource(choice.icon), contentDescription = stringResource(choice.label))
+                }
             }
         }
     }
@@ -373,24 +399,32 @@ internal fun BoxScope.MarkupPicker(
         }
         Column(Modifier.padding(start = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row {
-                IconButton(onClick = onComment, shapes = IconButtonDefaults.shapes()) {
-                    Icon(painterResource(Res.drawable.ic_add_comment), contentDescription = stringResource(Res.string.comment))
+                Tooltip(Res.string.comment) {
+                    IconButton(onClick = onComment, shapes = IconButtonDefaults.shapes()) {
+                        Icon(painterResource(Res.drawable.ic_add_comment), contentDescription = stringResource(Res.string.comment))
+                    }
                 }
-                IconButton(onClick = onCopy, shapes = IconButtonDefaults.shapes()) {
-                    Icon(painterResource(Res.drawable.ic_content_copy), contentDescription = stringResource(Res.string.copy))
+                Tooltip(Res.string.copy) {
+                    IconButton(onClick = onCopy, shapes = IconButtonDefaults.shapes()) {
+                        Icon(painterResource(Res.drawable.ic_content_copy), contentDescription = stringResource(Res.string.copy))
+                    }
                 }
             }
             Row {
                 if (!picked.readonly) {
-                    IconButton(onClick = onCut, shapes = IconButtonDefaults.shapes()) {
-                        Icon(painterResource(Res.drawable.ic_content_cut), contentDescription = stringResource(Res.string.cut))
+                    Tooltip(Res.string.cut) {
+                        IconButton(onClick = onCut, shapes = IconButtonDefaults.shapes()) {
+                            Icon(painterResource(Res.drawable.ic_content_cut), contentDescription = stringResource(Res.string.cut))
+                        }
                     }
-                    IconButton(
-                        onClick = onDelete,
-                        shapes = IconButtonDefaults.shapes(),
-                        colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    ) {
-                        Icon(painterResource(Res.drawable.ic_delete), contentDescription = stringResource(Res.string.delete))
+                    Tooltip(Res.string.delete) {
+                        IconButton(
+                            onClick = onDelete,
+                            shapes = IconButtonDefaults.shapes(),
+                            colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        ) {
+                            Icon(painterResource(Res.drawable.ic_delete), contentDescription = stringResource(Res.string.delete))
+                        }
                     }
                 }
             }

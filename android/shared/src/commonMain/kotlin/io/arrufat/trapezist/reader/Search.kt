@@ -45,6 +45,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import io.arrufat.trapezist.Tooltip
+import io.arrufat.trapezist.TooltipPosition
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -296,8 +298,10 @@ internal fun SearchTopBar(search: SearchState, pageCount: Int, onSubmit: () -> U
         Column(Modifier.statusBarsPadding()) {
             Box {
                 Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = search::close, shapes = IconButtonDefaults.shapes(), modifier = Modifier.padding(start = 4.dp)) {
-                        Icon(painterResource(Res.drawable.ic_arrow_back), contentDescription = stringResource(Res.string.close_search))
+                    Tooltip(Res.string.close_search, TooltipPosition.Below) {
+                        IconButton(onClick = search::close, shapes = IconButtonDefaults.shapes(), modifier = Modifier.padding(start = 4.dp)) {
+                            Icon(painterResource(Res.drawable.ic_arrow_back), contentDescription = stringResource(Res.string.close_search))
+                        }
                     }
                     TextField(
                         value = search.query,
@@ -318,19 +322,23 @@ internal fun SearchTopBar(search: SearchState, pageCount: Int, onSubmit: () -> U
                         modifier = Modifier.weight(1f).focusRequester(focus),
                     )
                     if (search.query.isNotEmpty()) {
-                        IconButton(
-                            onClick = {
-                                search.query = ""
-                                focus.requestFocus()
-                            },
-                            shapes = IconButtonDefaults.shapes(),
-                        ) {
-                            Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.clear))
+                        Tooltip(Res.string.clear, TooltipPosition.Below) {
+                            IconButton(
+                                onClick = {
+                                    search.query = ""
+                                    focus.requestFocus()
+                                },
+                                shapes = IconButtonDefaults.shapes(),
+                            ) {
+                                Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.clear))
+                            }
                         }
                     }
                     Box(Modifier.padding(end = 4.dp)) {
-                        IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
-                            Icon(painterResource(Res.drawable.ic_tune), contentDescription = stringResource(Res.string.search_options))
+                        Tooltip(Res.string.search_options, TooltipPosition.Below, enabled = !menu) {
+                            IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
+                                Icon(painterResource(Res.drawable.ic_tune), contentDescription = stringResource(Res.string.search_options))
+                            }
                         }
                         SearchOptionsPopup(
                             expanded = menu,
@@ -471,8 +479,10 @@ private fun SearchToolbar(
     val count = status.count
     val any = count > 0
     HorizontalFloatingToolbar(expanded = true, modifier = modifier, colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors()) {
-        IconButton(onClick = onPrevious, enabled = any, shapes = IconButtonDefaults.shapes()) {
-            Icon(painterResource(Res.drawable.ic_keyboard_arrow_up), contentDescription = stringResource(Res.string.previous_match))
+        Tooltip(Res.string.previous_match) {
+            IconButton(onClick = onPrevious, enabled = any, shapes = IconButtonDefaults.shapes()) {
+                Icon(painterResource(Res.drawable.ic_keyboard_arrow_up), contentDescription = stringResource(Res.string.previous_match))
+            }
         }
         Text(
             when {
@@ -486,10 +496,14 @@ private fun SearchToolbar(
             textAlign = TextAlign.Center,
             modifier = Modifier.align(Alignment.CenterVertically).widthIn(min = 72.dp).padding(horizontal = 8.dp),
         )
-        IconButton(onClick = onNext, enabled = any, shapes = IconButtonDefaults.shapes()) {
-            Icon(painterResource(Res.drawable.ic_keyboard_arrow_down), contentDescription = stringResource(Res.string.next_match))
+        Tooltip(Res.string.next_match) {
+            IconButton(onClick = onNext, enabled = any, shapes = IconButtonDefaults.shapes()) {
+                Icon(painterResource(Res.drawable.ic_keyboard_arrow_down), contentDescription = stringResource(Res.string.next_match))
+            }
         }
-        VibrantToggleButton(results, onResultsChange, Res.drawable.ic_list, Res.string.results, enabled = any)
+        Tooltip(Res.string.results) {
+            VibrantToggleButton(results, onResultsChange, Res.drawable.ic_list, Res.string.results, enabled = any)
+        }
     }
 }
 

@@ -6,17 +6,26 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import io.arrufat.trapezist.resources.Res
+import io.arrufat.trapezist.resources.ic_ink_highlighter
+import org.jetbrains.compose.resources.painterResource
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Density
@@ -203,6 +212,77 @@ class UiParityRenderTest {
                 scene.close()
             }
         }
+    }
+
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+    @Test
+    fun tooltipAppearsOnMouseHoverAndDismissesOnExit() {
+        val width = 400
+        val height = 200
+        var buttonBounds: Rect? = null
+        val scene = ImageComposeScene(width = width, height = height, density = Density(1f)) {
+            TrapezistTheme {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+                    Box(Modifier.align(Alignment.CenterEnd).padding(end = 24.dp)) {
+                        Tooltip("Highlight", TooltipPosition.Start) {
+                            IconButton(
+                                onClick = {},
+                                shapes = IconButtonDefaults.shapes(),
+                                modifier = Modifier.onGloballyPositioned { buttonBounds = it.boundsInRoot() },
+                            ) {
+                                Icon(painterResource(Res.drawable.ic_ink_highlighter), contentDescription = "Highlight")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        try {
+            val before = renderSettled(scene)
+            val bounds = assertNotNull(buttonBounds, "Button bounds missing")
+            val center = bounds.center
+
+            // Region to the left of the button is blank before hover
+            val tipLeft = (bounds.left - 140f).toInt().coerceAtLeast(0)
+            val tipRight = (bounds.left - 4f).toInt().coerceAtLeast(tipLeft + 1)
+            val tipTop = (bounds.top - 16f).toInt().coerceAtLeast(0)
+            val tipBottom = (bounds.bottom + 16f).toInt().coerceAtMost(height)
+            assertEquals(
+                1,
+                distinctColorsInRegion(before, tipLeft, tipTop, tipRight, tipBottom),
+                "Expected blank area left of button before hover",
+            )
+
+            // Hover enters: PlainTooltip appears to the Start (left) of the button
+            scene.sendPointerEvent(PointerEventType.Enter, position = center, type = PointerType.Mouse)
+            val hovered = renderSettled(scene)
+            assertTrue(
+                distinctColorsInRegion(hovered, tipLeft, tipTop, tipRight, tipBottom) >= 2,
+                "Expected tooltip to render to the left of button on mouse hover",
+            )
+
+            // Hover exits: tooltip dismisses
+            scene.sendPointerEvent(PointerEventType.Exit, position = Offset(4f, 4f), type = PointerType.Mouse)
+            val after = renderSettled(scene)
+            assertEquals(
+                1,
+                distinctColorsInRegion(after, tipLeft, tipTop, tipRight, tipBottom),
+                "Expected tooltip to dismiss after mouse exit",
+            )
+        } finally {
+            scene.close()
+        }
+    }
+
+    private fun distinctColorsInRegion(image: Image, left: Int, top: Int, right: Int, bottom: Int): Int {
+        val bmp = Bitmap.makeFromImage(image)
+        val colors = HashSet<Int>()
+        for (y in top until bottom step 2) {
+            for (x in left until right step 2) {
+                colors += bmp.getColor(x, y)
+            }
+        }
+        return colors.size
     }
 
     @OptIn(ExperimentalMaterial3ExpressiveApi::class)

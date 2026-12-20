@@ -34,6 +34,7 @@ import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import io.arrufat.trapezist.Tooltip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -303,11 +304,13 @@ internal fun FieldPropertiesSheet(
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.weight(1f),
                 )
-                FilledTonalIconButton(
-                    onClick = { entries.add(EditableChoiceEntry("", null)) },
-                    shapes = IconButtonDefaults.shapes(),
-                ) {
-                    Icon(painterResource(Res.drawable.ic_add), contentDescription = stringResource(Res.string.field_add_entry))
+                Tooltip(Res.string.field_add_entry) {
+                    FilledTonalIconButton(
+                        onClick = { entries.add(EditableChoiceEntry("", null)) },
+                        shapes = IconButtonDefaults.shapes(),
+                    ) {
+                        Icon(painterResource(Res.drawable.ic_add), contentDescription = stringResource(Res.string.field_add_entry))
+                    }
                 }
             }
             entries.forEachIndexed { index, entry ->
@@ -323,12 +326,14 @@ internal fun FieldPropertiesSheet(
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                     )
-                    IconButton(
-                        onClick = { entries.removeAt(index) },
-                        shapes = IconButtonDefaults.shapes(),
-                        colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    ) {
-                        Icon(painterResource(Res.drawable.ic_delete), contentDescription = stringResource(Res.string.field_remove_entry))
+                    Tooltip(Res.string.field_remove_entry) {
+                        IconButton(
+                            onClick = { entries.removeAt(index) },
+                            shapes = IconButtonDefaults.shapes(),
+                            colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        ) {
+                            Icon(painterResource(Res.drawable.ic_delete), contentDescription = stringResource(Res.string.field_remove_entry))
+                        }
                     }
                 }
             }

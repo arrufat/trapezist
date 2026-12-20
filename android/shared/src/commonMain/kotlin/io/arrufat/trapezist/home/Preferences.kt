@@ -30,6 +30,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
+import io.arrufat.trapezist.Tooltip
+import io.arrufat.trapezist.TooltipPosition
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -113,8 +115,10 @@ internal fun Preferences(settings: Settings, onSettings: ((Settings) -> Settings
                 LargeFlexibleTopAppBar(
                     title = { Text(stringResource(Res.string.preferences)) },
                     navigationIcon = {
-                        IconButton(onClick = onDismiss, shapes = IconButtonDefaults.shapes()) {
-                            Icon(painterResource(Res.drawable.ic_arrow_back), contentDescription = stringResource(Res.string.back))
+                        Tooltip(Res.string.back, TooltipPosition.Below) {
+                            IconButton(onClick = onDismiss, shapes = IconButtonDefaults.shapes()) {
+                                Icon(painterResource(Res.drawable.ic_arrow_back), contentDescription = stringResource(Res.string.back))
+                            }
                         }
                     },
                     scrollBehavior = bar,

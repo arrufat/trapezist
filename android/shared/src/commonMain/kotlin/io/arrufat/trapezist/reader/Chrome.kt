@@ -51,8 +51,10 @@ import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import io.arrufat.trapezist.TooltipPosition
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import io.arrufat.trapezist.Tooltip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -163,8 +165,10 @@ internal fun ReaderTopBar(
         windowInsets = WindowInsets.statusBarsAlways,
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         navigationIcon = {
-            IconButton(onClick = onBack, shapes = IconButtonDefaults.shapes()) {
-                Icon(painterResource(Res.drawable.ic_arrow_back), contentDescription = stringResource(Res.string.back))
+            Tooltip(Res.string.back, TooltipPosition.Below) {
+                IconButton(onClick = onBack, shapes = IconButtonDefaults.shapes()) {
+                    Icon(painterResource(Res.drawable.ic_arrow_back), contentDescription = stringResource(Res.string.back))
+                }
             }
         },
         title = { UnsavedTitle(title, edits) },
@@ -257,15 +261,21 @@ internal fun TabletTopBar(
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         navigationIcon = {
             Row {
-                IconButton(onClick = onBack, shapes = IconButtonDefaults.shapes()) {
-                    Icon(painterResource(Res.drawable.ic_arrow_back), contentDescription = stringResource(Res.string.back))
+                Tooltip(Res.string.back, TooltipPosition.Below) {
+                    IconButton(onClick = onBack, shapes = IconButtonDefaults.shapes()) {
+                        Icon(painterResource(Res.drawable.ic_arrow_back), contentDescription = stringResource(Res.string.back))
+                    }
                 }
-                IconToggleButton(checked = sidebar, onCheckedChange = onSidebar, shapes = IconButtonDefaults.toggleableShapes()) {
-                    Icon(painterResource(Res.drawable.ic_toc), contentDescription = stringResource(Res.string.sidebar))
+                Tooltip(Res.string.sidebar, TooltipPosition.Below) {
+                    IconToggleButton(checked = sidebar, onCheckedChange = onSidebar, shapes = IconButtonDefaults.toggleableShapes()) {
+                        Icon(painterResource(Res.drawable.ic_toc), contentDescription = stringResource(Res.string.sidebar))
+                    }
                 }
                 if (canGoForward) {
-                    IconButton(onClick = onForward, shapes = IconButtonDefaults.shapes()) {
-                        Icon(painterResource(Res.drawable.ic_arrow_forward), contentDescription = stringResource(Res.string.forward))
+                    Tooltip(Res.string.forward, TooltipPosition.Below) {
+                        IconButton(onClick = onForward, shapes = IconButtonDefaults.shapes()) {
+                            Icon(painterResource(Res.drawable.ic_arrow_forward), contentDescription = stringResource(Res.string.forward))
+                        }
                     }
                 }
             }
@@ -274,32 +284,44 @@ internal fun TabletTopBar(
         subtitle = { Chapter(chapter) },
         actions = {
             SaveButton(edits, onSave)
-            TextButton(
-                onClick = onCounter,
-                shapes = ButtonDefaults.shapes(),
-                contentPadding = PaddingValues(horizontal = 12.dp),
-                modifier = Modifier.widthIn(max = 160.dp),
-            ) {
-                Text(page, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            IconButton(onClick = { onZoom(1 / ZoomStep) }, shapes = IconButtonDefaults.shapes()) {
-                Icon(painterResource(Res.drawable.ic_zoom_out), contentDescription = stringResource(Res.string.zoom_out))
-            }
-            IconButton(onClick = { onZoom(ZoomStep) }, shapes = IconButtonDefaults.shapes()) {
-                Icon(painterResource(Res.drawable.ic_zoom_in), contentDescription = stringResource(Res.string.zoom_in))
-            }
-            IconButton(onClick = onSearch, shapes = IconButtonDefaults.shapes()) {
-                Icon(painterResource(Res.drawable.ic_search), contentDescription = stringResource(Res.string.search))
-            }
-            IconButton(onClick = onDisplay, shapes = IconButtonDefaults.shapes()) {
-                Icon(painterResource(Res.drawable.ic_tune), contentDescription = stringResource(Res.string.display_options))
-            }
-            if (onAnnotate != null) {
-                IconButton(onClick = onAnnotate, shapes = IconButtonDefaults.shapes()) {
-                    Icon(painterResource(Res.drawable.ic_draw), contentDescription = stringResource(Res.string.annotate))
+            Tooltip(Res.string.go_to_page, TooltipPosition.Below) {
+                TextButton(
+                    onClick = onCounter,
+                    shapes = ButtonDefaults.shapes(),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    modifier = Modifier.widthIn(max = 160.dp),
+                ) {
+                    Text(page, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            MoreMenu(menu)
+            Tooltip(Res.string.zoom_out, TooltipPosition.Below) {
+                IconButton(onClick = { onZoom(1 / ZoomStep) }, shapes = IconButtonDefaults.shapes()) {
+                    Icon(painterResource(Res.drawable.ic_zoom_out), contentDescription = stringResource(Res.string.zoom_out))
+                }
+            }
+            Tooltip(Res.string.zoom_in, TooltipPosition.Below) {
+                IconButton(onClick = { onZoom(ZoomStep) }, shapes = IconButtonDefaults.shapes()) {
+                    Icon(painterResource(Res.drawable.ic_zoom_in), contentDescription = stringResource(Res.string.zoom_in))
+                }
+            }
+            Tooltip(Res.string.search, TooltipPosition.Below) {
+                IconButton(onClick = onSearch, shapes = IconButtonDefaults.shapes()) {
+                    Icon(painterResource(Res.drawable.ic_search), contentDescription = stringResource(Res.string.search))
+                }
+            }
+            Tooltip(Res.string.display_options, TooltipPosition.Below) {
+                IconButton(onClick = onDisplay, shapes = IconButtonDefaults.shapes()) {
+                    Icon(painterResource(Res.drawable.ic_tune), contentDescription = stringResource(Res.string.display_options))
+                }
+            }
+            if (onAnnotate != null) {
+                Tooltip(Res.string.annotate, TooltipPosition.Below) {
+                    IconButton(onClick = onAnnotate, shapes = IconButtonDefaults.shapes()) {
+                        Icon(painterResource(Res.drawable.ic_draw), contentDescription = stringResource(Res.string.annotate))
+                    }
+                }
+            }
+            MoreMenu(menu, tooltipPosition = TooltipPosition.Below)
         },
     )
 }
@@ -334,7 +356,11 @@ private data class MenuEntry(
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun MoreMenu(actions: MenuActions, withOpen: Boolean = true) {
+private fun MoreMenu(
+    actions: MenuActions,
+    withOpen: Boolean = true,
+    tooltipPosition: TooltipPosition = TooltipPosition.Above,
+) {
     var menu by remember { mutableStateOf(false) }
     val toggleFullscreen = LocalToggleFullscreen.current
     val fileGroup = buildList {
@@ -361,8 +387,10 @@ private fun MoreMenu(actions: MenuActions, withOpen: Boolean = true) {
     val groups = listOf(fileGroup, documentGroup, infoGroup).filter { it.isNotEmpty() }
 
     Box {
-        IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
-            Icon(painterResource(Res.drawable.ic_more_vert), contentDescription = stringResource(Res.string.more_options))
+        Tooltip(Res.string.more_options, tooltipPosition, enabled = !menu) {
+            IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
+                Icon(painterResource(Res.drawable.ic_more_vert), contentDescription = stringResource(Res.string.more_options))
+            }
         }
         DropdownMenuPopup(expanded = menu, onDismissRequest = { menu = false }) {
             groups.forEachIndexed { groupIndex, entries ->
@@ -407,36 +435,48 @@ internal fun Toolbar(
         // Annotating PDFs; opening another document then moves to the menu
         floatingActionButton = {
             if (onAnnotate != null) {
-                VibrantFloatingActionButton(onClick = onAnnotate) {
-                    Icon(painterResource(Res.drawable.ic_draw), contentDescription = stringResource(Res.string.annotate))
+                Tooltip(Res.string.annotate) {
+                    VibrantFloatingActionButton(onClick = onAnnotate) {
+                        Icon(painterResource(Res.drawable.ic_draw), contentDescription = stringResource(Res.string.annotate))
+                    }
                 }
             } else {
-                VibrantFloatingActionButton(onClick = menu.open) {
-                    Icon(painterResource(Res.drawable.ic_folder_open), contentDescription = stringResource(Res.string.open))
+                Tooltip(Res.string.open) {
+                    VibrantFloatingActionButton(onClick = menu.open) {
+                        Icon(painterResource(Res.drawable.ic_folder_open), contentDescription = stringResource(Res.string.open))
+                    }
                 }
             }
         },
     ) {
-        VibrantToggleButton(panel, onPanelChange, Res.drawable.ic_toc, Res.string.contents)
-        TextButton(
-            onClick = onCounter,
-            shapes = ButtonDefaults.shapes(),
-            colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current),
-            contentPadding = PaddingValues(horizontal = 10.dp),
-            modifier = Modifier.widthIn(max = 128.dp),
-        ) {
-            Text(
-                pageText(page, label, pageCount),
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        Tooltip(Res.string.contents) {
+            VibrantToggleButton(panel, onPanelChange, Res.drawable.ic_toc, Res.string.contents)
         }
-        IconButton(onClick = onSearch, shapes = IconButtonDefaults.shapes()) {
-            Icon(painterResource(Res.drawable.ic_search), contentDescription = stringResource(Res.string.search))
+        Tooltip(Res.string.go_to_page) {
+            TextButton(
+                onClick = onCounter,
+                shapes = ButtonDefaults.shapes(),
+                colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current),
+                contentPadding = PaddingValues(horizontal = 10.dp),
+                modifier = Modifier.widthIn(max = 128.dp),
+            ) {
+                Text(
+                    pageText(page, label, pageCount),
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
-        IconButton(onClick = onDisplay, shapes = IconButtonDefaults.shapes()) {
-            Icon(painterResource(Res.drawable.ic_tune), contentDescription = stringResource(Res.string.display_options))
+        Tooltip(Res.string.search) {
+            IconButton(onClick = onSearch, shapes = IconButtonDefaults.shapes()) {
+                Icon(painterResource(Res.drawable.ic_search), contentDescription = stringResource(Res.string.search))
+            }
+        }
+        Tooltip(Res.string.display_options) {
+            IconButton(onClick = onDisplay, shapes = IconButtonDefaults.shapes()) {
+                Icon(painterResource(Res.drawable.ic_tune), contentDescription = stringResource(Res.string.display_options))
+            }
         }
         // Open moves to the menu when the button is annotating's
         MoreMenu(menu, withOpen = onAnnotate != null)

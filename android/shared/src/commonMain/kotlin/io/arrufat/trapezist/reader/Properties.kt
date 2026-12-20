@@ -32,6 +32,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import io.arrufat.trapezist.Tooltip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -514,42 +515,46 @@ private fun AttachmentsTab(opened: Opened) {
                 }
                 Text(detail, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            IconButton(
-                onClick = {
-                    scope.launch {
-                        try {
-                            val bytes = document.attachmentData(attachment)
-                            val fileName = attachment.name.ifBlank { "${document.name}-attachment" }
-                            saveBytes(fileName, "application/octet-stream", bytes)
-                        } catch (e: IOException) {
-                            platform.notify(e.message ?: getString(Res.string.cant_edit))
+            Tooltip(Res.string.save_attachment) {
+                IconButton(
+                    onClick = {
+                        scope.launch {
+                            try {
+                                val bytes = document.attachmentData(attachment)
+                                val fileName = attachment.name.ifBlank { "${document.name}-attachment" }
+                                saveBytes(fileName, "application/octet-stream", bytes)
+                            } catch (e: IOException) {
+                                platform.notify(e.message ?: getString(Res.string.cant_edit))
+                            }
                         }
-                    }
-                },
-                shapes = IconButtonDefaults.shapes(),
-            ) {
-                Icon(painterResource(Res.drawable.ic_download), contentDescription = stringResource(Res.string.save_attachment))
+                    },
+                    shapes = IconButtonDefaults.shapes(),
+                ) {
+                    Icon(painterResource(Res.drawable.ic_download), contentDescription = stringResource(Res.string.save_attachment))
+                }
             }
-            IconButton(
-                onClick = {
-                    scope.launch {
-                        try {
-                            document.removeAttachment(attachment)
-                            opened.edits.apply(Changed(attachment.page.takeIf { it >= 0 }))
-                            version++
-                            platform.notify(getString(Res.string.attachment_removed))
-                        } catch (e: IOException) {
-                            platform.notify(e.message ?: getString(Res.string.cant_edit))
+            Tooltip(Res.string.remove_attachment) {
+                IconButton(
+                    onClick = {
+                        scope.launch {
+                            try {
+                                document.removeAttachment(attachment)
+                                opened.edits.apply(Changed(attachment.page.takeIf { it >= 0 }))
+                                version++
+                                platform.notify(getString(Res.string.attachment_removed))
+                            } catch (e: IOException) {
+                                platform.notify(e.message ?: getString(Res.string.cant_edit))
+                            }
                         }
-                    }
-                },
-                shapes = IconButtonDefaults.shapes(),
-            ) {
-                Icon(
-                    painterResource(Res.drawable.ic_delete),
-                    contentDescription = stringResource(Res.string.remove_attachment),
-                    tint = colors.error,
-                )
+                    },
+                    shapes = IconButtonDefaults.shapes(),
+                ) {
+                    Icon(
+                        painterResource(Res.drawable.ic_delete),
+                        contentDescription = stringResource(Res.string.remove_attachment),
+                        tint = colors.error,
+                    )
+                }
             }
         }
     }

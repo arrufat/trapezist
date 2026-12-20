@@ -24,6 +24,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import io.arrufat.trapezist.Tooltip
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -130,12 +131,15 @@ internal fun BoxScope.BackPill(
                 val fwdText = shownForward
                 if (fwdText != null) {
                     if (backText != null) {
-                        IconButton(onClick = onForward, shapes = IconButtonDefaults.shapes()) {
-                            Icon(
-                                painterResource(Res.drawable.ic_arrow_forward),
-                                contentDescription = stringResource(Res.string.forward_to, fwdText),
-                                modifier = Modifier.size(20.dp),
-                            )
+                        val fwdDesc = stringResource(Res.string.forward_to, fwdText)
+                        Tooltip(fwdDesc) {
+                            IconButton(onClick = onForward, shapes = IconButtonDefaults.shapes()) {
+                                Icon(
+                                    painterResource(Res.drawable.ic_arrow_forward),
+                                    contentDescription = fwdDesc,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
                     } else {
                         Row(
@@ -151,8 +155,10 @@ internal fun BoxScope.BackPill(
                         }
                     }
                 }
-                IconButton(onClick = onForget, shapes = IconButtonDefaults.shapes()) {
-                    Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.forget_back), Modifier.size(20.dp))
+                Tooltip(Res.string.forget_back) {
+                    IconButton(onClick = onForget, shapes = IconButtonDefaults.shapes()) {
+                        Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.forget_back), Modifier.size(20.dp))
+                    }
                 }
             }
         }

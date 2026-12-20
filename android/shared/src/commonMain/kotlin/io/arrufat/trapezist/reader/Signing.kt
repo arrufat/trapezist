@@ -46,6 +46,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import io.arrufat.trapezist.Tooltip
+import io.arrufat.trapezist.TooltipPosition
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -100,8 +102,10 @@ internal fun SignaturePad(
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    IconButton(onClick = onDismiss, shapes = IconButtonDefaults.shapes()) {
-                        Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.close))
+                    Tooltip(Res.string.close, TooltipPosition.Below) {
+                        IconButton(onClick = onDismiss, shapes = IconButtonDefaults.shapes()) {
+                            Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.close))
+                        }
                     }
                     Text(stringResource(Res.string.draw_signature), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(start = 4.dp))
                     TextButton(onClick = ink::clear, enabled = ink.strokes.isNotEmpty(), shapes = ButtonDefaults.shapes()) { Text(stringResource(Res.string.clear)) }
@@ -244,17 +248,19 @@ internal fun SignatureSheet(
                                 )
                             }
                         }
-                        IconButton(
-                            onClick = {
-                                scope.launch {
-                                    signatures.delete(signature)
-                                    changes++
-                                }
-                            },
-                            shapes = IconButtonDefaults.shapes(),
-                            colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                        ) {
-                            Icon(painterResource(Res.drawable.ic_delete), contentDescription = stringResource(Res.string.delete_signature))
+                        Tooltip(Res.string.delete_signature) {
+                            IconButton(
+                                onClick = {
+                                    scope.launch {
+                                        signatures.delete(signature)
+                                        changes++
+                                    }
+                                },
+                                shapes = IconButtonDefaults.shapes(),
+                                colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                            ) {
+                                Icon(painterResource(Res.drawable.ic_delete), contentDescription = stringResource(Res.string.delete_signature))
+                            }
                         }
                     }
                 }
@@ -363,19 +369,25 @@ internal fun BoxScope.SignaturePlacer(
     }
     FloatingBar(placement, box, clearTop, below = Handle, shape = CircleShape) {
         if (onDelete != null) {
-            IconButton(
-                onClick = onDelete,
-                shapes = IconButtonDefaults.shapes(),
-                colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            ) {
-                Icon(painterResource(Res.drawable.ic_delete), contentDescription = stringResource(Res.string.delete))
+            Tooltip(Res.string.delete) {
+                IconButton(
+                    onClick = onDelete,
+                    shapes = IconButtonDefaults.shapes(),
+                    colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Icon(painterResource(Res.drawable.ic_delete), contentDescription = stringResource(Res.string.delete))
+                }
             }
         }
-        IconButton(onClick = onCancel, shapes = IconButtonDefaults.shapes()) {
-            Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.cancel))
+        Tooltip(Res.string.cancel) {
+            IconButton(onClick = onCancel, shapes = IconButtonDefaults.shapes()) {
+                Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.cancel))
+            }
         }
-        FilledTonalIconButton(onClick = onDone, shapes = IconButtonDefaults.shapes()) {
-            Icon(painterResource(Res.drawable.ic_check), contentDescription = stringResource(Res.string.done))
+        Tooltip(Res.string.done) {
+            FilledTonalIconButton(onClick = onDone, shapes = IconButtonDefaults.shapes()) {
+                Icon(painterResource(Res.drawable.ic_check), contentDescription = stringResource(Res.string.done))
+            }
         }
     }
 }

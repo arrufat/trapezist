@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.arrufat.trapezist.Tooltip
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.ExportFormat
 import io.arrufat.trapezist.reader.Choice
@@ -306,20 +307,24 @@ internal fun StepperRow(
                 Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        FilledTonalIconButton(
-            onClick = { onValueChange((value - 1).coerceIn(range)) },
-            enabled = enabled && value > range.first,
-            shapes = IconButtonDefaults.shapes(),
-        ) {
-            Icon(painterResource(Res.drawable.ic_keyboard_arrow_down), contentDescription = stringResource(Res.string.tool_decrease))
+        Tooltip(Res.string.tool_decrease) {
+            FilledTonalIconButton(
+                onClick = { onValueChange((value - 1).coerceIn(range)) },
+                enabled = enabled && value > range.first,
+                shapes = IconButtonDefaults.shapes(),
+            ) {
+                Icon(painterResource(Res.drawable.ic_keyboard_arrow_down), contentDescription = stringResource(Res.string.tool_decrease))
+            }
         }
         Text(value.toString(), style = MaterialTheme.typography.titleMedium)
-        FilledTonalIconButton(
-            onClick = { onValueChange((value + 1).coerceIn(range)) },
-            enabled = enabled && value < range.last,
-            shapes = IconButtonDefaults.shapes(),
-        ) {
-            Icon(painterResource(Res.drawable.ic_keyboard_arrow_up), contentDescription = stringResource(Res.string.tool_increase))
+        Tooltip(Res.string.tool_increase) {
+            FilledTonalIconButton(
+                onClick = { onValueChange((value + 1).coerceIn(range)) },
+                enabled = enabled && value < range.last,
+                shapes = IconButtonDefaults.shapes(),
+            ) {
+                Icon(painterResource(Res.drawable.ic_keyboard_arrow_up), contentDescription = stringResource(Res.string.tool_increase))
+            }
         }
     }
 }

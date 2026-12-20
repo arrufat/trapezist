@@ -40,6 +40,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import io.arrufat.trapezist.Tooltip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -379,8 +380,10 @@ private fun Item(listed: Listed, label: String, onClick: () -> Unit, actions: An
         Text(label, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, maxLines = 1)
         if (actions != null) {
             Box {
-                IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
-                    Icon(painterResource(Res.drawable.ic_more_vert), contentDescription = stringResource(Res.string.more_options))
+                Tooltip(Res.string.more_options, enabled = !menu) {
+                    IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
+                        Icon(painterResource(Res.drawable.ic_more_vert), contentDescription = stringResource(Res.string.more_options))
+                    }
                 }
                 AnnotRowMenu(
                     expanded = menu,

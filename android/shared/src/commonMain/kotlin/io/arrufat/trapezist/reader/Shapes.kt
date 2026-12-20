@@ -19,6 +19,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
+import io.arrufat.trapezist.Tooltip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -216,13 +217,15 @@ internal fun ShapeChoices(
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
             Shape.entries.forEachIndexed { index, choice ->
-                ToggleButton(
-                    checked = choice == shape,
-                    onCheckedChange = { onShape(choice) },
-                    shapes = connectedChoiceShapes(index, Shape.entries.lastIndex),
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                ) {
-                    Icon(painterResource(choice.icon), contentDescription = stringResource(choice.label))
+                Tooltip(choice.label) {
+                    ToggleButton(
+                        checked = choice == shape,
+                        onCheckedChange = { onShape(choice) },
+                        shapes = connectedChoiceShapes(index, Shape.entries.lastIndex),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                    ) {
+                        Icon(painterResource(choice.icon), contentDescription = stringResource(choice.label))
+                    }
                 }
             }
         }

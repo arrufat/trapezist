@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
+import io.arrufat.trapezist.Tooltip
 import io.arrufat.trapezist.WindowLayout
 import io.arrufat.trapezist.data.BookFont
 import io.arrufat.trapezist.data.DefaultTextSize
@@ -240,11 +241,13 @@ private fun RotateRow(onRotate: (Int) -> Unit) {
             Triple(-90, Res.drawable.ic_rotate_left, Res.string.rotate_left),
             Triple(90, Res.drawable.ic_rotate_right, Res.string.rotate_right),
         )) {
-            FilledTonalIconButton(onClick = {
-                haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                onRotate(by)
-            }) {
-                Icon(painterResource(icon), contentDescription = stringResource(label))
+            Tooltip(label) {
+                FilledTonalIconButton(onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                    onRotate(by)
+                }) {
+                    Icon(painterResource(icon), contentDescription = stringResource(label))
+                }
             }
         }
     }

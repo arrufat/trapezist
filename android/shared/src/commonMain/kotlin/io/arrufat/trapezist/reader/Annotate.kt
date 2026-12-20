@@ -37,16 +37,13 @@ import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Text
-import androidx.compose.material3.TooltipAnchorPosition
-import androidx.compose.material3.TooltipBox
-import androidx.compose.material3.TooltipDefaults
+import io.arrufat.trapezist.TooltipPosition
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.VerticalFloatingToolbar
-import androidx.compose.material3.rememberTooltipState
+import io.arrufat.trapezist.Tooltip
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -299,23 +296,33 @@ internal fun AnnotateTopBar(
         },
         actions = {
             if (placingAttachment) {
-                IconButton(onClick = onCancelAttachment, shapes = IconButtonDefaults.shapes()) {
-                    Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.cancel))
+                Tooltip(Res.string.cancel, TooltipPosition.Below) {
+                    IconButton(onClick = onCancelAttachment, shapes = IconButtonDefaults.shapes()) {
+                        Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.cancel))
+                    }
                 }
             } else {
-                IconButton(onClick = onAttachFile, shapes = IconButtonDefaults.shapes()) {
-                    Icon(painterResource(Res.drawable.ic_attach_file), contentDescription = stringResource(Res.string.attach_file))
+                Tooltip(Res.string.attach_file, TooltipPosition.Below) {
+                    IconButton(onClick = onAttachFile, shapes = IconButtonDefaults.shapes()) {
+                        Icon(painterResource(Res.drawable.ic_attach_file), contentDescription = stringResource(Res.string.attach_file))
+                    }
                 }
             }
-            IconButton(onClick = onUndo, enabled = canUndo, shapes = IconButtonDefaults.shapes()) {
-                Icon(painterResource(Res.drawable.ic_undo), contentDescription = stringResource(Res.string.undo))
+            Tooltip(Res.string.undo, TooltipPosition.Below) {
+                IconButton(onClick = onUndo, enabled = canUndo, shapes = IconButtonDefaults.shapes()) {
+                    Icon(painterResource(Res.drawable.ic_undo), contentDescription = stringResource(Res.string.undo))
+                }
             }
-            IconButton(onClick = onRedo, enabled = canRedo, shapes = IconButtonDefaults.shapes()) {
-                Icon(painterResource(Res.drawable.ic_redo), contentDescription = stringResource(Res.string.redo))
+            Tooltip(Res.string.redo, TooltipPosition.Below) {
+                IconButton(onClick = onRedo, enabled = canRedo, shapes = IconButtonDefaults.shapes()) {
+                    Icon(painterResource(Res.drawable.ic_redo), contentDescription = stringResource(Res.string.redo))
+                }
             }
             if (canPaste) {
-                IconButton(onClick = onPaste, shapes = IconButtonDefaults.shapes()) {
-                    Icon(painterResource(Res.drawable.ic_content_paste), contentDescription = stringResource(Res.string.paste))
+                Tooltip(Res.string.paste, TooltipPosition.Below) {
+                    IconButton(onClick = onPaste, shapes = IconButtonDefaults.shapes()) {
+                        Icon(painterResource(Res.drawable.ic_content_paste), contentDescription = stringResource(Res.string.paste))
+                    }
                 }
             }
             if (edits.unsaved) {
@@ -356,8 +363,10 @@ internal fun AnnotateMainToolbar(
 ) {
     val groups = AnnotationToolGroups.groups(hasSignatures = onSign != null)
     val done: @Composable () -> Unit = {
-        VibrantFloatingActionButton(onClick = onDone) {
-            Icon(painterResource(Res.drawable.ic_check), contentDescription = stringResource(Res.string.done))
+        Tooltip(Res.string.done, TooltipPosition.Start) {
+            VibrantFloatingActionButton(onClick = onDone) {
+                Icon(painterResource(Res.drawable.ic_check), contentDescription = stringResource(Res.string.done))
+            }
         }
     }
     VerticalFloatingToolbar(
@@ -378,7 +387,7 @@ internal fun AnnotateMainToolbar(
                 if (itemTool != null) {
                     val icon = itemTool.icon(settings)
                     val label = itemTool.label(settings)
-                    ToolTipped(label) {
+                    Tooltip(label, TooltipPosition.Start) {
                         VibrantToggleButton(
                             checked = tool == itemTool,
                             onCheckedChange = { checked ->
@@ -389,7 +398,7 @@ internal fun AnnotateMainToolbar(
                         )
                     }
                 } else if (item == AnnotToolbarItem.Image) {
-                    ToolTipped(Res.string.picture) {
+                    Tooltip(Res.string.picture, TooltipPosition.Start) {
                         IconButton(onClick = onPicture, shapes = IconButtonDefaults.shapes()) {
                             Icon(
                                 painterResource(Res.drawable.ic_add_photo_alternate),
@@ -398,7 +407,7 @@ internal fun AnnotateMainToolbar(
                         }
                     }
                 } else if (item == AnnotToolbarItem.Signature && onSign != null) {
-                    ToolTipped(Res.string.signature) {
+                    Tooltip(Res.string.signature, TooltipPosition.Start) {
                         IconButton(onClick = onSign, shapes = IconButtonDefaults.shapes()) {
                             Icon(
                                 painterResource(Res.drawable.ic_signature),
@@ -410,17 +419,6 @@ internal fun AnnotateMainToolbar(
             }
         }
     }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ToolTipped(label: StringResource, content: @Composable () -> Unit) {
-    TooltipBox(
-        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Start),
-        tooltip = { PlainTooltip { Text(stringResource(label)) } },
-        state = rememberTooltipState(),
-        content = content,
-    )
 }
 
 /** Callbacks for [AnnotateOptionsBar] */
@@ -479,6 +477,7 @@ internal fun AnnotateOptionsBar(
         exit = slideOutVertically(motion.fastSpatialSpec()) { if (fromTop) -it else it } + fadeOut(motion.fastEffectsSpec()),
     ) {
         val activeKind = kind ?: return@AnimatedVisibility
+        val tipPos = if (fromTop) TooltipPosition.Below else TooltipPosition.Above
         HorizontalFloatingToolbar(
             expanded = true,
             modifier = Modifier.height(FloatingToolbarDefaults.ContainerSize),
@@ -493,7 +492,7 @@ internal fun AnnotateOptionsBar(
                     OptionsKind.Marker -> {
                         val markKind = picked?.kind ?: settings.markKind
                         val markColor = picked?.color ?: settings.markColor
-                        MarkupKindButtons(markKind, actions.onMarkupKind)
+                        MarkupKindButtons(markKind, actions.onMarkupKind, tipPos)
                         OptionsDivider()
                         ColorChoices(AnnotColors, markColor, actions.onMarkupColor)
                         if (picked != null) {
@@ -501,6 +500,7 @@ internal fun AnnotateOptionsBar(
                             SelectedActionsRow(
                                 includeComment = true,
                                 readonly = picked.readonly,
+                                tooltipPosition = tipPos,
                                 onComment = actions.onCommentSelected,
                                 onCopy = actions.onCopySelected,
                                 onCut = actions.onCutSelected,
@@ -517,6 +517,7 @@ internal fun AnnotateOptionsBar(
                             SelectedActionsRow(
                                 includeComment = true,
                                 readonly = picked.readonly,
+                                tooltipPosition = tipPos,
                                 onComment = actions.onCommentSelected,
                                 onCopy = actions.onCopySelected,
                                 onCut = actions.onCutSelected,
@@ -533,6 +534,7 @@ internal fun AnnotateOptionsBar(
                             SelectedActionsRow(
                                 includeComment = true,
                                 readonly = picked.readonly,
+                                tooltipPosition = tipPos,
                                 onComment = actions.onCommentSelected,
                                 onCopy = actions.onCopySelected,
                                 onCut = actions.onCutSelected,
@@ -547,7 +549,7 @@ internal fun AnnotateOptionsBar(
                         val color = picked?.color ?: settings.freeTextColor
                         FontFamilyButtons(font, actions.onFreeTextFont)
                         OptionsDivider()
-                        FontSizeStepper(fontSize, actions.onFreeTextSize)
+                        FontSizeStepper(fontSize, actions.onFreeTextSize, tipPos)
                         OptionsDivider()
                         ColorChoices(PenColors, color, actions.onFreeTextColor)
                         if (picked != null) {
@@ -555,6 +557,7 @@ internal fun AnnotateOptionsBar(
                             SelectedActionsRow(
                                 includeComment = false,
                                 readonly = picked.readonly,
+                                tooltipPosition = tipPos,
                                 onComment = actions.onCommentSelected,
                                 onCopy = actions.onCopySelected,
                                 onCut = actions.onCutSelected,
@@ -566,7 +569,7 @@ internal fun AnnotateOptionsBar(
                     OptionsKind.Pen -> {
                         val width = picked?.width ?: settings.penWidth
                         val color = picked?.color ?: settings.penColor
-                        StrokeWidthButtons(width, actions.onPenWidth)
+                        StrokeWidthButtons(width, actions.onPenWidth, tipPos)
                         OptionsDivider()
                         ColorChoices(PenColors, color, actions.onPenColor)
                         if (picked != null) {
@@ -574,6 +577,7 @@ internal fun AnnotateOptionsBar(
                             SelectedActionsRow(
                                 includeComment = true,
                                 readonly = picked.readonly,
+                                tooltipPosition = tipPos,
                                 onComment = actions.onCommentSelected,
                                 onCopy = actions.onCopySelected,
                                 onCut = actions.onCutSelected,
@@ -584,12 +588,12 @@ internal fun AnnotateOptionsBar(
 
                     OptionsKind.Shape -> {
                         if (picked == null && tool == Tool.Shape) {
-                            ShapeKindButtons(settings.shapeKind, actions.onShapeKind)
+                            ShapeKindButtons(settings.shapeKind, actions.onShapeKind, tipPos)
                             OptionsDivider()
                         }
                         val width = picked?.width ?: settings.shapeWidth
                         val color = picked?.color ?: settings.shapeColor
-                        StrokeWidthButtons(width, actions.onShapeWidth)
+                        StrokeWidthButtons(width, actions.onShapeWidth, tipPos)
                         OptionsDivider()
                         ColorChoices(PenColors, color, actions.onShapeColor)
                         if (picked != null) {
@@ -597,6 +601,7 @@ internal fun AnnotateOptionsBar(
                             SelectedActionsRow(
                                 includeComment = true,
                                 readonly = picked.readonly,
+                                tooltipPosition = tipPos,
                                 onComment = actions.onCommentSelected,
                                 onCopy = actions.onCopySelected,
                                 onCut = actions.onCutSelected,
@@ -626,13 +631,15 @@ internal fun AnnotateOptionsBar(
                             Spacer(Modifier.size(6.dp))
                             Text(stringResource(Res.string.close_polygon), maxLines = 1)
                         }
-                        IconButton(onClick = actions.onPolygonCancel, shapes = IconButtonDefaults.shapes()) {
-                            Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.cancel))
+                        Tooltip(Res.string.cancel, tipPos) {
+                            IconButton(onClick = actions.onPolygonCancel, shapes = IconButtonDefaults.shapes()) {
+                                Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.cancel))
+                            }
                         }
                     }
 
                     OptionsKind.FormField -> {
-                        FieldKindButtons(settings.fieldKind, actions.onFieldKind)
+                        FieldKindButtons(settings.fieldKind, actions.onFieldKind, tipPos)
                         if (selectedField != null) {
                             OptionsDivider()
                             FilledTonalButton(
@@ -645,12 +652,14 @@ internal fun AnnotateOptionsBar(
                                 Text(stringResource(Res.string.field_properties_action), maxLines = 1)
                             }
                             if (selectedField.annot.widget != Annot.WIDGET_SIGNED) {
-                                IconButton(
-                                    onClick = actions.onDeleteSelected,
-                                    shapes = IconButtonDefaults.shapes(),
-                                    colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                                ) {
-                                    Icon(painterResource(Res.drawable.ic_delete), contentDescription = stringResource(Res.string.delete))
+                                Tooltip(Res.string.delete, tipPos) {
+                                    IconButton(
+                                        onClick = actions.onDeleteSelected,
+                                        shapes = IconButtonDefaults.shapes(),
+                                        colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                    ) {
+                                        Icon(painterResource(Res.drawable.ic_delete), contentDescription = stringResource(Res.string.delete))
+                                    }
                                 }
                             }
                         }
@@ -675,15 +684,17 @@ internal fun AnnotateOptionsBar(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        IconToggleButton(
-                            checked = overlayRepeat,
-                            onCheckedChange = actions.onRedactRepeat,
-                            shapes = IconButtonDefaults.toggleableShapes(),
-                        ) {
-                            Icon(
-                                painterResource(Res.drawable.ic_repeat),
-                                contentDescription = stringResource(Res.string.repeat_overlay_text),
-                            )
+                        Tooltip(Res.string.repeat_overlay_text, tipPos) {
+                            IconToggleButton(
+                                checked = overlayRepeat,
+                                onCheckedChange = actions.onRedactRepeat,
+                                shapes = IconButtonDefaults.toggleableShapes(),
+                            ) {
+                                Icon(
+                                    painterResource(Res.drawable.ic_repeat),
+                                    contentDescription = stringResource(Res.string.repeat_overlay_text),
+                                )
+                            }
                         }
                         OptionsDivider()
                         FilledTonalButton(
@@ -702,6 +713,7 @@ internal fun AnnotateOptionsBar(
                             SelectedActionsRow(
                                 includeComment = false,
                                 readonly = picked.readonly,
+                                tooltipPosition = tipPos,
                                 onComment = actions.onCommentSelected,
                                 onCopy = actions.onCopySelected,
                                 onCut = actions.onCutSelected,
@@ -724,6 +736,7 @@ internal fun AnnotateOptionsBar(
                         SelectedActionsRow(
                             includeComment = true,
                             readonly = picked?.readonly == true,
+                            tooltipPosition = tipPos,
                             onComment = actions.onCommentSelected,
                             onCopy = actions.onCopySelected,
                             onCut = actions.onCutSelected,
@@ -746,26 +759,34 @@ private fun OptionsDivider() {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun FontSizeStepper(size: Float, onSize: (Float) -> Unit) {
+private fun FontSizeStepper(
+    size: Float,
+    onSize: (Float) -> Unit,
+    tooltipPosition: TooltipPosition = TooltipPosition.Above,
+) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        IconButton(
-            onClick = { onSize(stepFontSize(size, -1)) },
-            enabled = size > MinFreeTextSize,
-            shapes = IconButtonDefaults.shapes(),
-        ) {
-            Icon(painterResource(Res.drawable.ic_text_decrease), contentDescription = stringResource(Res.string.decrease_font_size))
+        Tooltip(Res.string.decrease_font_size, tooltipPosition) {
+            IconButton(
+                onClick = { onSize(stepFontSize(size, -1)) },
+                enabled = size > MinFreeTextSize,
+                shapes = IconButtonDefaults.shapes(),
+            ) {
+                Icon(painterResource(Res.drawable.ic_text_decrease), contentDescription = stringResource(Res.string.decrease_font_size))
+            }
         }
         Text(
             stringResource(Res.string.points, size.roundToInt()),
             style = MaterialTheme.typography.labelLarge,
             maxLines = 1,
         )
-        IconButton(
-            onClick = { onSize(stepFontSize(size, 1)) },
-            enabled = size < MaxFreeTextSize,
-            shapes = IconButtonDefaults.shapes(),
-        ) {
-            Icon(painterResource(Res.drawable.ic_text_increase), contentDescription = stringResource(Res.string.increase_font_size))
+        Tooltip(Res.string.increase_font_size, tooltipPosition) {
+            IconButton(
+                onClick = { onSize(stepFontSize(size, 1)) },
+                enabled = size < MaxFreeTextSize,
+                shapes = IconButtonDefaults.shapes(),
+            ) {
+                Icon(painterResource(Res.drawable.ic_text_increase), contentDescription = stringResource(Res.string.increase_font_size))
+            }
         }
     }
 }
@@ -775,6 +796,7 @@ private fun FontSizeStepper(size: Float, onSize: (Float) -> Unit) {
 private fun SelectedActionsRow(
     includeComment: Boolean,
     readonly: Boolean,
+    tooltipPosition: TooltipPosition = TooltipPosition.Above,
     onComment: () -> Unit,
     onCopy: () -> Unit,
     onCut: () -> Unit,
@@ -782,23 +804,31 @@ private fun SelectedActionsRow(
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (includeComment) {
-            IconButton(onClick = onComment, shapes = IconButtonDefaults.shapes()) {
-                Icon(painterResource(Res.drawable.ic_add_comment), contentDescription = stringResource(Res.string.comment))
+            Tooltip(Res.string.comment, tooltipPosition) {
+                IconButton(onClick = onComment, shapes = IconButtonDefaults.shapes()) {
+                    Icon(painterResource(Res.drawable.ic_add_comment), contentDescription = stringResource(Res.string.comment))
+                }
             }
         }
-        IconButton(onClick = onCopy, shapes = IconButtonDefaults.shapes()) {
-            Icon(painterResource(Res.drawable.ic_content_copy), contentDescription = stringResource(Res.string.copy))
+        Tooltip(Res.string.copy, tooltipPosition) {
+            IconButton(onClick = onCopy, shapes = IconButtonDefaults.shapes()) {
+                Icon(painterResource(Res.drawable.ic_content_copy), contentDescription = stringResource(Res.string.copy))
+            }
         }
         if (!readonly) {
-            IconButton(onClick = onCut, shapes = IconButtonDefaults.shapes()) {
-                Icon(painterResource(Res.drawable.ic_content_cut), contentDescription = stringResource(Res.string.cut))
+            Tooltip(Res.string.cut, tooltipPosition) {
+                IconButton(onClick = onCut, shapes = IconButtonDefaults.shapes()) {
+                    Icon(painterResource(Res.drawable.ic_content_cut), contentDescription = stringResource(Res.string.cut))
+                }
             }
-            IconButton(
-                onClick = onDelete,
-                shapes = IconButtonDefaults.shapes(),
-                colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            ) {
-                Icon(painterResource(Res.drawable.ic_delete), contentDescription = stringResource(Res.string.delete))
+            Tooltip(Res.string.delete, tooltipPosition) {
+                IconButton(
+                    onClick = onDelete,
+                    shapes = IconButtonDefaults.shapes(),
+                    colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Icon(painterResource(Res.drawable.ic_delete), contentDescription = stringResource(Res.string.delete))
+                }
             }
         }
     }

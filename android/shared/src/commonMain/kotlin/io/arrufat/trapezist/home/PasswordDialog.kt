@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import io.arrufat.trapezist.Tooltip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -76,11 +77,14 @@ fun PasswordDialog(pending: Viewing.NeedsPassword, onSubmit: (String) -> Unit, o
                     ),
                     onKeyboardAction = { submit() },
                     trailingIcon = {
-                        IconButton(onClick = { visible = !visible }, shapes = IconButtonDefaults.shapes()) {
-                            Icon(
-                                painterResource(if (visible) Res.drawable.ic_visibility_off else Res.drawable.ic_visibility),
-                                contentDescription = stringResource(if (visible) Res.string.hide_password else Res.string.show_password),
-                            )
+                        val desc = if (visible) Res.string.hide_password else Res.string.show_password
+                        Tooltip(desc) {
+                            IconButton(onClick = { visible = !visible }, shapes = IconButtonDefaults.shapes()) {
+                                Icon(
+                                    painterResource(if (visible) Res.drawable.ic_visibility_off else Res.drawable.ic_visibility),
+                                    contentDescription = stringResource(desc),
+                                )
+                            }
                         }
                     },
                     modifier = Modifier.fillMaxWidth().padding(top = 16.dp).focusRequester(focus),

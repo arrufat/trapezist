@@ -37,6 +37,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import io.arrufat.trapezist.Tooltip
+import io.arrufat.trapezist.TooltipPosition
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -259,12 +261,16 @@ fun OrganizePages(opened: Opened, page: Int, dark: Boolean, onDone: (Int) -> Uni
                 ),
                 navigationIcon = {
                     if (selected.isEmpty()) {
-                        IconButton(onClick = done, shapes = IconButtonDefaults.shapes()) {
-                            Icon(painterResource(Res.drawable.ic_arrow_back), contentDescription = stringResource(Res.string.done))
+                        Tooltip(Res.string.done, TooltipPosition.Below) {
+                            IconButton(onClick = done, shapes = IconButtonDefaults.shapes()) {
+                                Icon(painterResource(Res.drawable.ic_arrow_back), contentDescription = stringResource(Res.string.done))
+                            }
                         }
                     } else {
-                        IconButton(onClick = { selected.clear() }, shapes = IconButtonDefaults.shapes()) {
-                            Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.deselect_all))
+                        Tooltip(Res.string.deselect_all, TooltipPosition.Below) {
+                            IconButton(onClick = { selected.clear() }, shapes = IconButtonDefaults.shapes()) {
+                                Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.deselect_all))
+                            }
                         }
                     }
                 },
@@ -284,37 +290,45 @@ fun OrganizePages(opened: Opened, page: Int, dark: Boolean, onDone: (Int) -> Uni
                 },
                 actions = {
                     if (selected.size == items.size && items.isNotEmpty()) {
-                        IconButton(onClick = { selected.clear() }, shapes = IconButtonDefaults.shapes()) {
-                            Icon(painterResource(Res.drawable.ic_deselect), contentDescription = stringResource(Res.string.deselect_all))
+                        Tooltip(Res.string.deselect_all, TooltipPosition.Below) {
+                            IconButton(onClick = { selected.clear() }, shapes = IconButtonDefaults.shapes()) {
+                                Icon(painterResource(Res.drawable.ic_deselect), contentDescription = stringResource(Res.string.deselect_all))
+                            }
                         }
                     } else {
-                        IconButton(onClick = { selected.addAll(items.map { it.id }) }, shapes = IconButtonDefaults.shapes()) {
-                            Icon(painterResource(Res.drawable.ic_select_all), contentDescription = stringResource(Res.string.select_all))
+                        Tooltip(Res.string.select_all, TooltipPosition.Below) {
+                            IconButton(onClick = { selected.addAll(items.map { it.id }) }, shapes = IconButtonDefaults.shapes()) {
+                                Icon(painterResource(Res.drawable.ic_select_all), contentDescription = stringResource(Res.string.select_all))
+                            }
                         }
                     }
-                    IconButton(
-                        onClick = {
-                            act {
-                                edits.apply(document.undo())
-                                reset()
-                            }
-                        },
-                        enabled = edits.canUndo && !busy,
-                        shapes = IconButtonDefaults.shapes(),
-                    ) {
-                        Icon(painterResource(Res.drawable.ic_undo), contentDescription = stringResource(Res.string.undo))
+                    Tooltip(Res.string.undo, TooltipPosition.Below) {
+                        IconButton(
+                            onClick = {
+                                act {
+                                    edits.apply(document.undo())
+                                    reset()
+                                }
+                            },
+                            enabled = edits.canUndo && !busy,
+                            shapes = IconButtonDefaults.shapes(),
+                        ) {
+                            Icon(painterResource(Res.drawable.ic_undo), contentDescription = stringResource(Res.string.undo))
+                        }
                     }
-                    IconButton(
-                        onClick = {
-                            act {
-                                edits.apply(document.redo())
-                                reset()
-                            }
-                        },
-                        enabled = edits.canRedo && !busy,
-                        shapes = IconButtonDefaults.shapes(),
-                    ) {
-                        Icon(painterResource(Res.drawable.ic_redo), contentDescription = stringResource(Res.string.redo))
+                    Tooltip(Res.string.redo, TooltipPosition.Below) {
+                        IconButton(
+                            onClick = {
+                                act {
+                                    edits.apply(document.redo())
+                                    reset()
+                                }
+                            },
+                            enabled = edits.canRedo && !busy,
+                            shapes = IconButtonDefaults.shapes(),
+                        ) {
+                            Icon(painterResource(Res.drawable.ic_redo), contentDescription = stringResource(Res.string.redo))
+                        }
                     }
                 },
             )
@@ -386,82 +400,94 @@ fun OrganizePages(opened: Opened, page: Int, dark: Boolean, onDone: (Int) -> Uni
                     .align(Alignment.BottomCenter)
                     .padding(bottom = navBottom + FloatingToolbarDefaults.ScreenOffset),
                 floatingActionButton = {
-                    VibrantFloatingActionButton(onClick = { if (!busy) inserter() }) {
-                        Icon(painterResource(Res.drawable.ic_add), contentDescription = stringResource(Res.string.insert_pages))
+                    Tooltip(Res.string.insert_pages) {
+                        VibrantFloatingActionButton(onClick = { if (!busy) inserter() }) {
+                            Icon(painterResource(Res.drawable.ic_add), contentDescription = stringResource(Res.string.insert_pages))
+                        }
                     }
                 },
             ) {
-                IconButton(
-                    onClick = {
-                        val pages = selectedIndices()
-                        act {
-                            edits.apply(document.rotatePages(pages, -90))
-                            for (i in pages) items[i] = items[i].copy(size = document.pageSizes[i], turn = items[i].turn + 1)
-                        }
-                    },
-                    enabled = any,
-                    shapes = IconButtonDefaults.shapes(),
-                ) {
-                    Icon(painterResource(Res.drawable.ic_rotate_left), contentDescription = stringResource(Res.string.rotate_left))
+                Tooltip(Res.string.rotate_left) {
+                    IconButton(
+                        onClick = {
+                            val pages = selectedIndices()
+                            act {
+                                edits.apply(document.rotatePages(pages, -90))
+                                for (i in pages) items[i] = items[i].copy(size = document.pageSizes[i], turn = items[i].turn + 1)
+                            }
+                        },
+                        enabled = any,
+                        shapes = IconButtonDefaults.shapes(),
+                    ) {
+                        Icon(painterResource(Res.drawable.ic_rotate_left), contentDescription = stringResource(Res.string.rotate_left))
+                    }
                 }
-                IconButton(
-                    onClick = {
-                        val pages = selectedIndices()
-                        act {
-                            edits.apply(document.rotatePages(pages, 90))
-                            for (i in pages) items[i] = items[i].copy(size = document.pageSizes[i], turn = items[i].turn + 1)
-                        }
-                    },
-                    enabled = any,
-                    shapes = IconButtonDefaults.shapes(),
-                ) {
-                    Icon(painterResource(Res.drawable.ic_rotate_right), contentDescription = stringResource(Res.string.rotate_right))
+                Tooltip(Res.string.rotate_right) {
+                    IconButton(
+                        onClick = {
+                            val pages = selectedIndices()
+                            act {
+                                edits.apply(document.rotatePages(pages, 90))
+                                for (i in pages) items[i] = items[i].copy(size = document.pageSizes[i], turn = items[i].turn + 1)
+                            }
+                        },
+                        enabled = any,
+                        shapes = IconButtonDefaults.shapes(),
+                    ) {
+                        Icon(painterResource(Res.drawable.ic_rotate_right), contentDescription = stringResource(Res.string.rotate_right))
+                    }
                 }
-                IconButton(
-                    onClick = {
-                        val pages = selectedIndices()
-                        val gone = selected.toSet()
-                        act {
-                            edits.apply(document.deletePages(pages))
-                            items.removeAll { it.id in gone }
-                            selected.clear()
-                        }
-                    },
-                    // A PDF keeps one page at least
-                    enabled = any && selected.size < items.size,
-                    shapes = IconButtonDefaults.shapes(),
-                ) {
-                    Icon(painterResource(Res.drawable.ic_delete), contentDescription = stringResource(Res.string.delete_pages))
+                Tooltip(Res.string.delete_pages) {
+                    IconButton(
+                        onClick = {
+                            val pages = selectedIndices()
+                            val gone = selected.toSet()
+                            act {
+                                edits.apply(document.deletePages(pages))
+                                items.removeAll { it.id in gone }
+                                selected.clear()
+                            }
+                        },
+                        // A PDF keeps one page at least
+                        enabled = any && selected.size < items.size,
+                        shapes = IconButtonDefaults.shapes(),
+                    ) {
+                        Icon(painterResource(Res.drawable.ic_delete), contentDescription = stringResource(Res.string.delete_pages))
+                    }
                 }
-                IconButton(
-                    onClick = {
-                        val indices = selectedIndices()
-                        val at = indices.maxOrNull()?.plus(1) ?: items.size
-                        val refIndex = indices.lastOrNull() ?: page.coerceIn(0, (items.size - 1).coerceAtLeast(0))
-                        val refSize = items.getOrNull(refIndex)?.size ?: Size(595.28f, 841.89f)
-                        act {
-                            edits.apply(document.insertBlankPage(at, refSize.width, refSize.height))
-                            val added = PageItem(ids.next(), document.pageSizes[at])
-                            items.add(at, added)
-                            selected.clear()
-                            selected.add(added.id)
-                            grid.animateScrollToItem(at)
-                        }
-                    },
-                    enabled = !busy,
-                    shapes = IconButtonDefaults.shapes(),
-                ) {
-                    Icon(painterResource(Res.drawable.ic_note_add), contentDescription = stringResource(Res.string.insert_blank_page))
+                Tooltip(Res.string.insert_blank_page) {
+                    IconButton(
+                        onClick = {
+                            val indices = selectedIndices()
+                            val at = indices.maxOrNull()?.plus(1) ?: items.size
+                            val refIndex = indices.lastOrNull() ?: page.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+                            val refSize = items.getOrNull(refIndex)?.size ?: Size(595.28f, 841.89f)
+                            act {
+                                edits.apply(document.insertBlankPage(at, refSize.width, refSize.height))
+                                val added = PageItem(ids.next(), document.pageSizes[at])
+                                items.add(at, added)
+                                selected.clear()
+                                selected.add(added.id)
+                                grid.animateScrollToItem(at)
+                            }
+                        },
+                        enabled = !busy,
+                        shapes = IconButtonDefaults.shapes(),
+                    ) {
+                        Icon(painterResource(Res.drawable.ic_note_add), contentDescription = stringResource(Res.string.insert_blank_page))
+                    }
                 }
-                IconButton(
-                    onClick = {
-                        extracting = selectedIndices()
-                        extractor("$extractName.pdf")
-                    },
-                    enabled = any,
-                    shapes = IconButtonDefaults.shapes(),
-                ) {
-                    Icon(painterResource(Res.drawable.ic_file_export), contentDescription = stringResource(Res.string.extract_pages))
+                Tooltip(Res.string.extract_pages) {
+                    IconButton(
+                        onClick = {
+                            extracting = selectedIndices()
+                            extractor("$extractName.pdf")
+                        },
+                        enabled = any,
+                        shapes = IconButtonDefaults.shapes(),
+                    ) {
+                        Icon(painterResource(Res.drawable.ic_file_export), contentDescription = stringResource(Res.string.extract_pages))
+                    }
                 }
             }
         }

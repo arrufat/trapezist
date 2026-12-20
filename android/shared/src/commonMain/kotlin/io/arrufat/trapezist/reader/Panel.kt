@@ -71,6 +71,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import io.arrufat.trapezist.Tooltip
+import io.arrufat.trapezist.TooltipPosition
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
@@ -177,8 +179,10 @@ internal fun PanelPane(
         Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Start))) {
             Row(Modifier.fillMaxWidth().padding(end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Tabs(content, tab, onTab, Modifier.weight(1f))
-                IconButton(onClick = onClose, shapes = IconButtonDefaults.shapes()) {
-                    Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.close))
+                Tooltip(Res.string.close, TooltipPosition.Below) {
+                    IconButton(onClick = onClose, shapes = IconButtonDefaults.shapes()) {
+                        Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.close))
+                    }
                 }
             }
             Body(content, tab, onJump, onResult, onAnnot, Modifier.weight(1f))
@@ -371,17 +375,19 @@ private fun Thumbnail(content: PanelContent, page: Int, current: Boolean, onClic
             )
             if (pageMenu != null) {
                 Box {
-                    IconButton(
-                        onClick = { menuOpen = true },
-                        shapes = IconButtonDefaults.shapes(),
-                        modifier = Modifier.size(28.dp),
-                    ) {
-                        Icon(
-                            painterResource(Res.drawable.ic_more_vert),
-                            contentDescription = stringResource(Res.string.page_options),
-                            modifier = Modifier.size(16.dp),
-                            tint = colors.onSurfaceVariant,
-                        )
+                    Tooltip(Res.string.page_options, enabled = !menuOpen) {
+                        IconButton(
+                            onClick = { menuOpen = true },
+                            shapes = IconButtonDefaults.shapes(),
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Icon(
+                                painterResource(Res.drawable.ic_more_vert),
+                                contentDescription = stringResource(Res.string.page_options),
+                                modifier = Modifier.size(16.dp),
+                                tint = colors.onSurfaceVariant,
+                            )
+                        }
                     }
                     ThumbnailContextMenu(
                         expanded = menuOpen,
@@ -745,12 +751,15 @@ private fun Entry(
         if (bookmarks != null) Box { BookmarkMenu(index, bookmarks, menu, onDismiss = { menu = false }) }
         if (branch) {
             val turn = animateFloatAsState(if (isOpen) 90f else 0f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "chevron")
-            IconButton(onClick = onToggle, shapes = IconButtonDefaults.shapes()) {
-                Icon(
-                    painterResource(Res.drawable.ic_chevron_right),
-                    contentDescription = stringResource(if (isOpen) Res.string.collapse else Res.string.expand),
-                    modifier = Modifier.graphicsLayer { rotationZ = turn.value },
-                )
+            val toggleDesc = if (isOpen) Res.string.collapse else Res.string.expand
+            Tooltip(toggleDesc) {
+                IconButton(onClick = onToggle, shapes = IconButtonDefaults.shapes()) {
+                    Icon(
+                        painterResource(Res.drawable.ic_chevron_right),
+                        contentDescription = stringResource(toggleDesc),
+                        modifier = Modifier.graphicsLayer { rotationZ = turn.value },
+                    )
+                }
             }
         } else {
             Spacer(Modifier.size(48.dp))

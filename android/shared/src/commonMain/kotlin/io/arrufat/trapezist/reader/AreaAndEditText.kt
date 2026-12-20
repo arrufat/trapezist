@@ -28,6 +28,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import io.arrufat.trapezist.Tooltip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -111,8 +112,10 @@ internal fun BoxScope.AreaSelectionOverlay(
         if (isPdf) FloatingAction(Res.string.redact_area, Res.drawable.ic_redact, onRedact)
         if (onCopyTable != null) FloatingAction(Res.string.copy_table, Res.drawable.ic_table, onCopyTable)
         if (onSaveTableCsv != null) FloatingAction(Res.string.save_csv, Res.drawable.ic_download, onSaveTableCsv)
-        IconButton(onClick = onDismiss, shapes = IconButtonDefaults.shapes()) {
-            Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.close))
+        Tooltip(Res.string.close) {
+            IconButton(onClick = onDismiss, shapes = IconButtonDefaults.shapes()) {
+                Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.close))
+            }
         }
     }
 }
@@ -275,8 +278,10 @@ internal fun BoxScope.ImageActionOverlay(
     ) {
         if (onCopyImage != null) FloatingAction(Res.string.copy_image, Res.drawable.ic_content_copy, onCopyImage)
         FloatingAction(Res.string.save_image, Res.drawable.ic_download, onSaveImage)
-        IconButton(onClick = onDismiss, shapes = IconButtonDefaults.shapes()) {
-            Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.close))
+        Tooltip(Res.string.close) {
+            IconButton(onClick = onDismiss, shapes = IconButtonDefaults.shapes()) {
+                Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.close))
+            }
         }
     }
 }

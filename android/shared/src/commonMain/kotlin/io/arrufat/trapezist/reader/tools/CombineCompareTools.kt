@@ -30,6 +30,7 @@ import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
+import io.arrufat.trapezist.Tooltip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -149,32 +150,38 @@ internal fun MergePdfsToolView(
                 supportingContent = supporting?.let { s -> { Text(s) } },
                 trailingContent = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = {
-                                val moved = items.removeAt(index)
-                                items.add(index - 1, moved)
-                            },
-                            enabled = !running && index > 0,
-                            shapes = IconButtonDefaults.shapes(),
-                        ) {
-                            Icon(painterResource(Res.drawable.ic_keyboard_arrow_up), contentDescription = stringResource(Res.string.move_up))
+                        Tooltip(Res.string.move_up) {
+                            IconButton(
+                                onClick = {
+                                    val moved = items.removeAt(index)
+                                    items.add(index - 1, moved)
+                                },
+                                enabled = !running && index > 0,
+                                shapes = IconButtonDefaults.shapes(),
+                            ) {
+                                Icon(painterResource(Res.drawable.ic_keyboard_arrow_up), contentDescription = stringResource(Res.string.move_up))
+                            }
                         }
-                        IconButton(
-                            onClick = {
-                                val moved = items.removeAt(index)
-                                items.add(index + 1, moved)
-                            },
-                            enabled = !running && index < items.lastIndex,
-                            shapes = IconButtonDefaults.shapes(),
-                        ) {
-                            Icon(painterResource(Res.drawable.ic_keyboard_arrow_down), contentDescription = stringResource(Res.string.move_down))
+                        Tooltip(Res.string.move_down) {
+                            IconButton(
+                                onClick = {
+                                    val moved = items.removeAt(index)
+                                    items.add(index + 1, moved)
+                                },
+                                enabled = !running && index < items.lastIndex,
+                                shapes = IconButtonDefaults.shapes(),
+                            ) {
+                                Icon(painterResource(Res.drawable.ic_keyboard_arrow_down), contentDescription = stringResource(Res.string.move_down))
+                            }
                         }
-                        IconButton(
-                            onClick = { items.removeAt(index) },
-                            enabled = !running && items.size > 1,
-                            shapes = IconButtonDefaults.shapes(),
-                        ) {
-                            Icon(painterResource(Res.drawable.ic_delete), contentDescription = stringResource(Res.string.merge_remove_file))
+                        Tooltip(Res.string.merge_remove_file) {
+                            IconButton(
+                                onClick = { items.removeAt(index) },
+                                enabled = !running && items.size > 1,
+                                shapes = IconButtonDefaults.shapes(),
+                            ) {
+                                Icon(painterResource(Res.drawable.ic_delete), contentDescription = stringResource(Res.string.merge_remove_file))
+                            }
                         }
                     }
                 },
@@ -362,18 +369,20 @@ internal fun CompareFilesToolView(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
         )
-        IconButton(
-            onClick = {
-                val tmp = oldSide
-                oldSide = newSide
-                newSide = tmp
-                result = null
-                analysisError = null
-            },
-            enabled = !running && (oldSide != null || newSide != null),
-            shapes = IconButtonDefaults.shapes(),
-        ) {
-            Icon(painterResource(Res.drawable.ic_swap_horiz), contentDescription = stringResource(Res.string.compare_swap))
+        Tooltip(Res.string.compare_swap) {
+            IconButton(
+                onClick = {
+                    val tmp = oldSide
+                    oldSide = newSide
+                    newSide = tmp
+                    result = null
+                    analysisError = null
+                },
+                enabled = !running && (oldSide != null || newSide != null),
+                shapes = IconButtonDefaults.shapes(),
+            ) {
+                Icon(painterResource(Res.drawable.ic_swap_horiz), contentDescription = stringResource(Res.string.compare_swap))
+            }
         }
     }
 

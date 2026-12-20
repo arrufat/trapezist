@@ -56,6 +56,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
+import io.arrufat.trapezist.Tooltip
+import io.arrufat.trapezist.TooltipPosition
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -237,22 +239,25 @@ fun Home(
     val title: @Composable () -> Unit = { Text(stringResource(Res.string.app_name)) }
     val subtitle: @Composable () -> Unit = { Text(stringResource(Res.string.recent)) }
     val actions: @Composable RowScope.() -> Unit = {
-        IconButton(onClick = { searching = true }, shapes = IconButtonDefaults.shapes()) {
-            Icon(painterResource(Res.drawable.ic_search), contentDescription = stringResource(Res.string.search_recents))
+        Tooltip(Res.string.search_recents, TooltipPosition.Below) {
+            IconButton(onClick = { searching = true }, shapes = IconButtonDefaults.shapes()) {
+                Icon(painterResource(Res.drawable.ic_search), contentDescription = stringResource(Res.string.search_recents))
+            }
         }
-        IconButton(
-            onClick = {
-                val next = if (settings.homeLayout == HomeLayout.Covers) HomeLayout.List else HomeLayout.Covers
-                onSettings { it.copy(homeLayout = next) }
-            },
-            shapes = IconButtonDefaults.shapes(),
-        ) {
-            Icon(
-                painterResource(if (settings.homeLayout == HomeLayout.Covers) Res.drawable.ic_list else Res.drawable.ic_grid_view),
-                contentDescription = stringResource(
-                    if (settings.homeLayout == HomeLayout.Covers) Res.string.home_layout_list else Res.string.home_layout_covers,
-                ),
-            )
+        val layoutDesc = if (settings.homeLayout == HomeLayout.Covers) Res.string.home_layout_list else Res.string.home_layout_covers
+        Tooltip(layoutDesc, TooltipPosition.Below) {
+            IconButton(
+                onClick = {
+                    val next = if (settings.homeLayout == HomeLayout.Covers) HomeLayout.List else HomeLayout.Covers
+                    onSettings { it.copy(homeLayout = next) }
+                },
+                shapes = IconButtonDefaults.shapes(),
+            ) {
+                Icon(
+                    painterResource(if (settings.homeLayout == HomeLayout.Covers) Res.drawable.ic_list else Res.drawable.ic_grid_view),
+                    contentDescription = stringResource(layoutDesc),
+                )
+            }
         }
         HomeMenu(
             layout = settings.homeLayout,
@@ -463,8 +468,10 @@ private fun HomeMenu(
     var g = 0
 
     Box {
-        IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
-            Icon(painterResource(Res.drawable.ic_more_vert), contentDescription = stringResource(Res.string.more_options))
+        Tooltip(Res.string.more_options, TooltipPosition.Below, enabled = !menu) {
+            IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
+                Icon(painterResource(Res.drawable.ic_more_vert), contentDescription = stringResource(Res.string.more_options))
+            }
         }
         DropdownMenuPopup(expanded = menu, onDismissRequest = { menu = false }) {
             // Group 0: Layout (Covers / List)
@@ -591,8 +598,10 @@ private fun RecentSearch(
                 Modifier.fillMaxWidth().heightIn(min = 64.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onClose, shapes = IconButtonDefaults.shapes(), modifier = Modifier.padding(start = 4.dp)) {
-                    Icon(painterResource(Res.drawable.ic_arrow_back), contentDescription = stringResource(Res.string.close_search))
+                Tooltip(Res.string.close_search, TooltipPosition.Below) {
+                    IconButton(onClick = onClose, shapes = IconButtonDefaults.shapes(), modifier = Modifier.padding(start = 4.dp)) {
+                        Icon(painterResource(Res.drawable.ic_arrow_back), contentDescription = stringResource(Res.string.close_search))
+                    }
                 }
                 TextField(
                     value = query,
@@ -626,8 +635,10 @@ private fun RecentSearch(
 private fun SearchOptionsMenu(options: SearchOptions, onOptions: (SearchOptions) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Box(Modifier.padding(end = 4.dp)) {
-        IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
-            Icon(painterResource(Res.drawable.ic_tune), contentDescription = stringResource(Res.string.search_options))
+        Tooltip(Res.string.search_options, TooltipPosition.Below, enabled = !menu) {
+            IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
+                Icon(painterResource(Res.drawable.ic_tune), contentDescription = stringResource(Res.string.search_options))
+            }
         }
         SearchOptionsPopup(
             expanded = menu,
@@ -740,8 +751,10 @@ private fun RecentCard(recent: Recent, found: Found?, onClick: () -> Unit, onFor
                         modifier = Modifier.weight(1f),
                     )
                     Box {
-                        IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
-                            Icon(painterResource(Res.drawable.ic_more_vert), contentDescription = stringResource(Res.string.more))
+                        Tooltip(Res.string.more, enabled = !menu) {
+                            IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
+                                Icon(painterResource(Res.drawable.ic_more_vert), contentDescription = stringResource(Res.string.more))
+                            }
                         }
                         RecentOverflowMenu(expanded = menu, onDismiss = { menu = false }, onForget = onForget)
                     }
@@ -798,8 +811,10 @@ private fun RecentListRow(recent: Recent, found: Found?, onClick: () -> Unit, on
                 )
             }
             Box {
-                IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
-                    Icon(painterResource(Res.drawable.ic_more_vert), contentDescription = stringResource(Res.string.more))
+                Tooltip(Res.string.more, enabled = !menu) {
+                    IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
+                        Icon(painterResource(Res.drawable.ic_more_vert), contentDescription = stringResource(Res.string.more))
+                    }
                 }
                 RecentOverflowMenu(expanded = menu, onDismiss = { menu = false }, onForget = onForget)
             }
