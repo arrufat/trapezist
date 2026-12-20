@@ -71,6 +71,8 @@ pub fn engineAvailable() bool {
 fn probeEngine() bool {
     const fz = mc.fz_new_context_imp(null, null, 1, mupdf.version) orelse return false;
     defer mc.fz_drop_context(fz);
+    // Dropping the unread OCR device drops its inner device unclosed, which MuPDF warns of
+    mc.fz_set_warning_callback(fz, mupdf.Ctx.quiet, null);
     const target = mupdf.call(fz, .fz_new_device_of_size, .{@as(c_int, @sizeOf(mc.fz_device))}) catch return false;
     defer mc.fz_drop_device(fz, target);
     const area: Rect = .{ .x0 = 0, .y0 = 0, .x1 = 1, .y1 = 1 };

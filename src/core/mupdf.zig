@@ -473,7 +473,8 @@ pub const Ctx = struct {
 
     const gpa = std.heap.c_allocator;
 
-    fn quiet(_: ?*anyopaque, _: [*c]const u8) callconv(.c) void {}
+    /// A warning and error callback that drops the message
+    pub fn quiet(_: ?*anyopaque, _: [*c]const u8) callconv(.c) void {}
 
     fn wrap(fz: *Context, locks: ?*Locks) ?*Ctx {
         const ctx = gpa.create(Ctx) catch return null;
