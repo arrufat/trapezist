@@ -16,10 +16,11 @@ pub const Fetch = *const fn (io: std.Io, allocator: Allocator, url: []const u8, 
 /// details are far smaller
 pub const max_bytes: usize = 16 * 1024 * 1024;
 
-/// Tracks download progress across a worker thread and UI polling thread
+/// Tracks download progress across a worker thread and UI polling thread, in bytes; usize
+/// so 32-bit builds (wasm) have atomics for it, answers being capped far below 4 GiB
 pub const Progress = struct {
-    received: std.atomic.Value(u64) = .init(0),
-    total: std.atomic.Value(u64) = .init(0),
+    received: std.atomic.Value(usize) = .init(0),
+    total: std.atomic.Value(usize) = .init(0),
 };
 
 /// Collects a response, failing once it passes `limit`
@@ -108,7 +109,7 @@ pub fn fetchToLimitWithProgress(io: std.Io, allocator: Allocator, url: []const u
     var redirect_buf: [8 * 1024]u8 = undefined;
     var response = try req.receiveHead(&redirect_buf);
     if (response.head.status != .ok) return error.HttpFailed;
-    if (response.head.content_length) |len| progress.?.total.store(len, .release);
+    if (response.head.content_length) |len| progress.?.total.store(std.math.cast(usize, len) orelse std.math.maxInt(usize), .release);
 
     var transfer_buf: [16 * 1024]u8 = undefined;
     const reader = response.reader(&transfer_buf);

@@ -127,6 +127,37 @@ test('saves to memory, whole or appended, and opens the result', () => {
     core.close(again.handle);
 });
 
+test('lists a certificate signature unchecked, and removes it', () => {
+    // One blank page signed by a self-signed "Test Signer", from the native C API tests
+    const bytes = new Uint8Array(fs.readFileSync(new URL('./fixtures/signed.pdf', import.meta.url)));
+    const doc = core.open(bytes.slice(), 'signed.pdf');
+    try {
+        const listed = core.listSignatures(doc.handle);
+        assert.equal(listed.length, 1);
+        const [sig] = listed;
+        assert.equal(sig.signer, 'Test Signer');
+        assert.equal(sig.reason, 'Approval');
+        assert.equal(sig.page, 0);
+        assert.ok(sig.date > 0);
+        assert.equal(sig.verdict, 0); // TPZ_SIG_UNCHECKED
+        assert.equal(sig.severity, 0); // TPZ_SIG_SEVERITY_NONE
+        assert.equal(sig.changed, 1); // TPZ_SIG_CHANGE_UNCHANGED
+        assert.ok(sig.removable);
+        // Signing isn't built in: "checked" ones read the same, not verified
+        assert.equal(core.signingAvailable(), false);
+        assert.deepEqual(core.signatures(doc.handle), listed);
+    } finally {
+        core.close(doc.handle);
+    }
+    const unsigned = core.open(core.removeLatestSignatureMemory(bytes), 'unsigned.pdf');
+    try {
+        assert.equal(unsigned.pageCount, 1);
+        assert.deepEqual(core.listSignatures(unsigned.handle), []);
+    } finally {
+        core.close(unsigned.handle);
+    }
+});
+
 test('signs from an image\'s bytes, undoes, redoes and keeps it saved', () => {
     // 200 by 100 pixels of black, as a PNM file
     const header = new TextEncoder().encode('P6\n200 100\n255\n');

@@ -1548,19 +1548,13 @@ pub const Signature = struct {
 /// Free with `freeSignatures`. Checking reads all the file each covers: `listSignatures`,
 /// then `checkedSignaturesOf` on another thread, keep that off a UI's.
 pub fn signatures(self: *Document, allocator: Allocator) ![]Signature {
-    if (comptime signatures_hidden) return &.{};
     return self.readSignatures(allocator, .{});
 }
 
 /// As `signatures`, none checked
 pub fn listSignatures(self: *Document, allocator: Allocator) ![]Signature {
-    if (comptime signatures_hidden) return &.{};
     return self.readSignatures(allocator, null);
 }
-
-/// None in 32-bit builds that can't check, where `signing.CheckOptions` doesn't build: it
-/// takes in the network
-const signatures_hidden = !signing.available and @sizeOf(usize) < 8;
 
 /// Null for none checked; the file's own DSS is read for `checking.stored`
 fn readSignatures(self: *Document, allocator: Allocator, checking: ?signing.CheckOptions) ![]Signature {
@@ -1579,7 +1573,6 @@ pub fn checkedSignaturesOf(allocator: Allocator, io: Io, path_z: [:0]const u8, p
 
 /// As `checkedSignaturesOf`, never asking issuers online
 pub fn offlineCheckedSignaturesOf(allocator: Allocator, io: Io, path_z: [:0]const u8, password_z: ?[:0]const u8) ![]Signature {
-    if (comptime signatures_hidden) return &.{};
     return checkSignaturesOf(allocator, io, path_z, password_z, .{});
 }
 
