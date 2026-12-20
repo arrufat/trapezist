@@ -430,6 +430,11 @@ test('extended M1 APIs: capabilities, numbering, polygon, caret, forms, attachme
     assert.equal(core.isUnrestrictedMemory(v1), true);
     const cmp = core.compareAnalyzeMemory(v1, null, v2, null);
     assert.ok(cmp.replaced >= 1 && cmp.changes.length >= 1);
-    const report = core.compareReportMemory(v1, null, 'v1.pdf', v2, null, 'v2.pdf');
-    assert.ok(report.length > 0);
+    try {
+        const report = core.comparisonReportMemory(cmp.handle, 'v1.pdf', 'v2.pdf');
+        assert.ok(report.length > 0);
+        assert.equal(core.memoryPageCount(report), core.memoryPageCount(core.comparisonReportMemory(cmp.handle, 'v1.pdf', 'v2.pdf')));
+    } finally {
+        core.freeComparison(cmp.handle);
+    }
 });

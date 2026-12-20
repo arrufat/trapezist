@@ -2573,30 +2573,87 @@ fn packComparison(comparison: *const Document.Files.Comparison, out: *?*CompareR
     return .ok;
 }
 
+/// A copy of one version that a comparison keeps to write its report from: its path, or its
+/// bytes
+const Held = struct {
+    data: [:0]u8,
+    password: ?[:0]u8,
+
+    fn init(data: []const u8, password: ?[:0]const u8) std.mem.Allocator.Error!Held {
+        const d = try allocator.dupeSentinel(u8, data, 0);
+        errdefer allocator.free(d);
+        return .{ .data = d, .password = if (password) |p| try allocator.dupeSentinel(u8, p, 0) else null };
+    }
+
+    fn deinit(self: Held) void {
+        allocator.free(self.data);
+        if (self.password) |p| {
+            std.crypto.secureZero(u8, p);
+            allocator.free(p);
+        }
+    }
+};
+
+/// Two PDFs compared, kept to write a report of without comparing them again. Mirrors the
+/// opaque `tpz_comparison`.
+pub const Comparison = struct {
+    analysis: Document.Files.Comparison,
+    /// Whether `sides` hold bytes rather than paths
+    in_memory: bool,
+    sides: [2]Held,
+
+    fn source(self: *const Comparison, i: usize) Document.Files.Source {
+        return .{ .path = self.sides[i].data, .password = self.sides[i].password };
+    }
+
+    fn memorySource(self: *const Comparison, i: usize) Document.Files.MemorySource {
+        return .{ .bytes = self.sides[i].data, .password = self.sides[i].password };
+    }
+};
+
+/// Compares `sides`, paths or bytes as `in_memory` says, into `out`, which takes them
+fn analyzeHeld(in_memory: bool, sides: [2]Held, out: *?*Comparison, buf: []u8) Status {
+    var taken = false;
+    defer if (!taken) for (sides) |s| s.deinit();
+    const self = allocator.create(Comparison) catch return .out_of_memory;
+    self.in_memory = in_memory;
+    self.sides = sides;
+    const ctx = Document.Files.newContext(io()) orelse {
+        allocator.destroy(self);
+        return .out_of_memory;
+    };
+    defer ctx.deinit();
+    self.analysis = (if (in_memory)
+        Document.Files.analyzeMemory(allocator, io(), ctx, self.memorySource(0), self.memorySource(1), null)
+    else
+        Document.Files.analyze(allocator, io(), ctx, self.source(0), self.source(1), null)) catch |e| {
+        allocator.destroy(self);
+        return compareErr(e, ctx, buf);
+    };
+    taken = true;
+    out.* = self;
+    return .ok;
+}
+
 pub export fn tpz_compare_analyze(
     old_path: ?[*:0]const u8,
     old_password: ?[*:0]const u8,
     new_path: ?[*:0]const u8,
     new_password: ?[*:0]const u8,
-    out: *?*CompareResult,
+    out: *?*Comparison,
     err: ?[*]u8,
     err_len: usize,
 ) Status {
     out.* = null;
     const buf = errBuf(err, err_len);
-    const old_s: Document.Files.Source = .{
-        .path = std.mem.span(old_path orelse return .invalid_argument),
-        .password = optSpan(old_password),
+    const op = std.mem.span(old_path orelse return .invalid_argument);
+    const np = std.mem.span(new_path orelse return .invalid_argument);
+    const old = Held.init(op, optSpan(old_password)) catch return .out_of_memory;
+    const new = Held.init(np, optSpan(new_password)) catch {
+        old.deinit();
+        return .out_of_memory;
     };
-    const new_s: Document.Files.Source = .{
-        .path = std.mem.span(new_path orelse return .invalid_argument),
-        .password = optSpan(new_password),
-    };
-    const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
-    defer ctx.deinit();
-    var comparison = Document.Files.analyze(allocator, io(), ctx, old_s, new_s, null) catch |e| return compareErr(e, ctx, buf);
-    defer comparison.deinit();
-    return packComparison(&comparison, out);
+    return analyzeHeld(false, .{ old, new }, out, buf);
 }
 
 pub export fn tpz_compare_analyze_memory(
@@ -2606,7 +2663,7 @@ pub export fn tpz_compare_analyze_memory(
     new_data: ?[*]const u8,
     new_len: usize,
     new_password: ?[*:0]const u8,
-    out: *?*CompareResult,
+    out: *?*Comparison,
     err: ?[*]u8,
     err_len: usize,
 ) Status {
@@ -2615,58 +2672,41 @@ pub export fn tpz_compare_analyze_memory(
     const od = old_data orelse return .invalid_argument;
     const nd = new_data orelse return .invalid_argument;
     if (old_len == 0 or new_len == 0) return .invalid_argument;
-    const old_s: Document.Files.MemorySource = .{
-        .bytes = od[0..old_len],
-        .password = optSpan(old_password),
+    const old = Held.init(od[0..old_len], optSpan(old_password)) catch return .out_of_memory;
+    const new = Held.init(nd[0..new_len], optSpan(new_password)) catch {
+        old.deinit();
+        return .out_of_memory;
     };
-    const new_s: Document.Files.MemorySource = .{
-        .bytes = nd[0..new_len],
-        .password = optSpan(new_password),
-    };
-    const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
-    defer ctx.deinit();
-    var comparison = Document.Files.analyzeMemory(allocator, io(), ctx, old_s, new_s, null) catch |e| return compareErr(e, ctx, buf);
-    defer comparison.deinit();
-    return packComparison(&comparison, out);
+    return analyzeHeld(true, .{ old, new }, out, buf);
 }
 
-pub export fn tpz_compare_report(
-    old_path: ?[*:0]const u8,
-    old_password: ?[*:0]const u8,
-    new_path: ?[*:0]const u8,
-    new_password: ?[*:0]const u8,
-    dst: ?[*:0]const u8,
-    err: ?[*]u8,
-    err_len: usize,
-) Status {
+pub export fn tpz_comparison_result(cmp: ?*const Comparison, out: *?*CompareResult) Status {
+    out.* = null;
+    const c = cmp orelse return .invalid_argument;
+    return packComparison(&c.analysis, out);
+}
+
+/// No report of identical texts
+fn identicalErr(buf: []u8) Status {
+    setErr(buf, "The documents have identical text");
+    return .invalid_argument;
+}
+
+pub export fn tpz_comparison_write_report(cmp: ?*const Comparison, dst: ?[*:0]const u8, err: ?[*]u8, err_len: usize) Status {
     const buf = errBuf(err, err_len);
-    const old_s: Document.Files.Source = .{
-        .path = std.mem.span(old_path orelse return .invalid_argument),
-        .password = optSpan(old_password),
-    };
-    const new_s: Document.Files.Source = .{
-        .path = std.mem.span(new_path orelse return .invalid_argument),
-        .password = optSpan(new_password),
-    };
+    const c = cmp orelse return .invalid_argument;
+    if (c.in_memory) return .invalid_argument;
     const d = std.mem.span(dst orelse return .invalid_argument);
+    if (c.analysis.summary().identical()) return identicalErr(buf);
     const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
     defer ctx.deinit();
-    const summary = Document.Files.compare(io(), ctx, old_s, new_s, d, .{}, null) catch |e| return compareErr(e, ctx, buf);
-    if (summary.identical()) {
-        setErr(buf, "The documents have identical text");
-        return .invalid_argument;
-    }
+    c.analysis.writeReport(io(), ctx, c.source(0), c.source(1), d, .{}, null) catch |e| return compareErr(e, ctx, buf);
     return .ok;
 }
 
-pub export fn tpz_compare_report_memory(
-    old_data: ?[*]const u8,
-    old_len: usize,
-    old_password: ?[*:0]const u8,
+pub export fn tpz_comparison_write_report_memory(
+    cmp: ?*const Comparison,
     old_name: ?[*:0]const u8,
-    new_data: ?[*]const u8,
-    new_len: usize,
-    new_password: ?[*:0]const u8,
     new_name: ?[*:0]const u8,
     out: *?[*]u8,
     out_len: *usize,
@@ -2676,28 +2716,23 @@ pub export fn tpz_compare_report_memory(
     out.* = null;
     out_len.* = 0;
     const buf = errBuf(err, err_len);
-    const od = old_data orelse return .invalid_argument;
-    const nd = new_data orelse return .invalid_argument;
-    if (old_len == 0 or new_len == 0) return .invalid_argument;
-    const old_s: Document.Files.MemorySource = .{
-        .bytes = od[0..old_len],
-        .password = optSpan(old_password),
-    };
-    const new_s: Document.Files.MemorySource = .{
-        .bytes = nd[0..new_len],
-        .password = optSpan(new_password),
-    };
+    const c = cmp orelse return .invalid_argument;
+    if (!c.in_memory) return .invalid_argument;
+    if (c.analysis.summary().identical()) return identicalErr(buf);
     const oname: []const u8 = if (old_name) |n| std.mem.span(n) else "old.pdf";
     const nname: []const u8 = if (new_name) |n| std.mem.span(n) else "new.pdf";
     const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
     defer ctx.deinit();
-    const rep = Document.Files.compareMemory(io(), ctx, old_s, oname, new_s, nname, .{}, null) catch |e| return compareErr(e, ctx, buf);
-    const bytes = rep.bytes orelse {
-        setErr(buf, "The documents have identical text");
-        return .invalid_argument;
-    };
+    const bytes = c.analysis.writeReportToMemory(ctx, c.memorySource(0), oname, c.memorySource(1), nname, .{}, null) catch |e| return compareErr(e, ctx, buf);
     setBytesOut(bytes, out, out_len);
     return .ok;
+}
+
+pub export fn tpz_comparison_free(cmp: ?*Comparison) void {
+    const c = cmp orelse return;
+    c.analysis.deinit();
+    for (c.sides) |s| s.deinit();
+    allocator.destroy(c);
 }
 
 test "C API opens, measures, renders and saves a PDF" {
@@ -4094,24 +4129,39 @@ test "C API rewrite_ex, merge, split, export, compare, text edit" {
     defer tpz_free(mark_out);
     try std.testing.expect(mark_len > 0);
 
-    // Compare analyze & report (file + memory)
-    var cmp: ?*CompareResult = null;
+    // Compare analyze & report (file + memory), the report from the analysis
+    var cmp: ?*Comparison = null;
     try std.testing.expectEqual(Status.ok, tpz_compare_analyze(p1.ptr, null, p2.ptr, null, &cmp, &err, err.len));
-    defer tpz_free(cmp);
-    try std.testing.expect(cmp.?.replaced >= 1);
-    try std.testing.expect(cmp.?.change_count >= 1);
-    try std.testing.expectEqual(Status.ok, tpz_compare_report(p1.ptr, null, p2.ptr, null, report_path.ptr, &err, err.len));
+    defer tpz_comparison_free(cmp);
+    var cmp_res: ?*CompareResult = null;
+    try std.testing.expectEqual(Status.ok, tpz_comparison_result(cmp, &cmp_res));
+    defer tpz_free(cmp_res);
+    try std.testing.expect(cmp_res.?.replaced >= 1);
+    try std.testing.expect(cmp_res.?.change_count >= 1);
+    try std.testing.expectEqual(Status.ok, tpz_comparison_write_report(cmp, report_path.ptr, &err, err.len));
+    var wrong_len: usize = 0;
+    var wrong: ?[*]u8 = null;
+    try std.testing.expectEqual(Status.invalid_argument, tpz_comparison_write_report_memory(cmp, null, null, &wrong, &wrong_len, &err, err.len));
 
-    var cmp_mem: ?*CompareResult = null;
+    var cmp_mem: ?*Comparison = null;
     try std.testing.expectEqual(Status.ok, tpz_compare_analyze_memory(b1.ptr, b1.len, null, b2.ptr, b2.len, null, &cmp_mem, &err, err.len));
-    defer tpz_free(cmp_mem);
-    try std.testing.expectEqual(cmp.?.replaced, cmp_mem.?.replaced);
+    defer tpz_comparison_free(cmp_mem);
+    var cmp_mem_res: ?*CompareResult = null;
+    try std.testing.expectEqual(Status.ok, tpz_comparison_result(cmp_mem, &cmp_mem_res));
+    defer tpz_free(cmp_mem_res);
+    try std.testing.expectEqual(cmp_res.?.replaced, cmp_mem_res.?.replaced);
 
     var rep_mem: ?[*]u8 = null;
     var rep_len: usize = 0;
-    try std.testing.expectEqual(Status.ok, tpz_compare_report_memory(b1.ptr, b1.len, null, "v1.pdf", b2.ptr, b2.len, null, "v2.pdf", &rep_mem, &rep_len, &err, err.len));
+    try std.testing.expectEqual(Status.ok, tpz_comparison_write_report_memory(cmp_mem, "v1.pdf", "v2.pdf", &rep_mem, &rep_len, &err, err.len));
     defer tpz_free(rep_mem);
     try std.testing.expect(rep_len > 0);
+    // Written again from the same analysis
+    var rep_again: ?[*]u8 = null;
+    var rep_again_len: usize = 0;
+    try std.testing.expectEqual(Status.ok, tpz_comparison_write_report_memory(cmp_mem, "v1.pdf", "v2.pdf", &rep_again, &rep_again_len, &err, err.len));
+    defer tpz_free(rep_again);
+    try std.testing.expect(rep_again_len > 0);
 
     // Open doc: Export (text, html, png, svg) + Text block edit
     var doc: ?*Document = null;

@@ -33,6 +33,7 @@ import io.arrufat.trapezist.core.AttachmentInfo
 import io.arrufat.trapezist.core.BookmarkEdit
 import io.arrufat.trapezist.core.CompareResult
 import io.arrufat.trapezist.core.CompareSummary
+import io.arrufat.trapezist.core.Comparison
 import io.arrufat.trapezist.core.Copy
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.ExportFormat
@@ -333,7 +334,7 @@ class UiParityRenderTest {
             onExport = {},
             onMerge = {},
             onSplit = {},
-            onCompareAnalyze = { CompareResult(CompareSummary(0, 0, 0, 0, 0), emptyList()) },
+            onCompareAnalyze = { FakeComparison() },
             onCompareReport = {},
             onSign = {},
         )
@@ -482,6 +483,11 @@ class UiParityRenderTest {
 
     private class FakeCopy(name: String) : Copy(name) {
         override val key: String = "fake://$name"
+        override fun close() {}
+    }
+
+    private class FakeComparison : Comparison(CompareResult(CompareSummary(0, 0, 0, 0, 0), emptyList())) {
+        override suspend fun report(): Copy = FakeCopy("report")
         override fun close() {}
     }
 
@@ -634,9 +640,8 @@ class UiParityRenderTest {
             override val recolorAvailable: Boolean = true
             override suspend fun mergePdfs(copies: List<Copy>, passwords: List<String?>): Copy = FakeCopy("merged")
             override suspend fun splitPdf(copy: Copy, password: String?, mode: SplitMode): List<Pair<String, Copy>> = emptyList()
-            override suspend fun compareAnalyze(oldCopy: Copy, oldPassword: String?, newCopy: Copy, newPassword: String?): CompareResult =
-                CompareResult(CompareSummary(0, 0, 0, 0, 0), emptyList())
-            override suspend fun compareReport(oldCopy: Copy, oldPassword: String?, newCopy: Copy, newPassword: String?): Copy = FakeCopy("report")
+            override suspend fun compare(oldCopy: Copy, oldPassword: String?, newCopy: Copy, newPassword: String?, owned: List<Copy>): Comparison =
+                FakeComparison()
             override suspend fun signPdf(copy: Copy, password: String?, certBytes: ByteArray, certPassword: String, reason: String?, location: String?): Copy = FakeCopy("signed")
             override suspend fun removeLatestSignature(copy: Copy, password: String?): Copy = FakeCopy("unsigned")
         }

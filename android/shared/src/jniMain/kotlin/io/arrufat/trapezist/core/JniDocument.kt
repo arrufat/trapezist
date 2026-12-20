@@ -447,6 +447,49 @@ internal class FileCopy(val file: File, name: String) : Copy(name) {
     }
 }
 
+/**
+ * A comparison in the core, which reads its PDFs again by path for a report: [owned] stay
+ * until it's closed. Freed once closed and no report is being written.
+ */
+private class JniComparison(
+    private val handle: Long,
+    result: CompareResult,
+    private val owned: List<Copy>,
+    private val copies: File,
+) : Comparison(result) {
+    private var writing = 0
+    private var closed = false
+
+    override suspend fun report(): Copy = withContext(Dispatchers.IO) {
+        synchronized(this@JniComparison) {
+            if (closed) throw IOException("The comparison was closed")
+            writing++
+        }
+        try {
+            copies.mkdirs()
+            tempCopy(copies, "compare", ".pdf", "comparison") { Native.comparisonWriteReport(handle, it.path) }
+        } finally {
+            synchronized(this@JniComparison) {
+                writing--
+                if (closed && writing == 0) free()
+            }
+        }
+    }
+
+    override fun close() {
+        synchronized(this) {
+            if (closed) return
+            closed = true
+            if (writing == 0) free()
+        }
+    }
+
+    private fun free() {
+        Native.freeComparison(handle)
+        owned.forEach { it.close() }
+    }
+}
+
 /** A new file in [dir], named from [prefix] and [suffix], that [write] fills; deleted if that fails */
 internal inline fun tempCopy(dir: File?, prefix: String, suffix: String, name: String, write: (File) -> Unit): FileCopy {
     val file = File.createTempFile(prefix, suffix, dir)
@@ -502,17 +545,16 @@ internal abstract class JniDocuments(protected val copies: File) : Documents {
         results
     }
 
-    override suspend fun compareAnalyze(oldCopy: Copy, oldPassword: String?, newCopy: Copy, newPassword: String?): CompareResult =
+    override suspend fun compare(oldCopy: Copy, oldPassword: String?, newCopy: Copy, newPassword: String?, owned: List<Copy>): Comparison =
         withContext(Dispatchers.IO) {
-            Native.compareAnalyze((oldCopy as FileCopy).file.path, oldPassword, (newCopy as FileCopy).file.path, newPassword)
-        }
-
-    override suspend fun compareReport(oldCopy: Copy, oldPassword: String?, newCopy: Copy, newPassword: String?): Copy =
-        withContext(Dispatchers.IO) {
-            copies.mkdirs()
-            tempCopy(copies, "compare", ".pdf", "comparison") {
-                Native.compareReport((oldCopy as FileCopy).file.path, oldPassword, (newCopy as FileCopy).file.path, newPassword, it.path)
+            val handle = Native.compareAnalyze((oldCopy as FileCopy).file.path, oldPassword, (newCopy as FileCopy).file.path, newPassword)
+            val result = try {
+                Native.comparisonResult(handle)
+            } catch (e: Exception) {
+                Native.freeComparison(handle)
+                throw e
             }
+            JniComparison(handle, result, owned, copies)
         }
 
     override suspend fun signPdf(

@@ -12,6 +12,7 @@ import io.arrufat.trapezist.Stamp
 import io.arrufat.trapezist.core.CompareChange
 import io.arrufat.trapezist.core.CompareResult
 import io.arrufat.trapezist.core.CompareSummary
+import io.arrufat.trapezist.core.Comparison
 import io.arrufat.trapezist.core.Copy
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.SplitMode
@@ -232,37 +233,21 @@ private object WebDocuments : Documents {
         }
     }
 
-    override suspend fun compareAnalyze(oldCopy: Copy, oldPassword: String?, newCopy: Copy, newPassword: String?): CompareResult {
+    override suspend fun compare(oldCopy: Copy, oldPassword: String?, newCopy: Copy, newPassword: String?, owned: List<Copy>): Comparison {
         val bridge = Bridge.get()
+        val oldM = oldCopy as MemoryCopy
+        val newM = newCopy as MemoryCopy
         val res = call {
-            bridge.call(
-                "compareAnalyzeMemory",
-                jsArrayOf((oldCopy as MemoryCopy).bytes, oldPassword?.toJsString(), (newCopy as MemoryCopy).bytes, newPassword?.toJsString()),
-            )
+            bridge.call("compareAnalyzeMemory", jsArrayOf(oldM.bytes, oldPassword?.toJsString(), newM.bytes, newPassword?.toJsString()))
         }!!.unsafeCast<JsCompareResult>()
+        // The worker keeps its own copy of the bytes
+        owned.forEach { it.close() }
         val changes = List(res.changes.length) { i ->
             val c = res.changes[i]!!
             CompareChange(c.kind, c.oldPage, c.newPage, c.label, c.y.toFloat())
         }
-        return CompareResult(CompareSummary(res.inserted, res.deleted, res.replaced, res.pagesAdded, res.pagesRemoved), changes)
-    }
-
-    override suspend fun compareReport(oldCopy: Copy, oldPassword: String?, newCopy: Copy, newPassword: String?): Copy {
-        val bridge = Bridge.get()
-        val oldM = oldCopy as MemoryCopy
-        val newM = newCopy as MemoryCopy
-        val out = checkNotNull(
-            call {
-                bridge.call(
-                    "compareReportMemory",
-                    jsArrayOf(
-                        oldM.bytes, oldPassword?.toJsString(), oldM.fileName.toJsString(),
-                        newM.bytes, newPassword?.toJsString(), newM.fileName.toJsString(),
-                    ),
-                )
-            },
-        )
-        return MemoryCopy(out, "comparison.pdf", "comparison")
+        val result = CompareResult(CompareSummary(res.inserted, res.deleted, res.replaced, res.pagesAdded, res.pagesRemoved), changes)
+        return WebComparison(bridge, res.handle, result, oldM.fileName, newM.fileName)
     }
 
     override suspend fun signPdf(
@@ -291,12 +276,39 @@ private external interface JsCompareChange : JsAny {
 }
 
 private external interface JsCompareResult : JsAny {
+    val handle: JsNumber
     val inserted: Int
     val deleted: Int
     val replaced: Int
     val pagesAdded: Int
     val pagesRemoved: Int
     val changes: JsArray<JsCompareChange>
+}
+
+/** A comparison in the worker, which keeps the PDFs' bytes for a report until it's freed */
+private class WebComparison(
+    private val bridge: JsTrapezist,
+    private val handle: JsNumber,
+    result: CompareResult,
+    private val oldName: String,
+    private val newName: String,
+) : Comparison(result) {
+    private var closed = false
+
+    override suspend fun report(): Copy {
+        if (closed) throw IOException("The comparison was closed")
+        // Calls run in order in the worker, so a free sent meanwhile comes after this
+        val out = checkNotNull(
+            call { bridge.call("comparisonReportMemory", jsArrayOf(handle, oldName.toJsString(), newName.toJsString())) },
+        )
+        return MemoryCopy(out, "comparison.pdf", "comparison")
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        bridge.call("freeComparison", jsArrayOf(handle))
+    }
 }
 
 /** Kept for the page's life */

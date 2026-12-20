@@ -32,6 +32,7 @@ import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import io.arrufat.trapezist.Tooltip
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -47,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.Place
 import io.arrufat.trapezist.core.CompareChange
 import io.arrufat.trapezist.core.CompareResult
+import io.arrufat.trapezist.core.Comparison
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.SplitMode
 import io.arrufat.trapezist.reader.Choice
@@ -91,9 +93,7 @@ class CompareRequest(
     val new: CompareSide,
     val oldPassword: String? = null,
     val newPassword: String? = null,
-) {
-    val usesOpenDocument: Boolean get() = old is CompareSide.OpenDocument || new is CompareSide.OpenDocument
-}
+)
 
 /** Readable file label from a platform [Place] */
 internal fun placeDisplayName(place: Place): String {
@@ -309,8 +309,8 @@ internal fun SplitPdfToolView(
 internal fun CompareFilesToolView(
     document: Document,
     progress: ToolProgress?,
-    onAnalyze: suspend (CompareRequest) -> CompareResult,
-    onSaveReport: (CompareRequest) -> Unit,
+    onAnalyze: suspend (CompareRequest) -> Comparison,
+    onSaveReport: (Comparison) -> Unit,
     onJump: (page: Int, y: Float) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -324,18 +324,24 @@ internal fun CompareFilesToolView(
 
     var analyzing by remember { mutableStateOf(false) }
     var analysisError by remember { mutableStateOf<String?>(null) }
-    var result by remember { mutableStateOf<CompareResult?>(null) }
+    // Kept for a report while shown
+    var comparison by remember { mutableStateOf<Comparison?>(null) }
+    fun showing(shown: Comparison?) {
+        comparison?.close()
+        comparison = shown
+    }
+    DisposableEffect(Unit) { onDispose { comparison?.close() } }
 
     val running = analyzing || progress == ToolProgress.Running
 
     val pickOld = rememberOpenDocument { place ->
         oldSide = CompareSide.External(place, placeDisplayName(place))
-        result = null
+        showing(null)
         analysisError = null
     }
     val pickNew = rememberOpenDocument { place ->
         newSide = CompareSide.External(place, placeDisplayName(place))
-        result = null
+        showing(null)
         analysisError = null
     }
 
@@ -363,7 +369,7 @@ internal fun CompareFilesToolView(
                     val tmp = oldSide
                     oldSide = newSide
                     newSide = tmp
-                    result = null
+                    showing(null)
                     analysisError = null
                 },
                 enabled = !running && (oldSide != null || newSide != null),
@@ -422,15 +428,15 @@ internal fun CompareFilesToolView(
     ToolStatusBar(progress)
 
     // Interactive diff results
-    result?.let { res ->
+    comparison?.let { shown ->
         CompareResultSection(
-            result = res,
+            result = shown.result,
             openIsOld = oldSide is CompareSide.OpenDocument,
             openIsNew = newSide is CompareSide.OpenDocument,
             pageCount = document.pageCount,
             running = running,
             onJump = onJump,
-            onSaveReport = { currentRequest()?.let(onSaveReport) },
+            onSaveReport = { onSaveReport(shown) },
         )
     }
 
@@ -445,7 +451,7 @@ internal fun CompareFilesToolView(
             analysisError = null
             scope.launch {
                 try {
-                    result = onAnalyze(req)
+                    showing(onAnalyze(req))
                 } catch (e: IOException) {
                     if (e is PasswordException) showPasswords = true
                     analysisError = e.message ?: "Comparison failed"

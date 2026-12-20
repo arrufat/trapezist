@@ -331,9 +331,14 @@ internal object Native {
 
     @JvmStatic external fun exportMemory(doc: Long, format: Int, pages: IntArray?, dpi: Int): ByteArray
 
-    @JvmStatic external fun compareAnalyze(oldPath: String, oldPassword: String?, newPath: String, newPassword: String?): CompareResult
+    /** A comparison for [freeComparison], kept to write a report from */
+    @JvmStatic external fun compareAnalyze(oldPath: String, oldPassword: String?, newPath: String, newPassword: String?): Long
 
-    @JvmStatic external fun compareReport(oldPath: String, oldPassword: String?, newPath: String, newPassword: String?, dst: String)
+    @JvmStatic external fun comparisonResult(cmp: Long): CompareResult
+
+    @JvmStatic external fun comparisonWriteReport(cmp: Long, dst: String)
+
+    @JvmStatic external fun freeComparison(cmp: Long)
 
     @JvmStatic external fun signDocument(
         src: String,

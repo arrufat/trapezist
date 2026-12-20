@@ -1669,19 +1669,26 @@ const Native = struct {
         return byteArrayOut(env, data, len);
     }
 
-    pub fn compareAnalyze(env: Env, _: Class, old_path: String, old_password: String, new_path: String, new_password: String) callconv(.c) Object {
-        const op = utf8(env, old_path) orelse return null;
+    /// A tpz_comparison for freeComparison, kept to write a report from
+    pub fn compareAnalyze(env: Env, _: Class, old_path: String, old_password: String, new_path: String, new_password: String) callconv(.c) c.jlong {
+        const op = utf8(env, old_path) orelse return 0;
         defer free(op);
-        const opw = optUtf8(env, old_password) catch return null;
+        const opw = optUtf8(env, old_password) catch return 0;
         defer freeSecret(opw);
-        const np = utf8(env, new_path) orelse return null;
+        const np = utf8(env, new_path) orelse return 0;
         defer free(np);
-        const npw = optUtf8(env, new_password) catch return null;
+        const npw = optUtf8(env, new_password) catch return 0;
         defer freeSecret(npw);
-        var res: ?*capi.CompareResult = null;
+        var cmp: ?*capi.Comparison = null;
         var err: ErrBuf = .{};
-        const st = capi.tpz_compare_analyze(op.ptr, ptr(opw), np.ptr, ptr(npw), &res, &err.bytes, err.bytes.len);
-        if (!err.check(env, st, "Can't compare PDFs")) return null;
+        const st = capi.tpz_compare_analyze(op.ptr, ptr(opw), np.ptr, ptr(npw), &cmp, &err.bytes, err.bytes.len);
+        if (!err.check(env, st, "Can't compare PDFs")) return 0;
+        return toHandle(cmp.?);
+    }
+
+    pub fn comparisonResult(env: Env, _: Class, cmp: c.jlong) callconv(.c) Object {
+        var res: ?*capi.CompareResult = null;
+        if (!read(env, capi.tpz_comparison_result(handle(capi.Comparison, cmp), &res), "Can't compare PDFs")) return null;
         defer release(res);
         const r = res orelse return null;
         const changes = objects(env, J.compare_change, cSlice(r.changes, r.change_count), struct {
@@ -1695,20 +1702,16 @@ const Native = struct {
         return new(env, J.compare_result, J.compare_result_new, .{ r.inserted, r.deleted, r.replaced, r.pages_added, r.pages_removed, changes });
     }
 
-    pub fn compareReport(env: Env, _: Class, old_path: String, old_password: String, new_path: String, new_password: String, dst: String) callconv(.c) void {
-        const op = utf8(env, old_path) orelse return;
-        defer free(op);
-        const opw = optUtf8(env, old_password) catch return;
-        defer freeSecret(opw);
-        const np = utf8(env, new_path) orelse return;
-        defer free(np);
-        const npw = optUtf8(env, new_password) catch return;
-        defer freeSecret(npw);
+    pub fn comparisonWriteReport(env: Env, _: Class, cmp: c.jlong, dst: String) callconv(.c) void {
         const d = utf8(env, dst) orelse return;
         defer free(d);
         var err: ErrBuf = .{};
-        const st = capi.tpz_compare_report(op.ptr, ptr(opw), np.ptr, ptr(npw), d.ptr, &err.bytes, err.bytes.len);
+        const st = capi.tpz_comparison_write_report(handle(capi.Comparison, cmp), d.ptr, &err.bytes, err.bytes.len);
         _ = err.check(env, st, "Can't write comparison report");
+    }
+
+    pub fn freeComparison(_: Env, _: Class, cmp: c.jlong) callconv(.c) void {
+        capi.tpz_comparison_free(handle(capi.Comparison, cmp));
     }
 
     pub fn signDocument(env: Env, _: Class, src: String, password: String, cert_bytes: c.jbyteArray, cert_password: String, reason: String, location: String, dst: String) callconv(.c) void {

@@ -1026,48 +1026,60 @@ export class Core {
         }));
     }
 
+    /** What changed, and a handle for comparisonReportMemory, kept until freeComparison */
     compareAnalyzeMemory(oldBytes, oldPassword, newBytes, newPassword) {
-        return this.#withBytes(oldBytes, (od) => this.#withBytes(newBytes, (nd) =>
+        const handle = this.#withBytes(oldBytes, (od) => this.#withBytes(newBytes, (nd) =>
             this.#withSecret(oldPassword, (opw) => this.#withSecret(newPassword, (npw) => {
                 this.#withErr((err, len) => this.#x.tpz_compare_analyze_memory(od, oldBytes.length, opw, nd, newBytes.length, npw, this.#scratch, err, len));
-                const p = this.#view().getUint32(this.#scratch, true);
-                try {
-                    const v = this.#view();
-                    const chPtr = v.getUint32(p + 20, true);
-                    const chCount = v.getInt32(p + 24, true);
-                    const changes = [];
-                    for (let i = 0; i < chCount; i++) {
-                        const c = chPtr + i * 20;
-                        changes.push({
-                            kind: v.getInt32(c, true),
-                            oldPage: v.getInt32(c + 4, true),
-                            newPage: v.getInt32(c + 8, true),
-                            label: this.#string(v.getUint32(c + 12, true)),
-                            y: v.getFloat32(c + 16, true),
-                        });
-                    }
-                    return {
-                        inserted: v.getInt32(p, true),
-                        deleted: v.getInt32(p + 4, true),
-                        replaced: v.getInt32(p + 8, true),
-                        pagesAdded: v.getInt32(p + 12, true),
-                        pagesRemoved: v.getInt32(p + 16, true),
-                        changes,
-                    };
-                } finally {
-                    this.#x.tpz_free(p);
-                }
+                return this.#view().getUint32(this.#scratch, true);
             }))));
+        try {
+            this.#check(this.#x.tpz_comparison_result(handle, this.#scratch));
+            const p = this.#view().getUint32(this.#scratch, true);
+            try {
+                const v = this.#view();
+                const chPtr = v.getUint32(p + 20, true);
+                const chCount = v.getInt32(p + 24, true);
+                const changes = [];
+                for (let i = 0; i < chCount; i++) {
+                    const c = chPtr + i * 20;
+                    changes.push({
+                        kind: v.getInt32(c, true),
+                        oldPage: v.getInt32(c + 4, true),
+                        newPage: v.getInt32(c + 8, true),
+                        label: this.#string(v.getUint32(c + 12, true)),
+                        y: v.getFloat32(c + 16, true),
+                    });
+                }
+                return {
+                    handle,
+                    inserted: v.getInt32(p, true),
+                    deleted: v.getInt32(p + 4, true),
+                    replaced: v.getInt32(p + 8, true),
+                    pagesAdded: v.getInt32(p + 12, true),
+                    pagesRemoved: v.getInt32(p + 16, true),
+                    changes,
+                };
+            } finally {
+                this.#x.tpz_free(p);
+            }
+        } catch (e) {
+            this.#x.tpz_comparison_free(handle);
+            throw e;
+        }
     }
 
-    compareReportMemory(oldBytes, oldPassword, oldName, newBytes, newPassword, newName) {
-        return this.#withBytes(oldBytes, (od) => this.#withBytes(newBytes, (nd) =>
-            this.#withSecret(oldPassword, (opw) => this.#withString(oldName, (on) =>
-                this.#withSecret(newPassword, (npw) => this.#withString(newName, (nn) => {
-                    const s = this.#scratch;
-                    this.#withErr((err, len) => this.#x.tpz_compare_report_memory(od, oldBytes.length, opw, on, nd, newBytes.length, npw, nn, s, s + 4, err, len));
-                    return this.#takeBytes();
-                }))))));
+    /** A report PDF of compareAnalyzeMemory's comparison, titled with the files' names */
+    comparisonReportMemory(handle, oldName, newName) {
+        return this.#withString(oldName, (on) => this.#withString(newName, (nn) => {
+            const s = this.#scratch;
+            this.#withErr((err, len) => this.#x.tpz_comparison_write_report_memory(handle, on, nn, s, s + 4, err, len));
+            return this.#takeBytes();
+        }));
+    }
+
+    freeComparison(handle) {
+        this.#x.tpz_comparison_free(handle);
     }
 
     removeLatestSignatureMemory(bytes, password = null) {

@@ -7,7 +7,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.window.DialogProperties
-import io.arrufat.trapezist.core.CompareResult
+import io.arrufat.trapezist.core.Comparison
 import io.arrufat.trapezist.core.Copy
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.Signature
@@ -101,13 +101,12 @@ interface Documents {
     @Throws(IOException::class)
     suspend fun splitPdf(copy: Copy, password: String?, mode: SplitMode): List<Pair<String, Copy>>
 
-    /** Analyzes textual differences between [oldCopy] and [newCopy] */
+    /**
+     * Compares the text of [oldCopy] with [newCopy]. The comparison takes [owned], copies made
+     * for it, and closes them once closed itself; if comparing fails, they stay the caller's.
+     */
     @Throws(IOException::class)
-    suspend fun compareAnalyze(oldCopy: Copy, oldPassword: String?, newCopy: Copy, newPassword: String?): CompareResult
-
-    /** Generates a side-by-side comparison report PDF between [oldCopy] and [newCopy] */
-    @Throws(IOException::class)
-    suspend fun compareReport(oldCopy: Copy, oldPassword: String?, newCopy: Copy, newPassword: String?): Copy
+    suspend fun compare(oldCopy: Copy, oldPassword: String?, newCopy: Copy, newPassword: String?, owned: List<Copy>): Comparison
 
     /** Signs [copy] with a PKCS#12 certificate into a new signed PDF copy */
     @Throws(IOException::class)

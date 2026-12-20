@@ -7,7 +7,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.arrufat.trapezist.core.Changed
-import io.arrufat.trapezist.core.CompareResult
+import io.arrufat.trapezist.core.Comparison
 import io.arrufat.trapezist.core.Copy
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.FormDataFormat
@@ -408,25 +408,6 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         }
     }
 
-    /** Both sides of [request] with their passwords, the open document's own where it is a side */
-    private suspend fun <T> comparing(
-        opened: Opened,
-        request: CompareRequest,
-        block: suspend (oldCopy: Copy, oldPassword: String?, newCopy: Copy, newPassword: String?) -> T,
-    ): T = fetching { fetch ->
-        suspend fun copyOf(side: CompareSide) = when (side) {
-            is CompareSide.OpenDocument -> opened.document.copy
-            is CompareSide.External -> fetch(side.place)
-        }
-        fun passwordOf(side: CompareSide, given: String?) = when (side) {
-            is CompareSide.OpenDocument -> opened.document.openPassword
-            is CompareSide.External -> given
-        }
-        val oldCopy = copyOf(request.old)
-        val newCopy = copyOf(request.new)
-        block(oldCopy, passwordOf(request.old, request.oldPassword), newCopy, passwordOf(request.new, request.newPassword))
-    }
-
     /**
      * Writes a copy of the document at [to] as [run] says, saving its changes first, then opens
      * the copy; where a copy is a download, only says so
@@ -537,26 +518,55 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         }
     }
 
-    /** Analyzes textual differences between the two PDFs in [request] */
-    suspend fun analyzeCompare(request: CompareRequest): CompareResult {
+    /**
+     * Compares the two PDFs in [request], the open document's saved copy where it is a side.
+     * The comparison takes the other copies fetched for it.
+     */
+    suspend fun analyzeCompare(request: CompareRequest): Comparison {
         val opened = (viewing as? Viewing.Open)?.opened ?: throw IOException("No document open")
-        return withContext(NonCancellable) {
-            comparing(opened, request) { oldCopy, oldPassword, newCopy, newPassword ->
-                documents.compareAnalyze(oldCopy, oldPassword, newCopy, newPassword)
+        // Closed if the caller is gone once it's made
+        var made: Comparison? = null
+        try {
+            withContext(NonCancellable) {
+                val fetched = mutableListOf<Copy>()
+                suspend fun copyOf(side: CompareSide) = when (side) {
+                    is CompareSide.OpenDocument -> opened.document.copy
+                    is CompareSide.External -> documents.fetch(side.place).also { fetched += it }
+                }
+                fun passwordOf(side: CompareSide, given: String?) = when (side) {
+                    is CompareSide.OpenDocument -> opened.document.openPassword
+                    is CompareSide.External -> given
+                }
+                try {
+                    val oldCopy = copyOf(request.old)
+                    val newCopy = copyOf(request.new)
+                    made = documents.compare(
+                        oldCopy,
+                        passwordOf(request.old, request.oldPassword),
+                        newCopy,
+                        passwordOf(request.new, request.newPassword),
+                        owned = fetched,
+                    )
+                } catch (e: Exception) {
+                    // Those the comparison didn't take
+                    fetched.forEach { it.close() }
+                    throw e
+                }
             }
+            return made!!.also { made = null }
+        } finally {
+            made?.close()
         }
     }
 
-    /** Generates a side-by-side comparison report PDF at [to] and opens it */
-    fun runCompareReport(request: CompareRequest, to: Place, name: String): Unit = runCopyTool(
+    /** Writes a report of [comparison] at [to] and opens it */
+    fun runCompareReport(comparison: Comparison, to: Place, name: String): Unit = runCopyTool(
         to,
         name,
-        retry = { runCompareReport(request, to, name) },
-        saveFirst = { request.usesOpenDocument && it.edits.unsaved },
-    ) { opened ->
-        comparing(opened, request) { oldCopy, oldPassword, newCopy, newPassword ->
-            writeOwned(documents.compareReport(oldCopy, oldPassword, newCopy, newPassword), to)
-        }
+        retry = { runCompareReport(comparison, to, name) },
+        saveFirst = { false },
+    ) {
+        writeOwned(comparison.report(), to)
     }
 
     /** Signs the open PDF with a PKCS#12 certificate into [to] and opens the signed copy */

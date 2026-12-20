@@ -228,9 +228,9 @@ fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides
                                                 }
                                             },
                                             onCompareAnalyze = model::analyzeCompare,
-                                            onCompareReport = { req ->
+                                            onCompareReport = { comparison ->
                                                 val name = "${target.document.name}-comparison.pdf"
-                                                saveToolOutput(name) { model.runCompareReport(req, it, name) }
+                                                saveToolOutput(name) { model.runCompareReport(comparison, it, name) }
                                             },
                                             onSign = { req ->
                                                 val name = "${target.document.name}-signed.pdf"

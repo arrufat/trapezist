@@ -79,31 +79,6 @@ pub fn compare(
     return summary;
 }
 
-pub const MemoryReport = struct {
-    summary: Summary,
-    /// Malloc'd PDF bytes for `std.c.free`, or null when identical
-    bytes: ?[]u8 = null,
-};
-
-/// Compare memory PDFs `old` with `new` into a report PDF in memory, unless identical
-pub fn compareMemory(
-    io: Io,
-    ctx: *mupdf.Ctx,
-    old: Files.MemorySource,
-    old_name: []const u8,
-    new: Files.MemorySource,
-    new_name: []const u8,
-    labels: Labels,
-    cancel: diff.Cancel,
-) Error!MemoryReport {
-    var comparison = try analyzeMemory(std.heap.c_allocator, io, ctx, old, new, cancel);
-    defer comparison.deinit();
-    const summary = comparison.summary();
-    if (summary.identical()) return .{ .summary = summary, .bytes = null };
-    const bytes = try comparison.writeReportToMemory(ctx, old, old_name, new, new_name, labels, cancel);
-    return .{ .summary = summary, .bytes = bytes };
-}
-
 pub const Version = enum { old, new };
 
 pub const Kind = enum { insert, delete, replace };

@@ -583,5 +583,15 @@ abstract class Copy(val name: String) : AutoCloseable {
     var kept = false
 }
 
+/**
+ * Two PDFs compared, kept to write a report of without comparing them again; closed once the
+ * comparison is no longer shown
+ */
+abstract class Comparison(val result: CompareResult) : AutoCloseable {
+    /** A report PDF marking what changed, as a new copy */
+    @Throws(IOException::class)
+    abstract suspend fun report(): Copy
+}
+
 /** A picture of a signature, kept to sign with again; [key] names it to the platform */
 class Signature(val key: String)

@@ -131,7 +131,6 @@ pub const analyzeMemory = Compare.analyzeMemory;
 
 /// Two PDFs compared by their words, in a report at `dest_path_z`
 pub const compare = Compare.compare;
-pub const compareMemory = Compare.compareMemory;
 
 pub const Encryption = union(enum) {
     keep,

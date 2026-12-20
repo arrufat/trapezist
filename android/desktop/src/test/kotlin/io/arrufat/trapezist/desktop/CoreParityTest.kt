@@ -23,6 +23,7 @@ import io.arrufat.trapezist.core.TextFont
 import io.arrufat.trapezist.core.TextMark
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.util.zip.ZipInputStream
 import kotlin.test.Test
@@ -191,24 +192,33 @@ class CoreParityTest {
 
         val oldCopy = platform.documents.fetch(Place(oldPdf.absolutePath))
         val newCopy = platform.documents.fetch(Place(newPdf.absolutePath))
-        try {
-            val result = platform.documents.compareAnalyze(oldCopy, null, newCopy, null)
+        val comparison = try {
+            platform.documents.compare(oldCopy, null, newCopy, null, owned = listOf(oldCopy, newCopy))
+        } catch (e: Exception) {
+            oldCopy.close()
+            newCopy.close()
+            throw e
+        }
+        comparison.use {
+            val result = comparison.result
             assertFalse(result.summary.identical, "Modified PDFs must report differences")
             assertTrue(result.summary.totalChanges > 0, "Expected totalChanges > 0, got ${result.summary}")
             assertTrue(result.changes.isNotEmpty(), "Expected non-empty change list")
 
-            val reportCopy = platform.documents.compareReport(oldCopy, null, newCopy, null)
-            val reportFile = File(root, "report.pdf")
-            platform.documents.write(reportCopy, Place(reportFile.absolutePath))
-            reportCopy.close()
-            assertTrue(reportFile.length() > 100L)
-            platform.documents.open(platform.documents.fetch(Place(reportFile.absolutePath)), null, Document.Options()).use { doc ->
-                assertTrue(doc.pageCount >= 1)
+            // Twice from the one analysis, with the copies it holds
+            for (name in listOf("report.pdf", "again.pdf")) {
+                val reportCopy = comparison.report()
+                val reportFile = File(root, name)
+                platform.documents.write(reportCopy, Place(reportFile.absolutePath))
+                reportCopy.close()
+                assertTrue(reportFile.length() > 100L)
+                platform.documents.open(platform.documents.fetch(Place(reportFile.absolutePath)), null, Document.Options()).use { doc ->
+                    assertTrue(doc.pageCount >= 1)
+                }
             }
-        } finally {
-            oldCopy.close()
-            newCopy.close()
         }
+        assertFalse(File(oldCopy.key).exists(), "Closing the comparison closes the copies it took")
+        assertFailsWith<IOException> { comparison.report() }
     }
 
     @Test
@@ -565,9 +575,10 @@ class CoreParityTest {
                 }
 
                 // Compare protected doc against plain doc using doc's openPassword
-                val diff = platform.documents.compareAnalyze(otherCopy, null, doc.copy, openPw)
-                assertFalse(diff.summary.identical)
-                assertTrue(diff.summary.totalChanges > 0)
+                platform.documents.compare(otherCopy, null, doc.copy, openPw, owned = emptyList()).use { diff ->
+                    assertFalse(diff.result.summary.identical)
+                    assertTrue(diff.result.summary.totalChanges > 0)
+                }
             } finally {
                 otherCopy.close()
             }
@@ -581,10 +592,9 @@ class CoreParityTest {
         val c1 = platform.documents.fetch(Place(pdf1.absolutePath))
         val c2 = platform.documents.fetch(Place(pdf2.absolutePath))
         try {
-            val result = platform.documents.compareAnalyze(c1, null, c2, null)
-            assertTrue(result.summary.identical)
-            assertFailsWith<IllegalArgumentException> {
-                platform.documents.compareReport(c1, null, c2, null)
+            platform.documents.compare(c1, null, c2, null, owned = emptyList()).use { comparison ->
+                assertTrue(comparison.result.summary.identical)
+                assertFailsWith<IllegalArgumentException> { comparison.report() }
             }
         } finally {
             c1.close()

@@ -890,19 +890,27 @@ typedef struct {
     int32_t change_count;
 } tpz_compare_result;
 
+/* Two PDFs compared, kept to write a report of without comparing them again. Calls on one
+ * come from one thread at a time; free it with tpz_comparison_free. */
+typedef struct tpz_comparison tpz_comparison;
+
+/* By path: the comparison keeps the paths, so the files must stay as they are until it's freed */
 tpz_status tpz_compare_analyze(const char *old_path, const char *old_password,
                                const char *new_path, const char *new_password,
-                               tpz_compare_result **out, char *err, size_t err_len);
+                               tpz_comparison **out, char *err, size_t err_len);
+/* In memory: the comparison keeps a copy of the bytes */
 tpz_status tpz_compare_analyze_memory(const uint8_t *old_data, size_t old_len, const char *old_password,
                                       const uint8_t *new_data, size_t new_len, const char *new_password,
-                                      tpz_compare_result **out, char *err, size_t err_len);
-tpz_status tpz_compare_report(const char *old_path, const char *old_password,
-                              const char *new_path, const char *new_password,
-                              const char *dst, char *err, size_t err_len);
-tpz_status tpz_compare_report_memory(const uint8_t *old_data, size_t old_len, const char *old_password,
-                                     const char *old_name, const uint8_t *new_data, size_t new_len,
-                                     const char *new_password, const char *new_name,
-                                     uint8_t **out, size_t *out_len, char *err, size_t err_len);
+                                      tpz_comparison **out, char *err, size_t err_len);
+/* What changed: *out is one block for tpz_free */
+tpz_status tpz_comparison_result(const tpz_comparison *cmp, tpz_compare_result **out);
+/* A report at dst of a comparison by path; TPZ_INVALID_ARGUMENT when the texts are identical */
+tpz_status tpz_comparison_write_report(const tpz_comparison *cmp, const char *dst, char *err, size_t err_len);
+/* A report in memory of a comparison in memory, titled with the names (old.pdf and new.pdf if
+ * NULL); TPZ_INVALID_ARGUMENT when the texts are identical */
+tpz_status tpz_comparison_write_report_memory(const tpz_comparison *cmp, const char *old_name, const char *new_name,
+                                              uint8_t **out, size_t *out_len, char *err, size_t err_len);
+void tpz_comparison_free(tpz_comparison *cmp);
 
 #ifdef __cplusplus
 }

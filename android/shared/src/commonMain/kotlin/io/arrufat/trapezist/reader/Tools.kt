@@ -37,7 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.LocalPlatform
 import io.arrufat.trapezist.Opened
-import io.arrufat.trapezist.core.CompareResult
+import io.arrufat.trapezist.core.Comparison
 import io.arrufat.trapezist.core.Compression
 import io.arrufat.trapezist.core.CustomCompress
 import io.arrufat.trapezist.core.NumberStyle
@@ -136,6 +136,8 @@ enum class ToolId(
         action = Res.string.tool_compare_action,
         icon = Res.drawable.ic_compare,
         suffix = "comparison",
+        // Compares the saved copy, and the report comes from that comparison
+        savesFirst = false,
     ),
 
     // Group 3 — Page Layout (4)
@@ -318,8 +320,8 @@ class ToolsHost(
     val onExport: (ExportRequest) -> Unit,
     val onMerge: (MergeRequest) -> Unit,
     val onSplit: (SplitRequest) -> Unit,
-    val onCompareAnalyze: suspend (CompareRequest) -> CompareResult,
-    val onCompareReport: (CompareRequest) -> Unit,
+    val onCompareAnalyze: suspend (CompareRequest) -> Comparison,
+    val onCompareReport: (Comparison) -> Unit,
     val onSign: (SignRequest) -> Unit,
 )
 
