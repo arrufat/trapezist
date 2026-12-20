@@ -192,7 +192,8 @@ var doc_family_count: usize = 0;
 
 /// `doc`'s font families, each face added to the editor's font map under its family's
 /// name there, so Pango picks the face of each weight and slant: installed, else its
-/// program, if TrueType or OpenType. Empty if out of memory or not a PDF.
+/// program, TrueType or OpenType as embedded or rebuilt from Type 1 or CFF. Empty if out of
+/// memory or not a PDF.
 pub fn documentFamilies(allocator: Allocator, io: std.Io, doc: *Document) DocFamilies {
     const faces = doc.documentFonts(allocator, true) catch return .{};
     defer Document.DocumentFont.deinitAll(faces, allocator);
