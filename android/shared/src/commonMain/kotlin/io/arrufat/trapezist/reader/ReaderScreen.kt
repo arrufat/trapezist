@@ -287,6 +287,8 @@ fun Reader(
     var insertingAt by remember { mutableStateOf<Int?>(null) }
     // Installed font families, for Edit Text, read once it opens
     var installedFonts by remember(document) { mutableStateOf<List<InstalledFont>?>(null) }
+    // The document's fonts, and their programs, for Edit Text, read once it opens
+    val documentFaces = remember(document) { DocumentFaces(document) }
     val insertPagesPicker = rememberOpenDocument { source ->
         val at = insertingAt
         insertingAt = null
@@ -448,6 +450,7 @@ fun Reader(
             EditTextSheet(
                 editing = editing,
                 fonts = installedFonts.orEmpty(),
+                documentFaces = documentFaces,
                 onSave = { text, styles, alignment, spacing ->
                     state.editingText = null
                     // The standard family and colour last chosen write new text too

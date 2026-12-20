@@ -131,6 +131,7 @@ private val loadedFonts = mutableMapOf<String, FontFamily?>()
 internal fun EditTextSheet(
     editing: EditingText,
     fonts: List<InstalledFont>,
+    documentFaces: DocumentFaces?,
     onSave: (text: String, styles: List<StyleRun>?, alignment: TextWrap.Alignment?, spacing: Float?) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -212,13 +213,20 @@ internal fun EditTextSheet(
     val toggleUnderline = { toggle({ it.underline }) { copy(underline = it) } }
     val toggleStrikethrough = { toggle({ it.strikethrough }) { copy(strikethrough = it) } }
 
-    // Installed families the text shows in, read off the main thread
+    // The document's families, and the faces the text shows in: the document's own programs,
+    // else installed ones, read off the main thread
+    LaunchedEffect(documentFaces) { documentFaces?.load() }
+    val docFamilies = documentFaces?.families.orEmpty()
     val installed = remember(fonts) { fonts.associateBy { it.name.lowercase() } }
     val faces = remember { mutableStateMapOf<String, FontFamily>() }
     val names = rich.looks.mapNotNullTo(mutableSetOf()) { it.familyName }
-    LaunchedEffect(names, installed) {
+    LaunchedEffect(names, installed, docFamilies) {
         for (name in names) {
             if (name in faces) continue
+            if (docFamilies.any { it.name == name }) documentFaces?.face(name)?.let {
+                faces[name] = it
+                continue
+            }
             val path = installed[name.lowercase()]?.path ?: continue
             val face = if (path in loadedFonts) loadedFonts[path] else withContext(Dispatchers.Default) { fontFamilyFromFile(path) }
             loadedFonts[path] = face
@@ -306,11 +314,22 @@ internal fun EditTextSheet(
                 FontFamilyButtons(common { l -> l.family.takeIf { l.familyName == null || !l.familyChanged } }) { f ->
                     restyle { it.withFamily(f) }
                 }
-                val own = remember(key) {
-                    initial.looks.mapNotNull { l -> l.familyName?.let { it to l.family } }.distinctBy { it.first }
+                // The text's own families the document's don't name: fonts it can't set text in
+                val own = remember(key, docFamilies) {
+                    val known = docFamilies.mapTo(mutableSetOf()) { it.name.lowercase() }
+                    initial.looks.mapNotNull { l -> l.familyName?.let { it to l.family } }
+                        .distinctBy { it.first }
+                        .filter { it.first.lowercase() !in known }
                 }
                 val label = common { it.familyName } ?: common { it.family }?.let { stringResource(it.label) } ?: stringResource(Res.string.font)
-                FontMenu(label, own, fonts, Modifier.weight(1f)) { name, family -> restyle { it.withFamilyName(name, family) } }
+                FontMenu(
+                    label,
+                    docFamilies,
+                    own,
+                    fonts,
+                    Modifier.weight(1f),
+                    onDocumentFamily = { f -> restyle { it.withDocumentFamily(f) } },
+                ) { name, family -> restyle { it.withFamilyName(name, family) } }
             }
             val size = targets.first().size
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -560,9 +579,11 @@ private fun SpacingButton(spacing: Float, own: Float, onSpacing: (Float) -> Unit
 @Composable
 private fun FontMenu(
     label: String,
+    document: List<DocFamily>,
     own: List<Pair<String, TextFont?>>,
     installed: List<InstalledFont>,
     modifier: Modifier = Modifier,
+    onDocumentFamily: (DocFamily) -> Unit,
     onFamily: (name: String, family: TextFont?) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
@@ -596,13 +617,29 @@ private fun FontMenu(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth(),
             )
             val q = query.trim()
-            val ownNames = own.mapTo(mutableSetOf()) { it.first.lowercase() }
+            val shown = (document.map { it.name } + own.map { it.first }).mapTo(mutableSetOf()) { it.lowercase() }
+            val documentShown = document.filter { it.name.contains(q, ignoreCase = true) }
             val ownShown = own.filter { it.first.contains(q, ignoreCase = true) }
-            val installedShown = installed.filter { it.name.lowercase() !in ownNames && it.name.contains(q, ignoreCase = true) }
-            fun pick(name: String, family: TextFont?) {
+            val installedShown = installed.filter { it.name.lowercase() !in shown && it.name.contains(q, ignoreCase = true) }
+            fun close() {
                 open = false
                 query = ""
+            }
+            fun pick(name: String, family: TextFont?) {
+                close()
                 onFamily(name, family)
+            }
+            if (documentShown.isNotEmpty()) {
+                MenuHeader(Res.string.fonts_in_document)
+                for (f in documentShown) {
+                    DropdownMenuItem(
+                        text = { Text(f.name) },
+                        onClick = {
+                            close()
+                            onDocumentFamily(f)
+                        },
+                    )
+                }
             }
             if (ownShown.isNotEmpty()) {
                 MenuHeader(Res.string.fonts_in_text)

@@ -8,7 +8,8 @@ import io.arrufat.trapezist.core.TextFont
 /**
  * How one character of edited text looks, and whether the user changed its family, size or
  * colour: only those changed are sent, so the rest keep their own embedded fonts. [family] is
- * null for a named family that isn't one of the standard three.
+ * null for a named family that isn't one of the standard three; [documentFont] the id of its
+ * font among the document's, if it is in one.
  */
 internal data class Look(
     val family: TextFont?,
@@ -24,12 +25,18 @@ internal data class Look(
     val familyChanged: Boolean = false,
     val sizeChanged: Boolean = false,
     val colorChanged: Boolean = false,
+    val documentFont: Int? = null,
 ) {
     /** In [family], standard */
-    fun withFamily(family: TextFont) = copy(family = family, familyName = null, familyChanged = true)
+    fun withFamily(family: TextFont) = copy(family = family, familyName = null, documentFont = null, familyChanged = true)
 
     /** In the family named [name], [family] its closest standard one if known */
-    fun withFamilyName(name: String, family: TextFont?) = copy(family = family, familyName = name, familyChanged = true)
+    fun withFamilyName(name: String, family: TextFont?) =
+        copy(family = family, familyName = name, documentFont = null, familyChanged = true)
+
+    /** In [family] of the document's fonts, its faces as the document embeds them */
+    fun withDocumentFamily(family: DocFamily) =
+        copy(family = family.family, familyName = family.name, documentFont = family.id, familyChanged = true)
 
     fun withSize(size: Float) = copy(size = size, sizeChanged = true)
 
@@ -60,6 +67,7 @@ internal fun TextBlock.looks(): List<Look> {
             underline = run.underline ?: false,
             strikethrough = run.strikethrough ?: false,
             highlight = run.highlight,
+            documentFont = run.documentFont,
         )
         repeat(run.length) {
             if (unit >= text.length) return@repeat
@@ -150,7 +158,7 @@ internal data class RichText(
                 start = from,
                 length = point - from,
                 family = look.family.takeIf { look.familyChanged && look.familyName == null },
-                familyName = look.familyName.takeIf { look.familyChanged },
+                familyName = look.familyName.takeIf { look.familyChanged && look.documentFont == null },
                 size = look.size.takeIf { look.sizeChanged },
                 color = look.color.takeIf { look.colorChanged },
                 bold = look.bold,
@@ -158,6 +166,7 @@ internal data class RichText(
                 underline = look.underline,
                 strikethrough = look.strikethrough,
                 highlight = look.highlight,
+                documentFont = look.documentFont.takeIf { look.familyChanged },
             )
         }
         return runs

@@ -84,6 +84,7 @@
     <string name="strikethrough">Strikethrough</string>
     <string name="font">Font</string>
     <string name="fonts_in_text">In this text</string>
+    <string name="fonts_in_document">In this document</string>
     <string name="fonts_installed">Installed</string>
     <string name="search_fonts">Search fonts</string>
     <string name="no_highlight">None</string>
