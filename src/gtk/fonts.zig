@@ -74,8 +74,9 @@ pub fn editorFontMap() ?*c.PangoFontMap {
     return map;
 }
 
-/// Add face `index` of font file `path` to the editor's font map; its family there
-fn register(path: [:0]const u8, index: c_int) ?[:0]const u8 {
+/// Add face `index` of font file `path` to the editor's font map, as family `as` if given,
+/// else one of its own; its family there, which is another if it was added before
+fn register(path: [:0]const u8, index: c_int, as: ?[:0]const u8) ?[:0]const u8 {
     if (builtin.os.tag == .windows) return null;
     const map = editorFontMap() orelse return null;
     const config = editor_config.?;
@@ -99,7 +100,7 @@ fn register(path: [:0]const u8, index: c_int) ?[:0]const u8 {
         _ = c.FcPatternGetInteger(pattern, c.FC_INDEX, 0, &face);
         const face_key = std.fmt.bufPrint(&face_key_buf, "{s}#{d}", .{ path, face }) catch continue;
         if (registered.contains(face_key)) continue;
-        const family = std.fmt.allocPrintSentinel(gpa, "Tpz Page Font {d}", .{registered.count() + 1}, 0) catch continue;
+        const family = (if (as) |name| gpa.dupeSentinel(u8, name, 0) else std.fmt.allocPrintSentinel(gpa, "Tpz Page Font {d}", .{registered.count() + 1}, 0)) catch continue;
         _ = c.FcPatternDel(pattern, c.FC_FAMILY);
         _ = c.FcPatternDel(pattern, c.FC_FAMILYLANG);
         _ = c.FcPatternAddString(pattern, c.FC_FAMILY, family.ptr);
@@ -136,17 +137,117 @@ fn writeFont(io: std.Io, bytes: []const u8) ?[:0]u8 {
 pub fn editorFamilies(allocator: Allocator, io: std.Io, run: Document.LineFont) ?[:0]u8 {
     var list: std.ArrayList(u8) = .empty;
     defer list.deinit(allocator);
-    const own = if (find(gpa, run.name)) |installed| own: {
-        defer gpa.free(installed.path);
-        break :own register(installed.path, installed.index);
-    } else if (run.file) |bytes| own: {
-        const path = writeFont(io, bytes) orelse break :own null;
-        defer gpa.free(path);
-        break :own register(path, 0);
-    } else null;
-    if (own) |family| list.print(allocator, "{s}, ", .{family}) catch return null;
+    if (registerFace(io, run.name, run.file, null)) |family| list.print(allocator, "{s}, ", .{family}) catch return null;
     list.appendSlice(allocator, standardFamilies(run.family)) catch return null;
     return list.toOwnedSliceSentinel(allocator, 0) catch null;
+}
+
+/// The font of PostScript name `name` installed, else its program `file`, added to the
+/// editor's font map as family `as` if given; its family there
+fn registerFace(io: std.Io, name: []const u8, file: ?[]const u8, as: ?[:0]const u8) ?[:0]const u8 {
+    if (find(gpa, name)) |installed| {
+        defer gpa.free(installed.path);
+        return register(installed.path, installed.index, as);
+    }
+    const bytes = file orelse return null;
+    const path = writeFont(io, bytes) orelse return null;
+    defer gpa.free(path);
+    return register(path, 0, as);
+}
+
+/// A family of the document's fonts, as the editor shows and sets text in it
+pub const DocFamily = struct {
+    /// As people know it
+    name: [:0]u8,
+    /// Pango families, in fallback order: its faces, then the closest standard ones
+    families: [:0]u8,
+    /// Its fonts' ids, which `Document.FontFamily.document` takes, the first a regular face
+    /// if it has one
+    ids: []i32,
+};
+
+/// The document's font families, by name, in the order its pages first use them
+pub const DocFamilies = struct {
+    list: []DocFamily = &.{},
+
+    pub fn deinit(self: *DocFamilies, allocator: Allocator) void {
+        for (self.list) |f| {
+            allocator.free(f.name);
+            allocator.free(f.families);
+            allocator.free(f.ids);
+        }
+        allocator.free(self.list);
+        self.* = .{};
+    }
+};
+
+/// Which of `families` the document's font `id` is of
+pub fn docFamilyOf(families: []const DocFamily, id: i32) ?usize {
+    for (families, 0..) |f, i| if (std.mem.findScalar(i32, f.ids, id) != null) return i;
+    return null;
+}
+
+/// Families of the editor's font map named for the document's, each holding its faces
+var doc_family_count: usize = 0;
+
+/// `doc`'s font families, each face added to the editor's font map under its family's
+/// name there, so Pango picks the face of each weight and slant: installed, else its
+/// program, if TrueType or OpenType. Empty if out of memory or not a PDF.
+pub fn documentFamilies(allocator: Allocator, io: std.Io, doc: *Document) DocFamilies {
+    const faces = doc.documentFonts(allocator, true) catch return .{};
+    defer Document.DocumentFont.deinitAll(faces, allocator);
+    var out: std.ArrayList(DocFamily) = .empty;
+    var done = false;
+    defer if (!done) {
+        var partial: DocFamilies = .{ .list = out.toOwnedSlice(allocator) catch &.{} };
+        partial.deinit(allocator);
+    };
+    var taken = allocator.alloc(bool, faces.len) catch return .{};
+    defer allocator.free(taken);
+    @memset(taken, false);
+    var ids: std.ArrayList(i32) = .empty;
+    defer ids.deinit(allocator);
+    var names: std.ArrayList(u8) = .empty;
+    defer names.deinit(allocator);
+    for (faces, 0..) |first, i| {
+        if (taken[i]) continue;
+        ids.clearRetainingCapacity();
+        names.clearRetainingCapacity();
+        doc_family_count += 1;
+        var as_buf: [64]u8 = undefined;
+        const as = std.fmt.bufPrintSentinel(&as_buf, "Tpz Document Font {d}", .{doc_family_count}, 0) catch return .{};
+        // A regular face first, which a family is shown in by default
+        var regular: ?usize = null;
+        for (faces[i..], i..) |f, k| {
+            if (taken[k] or !std.ascii.eqlIgnoreCase(f.family_name, first.family_name)) continue;
+            taken[k] = true;
+            if (regular == null and !f.bold and !f.italic) regular = ids.items.len;
+            ids.append(allocator, f.id) catch return .{};
+            const family = registerFace(io, f.name, f.file, as) orelse continue;
+            if (std.mem.find(u8, names.items, family) == null) names.print(allocator, "{s}, ", .{family}) catch return .{};
+        }
+        if (regular) |r| std.mem.swap(i32, &ids.items[0], &ids.items[r]);
+        names.appendSlice(allocator, standardFamilies(first.family)) catch return .{};
+        const name = allocator.dupeSentinel(u8, first.family_name, 0) catch return .{};
+        const families = allocator.dupeSentinel(u8, names.items, 0) catch {
+            allocator.free(name);
+            return .{};
+        };
+        const owned_ids = allocator.dupe(i32, ids.items) catch {
+            allocator.free(name);
+            allocator.free(families);
+            return .{};
+        };
+        out.append(allocator, .{ .name = name, .families = families, .ids = owned_ids }) catch {
+            allocator.free(name);
+            allocator.free(families);
+            allocator.free(owned_ids);
+            return .{};
+        };
+    }
+    const list = out.toOwnedSlice(allocator) catch return .{};
+    done = true;
+    return .{ .list = list };
 }
 
 /// The installed families, sorted by name: read the first time, which takes a moment

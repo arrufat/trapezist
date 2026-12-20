@@ -128,6 +128,8 @@ pub const Run = struct {
     families: [:0]const u8,
     /// Its family's own name, which the font choice lists
     family_name: [:0]const u8,
+    /// Its font's id among the document's, 0 if none
+    doc_font: i32 = 0,
     /// The standard family closest to it
     family: Document.FreeTextFont,
     bold: bool,
@@ -149,6 +151,8 @@ pub const Family = union(enum) {
     standard: Document.FreeTextFont,
     /// A run's family, or an installed one
     named: [:0]const u8,
+    /// The family of the document's font of this id
+    document: i32,
 };
 
 pub const Decoration = enum { bold, italic, underline, strikethrough };
@@ -207,6 +211,7 @@ const pending_kinds = [_]Kind{ .bold, .italic, .underline, .strikethrough, .high
 const RunStyle = struct {
     families: [:0]u8,
     family_name: [:0]u8,
+    doc_font: i32,
     family: Document.FreeTextFont,
     bold: bool,
     italic: bool,
@@ -235,6 +240,9 @@ rich: bool = false,
 runs: []RunStyle = &.{},
 /// Colours shown as the dark page draws them
 dark_mode: bool = false,
+/// The document's font families, which text can be set in; the caller's, set after `begin`
+/// and kept while the editor lives
+doc_families: []const fonts.DocFamily = &.{},
 /// Changes to the whole text; null keeps its own
 alignment: ?Alignment = null,
 spacing: ?f32 = null,
@@ -435,6 +443,7 @@ fn keepRuns(runs: []const Run) []RunStyle {
         o.* = .{
             .families = families.?,
             .family_name = name.?,
+            .doc_font = r.doc_font,
             .family = r.family,
             .bold = r.bold,
             .italic = r.italic,
@@ -711,6 +720,8 @@ fn changeTag(self: *InlineText, kind: Kind, value: []const u8) ?*c.GtkTextTag {
                 .named => |n| for (self.runs) |r| {
                     if (std.mem.eql(u8, r.family_name, n)) break r.families.ptr;
                 } else (std.fmt.bufPrintSentinel(&families_buf, "{s}, {s}", .{ n, fonts.standardFamilies(.sans) }, 0) catch return null).ptr,
+                // In its faces as the document embeds them, or installed
+                .document => |id| if (fonts.docFamilyOf(self.doc_families, id)) |i| self.doc_families[i].families.ptr else fonts.standardFamilies(self.target.font).ptr,
             };
             c.g_object_set(obj, "family", families, @as(?*anyopaque, null));
         },
@@ -753,6 +764,7 @@ fn isOn(value: []const u8) bool {
 
 fn parseFamily(value: [:0]const u8) Family {
     if (value.len == 2 and value[0] == 's' and value[1] >= '0' and value[1] <= '2') return .{ .standard = @fromBackingInt(@intCast(value[1] - '0')) };
+    if (value.len > 1 and value[0] == 'd') if (std.fmt.parseInt(i32, value[1..], 10)) |id| return .{ .document = id } else |_| {};
     return .{ .named = value[@min(1, value.len)..] };
 }
 
@@ -845,6 +857,7 @@ pub fn setFamily(self: *InlineText, family: Family) void {
     const value = switch (family) {
         .standard => |f| std.fmt.bufPrint(&buf, "s{d}", .{@backingInt(f)}) catch return,
         .named => |n| std.fmt.bufPrint(&buf, "n{s}", .{n}) catch return,
+        .document => |id| std.fmt.bufPrint(&buf, "d{d}", .{id}) catch return,
     };
     self.restyleSelectedOrAll(.family, value);
 }
@@ -1002,7 +1015,8 @@ fn charLook(self: *const InlineText, at: *const c.GtkTextIter) CharLook {
         const run = @intFromPtr(c.g_object_get_data(ui.cast(*c.GObject, tag), "tpz-run"));
         if (run > 0 and run <= self.runs.len) {
             const r = self.runs[run - 1];
-            l = .{ .family = .{ .named = r.family_name }, .size = r.size, .color = r.color, .bold = r.bold, .italic = r.italic, .underline = r.underline, .strikethrough = r.strikethrough, .highlight = r.highlight };
+            const family: Family = if (r.doc_font > 0) .{ .document = r.doc_font } else .{ .named = r.family_name };
+            l = .{ .family = family, .size = r.size, .color = r.color, .bold = r.bold, .italic = r.italic, .underline = r.underline, .strikethrough = r.strikethrough, .highlight = r.highlight };
             continue;
         }
         if (changeOf(tag)) |ch| applyChange(&l, ch.kind, ch.value);
@@ -1092,6 +1106,7 @@ fn charStyles(self: *InlineText, allocator: Allocator, names: *std.ArrayList([:0
                 .family => style.family = switch (parseFamily(ch.value)) {
                     .standard => |f| .{ .standard = f },
                     .named => |name| .{ .named = try keepName(allocator, names, name) },
+                    .document => |id| .{ .document = id },
                 },
                 .size => style.size = std.fmt.parseFloat(f32, ch.value) catch null,
                 .color => style.color = parseRgb(ch.value),

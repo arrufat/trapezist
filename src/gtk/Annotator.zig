@@ -196,6 +196,8 @@ ink_stroke_width: f32 = 2.0,
 field_editor: FieldEditor = .{},
 /// Text being typed on the page with the Text tool
 inline_text: InlineText = .{},
+/// The font families of the document whose text was last retyped, which it can be set in
+doc_families: fonts.DocFamilies = .{},
 /// Proximity-grouped multi-stroke drawing
 ink: Ink = .{},
 ink_screen_scratch: std.ArrayList(f32) = .empty,
@@ -231,6 +233,7 @@ pub fn deinit(self: *Annotator, allocator: Allocator) void {
     self.ink.deinit(allocator);
     self.ink_screen_scratch.deinit(allocator);
     self.snap_targets_scratch.deinit(allocator);
+    self.doc_families.deinit(allocator);
 }
 
 /// Drop everything in progress when the document closes
@@ -2311,7 +2314,10 @@ fn beginInlineText(self: *Annotator, target: InlineText.Target, initial_text: []
     var rgb = target.color;
     if (w.dark_mode) rgb = dark.color(target.color);
     self.inline_text.begin(w.canvas, target, text, runs, rgb, w.dark_mode, &onPlaceInlineText, &onInlineTextDone, &onInlineTextLook, self);
-    if (self.inline_text.isRich()) self.listFamilies(runs);
+    if (self.inline_text.isRich()) {
+        self.inline_text.doc_families = self.doc_families.list;
+        w.annot_bar.setFamilies(self.doc_families.list, fonts.installedFamilies(w.io));
+    }
     self.syncBar();
     self.updateUndoRedoState();
 }
@@ -2325,7 +2331,11 @@ fn beginLineEdit(self: *Annotator, x: f64, y: f64) bool {
     const line = doc.paragraphAt(w.allocator, hit.page_index, hit.x_pt, hit.y_pt) orelse return false;
     defer line.deinit(w.allocator);
     const size = std.math.clamp(@round(line.size * 2.0) / 2.0, MIN_FONT_PT, MAX_FONT_PT);
-    // Its fonts, as the editor can show them
+    // Its fonts, and the document's, as the editor can show them
+    if (!line.recognized) {
+        self.doc_families.deinit(w.allocator);
+        self.doc_families = fonts.documentFamilies(w.allocator, w.io, doc);
+    }
     const line_fonts = (if (line.recognized) null else doc.lineFonts(w.allocator, hit.page_index, line)) orelse &.{};
     defer Document.LineFont.deinitAll(line_fonts, w.allocator);
     var runs: std.ArrayList(InlineText.Run) = .empty;
@@ -2334,11 +2344,14 @@ fn beginLineEdit(self: *Annotator, x: f64, y: f64) bool {
         runs.deinit(w.allocator);
     }
     for (line_fonts) |f| {
-        const families = fonts.editorFamilies(w.allocator, w.io, f) orelse break;
+        // In its family of the document's fonts, which Pango picks its face of
+        const doc_family = fonts.docFamilyOf(self.doc_families.list, f.id);
+        const families = (if (doc_family) |i| w.allocator.dupeSentinel(u8, self.doc_families.list[i].families, 0) catch null else fonts.editorFamilies(w.allocator, w.io, f)) orelse break;
         runs.append(w.allocator, .{
             .start = f.start,
             .families = families,
             .family_name = f.family_name,
+            .doc_font = if (doc_family != null) f.id else 0,
             .family = f.family,
             .bold = f.bold,
             .italic = f.italic,
@@ -2367,20 +2380,6 @@ fn beginLineEdit(self: *Annotator, x: f64, y: f64) bool {
     }, line.text, runs.items);
     Canvas.queueDraw(w.canvas);
     return true;
-}
-
-/// The families the page text's font choice offers: its own, then the installed ones
-fn listFamilies(self: *Annotator, runs: []const InlineText.Run) void {
-    const w = self.window();
-    var own: std.ArrayList([:0]const u8) = .empty;
-    defer own.deinit(w.allocator);
-    for (runs) |r| {
-        const known = for (own.items) |n| {
-            if (std.mem.eql(u8, n, r.family_name)) break true;
-        } else false;
-        if (!known) own.append(w.allocator, r.family_name) catch break;
-    }
-    w.annot_bar.setFamilies(own.items, fonts.installedFamilies(w.io));
 }
 
 fn onInlineTextLook(userdata: ?*anyopaque) void {

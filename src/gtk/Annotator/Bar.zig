@@ -11,6 +11,7 @@ const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
 const MarkupPicker = @import("MarkupPicker.zig");
 const InlineText = @import("InlineText.zig");
+const fonts = @import("../fonts.zig");
 const installed_fonts = @import("core").installed_fonts;
 const Document = @import("core").Document;
 const FreeTextFont = Document.FreeTextFont;
@@ -105,6 +106,8 @@ width_spin: *c.GtkSpinButton,
 /// Page text's family: the standard ones, its own, then the installed ones, a list each
 text_family: *c.GtkDropDown,
 family_lists: [3]*c.GtkStringList,
+/// The document's families, which the second list names; the annotator's
+doc_families: []const fonts.DocFamily = &.{},
 /// Installed families listed
 installed_count: usize = 0,
 /// Bold, italic, underline and strikethrough, in `InlineText.Decoration` order
@@ -590,12 +593,18 @@ pub fn showTextLook(self: *Bar, look: InlineText.Look) void {
     }
 }
 
-/// List the page text's own families, then the installed ones
-pub fn setFamilies(self: *Bar, own: []const [:0]const u8, installed: []const installed_fonts.Family) void {
+/// List the document's families, the caller's while the text is retyped, then the
+/// installed ones
+pub fn setFamilies(self: *Bar, document: []const fonts.DocFamily, installed: []const installed_fonts.Family) void {
     self.updating = true;
     defer self.updating = false;
     const a = std.heap.c_allocator;
-    setStrings(self.family_lists[1], own) catch {};
+    self.doc_families = document;
+    if (a.alloc([:0]const u8, document.len)) |own| {
+        defer a.free(own);
+        for (own, document) |*n, f| n.* = f.name;
+        setStrings(self.family_lists[1], own) catch {};
+    } else |_| {}
     if (installed.len == self.installed_count) return;
     const names = a.alloc([:0]const u8, installed.len) catch return;
     defer a.free(names);
@@ -614,12 +623,14 @@ fn setStrings(list: *c.GtkStringList, strings: []const [:0]const u8) !void {
     c.gtk_string_list_splice(list, 0, c.g_list_model_get_n_items(model), @ptrCast(strv.ptr));
 }
 
-/// Where `family` is in the font choice; the standard ones first, then the text's own
+/// Where `family` is in the font choice; the standard ones first, then the document's
 fn familyPosition(self: *const Bar, family: InlineText.Family) c.guint {
+    const n_standard = c.g_list_model_get_n_items(ui.cast(*c.GListModel, self.family_lists[0]));
     switch (family) {
         .standard => |f| return @backingInt(f),
+        .document => |id| return if (fonts.docFamilyOf(self.doc_families, id)) |i| n_standard + @as(c.guint, @intCast(i)) else c.GTK_INVALID_LIST_POSITION,
         .named => |name| {
-            var offset: c.guint = c.g_list_model_get_n_items(ui.cast(*c.GListModel, self.family_lists[0]));
+            var offset: c.guint = n_standard;
             for (self.family_lists[1..]) |list| {
                 const model = ui.cast(*c.GListModel, list);
                 const n = c.g_list_model_get_n_items(model);
@@ -853,6 +864,8 @@ fn onTextFamilyNotify(drop: *c.GtkDropDown, _: ?*c.GParamSpec, data: ?*anyopaque
     // The standard families come first
     const position = c.gtk_drop_down_get_selected(drop);
     if (position < font_families.len) return self.emit(.{ .text_family = .{ .standard = @fromBackingInt(@intCast(position)) } });
+    // The document's, by one of its fonts
+    if (position - font_families.len < self.doc_families.len) return self.emit(.{ .text_family = .{ .document = self.doc_families[position - font_families.len].ids[0] } });
     self.emit(.{ .text_family = .{ .named = std.mem.span(string) } });
 }
 
@@ -961,7 +974,7 @@ fn onHeaderBind(_: *c.GtkSignalListItemFactory, object: *c.GObject, data: ?*anyo
     const label = c.gtk_list_header_get_child(header) orelse return;
     // The standard families go unheaded
     const title: ?[*:0]const u8 = switch (self.familyListOf(c.gtk_list_header_get_item(header)) orelse 0) {
-        1 => tr("In this text"),
+        1 => tr("In this document"),
         2 => tr("Installed"),
         else => null,
     };
