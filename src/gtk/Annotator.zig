@@ -2482,7 +2482,11 @@ fn commitLineEdit(self: *Annotator, done: InlineText.Committed) ?AnnotRef {
     Canvas.queueDraw(w.canvas);
     if (!done.modified) return null;
     const doc = w.doc orelse return null;
-    doc.replaceText(t.page_index, t.replaces.?.band, done.retype()) catch w.showDocError(tr("Couldn't edit the text"));
+    const fit = doc.replaceText(t.page_index, t.replaces.?.band, done.retype()) catch {
+        w.showDocError(tr("Couldn't edit the text"));
+        return null;
+    };
+    if (fit == .overflows) w.showToast(tr("The text no longer fits on the page"));
     return null;
 }
 
