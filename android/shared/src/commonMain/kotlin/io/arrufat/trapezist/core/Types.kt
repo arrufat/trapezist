@@ -562,7 +562,6 @@ data class TextBlock(
     val styles: List<StyleRun> = emptyList(),
     /** From one baseline to the next, in ems: a paragraph's pitch over its size, 1.2 for a line */
     val spacing: Float = 1.2f,
-    val list: ListKind = ListKind.None,
 ) {
     /** As the C API gives it */
     constructor(
@@ -594,7 +593,6 @@ data class TextBlock(
         runFloats: FloatArray,
         runNames: Array<String?>,
         spacing: Float,
-        list: Int,
     ) : this(
         x0, y0, x1, y1, originX, originY, text, fontSize, recognized,
         listOf(bandX0, bandY0, bandX1, bandY1),
@@ -605,7 +603,6 @@ data class TextBlock(
         italic,
         StyleRun.unflatten(runInts, runFloats, runNames),
         spacing,
-        ListKind.entries.getOrElse(list) { ListKind.None },
     )
 }
 

@@ -5,22 +5,43 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Document = @import("core").Document;
-const ListKind = Document.ListKind;
+
+/// The kinds of list items
+pub const Kind = enum { none, bullet, numbered };
+
+/// The marker starting list item `text`, and the spaces after it: a bullet or dash, or a
+/// number, letter or roman numeral with "." or ")"; null if it starts none
+pub fn marker(text: []const u21) ?struct { len: usize, kind: Kind } {
+    if (text.len < 2) return null;
+    const bullet = std.mem.findScalar(u21, &.{ 0x2022, 0x25E6, 0x2013, '-', '*', 0x25AA, 0x2023, 0x25CF }, text[0]) != null;
+    var i: usize = if (bullet) 1 else 0;
+    if (!bullet) {
+        while (i < text.len and i < 6 and text[i] < 128 and std.ascii.isAlphanumeric(@intCast(text[i]))) i += 1;
+        if (i == 0 or i >= text.len or (text[i] != '.' and text[i] != ')')) return null;
+        const label = text[0..i];
+        const number = for (label) |c| (if (!std.ascii.isDigit(@intCast(c))) break false) else true;
+        const roman = for (label) |c| (if (std.mem.findScalar(u8, "ivxlcIVXLC", @intCast(c)) == null) break false) else true;
+        if (!number and !roman and label.len != 1) return null;
+        i += 1;
+    }
+    if (i >= text.len or (text[i] != ' ' and text[i] != '\t')) return null;
+    while (i < text.len and (text[i] == ' ' or text[i] == '\t')) i += 1;
+    return .{ .len = i, .kind = if (bullet) .bullet else .numbered };
+}
 
 /// Replace `remove` characters at `at` with `insert()`
-pub const Edit = struct {
+pub const Replacement = struct {
     at: usize,
     remove: usize,
     buf: [24]u8 = undefined,
     len: u8 = 0,
 
-    pub fn insert(self: *const Edit) []const u8 {
+    pub fn insert(self: *const Replacement) []const u8 {
         return self.buf[0..self.len];
     }
 
-    fn init(at: usize, remove: usize, text: []const u8) Edit {
-        var e: Edit = .{ .at = at, .remove = remove };
+    fn init(at: usize, remove: usize, text: []const u8) Replacement {
+        var e: Replacement = .{ .at = at, .remove = remove };
         const n = @min(text.len, e.buf.len);
         @memcpy(e.buf[0..n], text[0..n]);
         e.len = @intCast(n);
@@ -35,10 +56,10 @@ const Paragraph = struct {
     end: usize,
     /// Its marker's length with the spaces after it; 0 for none
     marker: usize,
-    kind: ListKind,
+    kind: Kind,
 
     fn of(text: []const u21, start: usize, end: usize) Paragraph {
-        const m = Document.listMarker(text[start..end]);
+        const m = marker(text[start..end]);
         return .{ .start = start, .end = end, .marker = if (m) |x| x.len else 0, .kind = if (m) |x| x.kind else .none };
     }
 
@@ -51,12 +72,12 @@ const Paragraph = struct {
     /// A number's digits, and what follows them: "." or ")" and the spaces
     fn number(self: Paragraph, text: []const u21) ?struct { n: usize, after: []const u21 } {
         if (self.kind != .numbered) return null;
-        const marker = text[self.start..][0..self.marker];
+        const head = text[self.start..][0..self.marker];
         var n: usize = 0;
         var i: usize = 0;
-        while (i < marker.len and marker[i] >= '0' and marker[i] <= '9') : (i += 1) n = n *| 10 +| (marker[i] - '0');
+        while (i < head.len and head[i] >= '0' and head[i] <= '9') : (i += 1) n = n *| 10 +| (head[i] - '0');
         if (i == 0) return null;
-        return .{ .n = n, .after = marker[i..] };
+        return .{ .n = n, .after = head[i..] };
     }
 };
 
@@ -81,8 +102,8 @@ const Paragraphs = struct {
 
 /// Turn `kind` items on for the paragraphs that `from`..`to` touches, replacing other
 /// markers, or off if all are such items already. New numbers are 1: `renumber` after.
-pub fn toggle(gpa: Allocator, text: []const u21, from: usize, to: usize, kind: ListKind) Allocator.Error![]Edit {
-    var edits: std.ArrayList(Edit) = .empty;
+pub fn toggle(gpa: Allocator, text: []const u21, from: usize, to: usize, kind: Kind) Allocator.Error![]Replacement {
+    var edits: std.ArrayList(Replacement) = .empty;
     errdefer edits.deinit(gpa);
     const first = paragraphAt(text, @min(from, to)).start;
     const last = paragraphAt(text, @max(from, to)).end;
@@ -111,8 +132,8 @@ pub fn toggle(gpa: Allocator, text: []const u21, from: usize, to: usize, kind: L
 /// Number each run of consecutive numbered items that `from`..`to`, or the paragraph
 /// after, takes part in: from the run's first number if it starts before them, else
 /// from 1. Only numbers are renumbered, not letters.
-pub fn renumber(gpa: Allocator, text: []const u21, from: usize, to: usize) Allocator.Error![]Edit {
-    var edits: std.ArrayList(Edit) = .empty;
+pub fn renumber(gpa: Allocator, text: []const u21, from: usize, to: usize) Allocator.Error![]Replacement {
+    var edits: std.ArrayList(Replacement) = .empty;
     errdefer edits.deinit(gpa);
     const first = paragraphAt(text, @min(from, to)).start;
     const touched_end = paragraphAt(text, @max(from, to)).end;
@@ -169,41 +190,40 @@ pub fn renumber(gpa: Allocator, text: []const u21, from: usize, to: usize) Alloc
 
 /// Enter at `caret` with nothing selected: in an item, starts the next one, or ends the
 /// list on an empty one, removing its marker; null if not in an item
-pub fn enter(text: []const u21, caret: usize) ?Edit {
+pub fn enter(text: []const u21, caret: usize) ?Replacement {
     const p = paragraphAt(text, caret);
     if (p.marker == 0 or caret < p.start + p.marker) return null;
     if (p.isEmpty(text)) return .init(p.start, p.end - p.start, "");
     var buf: [24]u8 = undefined;
     buf[0] = '\n';
     var len: usize = 1;
-    const marker = text[p.start..][0..p.marker];
+    const own = text[p.start..][0..p.marker];
     if (p.number(text)) |num| {
-        const head = std.fmt.bufPrint(buf[1..], "{d}", .{num.n + 1}) catch return null;
-        len += head.len;
+        len += (std.fmt.bufPrint(buf[1..], "{d}", .{num.n + 1}) catch return null).len;
         len += encode(buf[len..], num.after);
-    } else if (p.kind == .numbered and marker[0] < 128 and std.ascii.isAlphabetic(@intCast(marker[0])) and
-        marker.len > 1 and (marker[1] == '.' or marker[1] == ')') and marker[0] != 'z' and marker[0] != 'Z')
+    } else if (p.kind == .numbered and own[0] < 128 and std.ascii.isAlphabetic(@intCast(own[0])) and
+        own.len > 1 and (own[1] == '.' or own[1] == ')') and own[0] != 'z' and own[0] != 'Z')
     {
         // "a)" goes on to "b)"
-        buf[len] = @as(u8, @intCast(marker[0])) + 1;
+        buf[len] = @as(u8, @intCast(own[0])) + 1;
         len += 1;
-        len += encode(buf[len..], marker[1..]);
+        len += encode(buf[len..], own[1..]);
     } else {
-        len += encode(buf[len..], marker);
+        len += encode(buf[len..], own);
     }
     return .init(caret, 0, buf[0..len]);
 }
 
 /// Backspace at `caret` with nothing selected: removes the marker it follows; null if
 /// it follows none
-pub fn backspace(text: []const u21, caret: usize) ?Edit {
+pub fn backspace(text: []const u21, caret: usize) ?Replacement {
     const p = paragraphAt(text, caret);
     if (p.marker == 0 or caret != p.start + p.marker) return null;
     return .init(p.start, p.marker, "");
 }
 
 /// The kind of item the paragraph at `at` is
-pub fn kindAt(text: []const u21, at: usize) ListKind {
+pub fn kindAt(text: []const u21, at: usize) Kind {
     return paragraphAt(text, at).kind;
 }
 
@@ -231,7 +251,7 @@ fn encode(out: []u8, chars: []const u21) usize {
 const testing = std.testing;
 
 /// `text` with `edits` applied, as UTF-8
-fn applied(text: []const u21, edits: []const Edit) ![]u21 {
+fn applied(text: []const u21, edits: []const Replacement) ![]u21 {
     var out: std.ArrayList(u21) = .empty;
     errdefer out.deinit(testing.allocator);
     var pos: usize = 0;
@@ -262,7 +282,7 @@ fn expectText(expected: []const u8, got: []const u21) !void {
 }
 
 /// Toggle, then renumber, as the editor does
-fn toggled(s: []const u8, from: usize, to: usize, kind: ListKind) ![]u21 {
+fn toggled(s: []const u8, from: usize, to: usize, kind: Kind) ![]u21 {
     const text = try codepoints(s);
     defer testing.allocator.free(text);
     const edits = try toggle(testing.allocator, text, from, to, kind);
@@ -272,6 +292,14 @@ fn toggled(s: []const u8, from: usize, to: usize, kind: ListKind) ![]u21 {
     const more = try renumber(testing.allocator, once, from, from);
     defer testing.allocator.free(more);
     return applied(once, more);
+}
+
+test marker {
+    try testing.expectEqual(Kind.bullet, marker(&.{ 0x2022, ' ', 'a' }).?.kind);
+    try testing.expectEqual(@as(usize, 3), marker(&.{ '1', '.', ' ', 'a' }).?.len);
+    try testing.expectEqual(Kind.numbered, marker(&.{ 'i', 'v', ')', ' ', 'a' }).?.kind);
+    try testing.expect(marker(&.{ 'w', 'o', 'r', 'd', '.', ' ' }) == null);
+    try testing.expect(marker(&.{ '1', '.', '5' }) == null);
 }
 
 test "lists: numbering three paragraphs numbers them 1, 2, 3" {

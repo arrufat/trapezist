@@ -51,7 +51,7 @@ pub const Event = union(enum) {
     highlight: ?[3]f32,
     alignment: Document.Wrap.Alignment,
     spacing: f32,
-    list: Document.ListKind,
+    list: Document.lists.Kind,
     stroke_width: f32,
     /// Valid during the call only
     overlay_text: [:0]const u8,
@@ -123,7 +123,7 @@ spacing_list: *c.GtkStringList,
 /// The values `spacing_list` lists: the presets, and the text's own
 spacing_values: [spacing_presets.len + 1]f32 = undefined,
 spacing_count: usize = 0,
-/// Bulleted and numbered, in `Document.ListKind` order after none
+/// Bulleted and numbered, in `Document.lists.Kind` order after none
 list_btns: [list_specs.len]*c.GtkWidget,
 /// Shown only for page text being retyped
 text_widgets: [5]*c.GtkWidget,
@@ -194,7 +194,7 @@ const align_specs = [_]ToggleSpec{
     .{ "format-justify-fill-symbolic", i18n.mark("Justify") },
 };
 
-/// Bulleted, then numbered, as in `Document.ListKind`
+/// Bulleted, then numbered, as in `Document.lists.Kind`
 const list_specs = [_]ToggleSpec{
     .{ "view-list-bullet-symbolic", i18n.mark("Bulleted List") },
     .{ "view-list-ordered-symbolic", i18n.mark("Numbered List") },
@@ -588,7 +588,7 @@ pub fn showTextLook(self: *Bar, look: InlineText.Look) void {
     for (self.highlight_swatches) |dot| c.gtk_widget_queue_draw(dot);
     c.adw_toggle_group_set_active(self.align_group, @backingInt(look.alignment));
     self.showSpacing(look.spacing);
-    for (self.list_btns, [_]Document.ListKind{ .bullet, .numbered }) |btn, kind| {
+    for (self.list_btns, [_]Document.lists.Kind{ .bullet, .numbered }) |btn, kind| {
         c.gtk_toggle_button_set_active(ui.cast(*c.GtkToggleButton, btn), @intFromBool(look.list == kind));
     }
 }

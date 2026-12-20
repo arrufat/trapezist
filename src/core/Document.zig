@@ -32,6 +32,8 @@ const Write = @import("Document/Write.zig");
 const Tables = @import("Document/Tables.zig");
 const FontMap = @import("Document/FontMap.zig");
 pub const DocFonts = @import("Document/DocFonts.zig");
+/// List items in edited text
+pub const lists = @import("Document/lists.zig");
 const installed_fonts = @import("installed_fonts.zig");
 pub const FormData = @import("Document/FormData.zig");
 const Document = @This();
@@ -2019,9 +2021,7 @@ pub const TextLine = struct {
     }
 };
 
-pub const listMarker = Edit.listMarker;
 pub const RETYPED_LINE_EM = Edit.RETYPED_LINE_EM;
-pub const ListKind = Edit.ListKind;
 
 /// A family of fonts for retyped text
 pub const FontFamily = union(enum) {
@@ -2262,7 +2262,7 @@ fn joinLines(allocator: Allocator, chars: []const Edit.LineChar) Allocator.Error
             var head: [8]u21 = undefined;
             var n_head: usize = 0;
             while (n_head < head.len and i + n_head < chars.len and chars[i + n_head].line == ch.line) : (n_head += 1) head[n_head] = chars[i + n_head].char;
-            if (Edit.listMarker(head[0..n_head]) != null) {
+            if (lists.marker(head[0..n_head]) != null) {
                 if (FontMap.isSpace(c)) {
                     text.items.len -= std.unicode.utf8CodepointSequenceLength(c) catch 1;
                     at[p] = null;

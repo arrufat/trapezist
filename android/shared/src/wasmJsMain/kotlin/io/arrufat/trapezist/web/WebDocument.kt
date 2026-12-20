@@ -19,7 +19,6 @@ import io.arrufat.trapezist.core.FontInfo
 import io.arrufat.trapezist.core.FormDataFormat
 import io.arrufat.trapezist.core.Layer
 import io.arrufat.trapezist.core.Link
-import io.arrufat.trapezist.core.ListKind
 import io.arrufat.trapezist.core.OutlineItem
 import io.arrufat.trapezist.core.PageNumbering
 import io.arrufat.trapezist.core.Picture
@@ -382,7 +381,6 @@ internal class WebDocument private constructor(
                     )
                 },
                 it.spacing.toFloat(),
-                ListKind.entries.getOrElse(it.list) { ListKind.None },
             )
         }
 
@@ -696,7 +694,6 @@ private external interface JsTextBlock : JsRect {
     val italic: Boolean
     val runs: JsArray<JsAny?>
     val spacing: Double
-    val list: Int
 }
 
 private external interface JsStyleRun : JsAny {

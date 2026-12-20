@@ -667,8 +667,6 @@ typedef struct {
     int32_t n_runs;
     /* From one baseline to the next, in ems: a paragraph's pitch, 1.2 for a line */
     float spacing;
-    /* 0 none, 1 bulleted, 2 numbered, as its text starts */
-    int32_t list;
 } tpz_text_block;
 
 /* *out is one block for tpz_free, NULL if no editable text at (x, y) */

@@ -107,8 +107,8 @@ internal data class RichText(
      * marker removes the marker.
      */
     fun edited(newText: String, newStart: Int, newEnd: Int, typing: Look? = null): RichText {
-        listEnter(newText, newStart, newEnd)?.let { return it }
-        listBackspace(newText, newStart, newEnd)?.let { return it }
+        enteredInList(newText, newStart, newEnd)?.let { return it }
+        backspacedInList(newText, newStart, newEnd)?.let { return it }
         return synced(newText, newStart, newEnd, typing)
     }
 
@@ -173,75 +173,41 @@ internal data class RichText(
         return runs
     }
 
-    /** The paragraphs (between "\n") the selection touches, as `start until end` of their text */
-    fun touchedParagraphs(): List<IntRange> = paragraphs(text).filter { p ->
-        start <= p.last + 1 && (p.first < end || p.first == start)
-    }
-
     /** Whether every paragraph the selection touches is a list item of [kind] */
     fun isList(kind: ListKind): Boolean =
-        touchedParagraphs().all { listKindOf(text, it.first) == kind }
+        touchedParagraphs().all { listKindAt(text, it.first) == kind }
+
+    /** The paragraphs (between "\n") the selection touches, as `start until end` of their text */
+    private fun touchedParagraphs(): List<IntRange> = paragraphs(text).filter { p ->
+        start <= p.last + 1 && (p.first < end || p.first == start)
+    }
 
     /**
      * Each touched paragraph made a [kind] item, or, when all already are, plain again; numbered
      * items renumbered within their run
      */
-    fun toggledList(kind: ListKind): RichText {
-        val off = isList(kind)
-        val edits = touchedParagraphs().map { p ->
-            val marker = markerLength(text, p.first)
-            Replacement(p.first, p.first + marker, if (off) "" else newMarker(kind))
-        }
-        return replaced(edits).renumbered()
+    fun toggledList(kind: ListKind): RichText = replaced(listToggled(text, start, end, kind)).renumbered()
+
+    /** The runs of numbered items about the selection numbered on */
+    private fun renumbered(): RichText = replaced(listRenumbered(text, start, end))
+
+    private fun enteredInList(newText: String, newStart: Int, newEnd: Int): RichText? {
+        if (!collapsed || newStart != newEnd || newStart != start + 1) return null
+        if (newText != text.substring(0, start) + "\n" + text.substring(start)) return null
+        val edit = listEnter(text, start) ?: return null
+        // Enter on an empty item ends the list
+        if (edit.end > edit.start) return replaced(listOf(edit)).renumbered()
+        val item = text.lastIndexOf('\n', start - 1) + 1
+        return synced(newText, newStart, newEnd)
+            .replaced(listOf(Replacement(newStart, newStart, edit.text.drop(1))), looks.getOrNull(item))
+            .renumbered()
     }
 
-    /** Runs of consecutive numbered items numbered on from each run's first */
-    fun renumbered(): RichText {
-        val edits = mutableListOf<Replacement>()
-        var next: Int? = null
-        var delimiter = '.'
-        for (p in paragraphs(text)) {
-            val number = numberOf(text, p.first)
-            if (number == null) {
-                next = null
-                continue
-            }
-            val digits = number.first
-            if (next == null) {
-                next = digits + 1
-                delimiter = text[p.first + number.second]
-                continue
-            }
-            val wanted = "$next$delimiter "
-            val marker = markerLength(text, p.first)
-            if (text.substring(p.first, p.first + marker) != wanted) edits += Replacement(p.first, p.first + marker, wanted)
-            next++
-        }
-        return replaced(edits)
-    }
-
-    private fun listEnter(newText: String, newStart: Int, newEnd: Int): RichText? {
-        if (newStart != newEnd || newText != text.substring(0, start) + "\n" + text.substring(end) || newStart != start + 1) return null
-        val p = paragraphs(text).firstOrNull { start in it.first..it.last + 1 } ?: return null
-        val marker = markerLength(text, p.first)
-        if (marker == 0 || start < p.first + marker) return null
-        if (collapsed && p.last + 1 == p.first + marker) {
-            // Enter on an empty item ends the list
-            return replaced(listOf(Replacement(p.first, p.first + marker, ""))).renumbered()
-        }
-        val next = nextMarker(text.substring(p.first, p.first + marker))
-        val broken = synced(newText, newStart, newEnd)
-        if (next == null) return broken
-        return broken.replaced(listOf(Replacement(newStart, newStart, next)), looks.getOrNull(p.first)).renumbered()
-    }
-
-    private fun listBackspace(newText: String, newStart: Int, newEnd: Int): RichText? {
+    private fun backspacedInList(newText: String, newStart: Int, newEnd: Int): RichText? {
         if (!collapsed || newStart != newEnd || newStart != start - 1 || start == 0) return null
         if (newText != text.removeRange(start - 1, start)) return null
-        val p = paragraphs(text).firstOrNull { start in it.first..it.last + 1 } ?: return null
-        val marker = markerLength(text, p.first)
-        if (marker == 0 || start != p.first + marker) return null
-        return replaced(listOf(Replacement(p.first, p.first + marker, ""))).renumbered()
+        val edit = listBackspace(text, start) ?: return null
+        return replaced(listOf(edit)).renumbered()
     }
 
     /**
@@ -288,48 +254,4 @@ internal fun paragraphs(text: String): List<IntRange> {
         result += from until nl
         from = nl + 1
     }
-}
-
-private const val Bullet = "• "
-private val BulletMarker = Regex("^[•◦–*-] ")
-private val NumberMarker = Regex("^(\\d{1,4})([.)]) ")
-private val LetterMarker = Regex("^([a-zA-Z]|[ivxlcdmIVXLCDM]{1,6})[.)] ")
-
-/** The list marker's length (with its space) the paragraph at [at] of [text] starts with, 0 for none */
-internal fun markerLength(text: String, at: Int): Int {
-    val rest = text.substring(at, minOf(text.length, at + 12))
-    for (r in listOf(BulletMarker, NumberMarker, LetterMarker)) r.find(rest)?.let { return it.value.length }
-    return 0
-}
-
-/** What the paragraph at [at] of [text] is, by its marker */
-internal fun listKindOf(text: String, at: Int): ListKind {
-    val rest = text.substring(at, minOf(text.length, at + 12))
-    return when {
-        BulletMarker.containsMatchIn(rest) -> ListKind.Bulleted
-        NumberMarker.containsMatchIn(rest) || LetterMarker.containsMatchIn(rest) -> ListKind.Numbered
-        else -> ListKind.None
-    }
-}
-
-/** The number of the numbered item at [at] of [text] and its digits' length, null if not one */
-private fun numberOf(text: String, at: Int): Pair<Int, Int>? {
-    val m = NumberMarker.find(text.substring(at, minOf(text.length, at + 12))) ?: return null
-    return m.groupValues[1].toInt() to m.groupValues[1].length
-}
-
-private fun newMarker(kind: ListKind) = when (kind) {
-    ListKind.None -> ""
-    ListKind.Bulleted -> Bullet
-    ListKind.Numbered -> "1. "
-}
-
-/** The marker for the item after one marked [marker], null if it has no obvious next */
-private fun nextMarker(marker: String): String? {
-    if (BulletMarker.matches(marker)) return marker
-    NumberMarker.matchEntire(marker)?.let { return "${it.groupValues[1].toInt() + 1}${it.groupValues[2]} " }
-    if (marker.length == 3 && marker[0].isLetter() && marker[0] != 'z' && marker[0] != 'Z') {
-        return "${marker[0] + 1}${marker.substring(1)}"
-    }
-    return null
 }

@@ -491,7 +491,7 @@ pub fn setTextSpacing(self: *Annotator, spacing: f32) void {
     self.restyleWords(InlineText.setSpacing, .{spacing});
 }
 
-pub fn toggleTextList(self: *Annotator, kind: Document.ListKind) void {
+pub fn toggleTextList(self: *Annotator, kind: Document.lists.Kind) void {
     defer self.refocusAfterToolbar();
     self.restyleWords(InlineText.toggleList, .{kind});
 }
@@ -2669,6 +2669,5 @@ fn finishField(self: *Annotator) void {
 
 test {
     _ = Ink;
-    _ = @import("Annotator/InlineText/lists.zig");
     _ = @import("Annotator/InlineText/history.zig");
 }

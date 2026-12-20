@@ -2006,15 +2006,6 @@ test "selected words are retyped in an installed family, where there are any" {
     try std.testing.expect(std.ascii.eqlIgnoreCase(family.name, runs[1].family_name));
 }
 
-test "list markers" {
-    const marker = Document.listMarker;
-    try std.testing.expectEqual(Document.ListKind.bullet, marker(&.{ 0x2022, ' ', 'a' }).?.kind);
-    try std.testing.expectEqual(@as(usize, 3), marker(&.{ '1', '.', ' ', 'a' }).?.len);
-    try std.testing.expectEqual(Document.ListKind.numbered, marker(&.{ 'i', 'v', ')', ' ', 'a' }).?.kind);
-    try std.testing.expect(marker(&.{ 'w', 'o', 'r', 'd', '.', ' ' }) == null);
-    try std.testing.expect(marker(&.{ '1', '.', '5' }) == null);
-}
-
 test "of two objects of one font, the one giving its letters widths is retyped in" {
     const alloc = std.testing.allocator;
     const io = std.testing.io;

@@ -157,7 +157,7 @@ fn load(env: Env) !void {
     J.page_numbering_new = try method(env, J.page_numbering, "<init>", "(IILjava/lang/String;I)V");
     J.compare_change_new = try method(env, J.compare_change, "<init>", "(IIILjava/lang/String;F)V");
     J.compare_result_new = try method(env, J.compare_result, "<init>", "(IIIII[Lio/arrufat/trapezist/core/CompareChange;)V");
-    J.text_block_new = try method(env, J.text_block, "<init>", "(FFFFFFLjava/lang/String;FZFFFFZFFFIIFFFZZ[I[F[Ljava/lang/String;FI)V");
+    J.text_block_new = try method(env, J.text_block, "<init>", "(FFFFFFLjava/lang/String;FZFFFFZFFFIIFFFZZ[I[F[Ljava/lang/String;F)V");
     J.font_info_new = try method(env, J.font_info, "<init>", "(Ljava/lang/String;Ljava/lang/String;ZZ)V");
     J.document_font_new = try method(env, J.document_font, "<init>", "(ILjava/lang/String;Ljava/lang/String;IZZZ)V");
     J.document_family_new = try method(env, J.document_family, "<init>", "(Ljava/lang/String;I[Lio/arrufat/trapezist/core/DocumentFont;)V");
@@ -1375,7 +1375,7 @@ const Native = struct {
             b.x0,      b.y0,      b.x1,      b.y1,      b.origin_x,       b.origin_y,      text,     b.font_size, jbool(b.recognized),
             b.band.x0, b.band.y0, b.band.x1, b.band.y1, jbool(b.wrapped), w.left,          w.right,  w.pitch,     w.alignment,
             b.family,  b.rgb[0],  b.rgb[1],  b.rgb[2],  jbool(b.bold),    jbool(b.italic), run_ints, run_floats,  names,
-            b.spacing, b.list,
+            b.spacing,
         });
     }
 

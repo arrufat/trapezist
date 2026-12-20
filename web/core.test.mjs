@@ -291,7 +291,6 @@ test('retypes a paragraph wrapping as it did', () => {
         assert.ok(again.wrap);
         assert.ok(again.x1 <= tb.wrap.right + 0.5);
         assert.ok(Math.abs(again.spacing - 1.2) < 0.05);
-        assert.equal(again.list, 0);
         assert.equal(again.runs.length, 1);
         assert.equal(again.runs[0].length, [...longer].length);
         // "quick" bold and underlined on yellow, centred, one and a half spaced

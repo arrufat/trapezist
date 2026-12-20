@@ -11,7 +11,7 @@ const Document = @import("core").Document;
 const dark = @import("core").dark;
 const geometry = @import("core").geometry;
 const RectPt = geometry.RectPt;
-pub const lists = @import("InlineText/lists.zig");
+const lists = Document.lists;
 pub const history = @import("InlineText/history.zig");
 const InlineText = @This();
 
@@ -171,7 +171,7 @@ pub const Look = struct {
     alignment: Alignment = .left,
     /// In ems
     spacing: f32 = Document.RETYPED_LINE_EM,
-    list: Document.ListKind = .none,
+    list: lists.Kind = .none,
 
     pub fn decorated(self: Look, d: Decoration) bool {
         return switch (d) {
@@ -917,7 +917,7 @@ pub fn setSpacing(self: *InlineText, spacing: f32) void {
 }
 
 /// Turn the paragraphs the selection or the cursor touches into `kind` items, or back
-pub fn toggleList(self: *InlineText, kind: Document.ListKind) void {
+pub fn toggleList(self: *InlineText, kind: lists.Kind) void {
     if (!self.isRich()) return;
     const range = self.selected(false) orelse caret: {
         const at = self.caret();
@@ -953,7 +953,7 @@ fn renumber(self: *InlineText) void {
     self.applyEdits(edits);
 }
 
-fn applyEdits(self: *InlineText, edits: []const lists.Edit) void {
+fn applyEdits(self: *InlineText, edits: []const lists.Replacement) void {
     const buf = self.textBuffer();
     var i = edits.len;
     while (i > 0) {

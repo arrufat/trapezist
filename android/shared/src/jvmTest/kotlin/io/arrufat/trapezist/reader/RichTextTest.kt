@@ -119,10 +119,20 @@ class RichTextTest {
     }
 
     @Test
-    fun removingAnItemSplitsTheRun() {
-        // Each run numbers on from its own first: the rest may go on a list from elsewhere
+    fun removingAnItemRenumbersTheRest() {
         val t = rich("1. one\n2. two\n3. three", 8).toggledList(ListKind.Numbered)
-        assertEquals("1. one\ntwo\n3. three", t.text)
+        assertEquals("1. one\ntwo\n1. three", t.text)
+    }
+
+    @Test
+    fun markersAreTheCoresBulletsNumbersLettersAndRomanNumerals() {
+        assertEquals(ListMarker(2, ListKind.Bulleted), listMarker("‣ a", 0, 3))
+        assertEquals(ListMarker(4, ListKind.Numbered), listMarker("iv)\ta", 0, 5))
+        assertEquals(ListMarker(3, ListKind.Numbered), listMarker("b. c", 0, 4))
+        assertNull(listMarker("word. a", 0, 7))
+        assertNull(listMarker("1.5", 0, 3))
+        val t = rich("a) one", 6).edited("a) one\n", 7, 7)
+        assertEquals("a) one\nb) ", t.text)
     }
 
     @Test
@@ -145,7 +155,7 @@ class RichTextTest {
     @Test
     fun backspaceAfterAMarkerRemovesIt() {
         val t = rich("1. one\n2. two\n3. x\n4. y", 10).edited("1. one\n2.two\n3. x\n4. y", 9, 9)
-        assertEquals("1. one\ntwo\n3. x\n4. y", t.text)
+        assertEquals("1. one\ntwo\n1. x\n2. y", t.text)
         assertEquals(7, t.start)
     }
 

@@ -733,7 +733,6 @@ export class Core {
                 italic: !!v.getUint8(p + 85),
                 runs: this.#styleRuns(v, v.getUint32(p + 88, true), v.getInt32(p + 92, true)),
                 spacing: v.getFloat32(p + 96, true),
-                list: v.getInt32(p + 100, true),
             };
         } finally {
             this.#x.tpz_free(p);

@@ -11,6 +11,7 @@ const Document = @import("../Document.zig");
 const FontMap = @import("FontMap.zig");
 const installed_fonts = @import("../installed_fonts.zig");
 const DocFonts = @import("DocFonts.zig");
+const lists = @import("lists.zig");
 const FormData = @import("FormData.zig");
 const ocr = @import("../ocr.zig");
 const Edit = @This();
@@ -2824,7 +2825,7 @@ fn layOut(alloc: Allocator, chars: []const u21, glyphs: []const Glyph, origin: P
     while (true) {
         const stop = std.mem.findScalarPos(u21, chars, from, '\n') orelse chars.len;
         // Past a list item's marker
-        const hanging: ?f32 = if (listMarker(chars[from..stop])) |m| x: {
+        const hanging: ?f32 = if (lists.marker(chars[from..stop])) |m| x: {
             var x = origin.x;
             for (glyphs[from..][0..m.len]) |g| x += g.advance;
             break :x x;
@@ -2848,29 +2849,6 @@ fn layOut(alloc: Allocator, chars: []const u21, glyphs: []const Glyph, origin: P
         from = stop + 1;
     }
     return rows.toOwnedSlice(alloc);
-}
-
-/// The kinds of list items
-pub const ListKind = enum { none, bullet, numbered };
-
-/// The marker starting list item `text`, and the spaces after it: a bullet or dash, or a
-/// number, letter or roman numeral with "." or ")"; null if it starts none
-pub fn listMarker(text: []const u21) ?struct { len: usize, kind: ListKind } {
-    if (text.len < 2) return null;
-    const bullet = std.mem.findScalar(u21, &.{ 0x2022, 0x25E6, 0x2013, '-', '*', 0x25AA, 0x2023, 0x25CF }, text[0]) != null;
-    var i: usize = if (bullet) 1 else 0;
-    if (!bullet) {
-        while (i < text.len and i < 6 and text[i] < 128 and std.ascii.isAlphanumeric(@intCast(text[i]))) i += 1;
-        if (i == 0 or i >= text.len or (text[i] != '.' and text[i] != ')')) return null;
-        const label = text[0..i];
-        const number = for (label) |c| (if (!std.ascii.isDigit(@intCast(c))) break false) else true;
-        const roman = for (label) |c| (if (std.mem.findScalar(u8, "ivxlcIVXLC", @intCast(c)) == null) break false) else true;
-        if (!number and !roman and label.len != 1) return null;
-        i += 1;
-    }
-    if (i >= text.len or (text[i] != ' ' and text[i] != '\t')) return null;
-    while (i < text.len and (text[i] == ' ' or text[i] == '\t')) i += 1;
-    return .{ .len = i, .kind = if (bullet) .bullet else .numbered };
 }
 
 /// Where the line from `start` ends to fit `room`: after the last space or hyphen

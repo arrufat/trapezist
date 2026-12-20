@@ -1713,8 +1713,6 @@ pub const TextBlock = extern struct {
     /// From one baseline to the next, in ems of its first character: a paragraph's
     /// pitch, 1.2 for a line
     spacing: f32,
-    /// 0 none, 1 bulleted, 2 numbered, as its text starts
-    list: i32,
 };
 
 // As web/core.js reads it
@@ -1731,7 +1729,6 @@ comptime {
         std.debug.assert(@offsetOf(TextBlock, "runs") == 88);
         std.debug.assert(@offsetOf(TextBlock, "n_runs") == 92);
         std.debug.assert(@offsetOf(TextBlock, "spacing") == 96);
-        std.debug.assert(@offsetOf(TextBlock, "list") == 100);
         std.debug.assert(@offsetOf(StyleRun, "family_name") == 12);
         std.debug.assert(@offsetOf(StyleRun, "size") == 16);
         std.debug.assert(@offsetOf(StyleRun, "rgb") == 20);
@@ -1768,11 +1765,6 @@ pub export fn tpz_text_block_at(doc: *Document, page: i32, x: f32, y: f32, out: 
         r.* = .of(f, end -| f.start, block.string(f.family_name));
     }
     const band = line.band();
-    const chars = std.unicode.Utf8View.init(line.text) catch unreachable;
-    var it = chars.iterator();
-    var head: [8]u21 = undefined;
-    var n: usize = 0;
-    while (n < head.len) : (n += 1) head[n] = it.nextCodepoint() orelse break;
     block.items[0] = .{
         .x0 = line.rect.x0,
         .y0 = line.rect.y0,
@@ -1793,7 +1785,6 @@ pub export fn tpz_text_block_at(doc: *Document, page: i32, x: f32, y: f32, out: 
         .runs = runs.ptr,
         .n_runs = @intCast(runs.len),
         .spacing = if (line.wrap) |w| w.pitch / line.size else Document.RETYPED_LINE_EM,
-        .list = if (Document.listMarker(head[0..n])) |m| @backingInt(m.kind) else 0,
     };
     out.* = &block.items[0];
     return .ok;
