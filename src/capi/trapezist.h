@@ -631,6 +631,12 @@ typedef struct {
     /* What to erase when retyping it: only its lines, not their neighbours */
     tpz_rect band;
     tpz_wrap wrap;
+    /* Its first character's family, as TPZ_FONT_*, and colour: pass -1 and NULL to
+     * tpz_replace_text unless the user chose others, to keep its own fonts; another
+     * family is drawn bold or italic as it was */
+    int32_t family;
+    float rgb[3];
+    bool bold, italic;
 } tpz_text_block;
 
 /* *out is one block for tpz_free, NULL if no editable text at (x, y) */

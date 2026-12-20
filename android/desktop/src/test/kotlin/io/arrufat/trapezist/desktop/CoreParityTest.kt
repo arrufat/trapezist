@@ -545,6 +545,18 @@ class CoreParityTest {
                 color = 0xFF000000.toInt(),
             )
             assertTrue(doc.search(0, "Receipt", SearchOptions()).isNotEmpty())
+            // Retyped in Times, dark red; then with nothing chosen it keeps both
+            val red = 0xFF990000.toInt()
+            val receipt = assertNotNull(doc.textBlockAt(0, cx, cy))
+            doc.replaceText(0, receipt, "Receipt 999999 Paid", TextFont.Serif, null, red)
+            val serif = assertNotNull(doc.textBlockAt(0, cx, cy))
+            assertEquals(TextFont.Serif, serif.family)
+            assertEquals(red, serif.color)
+            doc.replaceText(0, serif, "Receipt 999999 Settled", null, null, null)
+            val kept = assertNotNull(doc.textBlockAt(0, cx, cy))
+            assertEquals("Receipt 999999 Settled", kept.text)
+            assertEquals(TextFont.Serif, kept.family)
+            assertEquals(red, kept.color)
 
             // Render Area PNG
             val areaPng = doc.renderAreaPng(0, 50f, 50f, 250f, 150f, 1f)

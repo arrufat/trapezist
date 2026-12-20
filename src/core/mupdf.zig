@@ -111,13 +111,18 @@ pub const Base14 = enum {
 
     /// The standard font closest in style to `font`
     pub fn like(fz: *Context, font: *c.fz_font, pdf_flags: ?c_int) [*:0]const u8 {
+        const style: Style = .of(fz, font, pdf_flags);
+        return styled(@backingInt(style.family), style.bold, style.italic);
+    }
+
+    /// The standard font of `family`, as `Style.family` numbers them, bold or italic
+    pub fn styled(family: usize, bold: bool, italic: bool) [*:0]const u8 {
         const names: [3][4][*:0]const u8 = .{
             .{ "Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique" },
             .{ "Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic" },
             .{ "Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique" },
         };
-        const style: Style = .of(fz, font, pdf_flags);
-        return names[@backingInt(style.family)][@as(usize, @intFromBool(style.bold)) + 2 * @as(usize, @intFromBool(style.italic))];
+        return names[family][@as(usize, @intFromBool(bold)) + 2 * @as(usize, @intFromBool(italic))];
     }
 
     /// A font's style, as far as the standard fonts tell apart

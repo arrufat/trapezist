@@ -727,6 +727,10 @@ export class Core {
                     pitch: v.getFloat32(p + 60, true),
                     alignment: v.getInt32(p + 64, true),
                 } : null,
+                family: v.getInt32(p + 68, true),
+                rgb: [v.getFloat32(p + 72, true), v.getFloat32(p + 76, true), v.getFloat32(p + 80, true)],
+                bold: !!v.getUint8(p + 84),
+                italic: !!v.getUint8(p + 85),
             };
         } finally {
             this.#x.tpz_free(p);

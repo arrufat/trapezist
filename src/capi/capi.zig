@@ -1616,6 +1616,13 @@ pub const TextBlock = extern struct {
     /// What to erase when retyping: only these lines, not their neighbours
     band: Rect,
     wrap: Wrap,
+    /// Its first character's font family, as free text's fonts: retyped in its own fonts
+    /// unless another is chosen
+    family: i32,
+    /// Its first character's colour
+    rgb: [3]f32,
+    bold: bool,
+    italic: bool,
 };
 
 // As web/core.js reads it
@@ -1625,6 +1632,10 @@ comptime {
         std.debug.assert(@offsetOf(TextBlock, "wrapped") == 33);
         std.debug.assert(@offsetOf(TextBlock, "band") == 36);
         std.debug.assert(@offsetOf(TextBlock, "wrap") == 52);
+        std.debug.assert(@offsetOf(TextBlock, "family") == 68);
+        std.debug.assert(@offsetOf(TextBlock, "rgb") == 72);
+        std.debug.assert(@offsetOf(TextBlock, "bold") == 84);
+        std.debug.assert(@offsetOf(TextBlock, "italic") == 85);
         std.debug.assert(@sizeOf(Wrap) == 16);
     }
 }
@@ -1649,6 +1660,10 @@ pub export fn tpz_text_block_at(doc: *Document, page: i32, x: f32, y: f32, out: 
         .wrapped = line.wrap != null,
         .band = .{ .x0 = band.x0, .y0 = band.y0, .x1 = band.x1, .y1 = band.y1 },
         .wrap = if (line.wrap) |w| .of(w) else std.mem.zeroes(Wrap),
+        .family = @backingInt(line.family),
+        .rgb = line.color,
+        .bold = line.bold,
+        .italic = line.italic,
     };
     out.* = &block.items[0];
     return .ok;
@@ -4098,6 +4113,51 @@ test "C API lists signatures unchecked at once, then checks them from the file" 
     try std.testing.expectEqual(listed.?[0].removable, checked.?[0].removable);
 
     try std.testing.expectEqual(Status.invalid_argument, tpz_check_signatures(null, null, &checked, &checked_n));
+}
+
+test "C API text block reports its family and colour, kept when retyped" {
+    const tests = @import("core").testing;
+    const path = tests.tmpPath("trapezist_capi_text_family.pdf");
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, path) catch {};
+    // A dark red line in Times
+    const content = "BT 0.6 0 0 rg /F1 12 Tf 72 700 Td (Set in Times Roman) Tj ET";
+    try tests.writePdf(std.testing.io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ content.len, content }),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>",
+    });
+    var doc: ?*Document = null;
+    try std.testing.expectEqual(Status.ok, tpz_open(path.ptr, null, &doc, null, 0));
+    defer tpz_close(doc);
+    const d = doc.?;
+
+    var tb: ?*TextBlock = null;
+    try std.testing.expectEqual(Status.ok, tpz_text_block_at(d, 0, 100, 88, &tb));
+    defer tpz_free(tb);
+    const b = tb.?;
+    try std.testing.expectEqual(@as(i32, @backingInt(Document.FreeTextFont.serif)), b.family);
+    try std.testing.expect(!b.bold and !b.italic);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.6), b.rgb[0], 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), b.rgb[1], 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), b.rgb[2], 0.01);
+
+    // No font, size or colour given: still Times, still red
+    try std.testing.expectEqual(Status.ok, tpz_replace_text(d, 0, &b.band, "Still in Times Roman", b.origin_x, b.origin_y, -1, 0, null, null, b.recognized));
+    var kept: ?*TextBlock = null;
+    try std.testing.expectEqual(Status.ok, tpz_text_block_at(d, 0, 100, 88, &kept));
+    defer tpz_free(kept);
+    try std.testing.expectEqualStrings("Still in Times Roman", std.mem.span(kept.?.text));
+    try std.testing.expectEqual(b.family, kept.?.family);
+    try std.testing.expectApproxEqAbs(b.rgb[0], kept.?.rgb[0], 0.01);
+
+    // A family chosen replaces it
+    try std.testing.expectEqual(Status.ok, tpz_replace_text(d, 0, &kept.?.band, "Now in Helvetica", kept.?.origin_x, kept.?.origin_y, @backingInt(Document.FreeTextFont.sans), 0, null, null, false));
+    var sans: ?*TextBlock = null;
+    try std.testing.expectEqual(Status.ok, tpz_text_block_at(d, 0, 100, 88, &sans));
+    defer tpz_free(sans);
+    try std.testing.expectEqual(@as(i32, @backingInt(Document.FreeTextFont.sans)), sans.?.family);
 }
 
 test "C API retypes a paragraph wrapping as it did" {

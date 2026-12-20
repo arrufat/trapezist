@@ -473,6 +473,11 @@ test('extended M1 APIs: capabilities, numbering, polygon, caret, forms, attachme
         const tb = core.textBlockAt(doc.handle, 0, 100, 84);
         assert.ok(tb && tb.text.includes('Hello'));
         assert.equal(tb.wrap, null);
+        // Helvetica, black: TPZ_FONT_SANS
+        assert.equal(tb.family, 0);
+        assert.deepEqual(tb.rgb, [0, 0, 0]);
+        assert.equal(tb.bold, false);
+        assert.equal(tb.italic, false);
         const band = [tb.band.x0, tb.band.y0, tb.band.x1, tb.band.y1];
         core.replaceText(doc.handle, 0, band, 'Updated text', tb.originX, tb.originY, -1, 0, null, tb.wrap, tb.recognized);
         assert.equal(core.search(doc.handle, 0, 'Updated').length, 1);

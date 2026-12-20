@@ -1512,6 +1512,56 @@ test "a line in two fonts is retyped in both, a new word in the font of the one 
     try std.testing.expectEqual(.sans, again.family);
 }
 
+test "retyped text keeps bold and italic, new letters as the word they join; in another family too" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_retype_bold_italic_test.pdf");
+    const content = "BT /F1 12 Tf 72 700 Td (Lean) Tj ET BT /F2 12 Tf 104 700 Td (Bold) Tj ET";
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ content.len, content }),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Italic /Encoding /WinAnsiEncoding >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Bold /Encoding /WinAnsiEncoding >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    const line = doc.lineAt(alloc, 0, 80, 88) orelse return error.TestUnexpectedResult;
+    defer line.deinit(alloc);
+    try std.testing.expectEqualStrings("Lean Bold", line.text);
+    try std.testing.expectEqual(.serif, line.family);
+    try std.testing.expect(line.italic and !line.bold);
+    try doc.replaceText(0, line.band(), .{ .text = "Leaning Bolder", .origin = line.origin });
+
+    // New letters in the style of the word they join
+    const kept = doc.lineAt(alloc, 0, 80, 88) orelse return error.TestUnexpectedResult;
+    defer kept.deinit(alloc);
+    try std.testing.expectEqualStrings("Leaning Bolder", kept.text);
+    const runs = doc.lineFonts(alloc, 0, kept) orelse return error.TestUnexpectedResult;
+    defer Document.LineFont.deinitAll(runs, alloc);
+    try std.testing.expectEqual(@as(usize, 2), runs.len);
+    try std.testing.expect(runs[0].italic and !runs[0].bold);
+    // "ing" italic, "Bolder" bold; the space between, the gap as found, in either
+    try std.testing.expect(runs[1].start == 7 or runs[1].start == 8);
+    try std.testing.expect(runs[1].bold and !runs[1].italic);
+
+    // In another family, the standard font as italic as the text was
+    try doc.replaceText(0, kept.band(), .{ .text = "Leaning Bolder", .origin = kept.origin, .family = .sans });
+    const sans = doc.lineAt(alloc, 0, 80, 88) orelse return error.TestUnexpectedResult;
+    defer sans.deinit(alloc);
+    try std.testing.expectEqual(.sans, sans.family);
+    try std.testing.expect(sans.italic and !sans.bold);
+    const sans_runs = doc.lineFonts(alloc, 0, sans) orelse return error.TestUnexpectedResult;
+    defer Document.LineFont.deinitAll(sans_runs, alloc);
+    // MuPDF's Helvetica-Oblique
+    try std.testing.expectEqualStrings("NimbusSans-Italic", sans_runs[0].name);
+}
+
 test "of two objects of one font, the one giving its letters widths is retyped in" {
     const alloc = std.testing.allocator;
     const io = std.testing.io;

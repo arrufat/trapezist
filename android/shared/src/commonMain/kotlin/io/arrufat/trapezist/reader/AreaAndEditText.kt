@@ -50,6 +50,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.core.AttachmentInfo
@@ -124,12 +126,7 @@ internal fun BoxScope.AreaSelectionOverlay(
 }
 
 /** State for editing existing PDF page text via `Document.replaceText` */
-internal class EditingText(
-    val page: Int,
-    val block: TextBlock,
-    val initialFont: TextFont,
-    val initialColor: Int,
-)
+internal class EditingText(val page: Int, val block: TextBlock)
 
 /** Sheet editing an existing line/block of PDF page text (Tool.EditText) */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -142,10 +139,10 @@ internal fun EditTextSheet(
     val block = editing.block
     val key = "${editing.page}:${block.x0}:${block.y0}"
     var text by rememberSaveable(key) { mutableStateOf(block.text) }
-    var font by rememberSaveable(key) { mutableStateOf(editing.initialFont) }
+    var font by rememberSaveable(key) { mutableStateOf(block.family) }
     val initSize = block.fontSize.takeIf { it in MinFreeTextSize..MaxFreeTextSize } ?: 12f
     var size by rememberSaveable(key) { mutableFloatStateOf(initSize) }
-    var color by rememberSaveable(key) { mutableIntStateOf(editing.initialColor) }
+    var color by rememberSaveable(key) { mutableIntStateOf(block.color) }
     val focus = remember { FocusRequester() }
 
     ReaderSheet(stringResource(Res.string.edit_text_title), onDismiss, Modifier.imePadding().verticalScroll(rememberScrollState())) { close ->
@@ -161,6 +158,8 @@ internal fun EditTextSheet(
             onValueChange = { text = it },
             textStyle = MaterialTheme.typography.bodyLarge.copy(
                 fontFamily = if (block.recognized) MaterialTheme.typography.bodyLarge.fontFamily else font.family(),
+                fontWeight = if (block.bold) FontWeight.Bold else null,
+                fontStyle = if (block.italic) FontStyle.Italic else null,
                 color = if (block.recognized) MaterialTheme.colorScheme.onSurface else Color(color),
             ),
             // The text shows in its page colour, so it sits on paper white, not the sheet's surface
@@ -198,7 +197,11 @@ internal fun EditTextSheet(
             }
             ColorChoices(PenColors, color) { color = it }
         }
-        val changed = text != block.text || (!block.recognized && (font != editing.initialFont || size != initSize || color != editing.initialColor))
+        // As GTK retypes: only what the user changed restyles the text, else it keeps its own fonts
+        val newFont = font.takeIf { !block.recognized && it != block.family }
+        val newSize = size.takeIf { !block.recognized && it != initSize }
+        val newColor = color.takeIf { !block.recognized && it != block.color }
+        val changed = text != block.text || newFont != null || newSize != null || newColor != null
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { close(onDismiss) }, shapes = ButtonDefaults.shapes()) {
@@ -209,11 +212,7 @@ internal fun EditTextSheet(
                 shapes = ButtonDefaults.shapes(),
                 onClick = {
                     close {
-                        if (block.recognized) {
-                            onSave(text, null, null, null)
-                        } else {
-                            onSave(text, font, size, color)
-                        }
+                        onSave(text, newFont, newSize, newColor)
                     }
                 },
             ) { Text(stringResource(Res.string.apply)) }

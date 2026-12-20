@@ -28,8 +28,10 @@ import io.arrufat.trapezist.core.Signature
 import io.arrufat.trapezist.core.SignatureInfo
 import io.arrufat.trapezist.core.Size
 import io.arrufat.trapezist.core.TextBlock
+import io.arrufat.trapezist.core.TextFont
 import io.arrufat.trapezist.core.TextWrap
 import io.arrufat.trapezist.core.channels
+import io.arrufat.trapezist.core.rgb
 import io.arrufat.trapezist.core.zipped
 import kotlinx.io.IOException
 import org.khronos.webgl.Float32Array
@@ -354,6 +356,10 @@ internal class WebDocument private constructor(
                 it.x0.toFloat(), it.y0.toFloat(), it.x1.toFloat(), it.y1.toFloat(), it.originX.toFloat(), it.originY.toFloat(), it.text, it.fontSize.toFloat(), it.recognized,
                 listOf(band.x0.toFloat(), band.y0.toFloat(), band.x1.toFloat(), band.y1.toFloat()),
                 it.wrap?.let { w -> TextWrap(w.left.toFloat(), w.right.toFloat(), w.pitch.toFloat(), TextWrap.Alignment.entries[w.alignment]) },
+                TextFont.entries[it.family],
+                floatsOf(it.rgb).let { c -> rgb(c[0], c[1], c[2]) },
+                it.bold,
+                it.italic,
             )
         }
 
@@ -633,6 +639,10 @@ private external interface JsTextBlock : JsRect {
     val recognized: Boolean
     val band: JsRect
     val wrap: JsTextWrap?
+    val family: Int
+    val rgb: JsArray<JsNumber>
+    val bold: Boolean
+    val italic: Boolean
 }
 
 private external interface JsTextWrap : JsAny {

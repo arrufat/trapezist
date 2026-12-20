@@ -1985,6 +1985,8 @@ pub const TextLine = struct {
     size: f32,
     color: [3]f32,
     family: FreeTextFont,
+    bold: bool = false,
+    italic: bool = false,
     /// A paragraph's lines are joined with spaces, words hyphenated over them rejoined
     text: [:0]u8,
     /// How a paragraph of more than one line wraps
@@ -2009,6 +2011,18 @@ pub const TextLine = struct {
     }
 };
 
+/// A font's style, as the standard fonts tell apart
+const TextStyle = struct {
+    family: FreeTextFont,
+    bold: bool,
+    italic: bool,
+
+    fn of(fz: *mupdf.Context, font: *mc.fz_font) TextStyle {
+        const style: mupdf.Base14.Style = .of(fz, font, null);
+        return .{ .family = @fromBackingInt(@intCast(@backingInt(style.family))), .bold = style.bold, .italic = style.italic };
+    }
+};
+
 /// Horizontal text line at the point, unless unseen and not laid by Recognize Text: in
 /// its font, as other tools lay text over scans, it would show as boxes. Caller frees
 /// with `deinit`.
@@ -2022,7 +2036,7 @@ pub fn lineAt(self: *Document, allocator: Allocator, page_index: usize, x_pt: f3
     if (recognized and !(self.hasTextLayerIn(page_index, as(SelectionRect, line.bbox)) catch false)) return null;
     const text = mupdf.lineText(allocator, line) catch return null;
     defer allocator.free(text);
-    const ctx = mupdf.context(self.root_ctx);
+    const style: TextStyle = .of(mupdf.context(self.root_ctx), first.font);
     return .{
         .rect = as(SelectionRect, line.bbox),
         .origin = as(geometry.PointPt, first.origin),
@@ -2034,7 +2048,9 @@ pub fn lineAt(self: *Document, allocator: Allocator, page_index: usize, x_pt: f3
             @as(f32, @floatFromInt(first.argb & 0xff)) / 255.0,
         },
         // Its font has no letters to show while typing
-        .family = if (recognized) .sans else @fromBackingInt(@intCast(@backingInt(mupdf.Base14.Style.of(ctx, first.font, null).family))),
+        .family = if (recognized) .sans else style.family,
+        .bold = !recognized and style.bold,
+        .italic = !recognized and style.italic,
         .text = allocator.dupeSentinel(u8, std.mem.trimEnd(u8, text, " \t"), 0) catch return null,
         .recognized = recognized,
     };
@@ -2172,14 +2188,17 @@ pub fn paragraphAt(self: *Document, allocator: Allocator, page_index: usize, x_p
     const joined = joinLines(allocator, chars.items) catch return line;
     allocator.free(joined.at);
     line.deinit(allocator);
-    const style = chars.items[0];
+    const lead = chars.items[0];
+    const style: TextStyle = .of(fz, lead.font);
     line = .{
         .rect = as(SelectionRect, hit.block.bbox),
         .origin = origin,
         .last_y = last_line.first_char.*.origin.y,
-        .size = style.size,
-        .color = style.rgb,
-        .family = @fromBackingInt(@intCast(@backingInt(mupdf.Base14.Style.of(fz, style.font, null).family))),
+        .size = lead.size,
+        .color = lead.rgb,
+        .family = style.family,
+        .bold = style.bold,
+        .italic = style.italic,
         .text = joined.text,
         .wrap = wrap,
     };
@@ -3341,9 +3360,12 @@ pub fn replaceText(self: *Document, page_index: usize, remove: SelectionRect, li
         was.deinit(self.allocator);
     }
     try self.lineChars(page_index, line.origin, line.wrap != null, &was);
-    const font = if (line.family) |f|
-        mupdf.call(fz, .fz_new_base14_font, .{mupdf.Base14.fromDa(f.pdfName()).name()}) catch null orelse return error.AnnotFailed
-    else if (was.items.len > 0)
+    const font = if (line.family) |f| font: {
+        // Bold or italic as the text was
+        const style: TextStyle = if (was.items.len > 0) .of(fz, was.items[0].font) else .{ .family = f, .bold = false, .italic = false };
+        const name = mupdf.Base14.styled(@backingInt(f), style.bold, style.italic);
+        break :font mupdf.call(fz, .fz_new_base14_font, .{name}) catch null orelse return error.AnnotFailed;
+    } else if (was.items.len > 0)
         mc.fz_keep_font(fz, was.items[0].font)
     else
         mupdf.call(fz, .fz_new_base14_font, .{"Helvetica"}) catch null orelse return error.AnnotFailed;

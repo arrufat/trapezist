@@ -443,8 +443,8 @@ fun Reader(
                 editing = editing,
                 onSave = { text, font, size, color ->
                     state.editingText = null
-                    if (font != null && color != null) {
-                        onUpdateSettings { it.copy(freeTextFont = font, freeTextColor = color) }
+                    if (font != null || color != null) {
+                        onUpdateSettings { it.copy(freeTextFont = font ?: it.freeTextFont, freeTextColor = color ?: it.freeTextColor) }
                     }
                     state.editPage(editing.page) {
                         document.replaceText(editing.page, editing.block, text, font, size, color)

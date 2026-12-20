@@ -1188,7 +1188,7 @@ internal class ReaderState(
                 null
             }
             if (block != null) {
-                editingText = EditingText(point.page, block, settings.freeTextFont, settings.freeTextColor)
+                editingText = EditingText(point.page, block)
             } else {
                 platform.notify(getString(Res.string.edit_text_none_here))
             }

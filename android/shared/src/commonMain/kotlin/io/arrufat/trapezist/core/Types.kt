@@ -435,6 +435,13 @@ data class TextBlock(
     val band: List<Float>,
     /** How a paragraph of more than one line wraps, retyped the same way; null for one line */
     val wrap: TextWrap?,
+    /** Its first character's family: retyped in its own fonts unless another is chosen */
+    val family: TextFont,
+    /** Its first character's colour, as ARGB */
+    val color: Int,
+    /** Bold or italic, kept in another family too */
+    val bold: Boolean,
+    val italic: Boolean,
 ) {
     /** As the C API gives it */
     constructor(
@@ -456,10 +463,20 @@ data class TextBlock(
         wrapRight: Float,
         wrapPitch: Float,
         wrapAlignment: Int,
+        family: Int,
+        red: Float,
+        green: Float,
+        blue: Float,
+        bold: Boolean,
+        italic: Boolean,
     ) : this(
         x0, y0, x1, y1, originX, originY, text, fontSize, recognized,
         listOf(bandX0, bandY0, bandX1, bandY1),
         if (wrapped) TextWrap(wrapLeft, wrapRight, wrapPitch, TextWrap.Alignment.entries[wrapAlignment]) else null,
+        TextFont.entries[family],
+        rgb(red, green, blue),
+        bold,
+        italic,
     )
 }
 
