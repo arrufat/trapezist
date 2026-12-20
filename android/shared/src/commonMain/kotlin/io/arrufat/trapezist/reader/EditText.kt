@@ -40,7 +40,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -180,20 +179,12 @@ internal fun EditTextSheet(
         refocus()
     }
 
-    // Weight, slant, decoration and highlight: the selection's, else the caret's for typing on
-    val caret = typing ?: rich.selectedLooks().firstOrNull() ?: fallback
-    fun isOn(attr: (Look) -> Boolean) =
-        if (rich.collapsed) attr(caret) else rich.selectedLooks().all(attr)
+    val shown = remember(rich, typing) { ShownStyle(rich, typing, fallback) }
 
     fun decorate(change: (Look) -> Look) {
         touched = true
-        if (rich.collapsed) typing = change(caret) else rich = rich.restyled(change)
+        if (rich.collapsed) typing = change(shown.caret) else rich = rich.restyled(change)
         refocus()
-    }
-
-    fun toggle(attr: (Look) -> Boolean, set: Look.(Boolean) -> Look) {
-        val on = !isOn(attr)
-        decorate { it.set(on) }
     }
 
     // Family, size and colour: the selection's, or all text's
@@ -203,38 +194,36 @@ internal fun EditTextSheet(
         typing = typing?.let(change)
         if (refocusing) refocus()
     }
-    val targets = rich.targetLooks().ifEmpty { listOf(typing ?: fallback) }
-    fun <T> common(of: (Look) -> T): T? = targets.map(of).distinct().singleOrNull()
 
-    val toggleBold = { toggle({ it.bold }) { copy(bold = it) } }
-    val toggleItalic = { toggle({ it.italic }) { copy(italic = it) } }
-    val toggleUnderline = { toggle({ it.underline }) { copy(underline = it) } }
-    val toggleStrikethrough = { toggle({ it.strikethrough }) { copy(strikethrough = it) } }
+    val toggleBold = { decorate { it.copy(bold = !shown.bold) } }
+    val toggleItalic = { decorate { it.copy(italic = !shown.italic) } }
+    val toggleUnderline = { decorate { it.copy(underline = !shown.underline) } }
+    val toggleStrikethrough = { decorate { it.copy(strikethrough = !shown.strikethrough) } }
 
     // The document's families, and the faces the text shows in: the document's own programs,
     // else installed ones, read off the main thread
     LaunchedEffect(documentFaces) { documentFaces?.load() }
     val docFamilies = documentFaces?.families.orEmpty()
     val installed = remember(fonts) { fonts.associateBy { it.name.lowercase() } }
-    val faces = remember { mutableStateMapOf<String, FontFamily>() }
-    val names = rich.looks.mapNotNullTo(mutableSetOf()) { it.familyName }
+    var faces by remember { mutableStateOf(mapOf<String, FontFamily>()) }
+    val names = remember(rich.looks) { rich.looks.mapNotNullTo(mutableSetOf()) { it.familyName } }
     LaunchedEffect(names, installed, docFamilies) {
         for (name in names) {
             if (name in faces) continue
             if (docFamilies.any { it.name == name }) documentFaces?.face(name)?.let {
-                faces[name] = it
+                faces = faces + (name to it)
                 continue
             }
             val path = installed[name.lowercase()]?.path ?: continue
             val face = if (path in loadedFonts) loadedFonts[path] else withContext(Dispatchers.Default) { fontFamilyFromFile(path) }
             loadedFonts[path] = face
-            if (face != null) faces[name] = face
+            if (face != null) faces = faces + (name to face)
         }
     }
 
     val base = MaterialTheme.typography.bodyLarge
-    val transformation = if (!styled) VisualTransformation.None else remember(rich, alignment, spacing, faces.toMap()) {
-        RichPreview(rich, alignment, spacing, block.fontSize.takeIf { it > 0f } ?: 12f, base.fontSize.value, faces.toMap())
+    val transformation = if (!styled) VisualTransformation.None else remember(rich, alignment, spacing, faces) {
+        RichPreview(rich, alignment, spacing, block.fontSize.takeIf { it > 0f } ?: 12f, base.fontSize.value, faces)
     }
 
     ReaderSheet(stringResource(Res.string.edit_text_title), onDismiss, Modifier.imePadding().verticalScroll(rememberScrollState())) { close ->
@@ -281,20 +270,19 @@ internal fun EditTextSheet(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ToggleGroup(
                     listOf(
-                        Toggle(Res.string.bold, Res.drawable.ic_format_bold, isOn { it.bold }, toggleBold),
-                        Toggle(Res.string.italic, Res.drawable.ic_format_italic, isOn { it.italic }, toggleItalic),
-                        Toggle(Res.string.underline, Res.drawable.ic_format_underlined, isOn { it.underline }, toggleUnderline),
-                        Toggle(Res.string.strikethrough, Res.drawable.ic_format_strikethrough, isOn { it.strikethrough }, toggleStrikethrough),
+                        Toggle(Res.string.bold, Res.drawable.ic_format_bold, shown.bold, toggleBold),
+                        Toggle(Res.string.italic, Res.drawable.ic_format_italic, shown.italic, toggleItalic),
+                        Toggle(Res.string.underline, Res.drawable.ic_format_underlined, shown.underline, toggleUnderline),
+                        Toggle(Res.string.strikethrough, Res.drawable.ic_format_strikethrough, shown.strikethrough, toggleStrikethrough),
                     ),
                 )
-                val highlight = if (rich.collapsed) caret.highlight else rich.selectedLooks().map { it.highlight }.distinct().singleOrNull()
-                HighlightButton(highlight) { color -> decorate { it.copy(highlight = color) } }
+                HighlightButton(shown.highlight) { color -> decorate { it.copy(highlight = color) } }
                 ToggleGroup(
                     listOf(
-                        Toggle(Res.string.bulleted_list, Res.drawable.ic_format_list_bulleted, rich.isList(ListKind.Bulleted)) {
+                        Toggle(Res.string.bulleted_list, Res.drawable.ic_format_list_bulleted, shown.bulleted) {
                             showing(rich.toggledList(ListKind.Bulleted))
                         },
-                        Toggle(Res.string.numbered_list, Res.drawable.ic_format_list_numbered, rich.isList(ListKind.Numbered)) {
+                        Toggle(Res.string.numbered_list, Res.drawable.ic_format_list_numbered, shown.numbered) {
                             showing(rich.toggledList(ListKind.Numbered))
                         },
                     ),
@@ -313,7 +301,7 @@ internal fun EditTextSheet(
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FontFamilyButtons(common { l -> l.family.takeIf { l.familyName == null || !l.familyChanged } }) { f ->
+                FontFamilyButtons(shown.standardFamily) { f ->
                     restyle { it.withFamily(f) }
                 }
                 // The text's own families the document's don't name: fonts it can't set text in
@@ -323,7 +311,7 @@ internal fun EditTextSheet(
                         .distinctBy { it.first }
                         .filter { it.first.lowercase() !in known }
                 }
-                val label = common { it.familyName } ?: common { it.family }?.let { stringResource(it.label) } ?: stringResource(Res.string.font)
+                val label = shown.familyName ?: shown.family?.let { stringResource(it.label) } ?: stringResource(Res.string.font)
                 FontMenu(
                     label,
                     docFamilies,
@@ -333,7 +321,7 @@ internal fun EditTextSheet(
                     onDocumentFamily = { f -> restyle { it.withDocumentFamily(f) } },
                 ) { name, family -> restyle { it.withFamilyName(name, family) } }
             }
-            val size = targets.first().size
+            val size = shown.size
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     stringResource(Res.string.points, size.roundToInt()),
@@ -355,12 +343,13 @@ internal fun EditTextSheet(
                     modifier = Modifier.weight(1f),
                 )
             }
-            ColorChoices(PenColors, common { it.color } ?: 0) { c -> restyle { it.withColor(c) } }
+            ColorChoices(PenColors, shown.color ?: 0) { c -> restyle { it.withColor(c) } }
         }
-        val styles = if (styled && touched) rich.runs() else null
+        val restyled = styled && touched
+        val looksChanged = remember(rich.looks) { rich.looks != initial.looks }
         val newAlignment = alignment.takeIf { styled && it != initialAlignment }
         val newSpacing = spacing.takeIf { styled && it != block.spacing }
-        val changed = rich.text != block.text || (styles != null && rich.looks != initial.looks) || newAlignment != null || newSpacing != null
+        val changed = rich.text != block.text || (restyled && looksChanged) || newAlignment != null || newSpacing != null
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { close(onDismiss) }, shapes = ButtonDefaults.shapes()) {
@@ -371,13 +360,45 @@ internal fun EditTextSheet(
                 shapes = ButtonDefaults.shapes(),
                 onClick = {
                     close {
-                        onSave(rich.text, styles, newAlignment, newSpacing)
+                        onSave(rich.text, if (restyled) rich.runs() else null, newAlignment, newSpacing)
                     }
                 },
             ) { Text(stringResource(Res.string.apply)) }
         }
     }
     LaunchedEffect(Unit) { focus.requestFocus() }
+}
+
+/**
+ * What the sheet's buttons show for [rich] and the [typing] look: weight, slant, decoration and
+ * highlight the selection's, else the caret's for typing on; family, size and colour the
+ * selection's, else all text's; lists the touched paragraphs'
+ */
+private class ShownStyle(rich: RichText, typing: Look?, fallback: Look) {
+    val caret = typing ?: rich.selectedLooks().firstOrNull() ?: fallback
+    private val selected = if (rich.collapsed) listOf(caret) else rich.selectedLooks()
+    private val targets = rich.targetLooks().ifEmpty { listOf(typing ?: fallback) }
+
+    val bold = selected.all { it.bold }
+    val italic = selected.all { it.italic }
+    val underline = selected.all { it.underline }
+    val strikethrough = selected.all { it.strikethrough }
+    val highlight = common(selected) { it.highlight }
+    val bulleted = rich.isList(ListKind.Bulleted)
+    val numbered = rich.isList(ListKind.Numbered)
+
+    /** The standard family, unless a named one was chosen */
+    val standardFamily = common(targets) { l -> l.family.takeIf { l.familyName == null || !l.familyChanged } }
+    val familyName = common(targets) { it.familyName }
+    val family = common(targets) { it.family }
+    val size = targets.first().size
+    val color = common(targets) { it.color }
+
+    /** What all [looks] have in common by [of], null if they differ */
+    private inline fun <T> common(looks: List<Look>, of: (Look) -> T): T? {
+        val first = of(looks.first())
+        return first.takeIf { looks.all { of(it) == first } }
+    }
 }
 
 /**
