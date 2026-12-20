@@ -151,7 +151,7 @@ fn load(env: Env) !void {
     J.page_numbering_new = try method(env, J.page_numbering, "<init>", "(IILjava/lang/String;I)V");
     J.compare_change_new = try method(env, J.compare_change, "<init>", "(IIILjava/lang/String;F)V");
     J.compare_result_new = try method(env, J.compare_result, "<init>", "(IIIII[Lio/arrufat/trapezist/core/CompareChange;)V");
-    J.text_block_new = try method(env, J.text_block, "<init>", "(FFFFFFLjava/lang/String;FZ)V");
+    J.text_block_new = try method(env, J.text_block, "<init>", "(FFFFFFLjava/lang/String;FZFFFFZFFFI)V");
     J.font_info_new = try method(env, J.font_info, "<init>", "(Ljava/lang/String;Ljava/lang/String;ZZ)V");
     J.attachment_info_new = try method(env, J.attachment_info, "<init>", "(Ljava/lang/String;Ljava/lang/String;JII)V");
     J.extracted_image_new = try method(env, J.extracted_image, "<init>", "([BZ)V");
@@ -1281,7 +1281,11 @@ const Native = struct {
         const b = tb orelse return null;
         const text = cString(env, b.text) orelse return null;
         defer dropLocal(env, text);
-        return new(env, J.text_block, J.text_block_new, .{ b.x0, b.y0, b.x1, b.y1, b.origin_x, b.origin_y, text, b.font_size, jbool(b.recognized) });
+        const w = b.wrap;
+        return new(env, J.text_block, J.text_block_new, .{
+            b.x0,      b.y0,      b.x1,      b.y1,      b.origin_x,       b.origin_y, text,    b.font_size, jbool(b.recognized),
+            b.band.x0, b.band.y0, b.band.x1, b.band.y1, jbool(b.wrapped), w.left,     w.right, w.pitch,     w.alignment,
+        });
     }
 
     pub fn replaceText(
@@ -1296,6 +1300,8 @@ const Native = struct {
         font: c.jint,
         size: c.jfloat,
         color: c.jfloatArray,
+        wrap: c.jfloatArray,
+        alignment: c.jint,
         recognized: c.jboolean,
     ) callconv(.c) void {
         const r = floats(env, remove, 4, "Four coordinates, please") orelse return;
@@ -1303,7 +1309,12 @@ const Native = struct {
         defer free(t);
         const col = optRgb(env, color) catch return;
         const rem: capi.Rect = .{ .x0 = r[0], .y0 = r[1], .x1 = r[2], .y1 = r[3] };
-        const st = capi.tpz_replace_text(handle(Document, doc), page, &rem, t.ptr, origin_x, origin_y, font, size, if (col) |*k| k else null, recognized != 0);
+        // Left, right and pitch, or null for one line
+        const para: ?capi.Wrap = if (wrap == null) null else blk: {
+            const w = floats(env, wrap, 3, "Left, right and pitch, please") orelse return;
+            break :blk .{ .left = w[0], .right = w[1], .pitch = w[2], .alignment = alignment };
+        };
+        const st = capi.tpz_replace_text(handle(Document, doc), page, &rem, t.ptr, origin_x, origin_y, font, size, if (col) |*k| k else null, if (para) |*p| p else null, recognized != 0);
         _ = edited(env, st, doc, "Can't edit text on page");
     }
 

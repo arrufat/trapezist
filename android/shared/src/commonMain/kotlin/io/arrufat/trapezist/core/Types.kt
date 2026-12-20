@@ -420,6 +420,11 @@ data class CompareResult(val summary: CompareSummary, val changes: List<CompareC
     ) : this(CompareSummary(inserted, deleted, replaced, pagesAdded, pagesRemoved), changes.asList())
 }
 
+/** How a paragraph's lines wrap: lines after the first start at [left], all end by [right], baselines [pitch] apart */
+data class TextWrap(val left: Float, val right: Float, val pitch: Float, val alignment: Alignment) {
+    enum class Alignment { Left, Center, Right, Justify }
+}
+
 /** An editable line or paragraph of text on a PDF page */
 @Keep
 data class TextBlock(
@@ -432,7 +437,37 @@ data class TextBlock(
     val text: String,
     val fontSize: Float,
     val recognized: Boolean,
-)
+    /** What to erase when retyping it: only its lines, not their neighbours (x0, y0, x1, y1) */
+    val band: List<Float>,
+    /** How a paragraph of more than one line wraps, retyped the same way; null for one line */
+    val wrap: TextWrap?,
+) {
+    /** As the C API gives it */
+    constructor(
+        x0: Float,
+        y0: Float,
+        x1: Float,
+        y1: Float,
+        originX: Float,
+        originY: Float,
+        text: String,
+        fontSize: Float,
+        recognized: Boolean,
+        bandX0: Float,
+        bandY0: Float,
+        bandX1: Float,
+        bandY1: Float,
+        wrapped: Boolean,
+        wrapLeft: Float,
+        wrapRight: Float,
+        wrapPitch: Float,
+        wrapAlignment: Int,
+    ) : this(
+        x0, y0, x1, y1, originX, originY, text, fontSize, recognized,
+        listOf(bandX0, bandY0, bandX1, bandY1),
+        if (wrapped) TextWrap(wrapLeft, wrapRight, wrapPitch, TextWrap.Alignment.entries[wrapAlignment]) else null,
+    )
+}
 
 /** A font used in a PDF document */
 @Keep

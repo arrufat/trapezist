@@ -595,21 +595,36 @@ tpz_status tpz_export_form_data(tpz_document *doc, int32_t format, const char *p
                                 uint8_t **out, size_t *len);
 tpz_status tpz_import_form_data(tpz_document *doc, const uint8_t *data, size_t len, int32_t *filled);
 
-/* Editable text block on a page */
+/* How a paragraph's lines wrap: lines after the first start at left, all end by right,
+ * baselines pitch apart; alignment 0 left, 1 center, 2 right, 3 justify */
+typedef struct {
+    float left, right, pitch;
+    int32_t alignment;
+} tpz_wrap;
+
+/* Editable line, or paragraph of lines, on a page */
 typedef struct {
     float x0, y0, x1, y1;
     float origin_x, origin_y;
     const char *text;
     float font_size;
     bool recognized;
+    /* wrap holds how a paragraph of more than one line wraps */
+    bool wrapped;
+    /* What to erase when retyping it: only its lines, not their neighbours */
+    tpz_rect band;
+    tpz_wrap wrap;
 } tpz_text_block;
 
 /* *out is one block for tpz_free, NULL if no editable text at (x, y) */
 tpz_status tpz_text_block_at(tpz_document *doc, int32_t page, float x, float y, tpz_text_block **out);
-/* font < 0 keeps original font, size <= 0 keeps original size, rgb NULL keeps original color */
+/* Erase text in remove (a block's band) and type text from the origin. font < 0 keeps
+ * original font, size <= 0 keeps original size, rgb NULL keeps original color; wrap is
+ * the block's when wrapped, else NULL for one line */
 tpz_status tpz_replace_text(tpz_document *doc, int32_t page, const tpz_rect *remove,
                             const char *text, float origin_x, float origin_y,
-                            int32_t font, float size, const float rgb[3], bool recognized);
+                            int32_t font, float size, const float rgb[3],
+                            const tpz_wrap *wrap, bool recognized);
 
 /* Extract structured table at (x, y) as TSV or CSV (*out for tpz_free, NULL if none) */
 tpz_status tpz_table_at(tpz_document *doc, int32_t page, float x, float y, bool csv, char **out);

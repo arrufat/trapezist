@@ -257,6 +257,9 @@ internal object Native {
         font: Int,
         size: Float,
         rgb: FloatArray?,
+        /** Left, right and pitch, null for one line */
+        wrap: FloatArray?,
+        alignment: Int,
         recognized: Boolean,
     )
 

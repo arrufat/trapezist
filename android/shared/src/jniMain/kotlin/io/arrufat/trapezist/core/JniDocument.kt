@@ -278,8 +278,12 @@ internal class JniDocument private constructor(
         font: Int,
         size: Float,
         rgb: FloatArray?,
+        wrap: TextWrap?,
         recognized: Boolean,
-    ) = onThread { Native.replaceText(handle, page, remove, text, originX, originY, font, size, rgb, recognized) }
+    ) = onThread {
+        val edges = wrap?.let { floatArrayOf(it.left, it.right, it.pitch) }
+        Native.replaceText(handle, page, remove, text, originX, originY, font, size, rgb, edges, wrap?.alignment?.ordinal ?: 0, recognized)
+    }
 
     override suspend fun tableAt(page: Int, x: Float, y: Float, csv: Boolean): String? =
         onThread { Native.tableAt(handle, page, x, y, csv) }

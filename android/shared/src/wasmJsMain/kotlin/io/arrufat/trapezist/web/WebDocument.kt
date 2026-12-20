@@ -28,6 +28,7 @@ import io.arrufat.trapezist.core.Signature
 import io.arrufat.trapezist.core.SignatureInfo
 import io.arrufat.trapezist.core.Size
 import io.arrufat.trapezist.core.TextBlock
+import io.arrufat.trapezist.core.TextWrap
 import io.arrufat.trapezist.core.channels
 import io.arrufat.trapezist.core.pagesZip
 import kotlinx.io.IOException
@@ -348,7 +349,12 @@ internal class WebDocument private constructor(
 
     override suspend fun textBlockAt(page: Int, x: Float, y: Float): TextBlock? =
         js.invoke("textBlockAt", page.toJsNumber(), x.js, y.js)?.unsafeCast<JsTextBlock>()?.let {
-            TextBlock(it.x0.toFloat(), it.y0.toFloat(), it.x1.toFloat(), it.y1.toFloat(), it.originX.toFloat(), it.originY.toFloat(), it.text, it.fontSize.toFloat(), it.recognized)
+            val band = it.band
+            TextBlock(
+                it.x0.toFloat(), it.y0.toFloat(), it.x1.toFloat(), it.y1.toFloat(), it.originX.toFloat(), it.originY.toFloat(), it.text, it.fontSize.toFloat(), it.recognized,
+                listOf(band.x0.toFloat(), band.y0.toFloat(), band.x1.toFloat(), band.y1.toFloat()),
+                it.wrap?.let { w -> TextWrap(w.left.toFloat(), w.right.toFloat(), w.pitch.toFloat(), TextWrap.Alignment.entries[w.alignment]) },
+            )
         }
 
     override suspend fun replaceText(
@@ -360,11 +366,13 @@ internal class WebDocument private constructor(
         font: Int,
         size: Float,
         rgb: FloatArray?,
+        wrap: TextWrap?,
         recognized: Boolean,
     ) {
         js.invoke(
             "replaceText", page.toJsNumber(), floats(remove), text.toJsString(),
-            originX.js, originY.js, font.toJsNumber(), size.js, rgb?.let(::floats), recognized.toJsBoolean(),
+            originX.js, originY.js, font.toJsNumber(), size.js, rgb?.let(::floats),
+            wrap?.let { textWrapObj(it.left, it.right, it.pitch, it.alignment.ordinal) }, recognized.toJsBoolean(),
         )
     }
 
@@ -627,6 +635,15 @@ private external interface JsTextBlock : JsRect {
     val text: String
     val fontSize: Double
     val recognized: Boolean
+    val band: JsRect
+    val wrap: JsTextWrap?
+}
+
+private external interface JsTextWrap : JsAny {
+    val left: Double
+    val right: Double
+    val pitch: Double
+    val alignment: Int
 }
 
 private external interface JsExtractedImage : JsAny {
@@ -793,6 +810,8 @@ private fun setPosterOptions(
 }
 
 private fun choiceOptionObj(label: String, exportValue: String): JsAny = js("({ label, exportValue })")
+
+private fun textWrapObj(left: Float, right: Float, pitch: Float, alignment: Int): JsAny = js("({ left, right, pitch, alignment })")
 
 private fun fieldPropsObj(
     name: String,

@@ -1544,6 +1544,25 @@ pub export fn tpz_import_form_data(doc: *Document, data: ?[*]const u8, len: usiz
     return .ok;
 }
 
+/// How a paragraph's lines wrap, as `Document.Wrap`
+pub const Wrap = extern struct {
+    left: f32,
+    right: f32,
+    pitch: f32,
+    /// 0 left, 1 center, 2 right, 3 justify
+    alignment: i32,
+
+    fn of(w: Document.Wrap) Wrap {
+        return .{ .left = w.left, .right = w.right, .pitch = w.pitch, .alignment = @backingInt(w.alignment) };
+    }
+
+    fn toCore(self: Wrap) ?Document.Wrap {
+        const n = std.math.cast(u2, self.alignment) orelse return null;
+        if (!(self.pitch > 0) or !(self.right > self.left)) return null;
+        return .{ .left = self.left, .right = self.right, .pitch = self.pitch, .alignment = @fromBackingInt(@intCast(n)) };
+    }
+};
+
 pub const TextBlock = extern struct {
     x0: f32,
     y0: f32,
@@ -1554,7 +1573,23 @@ pub const TextBlock = extern struct {
     text: [*:0]const u8,
     font_size: f32,
     recognized: bool,
+    /// Whether `wrap` holds how a paragraph of more than one line wraps
+    wrapped: bool,
+    /// What to erase when retyping: only these lines, not their neighbours
+    band: Rect,
+    wrap: Wrap,
 };
+
+// As web/core.js reads it
+comptime {
+    if (@sizeOf(usize) == 4) {
+        std.debug.assert(@offsetOf(TextBlock, "font_size") == 28);
+        std.debug.assert(@offsetOf(TextBlock, "wrapped") == 33);
+        std.debug.assert(@offsetOf(TextBlock, "band") == 36);
+        std.debug.assert(@offsetOf(TextBlock, "wrap") == 52);
+        std.debug.assert(@sizeOf(Wrap) == 16);
+    }
+}
 
 pub export fn tpz_text_block_at(doc: *Document, page: i32, x: f32, y: f32, out: *?*TextBlock) Status {
     out.* = null;
@@ -1562,6 +1597,7 @@ pub export fn tpz_text_block_at(doc: *Document, page: i32, x: f32, y: f32, out: 
     const line = doc.paragraphAt(allocator, i, x, y) orelse return .ok;
     defer line.deinit(allocator);
     var block = Block(TextBlock).alloc(1, line.text.len + 1) orelse return .out_of_memory;
+    const band = line.band();
     block.items[0] = .{
         .x0 = line.rect.x0,
         .y0 = line.rect.y0,
@@ -1572,6 +1608,9 @@ pub export fn tpz_text_block_at(doc: *Document, page: i32, x: f32, y: f32, out: 
         .text = block.string(line.text),
         .font_size = line.size,
         .recognized = line.recognized,
+        .wrapped = line.wrap != null,
+        .band = .{ .x0 = band.x0, .y0 = band.y0, .x1 = band.x1, .y1 = band.y1 },
+        .wrap = if (line.wrap) |w| .of(w) else std.mem.zeroes(Wrap),
     };
     out.* = &block.items[0];
     return .ok;
@@ -1587,6 +1626,7 @@ pub export fn tpz_replace_text(
     font: i32,
     size: f32,
     rgb: ?*const [3]f32,
+    wrap: ?*const Wrap,
     recognized: bool,
 ) Status {
     const i = pageIndex(doc, page) orelse return .out_of_range;
@@ -1594,30 +1634,15 @@ pub export fn tpz_replace_text(
     const t = std.mem.span(text orelse return .invalid_argument);
     const family: ?Document.FreeTextFont = if (font < 0) null else (freeTextFont(font) orelse return .invalid_argument);
     if (size < 0 or size > 300) return .invalid_argument;
+    const paragraph: ?Document.Wrap = if (wrap) |w| (w.toCore() orelse return .invalid_argument) else null;
 
-    var remove_rect: Document.SelectionRect = .{ .x0 = rem.x0, .y0 = rem.y0, .x1 = rem.x1, .y1 = rem.y1 };
-    var wrap: ?Document.Wrap = null;
-    if (!recognized) {
-        if (doc.paragraphAt(allocator, i, origin_x + 0.5, origin_y - 1.0)) |found| {
-            defer found.deinit(allocator);
-            if (@abs(found.rect.x0 - remove_rect.x0) <= 0.5 and
-                @abs(found.rect.y0 - remove_rect.y0) <= 0.5 and
-                @abs(found.rect.x1 - remove_rect.x1) <= 0.5 and
-                @abs(found.rect.y1 - remove_rect.y1) <= 0.5)
-            {
-                remove_rect = found.band();
-                wrap = found.wrap;
-            }
-        }
-    }
-
-    doc.replaceText(i, remove_rect, .{
+    doc.replaceText(i, .{ .x0 = rem.x0, .y0 = rem.y0, .x1 = rem.x1, .y1 = rem.y1 }, .{
         .text = t,
         .origin = .{ .x = origin_x, .y = origin_y },
         .size = if (size > 0) size else null,
         .rgb = if (rgb) |c| c.* else null,
         .family = family,
-        .wrap = wrap,
+        .wrap = paragraph,
         .recognized = recognized,
     }) catch |e| return editFailed(e);
     return .ok;
@@ -4029,6 +4054,53 @@ test "C API lists signatures unchecked at once, then checks them from the file" 
     try std.testing.expectEqual(Status.invalid_argument, tpz_check_signatures(null, null, &checked, &checked_n));
 }
 
+test "C API retypes a paragraph wrapping as it did" {
+    const tests = @import("core").testing;
+    const path = tests.tmpPath("trapezist_capi_paragraph.pdf");
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, path) catch {};
+    // A ragged 10 pt paragraph on baselines 12 pt apart
+    const content = "BT /F1 10 Tf 12 TL 72 700 Td (The quick brown fox jumps over) Tj T* (the lazy dog, and then it runs) Tj T* (away into the woodland.) Tj ET";
+    try tests.writePdf(std.testing.io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ content.len, content }),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    });
+    var doc: ?*Document = null;
+    try std.testing.expectEqual(Status.ok, tpz_open(path.ptr, null, &doc, null, 0));
+    defer tpz_close(doc);
+    const d = doc.?;
+
+    // Baselines at y = 92, 104 and 116; tapped on the second
+    var tb: ?*TextBlock = null;
+    try std.testing.expectEqual(Status.ok, tpz_text_block_at(d, 0, 80, 102, &tb));
+    defer tpz_free(tb);
+    const b = tb.?;
+    try std.testing.expect(b.wrapped);
+    try std.testing.expectApproxEqAbs(@as(f32, 12), b.wrap.pitch, 0.1);
+    try std.testing.expectEqual(@as(i32, 0), b.wrap.alignment);
+    // Only these lines' band is erased, not the block's whole box
+    try std.testing.expect(b.band.y0 > b.y0 and b.band.y1 < b.y1);
+
+    // Longer, it takes another line, each within the paragraph's width
+    const longer = "The quick brown fox jumps over the lazy dog, and then it runs far, far away, over the hills and through the fields, into the deep and dark woodland.";
+    try std.testing.expectEqual(Status.ok, tpz_replace_text(d, 0, &b.band, longer, b.origin_x, b.origin_y, -1, 0, null, &b.wrap, b.recognized));
+    var again: ?*TextBlock = null;
+    try std.testing.expectEqual(Status.ok, tpz_text_block_at(d, 0, 80, 92, &again));
+    defer tpz_free(again);
+    const a = again.?;
+    try std.testing.expectEqualStrings(longer, std.mem.span(a.text));
+    try std.testing.expect(a.wrapped);
+    try std.testing.expect(a.y1 > b.y1 + 6);
+    try std.testing.expect(a.x1 <= b.wrap.right + 0.5);
+
+    // An alignment that isn't one is refused
+    var bad = b.wrap;
+    bad.alignment = 7;
+    try std.testing.expectEqual(Status.invalid_argument, tpz_replace_text(d, 0, &b.band, "x", b.origin_x, b.origin_y, -1, 0, null, &bad, false));
+}
+
 test "C API rewrite_ex, merge, split, export, compare, text edit" {
     const tests = @import("core").testing;
     const p1 = tests.tmpPath("trapezist_capi_m1_v1.pdf");
@@ -4194,8 +4266,8 @@ test "C API rewrite_ex, merge, split, export, compare, text edit" {
     try std.testing.expectEqual(Status.ok, tpz_text_block_at(d, 0, 90, 88, &tb));
     try std.testing.expect(tb != null);
     try std.testing.expect(std.mem.find(u8, std.mem.span(tb.?.text), "original") != null);
-    const rem: Rect = .{ .x0 = tb.?.x0, .y0 = tb.?.y0, .x1 = tb.?.x1, .y1 = tb.?.y1 };
-    try std.testing.expectEqual(Status.ok, tpz_replace_text(d, 0, &rem, "Hello edited world", tb.?.origin_x, tb.?.origin_y, -1, 0, null, tb.?.recognized));
+    try std.testing.expect(!tb.?.wrapped);
+    try std.testing.expectEqual(Status.ok, tpz_replace_text(d, 0, &tb.?.band, "Hello edited world", tb.?.origin_x, tb.?.origin_y, -1, 0, null, null, tb.?.recognized));
     tpz_free(tb);
 
     var matches: ?[*]SearchMatch = null;

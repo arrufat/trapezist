@@ -716,15 +716,27 @@ export class Core {
                 text: this.#string(v.getUint32(p + 24, true)),
                 fontSize: v.getFloat32(p + 28, true),
                 recognized: !!v.getUint8(p + 32),
+                band: rect(v, p + 36),
+                wrap: v.getUint8(p + 33) ? {
+                    left: v.getFloat32(p + 52, true),
+                    right: v.getFloat32(p + 56, true),
+                    pitch: v.getFloat32(p + 60, true),
+                    alignment: v.getInt32(p + 64, true),
+                } : null,
             };
         } finally {
             this.#x.tpz_free(p);
         }
     }
 
-    replaceText(handle, page, remove, text, originX, originY, font, size, rgb, recognized) {
-        this.#withString(text, (t) => this.#withFloats([remove, rgb ?? []], ([r, c]) =>
-            this.#check(this.#x.tpz_replace_text(handle, page, r, t, originX, originY, font, size, rgb ? c : 0, recognized ? 1 : 0), handle)));
+    /** remove: a block's band; wrap: its { left, right, pitch, alignment }, null for one line */
+    replaceText(handle, page, remove, text, originX, originY, font, size, rgb, wrap, recognized) {
+        const w = wrap ? [wrap.left, wrap.right, wrap.pitch, 0] : [];
+        this.#withString(text, (t) => this.#withFloats([remove, rgb ?? [], w], ([r, c, wp]) => {
+            // tpz_wrap's alignment is an int32
+            if (wrap) this.#view().setInt32(wp + 12, wrap.alignment, true);
+            this.#check(this.#x.tpz_replace_text(handle, page, r, t, originX, originY, font, size, rgb ? c : 0, wrap ? wp : 0, recognized ? 1 : 0), handle);
+        }));
     }
 
     tableAt(handle, page, x, y, csv) {

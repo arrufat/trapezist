@@ -513,14 +513,11 @@ class CoreParityTest {
             assertTrue(block.text.contains("Invoice"), "Unexpected text block: ${block.text}")
             doc.replaceText(
                 page = 0,
-                remove = floatArrayOf(block.x0, block.y0, block.x1, block.y1),
+                block = block,
                 text = "Receipt 999999 Paid",
-                originX = block.originX,
-                originY = block.originY,
                 font = TextFont.Sans,
                 size = block.fontSize,
                 color = 0xFF000000.toInt(),
-                recognized = block.recognized,
             )
             assertTrue(doc.search(0, "Receipt", SearchOptions()).isNotEmpty())
 

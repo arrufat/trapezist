@@ -301,17 +301,18 @@ abstract class Document : AutoCloseable {
 
     abstract suspend fun textBlockAt(page: Int, x: Float, y: Float): TextBlock?
 
+    /** Retype [block], as [textBlockAt] found it, as [text]: a paragraph wraps as it did */
     suspend fun replaceText(
         page: Int,
-        remove: FloatArray,
+        block: TextBlock,
         text: String,
-        originX: Float,
-        originY: Float,
         font: TextFont?,
         size: Float?,
         color: Int?,
-        recognized: Boolean,
-    ) = replaceText(page, remove, text, originX, originY, font?.ordinal ?: -1, size ?: 0f, color?.let(::channels), recognized)
+    ) = replaceText(
+        page, block.band.toFloatArray(), text, block.originX, block.originY,
+        font?.ordinal ?: -1, size ?: 0f, color?.let(::channels), block.wrap, block.recognized,
+    )
 
     abstract suspend fun tableAt(page: Int, x: Float, y: Float, csv: Boolean): String?
 
@@ -531,6 +532,7 @@ abstract class Document : AutoCloseable {
         font: Int,
         size: Float,
         rgb: FloatArray?,
+        wrap: TextWrap?,
         recognized: Boolean,
     )
 

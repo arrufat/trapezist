@@ -55,6 +55,7 @@ import io.arrufat.trapezist.core.SignatureInfo
 import io.arrufat.trapezist.core.Size
 import io.arrufat.trapezist.core.SplitMode
 import io.arrufat.trapezist.core.TextBlock
+import io.arrufat.trapezist.core.TextWrap
 import io.arrufat.trapezist.core.Zip
 import io.arrufat.trapezist.data.JsonStore
 import io.arrufat.trapezist.data.Position
@@ -613,6 +614,7 @@ class UiParityRenderTest {
             font: Int,
             size: Float,
             rgb: FloatArray?,
+            wrap: TextWrap?,
             recognized: Boolean,
         ) {}
         override suspend fun addBlankPage(at: Int, width: Float, height: Float) {}

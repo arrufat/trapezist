@@ -446,19 +446,8 @@ fun Reader(
                     if (font != null && color != null) {
                         onUpdateSettings { it.copy(freeTextFont = font, freeTextColor = color) }
                     }
-                    val b = editing.block
                     state.editPage(editing.page) {
-                        document.replaceText(
-                            page = editing.page,
-                            remove = floatArrayOf(b.x0, b.y0, b.x1, b.y1),
-                            text = text,
-                            originX = b.originX,
-                            originY = b.originY,
-                            font = font,
-                            size = size,
-                            color = color,
-                            recognized = b.recognized,
-                        )
+                        document.replaceText(editing.page, editing.block, text, font, size, color)
                     }
                 },
                 onDismiss = { state.editingText = null },

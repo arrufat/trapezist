@@ -11,8 +11,7 @@ const wasm = new URL('../zig-out/web/trapezist.wasm', import.meta.url);
 const core = await Core.load(fs.readFileSync(wasm));
 
 /** Two pages, labelled i and ii: text, a link to the second page and one out, an outline */
-function samplePdf() {
-    const text = 'BT /F1 24 Tf 72 700 Td (Hello trapezist world) Tj ET';
+function samplePdf(text = 'BT /F1 24 Tf 72 700 Td (Hello trapezist world) Tj ET') {
     const objects = [
         '<< /Type /Catalog /Pages 2 0 R /Outlines 7 0 R /PageLabels << /Nums [0 << /S /r >>] >> >>',
         '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
@@ -243,6 +242,27 @@ test('writes text on a page, restyles it, and replies to it', () => {
     }
 });
 
+test('retypes a paragraph wrapping as it did', () => {
+    // A ragged 10 pt paragraph on baselines 12 pt apart
+    const doc = core.open(samplePdf('BT /F1 10 Tf 12 TL 72 700 Td (The quick brown fox jumps over) Tj T* (the lazy dog, and then it runs) Tj T* (away into the woodland.) Tj ET'), 'paragraph.pdf');
+    try {
+        const tb = core.textBlockAt(doc.handle, 0, 80, 102);
+        assert.ok(tb.wrap);
+        assert.ok(Math.abs(tb.wrap.pitch - 12) < 0.1);
+        assert.equal(tb.wrap.alignment, 0);
+        assert.ok(tb.band.y0 > tb.y0 && tb.band.y1 < tb.y1);
+        const longer = 'The quick brown fox jumps over the lazy dog, and then it runs far, far away, over the hills and through the fields, into the deep and dark woodland.';
+        const band = [tb.band.x0, tb.band.y0, tb.band.x1, tb.band.y1];
+        core.replaceText(doc.handle, 0, band, longer, tb.originX, tb.originY, -1, 0, null, tb.wrap, tb.recognized);
+        const again = core.textBlockAt(doc.handle, 0, 80, 92);
+        assert.equal(again.text, longer);
+        assert.ok(again.wrap);
+        assert.ok(again.x1 <= tb.wrap.right + 0.5);
+    } finally {
+        core.close(doc.handle);
+    }
+});
+
 test('adds a bookmark, renames and moves it, and undoes', () => {
     const doc = core.open(samplePdf(), 'sample.pdf');
     try {
@@ -413,7 +433,9 @@ test('extended M1 APIs: capabilities, numbering, polygon, caret, forms, attachme
 
         const tb = core.textBlockAt(doc.handle, 0, 100, 84);
         assert.ok(tb && tb.text.includes('Hello'));
-        core.replaceText(doc.handle, 0, [tb.x0, tb.y0, tb.x1, tb.y1], 'Updated text', tb.originX, tb.originY, -1, 0, null, tb.recognized);
+        assert.equal(tb.wrap, null);
+        const band = [tb.band.x0, tb.band.y0, tb.band.x1, tb.band.y1];
+        core.replaceText(doc.handle, 0, band, 'Updated text', tb.originX, tb.originY, -1, 0, null, tb.wrap, tb.recognized);
         assert.equal(core.search(doc.handle, 0, 'Updated').length, 1);
     } finally {
         core.close(doc.handle);
