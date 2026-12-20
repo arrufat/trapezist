@@ -319,7 +319,7 @@ class UiParityRenderTest {
             onJump = { _, _ -> },
             onNumberPages = { _, _, _, _ -> },
             onRemoveNumbering = {},
-            onRecognizeText = { _, _, _ -> 0 },
+            onRecognizeText = { _, _, _, _ -> 0 },
             onRemoveRecognizedText = { 0 },
             ocrLanguage = "eng",
         )
@@ -530,7 +530,7 @@ class UiParityRenderTest {
         override suspend fun signatures(): List<SignatureInfo> = emptyList()
         override suspend fun checkedSignatures(): List<SignatureInfo> = emptyList()
         override suspend fun hasRecognizedText(): Boolean = true
-        override suspend fun recognizePages(pages: IntArray, language: String, skipText: Boolean): Int = 0
+        override suspend fun recognizePages(pages: IntArray, language: String, skipText: Boolean, onProgress: (done: Int) -> Unit): Int = 0
         override suspend fun removeRecognizedText(pages: IntArray): Int = 0
         override suspend fun needsRepair(): Boolean = false
         override suspend fun isUnrestricted(password: String?): Boolean = true

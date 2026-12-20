@@ -232,6 +232,7 @@
         <item quantity="one">Recognized text on %1$d page</item>
         <item quantity="other">Recognized text on %1$d pages</item>
     </plurals>
+    <string name="ocr_progress">Recognizing page %1$d of %2$d…</string>
     <string name="ocr_nothing_recognized">No pages needed text recognition</string>
     <string name="remove_ocr_hint">Removes invisible recognized text layers from selected pages (one undo step)</string>
     <string name="remove_ocr_none_available">No recognized text layers in this PDF</string>

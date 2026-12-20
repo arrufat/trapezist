@@ -34,6 +34,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 
 class CoreParityTest {
@@ -341,6 +345,27 @@ class CoreParityTest {
                     assertEquals(4, out.pageCount)
                 }
             }
+        }
+    }
+
+    @Test
+    fun recognizeTextReportsProgressAndCancelledAddsNothing() = withSandbox { root, platform ->
+        if (!platform.documents.ocrAvailable) return@withSandbox
+        val src = File(root, "ocr.pdf").apply { writeBytes(textPdf((1..30).map { "Page $it of text to read" })) }
+        platform.documents.open(platform.documents.fetch(Place(src.absolutePath)), null, Document.Options()).use { doc ->
+            val all = IntArray(doc.pageCount) { it }
+            coroutineScope {
+                val job = async {
+                    doc.recognizePages(all, "eng", skipText = false) { done -> if (done >= 1) coroutineContext.cancel() }
+                }
+                assertFailsWith<CancellationException> { job.await() }
+            }
+            assertFalse(doc.hasRecognizedText())
+
+            val seen = mutableListOf<Int>()
+            assertEquals(1, doc.recognizePages(intArrayOf(0), "eng", skipText = false) { seen += it })
+            assertTrue(seen.zipWithNext().all { (a, b) -> a <= b })
+            assertTrue(doc.hasRecognizedText())
         }
     }
 

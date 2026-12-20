@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -34,6 +35,7 @@ import io.arrufat.trapezist.reader.SwitchRow
 import io.arrufat.trapezist.reader.ToolProgress
 import io.arrufat.trapezist.rememberPickFile
 import io.arrufat.trapezist.resources.*
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.io.IOException
 import org.jetbrains.compose.resources.StringResource
@@ -104,7 +106,7 @@ internal fun RecognizeTextToolView(
     document: Document,
     currentPage: Int,
     defaultLanguage: String,
-    onRecognize: suspend (pages: IntArray, language: String, skipText: Boolean) -> Int,
+    onRecognize: suspend (pages: IntArray, language: String, skipText: Boolean, onProgress: (done: Int) -> Unit) -> Int,
     onDone: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -140,7 +142,8 @@ internal fun RecognizeTextToolView(
         ready = installed.isNotEmpty(),
         onDone = onDone,
         onBack = onBack,
-        run = { pages -> val _ = onRecognize(pages, language, skipText) },
+        progressLabel = Res.string.ocr_progress,
+        run = { pages, onProgress -> val _ = onRecognize(pages, language, skipText, onProgress) },
         beforePages = { busy ->
             Section(Res.string.ocr_language) {
                 when {
@@ -193,12 +196,14 @@ internal fun RemoveRecognizedTextToolView(
     failed = "Couldn't remove recognized text",
     onDone = onDone,
     onBack = onBack,
-    run = { pages -> val _ = onRemove(pages) },
+    run = { pages, _ -> val _ = onRemove(pages) },
 )
 
 /**
  * A tool that changes the pages chosen in place, with undo: its [hint], what it asks before and
- * after the pages, then [run] on them, busy meanwhile; [failed] if it fails without saying why
+ * after the pages, then [run] on them, busy meanwhile; [failed] if it fails without saying why.
+ * With a [progressLabel] ("page %1$d of %2$d"), [run] tells how many pages it has done, and
+ * can be cancelled
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -210,8 +215,9 @@ private fun PagesInPlaceTool(
     failed: String,
     onDone: () -> Unit,
     onBack: () -> Unit,
-    run: suspend (pages: IntArray) -> Unit,
+    run: suspend (pages: IntArray, onProgress: (done: Int) -> Unit) -> Unit,
     ready: Boolean = true,
+    progressLabel: StringResource? = null,
     beforePages: @Composable (busy: Boolean) -> Unit = {},
     afterPages: @Composable (busy: Boolean) -> Unit = {},
 ) {
@@ -219,6 +225,10 @@ private fun PagesInPlaceTool(
     val pageScope = rememberPageScope(document.pageCount)
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var job by remember { mutableStateOf<Job?>(null) }
+    /** Pages done of how many, while busy */
+    var done by remember { mutableIntStateOf(0) }
+    var total by remember { mutableIntStateOf(0) }
 
     val (pagesValid, resolvedPages) = pageScope.resolve(currentPage, nullForAll = false)
 
@@ -234,7 +244,18 @@ private fun PagesInPlaceTool(
 
     afterPages(busy)
 
-    if (busy) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+    if (busy) {
+        if (progressLabel != null && total > 1) {
+            Text(
+                stringResource(progressLabel, minOf(done + 1, total), total),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            LinearWavyProgressIndicator(progress = { done.toFloat() / total }, modifier = Modifier.fillMaxWidth())
+        } else {
+            LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+        }
+    }
     error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
 
     ToolActionRow(
@@ -242,18 +263,22 @@ private fun PagesInPlaceTool(
         enabled = !busy && ready && pagesValid && resolvedPages != null,
         running = busy,
         onBack = onBack,
+        onCancel = if (progressLabel != null) ({ job?.cancel() }) else null,
         onAction = {
             val pages = resolvedPages ?: return@ToolActionRow
             busy = true
             error = null
-            scope.launch {
+            done = 0
+            total = pages.size
+            job = scope.launch {
                 try {
-                    run(pages)
+                    run(pages) { done = it }
                     onDone()
                 } catch (e: IOException) {
                     error = e.message ?: failed
                 } finally {
                     busy = false
+                    job = null
                 }
             }
         },

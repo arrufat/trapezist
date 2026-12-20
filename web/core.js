@@ -876,8 +876,8 @@ export class Core {
     recognizePages(handle, pages, language, skipText) {
         const list = pages && pages.length > 0 ? pages : null;
         return this.#withString(language, (lang) => {
-            if (!list) return this.#id(handle, (n) => this.#x.tpz_recognize_pages(handle, 0, 0, lang, skipText ? 1 : 0, n));
-            return this.#withInts(list, (p) => this.#id(handle, (n) => this.#x.tpz_recognize_pages(handle, p, list.length, lang, skipText ? 1 : 0, n)));
+            if (!list) return this.#id(handle, (n) => this.#x.tpz_recognize_pages(handle, 0, 0, lang, skipText ? 1 : 0, 0, n));
+            return this.#withInts(list, (p) => this.#id(handle, (n) => this.#x.tpz_recognize_pages(handle, p, list.length, lang, skipText ? 1 : 0, 0, n)));
         });
     }
 

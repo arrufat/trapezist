@@ -336,7 +336,7 @@ internal class ReaderToolsCallbacks(
     val onJump: (page: Int, y: Float) -> Unit,
     val onNumberPages: suspend (page: Int, style: NumberStyle, prefix: String, start: Int) -> Unit,
     val onRemoveNumbering: suspend (page: Int) -> Unit,
-    val onRecognizeText: suspend (pages: IntArray, language: String, skipText: Boolean) -> Int,
+    val onRecognizeText: suspend (pages: IntArray, language: String, skipText: Boolean, onProgress: (done: Int) -> Unit) -> Int,
     val onRemoveRecognizedText: suspend (pages: IntArray) -> Int,
     val ocrLanguage: String,
 )

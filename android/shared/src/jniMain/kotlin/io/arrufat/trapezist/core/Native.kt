@@ -299,7 +299,18 @@ internal object Native {
 
     @JvmStatic external fun hasRecognizedText(doc: Long): Boolean
 
-    @JvmStatic external fun recognizePages(doc: Long, pages: IntArray?, language: String, skipText: Boolean): Int
+    @JvmStatic external fun newTask(): Long
+
+    @JvmStatic external fun freeTask(task: Long)
+
+    /** Any thread, while the document's works on [task] */
+    @JvmStatic external fun stopTask(task: Long)
+
+    /** Pages done; any thread, while the document's works on [task] */
+    @JvmStatic external fun taskDone(task: Long): Int
+
+    /** Stopped through [task], it adds nothing and returns 0 */
+    @JvmStatic external fun recognizePages(doc: Long, pages: IntArray?, language: String, skipText: Boolean, task: Long): Int
 
     @JvmStatic external fun removeRecognizedText(doc: Long, pages: IntArray?): Int
 

@@ -5,9 +5,16 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
@@ -329,8 +336,39 @@ internal class JniDocument private constructor(
 
     override suspend fun hasRecognizedText(): Boolean = onThread { Native.hasRecognizedText(handle) }
 
-    override suspend fun recognizePages(pages: IntArray, language: String, skipText: Boolean): Int =
-        onThread { Native.recognizePages(handle, pages.takeIf { it.isNotEmpty() }, language, skipText) }
+    override suspend fun recognizePages(pages: IntArray, language: String, skipText: Boolean, onProgress: (done: Int) -> Unit): Int {
+        val task = Native.newTask()
+        val caller = currentCoroutineContext()
+        var added = 0
+        try {
+            coroutineScope {
+                // Reports progress until the pages are read, and stops reading if the caller is cancelled
+                val watch = launch {
+                    try {
+                        while (true) {
+                            onProgress(Native.taskDone(task))
+                            delay(150)
+                        }
+                    } catch (e: CancellationException) {
+                        if (!caller.isActive) Native.stopTask(task)
+                        throw e
+                    }
+                }
+                // Not cancellable: the task stops it, and it has to end before the task is freed
+                added = withContext(NonCancellable) {
+                    onThread { Native.recognizePages(handle, pages.takeIf { it.isNotEmpty() }, language, skipText, task) }
+                }
+                watch.cancel()
+            }
+        } catch (e: CancellationException) {
+            // Done just as it was cancelled: the text is laid over the pages
+            if (added > 0) return added
+            throw e
+        } finally {
+            Native.freeTask(task)
+        }
+        return added
+    }
 
     override suspend fun removeRecognizedText(pages: IntArray): Int =
         onThread { Native.removeRecognizedText(handle, pages.takeIf { it.isNotEmpty() }) }

@@ -1687,12 +1687,15 @@ internal class ReaderState(
         platform.notify(getString(Res.string.numbering_removed))
     }
 
-    /** Runs Tesseract OCR on [pages] in-place (one undo step) and returns recognized page count */
-    suspend fun recognizeText(pages: IntArray, language: String, skipText: Boolean): Int {
+    /**
+     * Runs Tesseract OCR on [pages] in-place (one undo step), telling [onProgress] how many are
+     * done, and returns recognized page count; cancelled, it adds nothing
+     */
+    suspend fun recognizeText(pages: IntArray, language: String, skipText: Boolean, onProgress: (done: Int) -> Unit): Int {
         settle()
         actions?.onUpdateSettings?.invoke { it.copy(ocrLanguage = language) }
         val recognized = editing.withLock {
-            val count = document.recognizePages(pages, language, skipText)
+            val count = document.recognizePages(pages, language, skipText, onProgress)
             if (count > 0) opened.edits.apply(Changed(null))
             count
         }

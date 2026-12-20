@@ -372,6 +372,8 @@ internal fun ToolActionRow(
     onBack: () -> Unit,
     onAction: () -> Unit,
     extra: (@Composable () -> Unit)? = null,
+    /** If set, Back gives way to Cancel, calling it, while running */
+    onCancel: (() -> Unit)? = null,
 ) {
     Row(
         Modifier.fillMaxWidth(),
@@ -379,8 +381,14 @@ internal fun ToolActionRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         extra?.invoke()
-        TextButton(onClick = onBack, enabled = !running, shapes = ButtonDefaults.shapes()) {
-            Text(stringResource(Res.string.back))
+        if (running && onCancel != null) {
+            TextButton(onClick = onCancel, shapes = ButtonDefaults.shapes()) {
+                Text(stringResource(Res.string.cancel))
+            }
+        } else {
+            TextButton(onClick = onBack, enabled = !running, shapes = ButtonDefaults.shapes()) {
+                Text(stringResource(Res.string.back))
+            }
         }
         Button(onClick = onAction, enabled = enabled, shapes = ButtonDefaults.shapes()) {
             Text(actionLabel)

@@ -3,6 +3,7 @@
  * Threading. Each document has one document thread, which makes every call on it one at a
  * time, except:
  *   - tpz_version and tpz_is_pdf, safe from any thread;
+ *   - tpz_task_stop and tpz_task_progress, from any thread while a call works on the task;
  *   - rendering (tpz_render_page, tpz_render_thumbnail, tpz_render_error), from any thread with a render context
  *     of its own, made with tpz_render_context_new, alongside the document thread. A render
  *     that started before an edit may draw the page as it was: render it again. Page edits
@@ -28,6 +29,8 @@ extern "C" {
 
 typedef struct tpz_document tpz_document;
 typedef struct tpz_render_context tpz_render_context;
+/* How far a long call has got, and a flag to stop it */
+typedef struct tpz_task tpz_task;
 
 typedef enum {
     TPZ_OK = 0,
@@ -772,8 +775,18 @@ tpz_status tpz_remove_latest_signature_memory(const uint8_t *data, size_t len, c
 /* OCR / Text recognition */
 tpz_status tpz_ocr_languages(const char ***out, int32_t *count);
 bool tpz_has_recognized_text(tpz_document *doc);
+tpz_task *tpz_task_new(void);
+void tpz_task_free(tpz_task *task);
+/* Stops the call working on it as soon as it can */
+void tpz_task_stop(tpz_task *task);
+/* Pages done out of the total; 0 of 0 until the call starts */
+void tpz_task_progress(const tpz_task *task, int32_t *done, int32_t *total);
+/* Recognizes the text on pages (all if pages is NULL and count 0) and lays it over them as one
+ * undo step; task, if not NULL, tracks progress and can stop it: stopped, it adds nothing and
+ * returns TPZ_OK with recognized 0 */
 tpz_status tpz_recognize_pages(tpz_document *doc, const int32_t *pages, int32_t count,
-                               const char *language, bool skip_text, int32_t *recognized);
+                               const char *language, bool skip_text, tpz_task *task,
+                               int32_t *recognized);
 tpz_status tpz_remove_recognized_text(tpz_document *doc, const int32_t *pages, int32_t count,
                                       int32_t *removed);
 

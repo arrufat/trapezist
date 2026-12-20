@@ -437,7 +437,8 @@ internal class WebDocument private constructor(
 
     override suspend fun hasRecognizedText(): Boolean = (js.invoke("hasRecognizedText") as JsBoolean).toBoolean()
 
-    override suspend fun recognizePages(pages: IntArray, language: String, skipText: Boolean): Int =
+    /** The web build has no OCR: never reads any page */
+    override suspend fun recognizePages(pages: IntArray, language: String, skipText: Boolean, onProgress: (done: Int) -> Unit): Int =
         int(js.invoke("recognizePages", pages.takeIf { it.isNotEmpty() }?.let(::ints), language.toJsString(), skipText.toJsBoolean()))
 
     override suspend fun removeRecognizedText(pages: IntArray): Int =

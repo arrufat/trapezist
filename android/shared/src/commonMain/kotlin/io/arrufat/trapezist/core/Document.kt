@@ -351,7 +351,17 @@ abstract class Document : AutoCloseable {
 
     abstract suspend fun hasRecognizedText(): Boolean
 
-    abstract suspend fun recognizePages(pages: IntArray, language: String, skipText: Boolean): Int
+    /**
+     * Recognizes the text on [pages] (all if empty) and lays it over them as one undo step;
+     * [onProgress] hears how many pages are done now and then. Cancelled, it stops as soon as
+     * it can and adds nothing. How many pages it found text on
+     */
+    abstract suspend fun recognizePages(
+        pages: IntArray,
+        language: String,
+        skipText: Boolean,
+        onProgress: (done: Int) -> Unit = {},
+    ): Int
 
     abstract suspend fun removeRecognizedText(pages: IntArray): Int
 

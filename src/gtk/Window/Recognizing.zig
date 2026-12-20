@@ -106,29 +106,23 @@ fn finish(self: *Recognizing) void {
 /// On the thread
 fn run(self: *Recognizing) void {
     defer self.finished.store(true, .release);
-    const doc = self.doc.?;
     const ctx = self.ctx.?;
-    for (self.pages, self.read, 0..) |page, *read, i| {
-        if (self.cancel.load(.monotonic)) return;
-        if (!(self.opts.skip_text and doc.pageHasText(ctx, page))) {
-            read.* = doc.recognizePage(gpa, ctx, page, .{
-                .language = self.opts.language,
-                .data_dir = recognize.dataDirFor(self.opts.language) orelse {
-                    self.failed = true;
-                    return;
-                },
-                .cancel = &self.cancel,
-                .area = if (self.area) |a| .{ .x0 = a.x0, .y0 = a.y0, .x1 = a.x1, .y1 = a.y1 } else null,
-            }) catch |err| {
-                if (err != error.Canceled) {
-                    std.log.warn("Couldn't recognize page {d}: {s} ({s})", .{ page + 1, @errorName(err), mupdf.caughtMessage(ctx) });
-                    self.failed = true;
-                }
-                return;
-            };
+    const data_dir = recognize.dataDirFor(self.opts.language) orelse {
+        self.failed = true;
+        return;
+    };
+    self.doc.?.recognizePages(gpa, ctx, self.pages, self.read, .{
+        .language = self.opts.language,
+        .data_dir = data_dir,
+        .cancel = &self.cancel,
+        .area = if (self.area) |a| .{ .x0 = a.x0, .y0 = a.y0, .x1 = a.x1, .y1 = a.y1 } else null,
+    }, self.opts.skip_text, &self.done) catch |err| {
+        if (err != error.Canceled) {
+            const page = self.pages[self.done.load(.acquire)];
+            std.log.warn("Couldn't recognize page {d}: {s} ({s})", .{ page + 1, @errorName(err), mupdf.caughtMessage(ctx) });
+            self.failed = true;
         }
-        self.done.store(i + 1, .release);
-    }
+    };
 }
 
 fn onTick(data: ?*anyopaque) callconv(.c) c.gboolean {
@@ -170,20 +164,16 @@ fn complete(self: *Recognizing) void {
     const doc = w.doc orelse return;
     if (doc != self.doc or doc.content_changes != self.changes) return w.showToast(tr("Pages changed. Recognize the text again."));
 
-    var layers: std.ArrayList(Document.TextLayer) = .empty;
-    defer layers.deinit(w.allocator);
-    var any_read = false;
-    for (self.pages, self.read) |page, read| {
-        const p = read orelse continue;
-        any_read = true;
-        if (p.lines.len == 0) continue;
-        layers.append(w.allocator, .{ .page_index = page, .lines = p.lines, .area = self.area }) catch return w.showToast(tr("Couldn't recognize the text"));
-    }
-    if (layers.items.len == 0) return w.showToast(if (any_read) tr("No text found") else if (self.pages.len == 1) tr("This page has text already") else tr("These pages have text already"));
-    doc.addTextLayers(layers.items) catch return w.showDocError(tr("Couldn't add the text"));
+    const layers = Document.recognizedLayers(w.allocator, self.pages, self.read, self.area) catch return w.showToast(tr("Couldn't recognize the text"));
+    defer w.allocator.free(layers);
+    const any_read = for (self.read) |read| {
+        if (read != null) break true;
+    } else false;
+    if (layers.len == 0) return w.showToast(if (any_read) tr("No text found") else if (self.pages.len == 1) tr("This page has text already") else tr("These pages have text already"));
+    doc.addTextLayers(layers) catch return w.showDocError(tr("Couldn't add the text"));
     if (self.area != null) return w.showToast(tr("Text recognized in the area"));
     var buf: [128]u8 = undefined;
-    const n = layers.items.len;
+    const n = layers.len;
     w.showToast(i18n.print(&buf, i18n.trn("Text recognized on %d page", "Text recognized on %d pages", n), .{@as(c_int, @intCast(n))}).ptr);
 }
 

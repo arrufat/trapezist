@@ -2130,7 +2130,34 @@ fn allOrGivenPages(doc: *Document, pages: ?[*]const i32, count: i32) StatusError
     return pageList(doc, pages, count);
 }
 
-pub export fn tpz_recognize_pages(doc: *Document, pages: ?[*]const i32, count: i32, language: ?[*:0]const u8, skip_text: bool, recognized: *i32) Status {
+/// Mirrors `tpz_task`: how far a long call has got, and a flag to stop it, both safe from
+/// any thread
+pub const Task = struct {
+    stop: std.atomic.Value(bool) = .init(false),
+    done: std.atomic.Value(usize) = .init(0),
+    total: std.atomic.Value(usize) = .init(0),
+};
+
+pub export fn tpz_task_new() ?*Task {
+    const task = allocator.create(Task) catch return null;
+    task.* = .{};
+    return task;
+}
+
+pub export fn tpz_task_free(task: ?*Task) void {
+    allocator.destroy(task orelse return);
+}
+
+pub export fn tpz_task_stop(task: *Task) void {
+    task.stop.store(true, .monotonic);
+}
+
+pub export fn tpz_task_progress(task: *const Task, done: *i32, total: *i32) void {
+    done.* = @intCast(task.done.load(.acquire));
+    total.* = @intCast(task.total.load(.acquire));
+}
+
+pub export fn tpz_recognize_pages(doc: *Document, pages: ?[*]const i32, count: i32, language: ?[*:0]const u8, skip_text: bool, task: ?*Task, recognized: *i32) Status {
     recognized.* = 0;
     if (!doc.isPdf()) return .not_pdf;
     if (!tpz_ocr_available()) return .edit_failed;
@@ -2139,28 +2166,27 @@ pub export fn tpz_recognize_pages(doc: *Document, pages: ?[*]const i32, count: i
     defer allocator.free(list);
     if (list.len == 0) return .ok;
     const lang: [:0]const u8 = if (language) |l| (if (l[0] != 0) std.mem.span(l) else "eng") else "eng";
-    const opts: ocr.Options = .{ .language = lang, .data_dir = data_dir };
+    var own: Task = .{};
+    const t = task orelse &own;
+    t.done.store(0, .release);
+    t.total.store(list.len, .release);
 
-    var read_pages: std.ArrayList(ocr.Page) = .empty;
+    const read = allocator.alloc(?ocr.Page, list.len) catch return .out_of_memory;
+    @memset(read, null);
     defer {
-        for (read_pages.items) |*p| p.deinit();
-        read_pages.deinit(allocator);
+        for (read) |*r| if (r.*) |*p| p.deinit();
+        allocator.free(read);
     }
-    var layers: std.ArrayList(Document.TextLayer) = .empty;
-    defer layers.deinit(allocator);
-    for (list) |p| {
-        if (skip_text and doc.pageHasText(doc.root_ctx, p)) continue;
-        read_pages.ensureUnusedCapacity(allocator, 1) catch return .out_of_memory;
-        const page = doc.recognizePage(allocator, doc.root_ctx, p, opts) catch |e| return editFailed(e);
-        read_pages.appendAssumeCapacity(page);
-        if (page.lines.len > 0) {
-            layers.append(allocator, .{ .page_index = p, .lines = page.lines }) catch return .out_of_memory;
-        }
+    const opts: ocr.Options = .{ .language = lang, .data_dir = data_dir, .cancel = &t.stop };
+    doc.recognizePages(allocator, doc.root_ctx, list, read, opts, skip_text, &t.done) catch |e| {
+        return if (e == error.Canceled) .ok else editFailed(e);
+    };
+    const layers = Document.recognizedLayers(allocator, list, read, null) catch return .out_of_memory;
+    defer allocator.free(layers);
+    if (layers.len > 0) {
+        doc.addTextLayers(layers) catch |e| return editFailed(e);
     }
-    if (layers.items.len > 0) {
-        doc.addTextLayers(layers.items) catch |e| return editFailed(e);
-    }
-    recognized.* = @intCast(layers.items.len);
+    recognized.* = @intCast(layers.len);
     return .ok;
 }
 
@@ -4113,6 +4139,42 @@ test "C API form fields, choice options, form data FDF/XFDF, fonts, attachments,
     var removed: i32 = -1;
     try std.testing.expectEqual(Status.ok, tpz_remove_recognized_text(d, null, 0, &removed));
     try std.testing.expectEqual(@as(i32, 0), removed);
+}
+
+test "C API recognizes text with progress, and a stopped task adds nothing" {
+    if (!tpz_ocr_available()) return error.SkipZigTest;
+    const tests = @import("core").testing;
+    const path = tests.tmpPath("trapezist_capi_ocr_task.pdf");
+    try tests.writeBlankPdf(std.testing.io, path, 2);
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, path) catch {};
+    var doc: ?*Document = null;
+    try std.testing.expectEqual(Status.ok, tpz_open(path.ptr, null, &doc, null, 0));
+    defer tpz_close(doc);
+    const d = doc.?;
+
+    const task = tpz_task_new().?;
+    defer tpz_task_free(task);
+    var done: i32 = -1;
+    var total: i32 = -1;
+    tpz_task_progress(task, &done, &total);
+    try std.testing.expectEqual(@as(i32, 0), done);
+    try std.testing.expectEqual(@as(i32, 0), total);
+
+    // Blank pages: both read, nothing found
+    var recognized: i32 = -1;
+    try std.testing.expectEqual(Status.ok, tpz_recognize_pages(d, null, 0, "eng", false, task, &recognized));
+    try std.testing.expectEqual(@as(i32, 0), recognized);
+    tpz_task_progress(task, &done, &total);
+    try std.testing.expectEqual(@as(i32, 2), done);
+    try std.testing.expectEqual(@as(i32, 2), total);
+
+    tpz_task_stop(task);
+    try std.testing.expectEqual(Status.ok, tpz_recognize_pages(d, null, 0, "eng", false, task, &recognized));
+    try std.testing.expectEqual(@as(i32, 0), recognized);
+    tpz_task_progress(task, &done, &total);
+    try std.testing.expectEqual(@as(i32, 0), done);
+    try std.testing.expectEqual(@as(i32, 2), total);
+    try std.testing.expect(!tpz_has_recognized_text(d));
 }
 
 test "C API lists signatures unchecked at once, then checks them from the file" {

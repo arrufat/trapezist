@@ -1463,13 +1463,39 @@ const Native = struct {
         return jbool(capi.tpz_has_recognized_text(handle(Document, doc)));
     }
 
-    pub fn recognizePages(env: Env, _: Class, doc: c.jlong, pages: c.jintArray, language: String, skip_text: c.jboolean) callconv(.c) c.jint {
+    pub fn newTask(env: Env, _: Class) callconv(.c) c.jlong {
+        const task = capi.tpz_task_new() orelse {
+            throwStatus(env, .out_of_memory, null, "Can't make a task");
+            return 0;
+        };
+        return toHandle(task);
+    }
+
+    pub fn freeTask(_: Env, _: Class, task: c.jlong) callconv(.c) void {
+        if (task != 0) capi.tpz_task_free(handle(capi.Task, task));
+    }
+
+    /// Any thread, while the document's works on the task
+    pub fn stopTask(_: Env, _: Class, task: c.jlong) callconv(.c) void {
+        capi.tpz_task_stop(handle(capi.Task, task));
+    }
+
+    /// Pages done; any thread, while the document's works on the task
+    pub fn taskDone(_: Env, _: Class, task: c.jlong) callconv(.c) c.jint {
+        var done: i32 = 0;
+        var total: i32 = 0;
+        capi.tpz_task_progress(handle(capi.Task, task), &done, &total);
+        return done;
+    }
+
+    pub fn recognizePages(env: Env, _: Class, doc: c.jlong, pages: c.jintArray, language: String, skip_text: c.jboolean, task: c.jlong) callconv(.c) c.jint {
         const lang = utf8(env, language) orelse return 0;
         defer free(lang);
         const list = Elements(c.jint).get(env, pages) orelse return 0;
         defer list.release(env);
         var recognized: i32 = 0;
-        _ = edited(env, capi.tpz_recognize_pages(handle(Document, doc), list.ptr(), list.len(), lang.ptr, skip_text != 0, &recognized), doc, "Can't recognize text");
+        const t: ?*capi.Task = if (task != 0) handle(capi.Task, task) else null;
+        _ = edited(env, capi.tpz_recognize_pages(handle(Document, doc), list.ptr(), list.len(), lang.ptr, skip_text != 0, t, &recognized), doc, "Can't recognize text");
         return recognized;
     }
 

@@ -1118,6 +1118,32 @@ pub fn recognizePage(self: *Document, allocator: Allocator, worker_ctx: *mupdf.C
     return ocr.recognize(allocator, self.io, worker_ctx, dl, opts);
 }
 
+/// Read the text each of `pages` shows into `texts` (as long, all null), leaving those with
+/// text already null if `skip_text`; `done` counts the pages done. error.Canceled once
+/// `opts.cancel` is set, the pages read until then kept in `texts`; on failure, the page that
+/// failed is `pages[done]`. Thread-safe, on a worker's context
+pub fn recognizePages(self: *Document, allocator: Allocator, worker_ctx: *mupdf.Ctx, pages: []const usize, texts: []?ocr.Page, opts: ocr.Options, skip_text: bool, done: *std.atomic.Value(usize)) !void {
+    std.debug.assert(texts.len == pages.len);
+    for (pages, texts, 0..) |page, *r, i| {
+        if (opts.cancel) |flag| if (flag.load(.monotonic)) return error.Canceled;
+        if (!(skip_text and self.pageHasText(worker_ctx, page))) r.* = try self.recognizePage(allocator, worker_ctx, page, opts);
+        done.store(i + 1, .release);
+    }
+}
+
+/// The text `recognizePages` read, as layers for `addTextLayers`, only inside `area` if set;
+/// pages it found no text on left out. Caller frees the list; the lines stay `texts`'
+pub fn recognizedLayers(allocator: Allocator, pages: []const usize, texts: []const ?ocr.Page, area: ?SelectionRect) ![]TextLayer {
+    var list: std.ArrayList(TextLayer) = .empty;
+    errdefer list.deinit(allocator);
+    for (pages, texts) |page, r| {
+        const p = r orelse continue;
+        if (p.lines.len == 0) continue;
+        try list.append(allocator, .{ .page_index = page, .lines = p.lines, .area = area });
+    }
+    return list.toOwnedSlice(allocator);
+}
+
 /// Take the text Recognize Text laid over `pages` off them; one undo step, if any had
 /// some. How many pages had
 pub fn removeTextLayers(self: *Document, pages: []const usize) !usize {
