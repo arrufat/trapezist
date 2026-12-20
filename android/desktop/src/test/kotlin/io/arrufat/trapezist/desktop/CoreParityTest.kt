@@ -23,6 +23,8 @@ import io.arrufat.trapezist.core.StyleRun
 import io.arrufat.trapezist.core.TextFont
 import io.arrufat.trapezist.core.TextMark
 import java.io.ByteArrayInputStream
+import org.jetbrains.skia.Data
+import org.jetbrains.skia.FontMgr
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -578,6 +580,12 @@ class CoreParityTest {
             val again = assertNotNull(doc.textBlockAt(0, cx, cy))
             val settled = assertNotNull(again.styles.lastOrNull { it.start <= 15 })
             assertEquals(documentFonts.first { it.id == first }.familyName, doc.documentFonts().first { it.id == settled.documentFont }.familyName)
+            // Retyped in Times, it embeds MuPDF's bare CFF program, which comes back rebuilt as
+            // OpenType that Skia shows the text's letters in
+            val programs = doc.documentFonts().filter { it.hasFile }.mapNotNull { doc.documentFontFile(it.id) }
+            val rebuilt = assertNotNull(programs.firstOrNull { it.decodeToString(0, 4) == "OTTO" })
+            val typeface = assertNotNull(FontMgr.default.makeFromData(Data.makeFromBytes(rebuilt)))
+            assertTrue("Receipt".all { typeface.getUTF32Glyph(it.code) != 0.toShort() })
 
             // Render Area PNG
             val areaPng = doc.renderAreaPng(0, 50f, 50f, 250f, 150f, 1f)
