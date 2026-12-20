@@ -291,8 +291,10 @@ pub fn updateUndoRedoState(self: *Annotator) void {
     const w = self.window();
     const has_ink_strokes = self.ink.hasStrokes();
     const st: Document.UndoState = if (w.doc) |d| d.undoState() else .{ .current = 0, .steps = 0 };
-    const can_undo = has_ink_strokes or st.current > 0;
-    const can_redo = !has_ink_strokes and st.current < st.steps;
+    // Text being typed undoes its own changes, and the document's once it closes
+    const editing = self.inline_text.isActive();
+    const can_undo = if (editing) self.inline_text.canUndo() else has_ink_strokes or st.current > 0;
+    const can_redo = if (editing) self.inline_text.canRedo() else !has_ink_strokes and st.current < st.steps;
     w.annot_bar.setUndoRedo(can_undo, can_redo);
     const actions = ui.cast(*c.GActionMap, w.window);
     ui.setActionEnabled(actions, "undo", can_undo);
@@ -301,7 +303,10 @@ pub fn updateUndoRedoState(self: *Annotator) void {
 
 pub fn undo(self: *Annotator) void {
     const w = self.window();
-    self.finishInlineText();
+    if (self.inline_text.isActive()) {
+        self.inline_text.undo();
+        return self.refocusAfterToolbar();
+    }
     self.finishField();
     // Mid-drawing, undo the last uncommitted stroke first
     if (self.ink.hasStrokes()) {
@@ -318,7 +323,10 @@ pub fn undo(self: *Annotator) void {
 
 pub fn redo(self: *Annotator) void {
     const w = self.window();
-    self.finishInlineText();
+    if (self.inline_text.isActive()) {
+        self.inline_text.redo();
+        return self.refocusAfterToolbar();
+    }
     self.finishField();
     if (self.ink.hasStrokes()) return;
     const doc = w.doc orelse return;
@@ -452,6 +460,7 @@ pub fn setFont(self: *Annotator, family: Document.FreeTextFont, size_pt: f32) vo
 fn restyleWords(self: *Annotator, comptime f: anytype, args: anytype) void {
     @call(.auto, f, .{&self.inline_text} ++ args);
     self.syncBar();
+    self.updateUndoRedoState();
 }
 
 pub fn setTextFamily(self: *Annotator, family: InlineText.Family) void {
@@ -2276,6 +2285,7 @@ fn restyleInlineText(self: *Annotator, font: Document.FreeTextFont, font_size: f
     var display = color;
     if (self.window().dark_mode) display = dark.color(color);
     self.inline_text.setStyle(font, font_size, color, display);
+    self.updateUndoRedoState();
     if (self.inline_text.target.obj_num == 0) {
         self.freetext_font = font;
         self.freetext_font_size = font_size;
@@ -2303,6 +2313,7 @@ fn beginInlineText(self: *Annotator, target: InlineText.Target, initial_text: []
     self.inline_text.begin(w.canvas, target, text, runs, rgb, w.dark_mode, &onPlaceInlineText, &onInlineTextDone, &onInlineTextLook, self);
     if (self.inline_text.isRich()) self.listFamilies(runs);
     self.syncBar();
+    self.updateUndoRedoState();
 }
 
 /// Retype the paragraph, or lone line, of page text at (x, y), shown in its own fonts,
@@ -2373,7 +2384,9 @@ fn listFamilies(self: *Annotator, runs: []const InlineText.Run) void {
 }
 
 fn onInlineTextLook(userdata: ?*anyopaque) void {
-    cast(*Annotator, userdata orelse return).syncBar();
+    const self = cast(*Annotator, userdata orelse return);
+    self.syncBar();
+    self.updateUndoRedoState();
 }
 
 /// Cover the page line being retyped, so only the editor's text shows
@@ -2425,6 +2438,7 @@ fn commitInlineText(self: *Annotator) ?AnnotRef {
     const w = self.window();
     const done = self.inline_text.finish(w.allocator) orelse return null;
     defer done.deinit(w.allocator);
+    defer self.updateUndoRedoState();
     defer self.syncBar();
     const doc = w.doc orelse return null;
     const t = done.target;
@@ -2653,4 +2667,5 @@ fn finishField(self: *Annotator) void {
 test {
     _ = Ink;
     _ = @import("Annotator/InlineText/lists.zig");
+    _ = @import("Annotator/InlineText/history.zig");
 }

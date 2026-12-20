@@ -12,6 +12,7 @@ const dark = @import("core").dark;
 const geometry = @import("core").geometry;
 const RectPt = geometry.RectPt;
 pub const lists = @import("InlineText/lists.zig");
+pub const history = @import("InlineText/history.zig");
 const InlineText = @This();
 
 /// MuPDF puts FreeText's first baseline 0.8 em below the rectangle top, lines 1.2 em apart
@@ -247,6 +248,14 @@ pending: [pending_kinds.len]?*c.GtkTextTag = @splat(null),
 hangs_hash: u64 = 0,
 /// An idle call will update them
 hangs_later: bool = false,
+/// The states before each step, for Ctrl+Z, and those undone, for Ctrl+Shift+Z
+steps: history.Stack(State) = .{},
+typing: history.Typing = .{},
+/// Changes the editor makes itself, in a step it took already
+quiet: bool = false,
+/// A user action, as one key typed over a selection, is under way, and has its step
+in_action: bool = false,
+action_stepped: bool = false,
 /// Font size the CSS was built for, its ascent, and line spacing (CSS px)
 font_px: f64 = 0.0,
 ascent_px: f64 = 0.0,
@@ -259,6 +268,31 @@ on_look: ?*const fn (?*anyopaque) void = null,
 owner: ?*anyopaque = null,
 
 const Size = struct { w: f64, h: f64 };
+
+/// The editor as it was before a step
+const State = struct {
+    text: [:0]u8,
+    /// Every tag but the hanging indents, set anew from the text
+    spans: []Span,
+    /// The cursor and the selection's other end
+    sel: [2]c_int,
+    alignment: ?Alignment,
+    spacing: ?f32,
+    font: Document.FreeTextFont,
+    font_size: f32,
+    color: [3]f32,
+    rgb: [3]u8,
+    family: [:0]const u8,
+    modified: bool,
+
+    pub fn deinit(self: State, allocator: Allocator) void {
+        allocator.free(self.text);
+        allocator.free(self.spans);
+    }
+};
+
+/// Characters `start`..`end` have `tag`, which the tag table keeps while the editor lives
+const Span = struct { tag: *c.GtkTextTag, start: c_int, end: c_int };
 
 pub fn isActive(self: *const InlineText) bool {
     return self.view != null;
@@ -276,6 +310,7 @@ pub fn grabFocus(self: *InlineText) void {
 /// Restyle the whole text, shown in `display_rgb`; counts as a modification
 pub fn setStyle(self: *InlineText, font: Document.FreeTextFont, font_size: f32, color: [3]f32, display_rgb: [3]f32) void {
     if (self.view == null) return;
+    self.step();
     self.target.font = font;
     self.target.font_size = font_size;
     self.target.color = color;
@@ -321,6 +356,8 @@ pub fn begin(
 
     const rich = if (target.replaces) |r| !r.recognized else false;
     const buffer = c.gtk_text_view_get_buffer(tv);
+    // The editor keeps its own undo history, of restyling too
+    c.gtk_text_buffer_set_enable_undo(buffer, 0);
     c.gtk_text_buffer_set_text(buffer, initial_text.ptr, @intCast(initial_text.len));
     const font_map = if (runs.len > 0) fonts.editorFontMap() else null;
     if (font_map) |map| c.gtk_widget_set_font_map(view, map);
@@ -337,6 +374,10 @@ pub fn begin(
     ui.onKey(view, true, &onKeyPressed, self);
     // The view doesn't request more room as it fills, so re-place it on every edit
     ui.connect(buffer, "changed", &onBufferChanged, self);
+    ui.connect(buffer, "insert-text", &onBeforeInsert, self);
+    ui.connect(buffer, "delete-range", &onBeforeDelete, self);
+    ui.connect(buffer, "begin-user-action", &onBeginUserAction, self);
+    ui.connect(buffer, "end-user-action", &onEndUserAction, self);
     if (rich) {
         // Typed text takes the style of the text before it
         _ = c.g_signal_connect_data(buffer, "insert-text", @ptrCast(&onInsertText), self, null, c.G_CONNECT_AFTER);
@@ -621,6 +662,7 @@ pub fn cancel(self: *InlineText, detach: bool) void {
     const view = self.view orelse return;
     if (self.run_family) |f| c.g_free(f);
     freeRuns(self.runs);
+    self.steps.deinit(gpa);
     if (self.css) |css| {
         // The view is ours until `unrefLater`; the canvas may be freed already
         c.gtk_style_context_remove_provider_for_display(c.gtk_widget_get_display(view), ui.cast(*c.GtkStyleProvider, css));
@@ -774,6 +816,7 @@ fn restyleSelectedOrAll(self: *InlineText, kind: Kind, value: []const u8) void {
     if (!self.isRich()) return;
     const range = self.selected(true).?;
     const tag = self.changeTag(kind, value) orelse return;
+    self.step();
     self.tagRange(kind, tag, range[0], range[1]);
     self.changed();
 }
@@ -783,6 +826,7 @@ fn restyleSelectedOrNext(self: *InlineText, kind: Kind, value: []const u8) void 
     if (!self.isRich()) return;
     const tag = self.changeTag(kind, value) orelse return;
     if (self.selected(false)) |range| {
+        self.step();
         self.tagRange(kind, tag, range[0], range[1]);
         self.changed();
         return;
@@ -833,17 +877,26 @@ pub fn setHighlight(self: *InlineText, rgb: ?[3]f32) void {
 
 pub fn setAlignment(self: *InlineText, alignment: Alignment) void {
     if (!self.isRich()) return;
+    self.step();
     self.alignment = alignment;
+    self.showAlignment();
+    self.changed();
+}
+
+/// Lay the text out as `alignment` aligns it, else as found
+fn showAlignment(self: *InlineText) void {
     const tv = ui.cast(*c.GtkTextView, self.view.?);
+    const wrap = if (self.target.replaces) |r| r.wrap else null;
+    const alignment = self.alignment orelse if (wrap) |w| w.alignment else .left;
     c.gtk_text_view_set_justification(tv, justification(alignment));
     // A line aligns within its band, which wrapping lays out
-    if (self.target.replaces.?.wrap == null) c.gtk_text_view_set_wrap_mode(tv, if (alignment == .left) c.GTK_WRAP_NONE else c.GTK_WRAP_WORD);
-    self.changed();
+    if (wrap == null) c.gtk_text_view_set_wrap_mode(tv, if (alignment == .left) c.GTK_WRAP_NONE else c.GTK_WRAP_WORD);
 }
 
 /// In ems of the largest text
 pub fn setSpacing(self: *InlineText, spacing: f32) void {
     if (!self.isRich()) return;
+    self.step();
     self.spacing = spacing;
     self.changed();
 }
@@ -859,9 +912,10 @@ pub fn toggleList(self: *InlineText, kind: Document.ListKind) void {
     defer gpa.free(text);
     const edits = lists.toggle(gpa, text, @intCast(range[0]), @intCast(range[1]), kind) catch return;
     defer gpa.free(edits);
-    const buf = self.textBuffer();
-    c.gtk_text_buffer_begin_user_action(buf);
-    defer c.gtk_text_buffer_end_user_action(buf);
+    // Markers and numbers, one step
+    self.step();
+    self.quiet = true;
+    defer self.quiet = false;
     self.applyEdits(edits);
     self.renumber();
     self.changed();
@@ -1366,6 +1420,183 @@ fn onBufferChanged(_: *c.GtkTextBuffer, userdata: ?*anyopaque) callconv(.c) void
     self.cached_size = null;
     _ = self.updateHangs(true);
     if (self.canvas) |canvas| Canvas.queueDraw(canvas);
+    // Undo may have become possible
+    if (!self.quiet) self.notifyLook();
+}
+
+// ---------------- Undo ----------------
+
+pub fn canUndo(self: *const InlineText) bool {
+    return self.view != null and self.steps.canUndo();
+}
+
+pub fn canRedo(self: *const InlineText) bool {
+    return self.view != null and self.steps.canRedo();
+}
+
+pub fn undo(self: *InlineText) void {
+    if (!self.canUndo()) return;
+    const now = self.capture() orelse return;
+    const before = self.steps.undo(gpa, now) orelse return;
+    defer before.deinit(gpa);
+    self.restore(before);
+}
+
+pub fn redo(self: *InlineText) void {
+    if (!self.canRedo()) return;
+    const now = self.capture() orelse return;
+    const after = self.steps.redo(gpa, now) orelse return;
+    defer after.deinit(gpa);
+    self.restore(after);
+}
+
+/// Start a step that isn't typing: keep the editor as it is, to go back to
+fn step(self: *InlineText) void {
+    self.typing.reset();
+    self.record();
+}
+
+fn record(self: *InlineText) void {
+    self.steps.push(gpa, self.capture() orelse return);
+}
+
+/// Typing that `starts` a step takes one, unless the user action it is part of has
+fn typed(self: *InlineText, starts: bool) void {
+    const joins_action = self.in_action and self.action_stepped;
+    self.action_stepped = true;
+    if (starts and !joins_action) self.record();
+}
+
+fn onBeforeInsert(_: *c.GtkTextBuffer, location: *c.GtkTextIter, text: [*c]const u8, len: c_int, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *InlineText = ui.cast(*InlineText, userdata orelse return);
+    if (self.quiet or self.view == null or len == 0) return;
+    const at: usize = @intCast(c.gtk_text_iter_get_offset(location));
+    const bytes: []const u8 = if (len < 0) std.mem.span(text) else text[0..@intCast(len)];
+    self.typed(self.typing.insert(at, bytes));
+}
+
+fn onBeforeDelete(_: *c.GtkTextBuffer, start: *c.GtkTextIter, end: *c.GtkTextIter, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *InlineText = ui.cast(*InlineText, userdata orelse return);
+    if (self.quiet or self.view == null) return;
+    const a: usize = @intCast(c.gtk_text_iter_get_offset(start));
+    const b: usize = @intCast(c.gtk_text_iter_get_offset(end));
+    if (a == b) return;
+    self.typed(self.typing.delete(@min(a, b), @max(a, b)));
+}
+
+fn onBeginUserAction(_: *c.GtkTextBuffer, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *InlineText = ui.cast(*InlineText, userdata orelse return);
+    self.in_action = true;
+    self.action_stepped = false;
+}
+
+fn onEndUserAction(_: *c.GtkTextBuffer, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *InlineText = ui.cast(*InlineText, userdata orelse return);
+    self.in_action = false;
+}
+
+/// The editor as it is now; null if out of memory
+fn capture(self: *InlineText) ?State {
+    const buf = self.textBuffer();
+    var a: c.GtkTextIter = undefined;
+    var b: c.GtkTextIter = undefined;
+    c.gtk_text_buffer_get_bounds(buf, &a, &b);
+    const raw = c.gtk_text_buffer_get_text(buf, &a, &b, 0);
+    defer c.g_free(raw);
+    const text = gpa.dupeSentinel(u8, std.mem.span(raw), 0) catch return null;
+    const spans = self.tagSpans() catch {
+        gpa.free(text);
+        return null;
+    };
+    return .{
+        .text = text,
+        .spans = spans,
+        .sel = self.selectionEnds(),
+        .alignment = self.alignment,
+        .spacing = self.spacing,
+        .font = self.target.font,
+        .font_size = self.target.font_size,
+        .color = self.target.color,
+        .rgb = self.rgb,
+        .family = self.family,
+        .modified = c.gtk_text_buffer_get_modified(buf) != 0,
+    };
+}
+
+fn tagSpans(self: *InlineText) Allocator.Error![]Span {
+    var spans: std.ArrayList(Span) = .empty;
+    errdefer spans.deinit(gpa);
+    var it: c.GtkTextIter = undefined;
+    c.gtk_text_buffer_get_start_iter(self.textBuffer(), &it);
+    while (c.gtk_text_iter_is_end(&it) == 0) {
+        var next = it;
+        _ = c.gtk_text_iter_forward_to_tag_toggle(&next, null);
+        const from = c.gtk_text_iter_get_offset(&it);
+        const to = c.gtk_text_iter_get_offset(&next);
+        const tags = c.gtk_text_iter_get_tags(&it);
+        defer c.g_slist_free(tags);
+        var node = tags;
+        while (node) |n| : (node = n.*.next) {
+            const tag: *c.GtkTextTag = @ptrCast(@alignCast(n.*.data));
+            if (isHang(tag)) continue;
+            // Continuing its span before, else a new one
+            for (spans.items) |*s| {
+                if (s.tag == tag and s.end == from) {
+                    s.end = to;
+                    break;
+                }
+            } else try spans.append(gpa, .{ .tag = tag, .start = from, .end = to });
+        }
+        it = next;
+    }
+    return spans.toOwnedSlice(gpa);
+}
+
+/// The cursor and the selection's other end, as kept while the toolbar has the focus
+fn selectionEnds(self: *InlineText) [2]c_int {
+    if (self.kept) |kept| if (c.gtk_widget_has_focus(self.view.?) == 0) return .{ kept[1], kept[0] };
+    const buf = self.textBuffer();
+    var a: c.GtkTextIter = undefined;
+    var b: c.GtkTextIter = undefined;
+    c.gtk_text_buffer_get_iter_at_mark(buf, &a, c.gtk_text_buffer_get_insert(buf));
+    c.gtk_text_buffer_get_iter_at_mark(buf, &b, c.gtk_text_buffer_get_selection_bound(buf));
+    return .{ c.gtk_text_iter_get_offset(&a), c.gtk_text_iter_get_offset(&b) };
+}
+
+/// Put the editor back as `s` was
+fn restore(self: *InlineText, s: State) void {
+    const buf = self.textBuffer();
+    self.clearPending();
+    self.kept = null;
+    self.quiet = true;
+    c.gtk_text_buffer_set_text(buf, s.text.ptr, -1);
+    var a: c.GtkTextIter = undefined;
+    var b: c.GtkTextIter = undefined;
+    c.gtk_text_buffer_get_bounds(buf, &a, &b);
+    c.gtk_text_buffer_remove_all_tags(buf, &a, &b);
+    for (s.spans) |span| {
+        c.gtk_text_buffer_get_iter_at_offset(buf, &a, span.start);
+        c.gtk_text_buffer_get_iter_at_offset(buf, &b, span.end);
+        c.gtk_text_buffer_apply_tag(buf, span.tag, &a, &b);
+    }
+    self.quiet = false;
+    self.alignment = s.alignment;
+    self.spacing = s.spacing;
+    self.showAlignment();
+    self.target.font = s.font;
+    self.target.font_size = s.font_size;
+    self.target.color = s.color;
+    self.rgb = s.rgb;
+    self.family = s.family;
+    self.typing.reset();
+    // The hanging indents go on anew with the layout
+    self.hangs_hash = 0;
+    self.changed();
+    c.gtk_text_buffer_set_modified(buf, @intFromBool(s.modified));
+    c.gtk_text_buffer_get_iter_at_offset(buf, &a, s.sel[0]);
+    c.gtk_text_buffer_get_iter_at_offset(buf, &b, s.sel[1]);
+    c.gtk_text_buffer_select_range(buf, &a, &b);
+    self.notifyLook();
 }
 
 fn onKeyPressed(
@@ -1382,8 +1613,20 @@ fn onKeyPressed(
         if (self.on_finish) |f| f(self.owner);
         return 1;
     }
-    if (!self.isRich()) return 0;
     const shift = (state & c.GDK_SHIFT_MASK) != 0;
+    // The editor's own history, which the document's takes as one step when it closes
+    if (ctrl and (state & c.GDK_ALT_MASK) == 0) switch (c.gdk_keyval_to_lower(keyval)) {
+        c.GDK_KEY_z => {
+            if (shift) self.redo() else self.undo();
+            return 1;
+        },
+        c.GDK_KEY_y => if (!shift) {
+            self.redo();
+            return 1;
+        },
+        else => {},
+    };
+    if (!self.isRich()) return 0;
     const plain = (state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK | c.GDK_SHIFT_MASK | c.GDK_SUPER_MASK)) == 0;
     if (ctrl and (state & c.GDK_ALT_MASK) == 0) {
         const decoration: ?Decoration = switch (c.gdk_keyval_to_lower(keyval)) {
@@ -1406,11 +1649,11 @@ fn onKeyPressed(
         defer gpa.free(text);
         const at: usize = @intCast(self.caret());
         const edit = (if (enter) lists.enter(text, at) else lists.backspace(text, at)) orelse return 0;
-        const buf = self.textBuffer();
-        c.gtk_text_buffer_begin_user_action(buf);
+        self.step();
+        self.quiet = true;
         self.applyEdits(&.{edit});
         self.renumber();
-        c.gtk_text_buffer_end_user_action(buf);
+        self.quiet = false;
         self.changed();
         self.notifyLook();
         return 1;
