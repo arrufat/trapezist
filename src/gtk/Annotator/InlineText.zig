@@ -546,6 +546,8 @@ fn onInsertText(buffer: *c.GtkTextBuffer, location: *c.GtkTextIter, text: [*c]co
         self.pending_at = end;
     }
     _ = self.updateHangs(true);
+    // "changed" showed the look before the text had its tags, as the editor's own
+    if (!self.quiet) self.notifyLook();
     // Tagging invalidates iterators; later handlers expect it at the inserted text's end
     c.gtk_text_buffer_get_iter_at_offset(buffer, location, end);
 }
