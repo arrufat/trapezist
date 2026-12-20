@@ -2007,6 +2007,12 @@ pub const TextLine = struct {
 
     /// From the first line's baseline to the last's x-height, which neighbouring lines
     /// don't reach, so erasing text there removes only these lines
+    /// From one baseline to the next, in ems: a paragraph's pitch over its size, else as
+    /// retyped lines are
+    pub fn spacing(self: TextLine) f32 {
+        return if (self.wrap) |w| w.pitch / self.size else RETYPED_LINE_EM;
+    }
+
     pub fn band(self: TextLine) SelectionRect {
         return .{
             .x0 = self.rect.x0,

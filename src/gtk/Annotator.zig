@@ -2376,7 +2376,7 @@ fn beginLineEdit(self: *Annotator, x: f64, y: f64) bool {
         .font = line.family,
         .font_size = size,
         .color = line.color,
-        .replaces = .{ .bbox = line.rect, .band = line.band(), .origin = line.origin, .size = line.size, .shown_size = size, .family = line.family, .color = line.color, .wrap = line.wrap, .recognized = line.recognized },
+        .replaces = .{ .bbox = line.rect, .band = line.band(), .origin = line.origin, .size = line.size, .shown_size = size, .family = line.family, .color = line.color, .wrap = line.wrap, .recognized = line.recognized, .spacing = line.spacing() },
     }, line.text, runs.items);
     Canvas.queueDraw(w.canvas);
     return true;

@@ -52,15 +52,12 @@ pub const Replaced = struct {
     wrap: ?Document.Wrap = null,
     /// Recognized text, retyped unseen where it was
     recognized: bool = false,
+    /// From one baseline to the next, in ems, as found
+    spacing: f32 = Document.RETYPED_LINE_EM,
 
     /// Where the editor starts, at the left of a paragraph, else at the line
     fn left(self: Replaced) f32 {
         return if (self.wrap) |w| w.left else self.origin.x;
-    }
-
-    /// From one baseline to the next, in ems, as found
-    fn spacing(self: Replaced) f32 {
-        return if (self.wrap) |w| w.pitch / self.size else Document.RETYPED_LINE_EM;
     }
 };
 
@@ -1080,7 +1077,7 @@ pub fn look(self: *InlineText) ?Look {
         .strikethrough = first.strikethrough,
         .highlight = first.highlight,
         .alignment = self.alignment orelse if (r.wrap) |w| w.alignment else .left,
-        .spacing = self.spacing orelse r.spacing(),
+        .spacing = self.spacing orelse r.spacing,
         .list = if (text) |s| lists.kindAt(s, @intCast(at)) else .none,
     };
 }

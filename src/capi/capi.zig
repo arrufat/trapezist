@@ -1784,7 +1784,7 @@ pub export fn tpz_text_block_at(doc: *Document, page: i32, x: f32, y: f32, out: 
         .italic = line.italic,
         .runs = runs.ptr,
         .n_runs = @intCast(runs.len),
-        .spacing = if (line.wrap) |w| w.pitch / line.size else Document.RETYPED_LINE_EM,
+        .spacing = line.spacing(),
     };
     out.* = &block.items[0];
     return .ok;
