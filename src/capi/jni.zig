@@ -453,6 +453,7 @@ fn jniTypeName(comptime T: type) []const u8 {
         c.jfloat => "Float",
         c.jbyte => "Byte",
         c.jboolean => "Boolean",
+        c.jlong => "Long",
         else => @compileError("no such array"),
     };
 }
@@ -520,6 +521,48 @@ fn objects(env: Env, class: Class, items: anytype, maker: anytype) c.jobjectArra
     }
     return array;
 }
+
+/// Style runs from Kotlin's `StyleRun.flatten`: each as `styleInts` and `styleFloats` give
+/// them, and a family name or null
+const StyleRuns = struct {
+    runs: []capi.StyleRun,
+    names: []?[:0]u8,
+
+    /// Null with an exception thrown if they don't match or memory runs out
+    fn get(env: Env, run_ints: c.jintArray, run_floats: c.jfloatArray, run_names: c.jobjectArray) ?StyleRuns {
+        const ints = Elements(c.jint).get(env, run_ints) orelse return null;
+        defer ints.release(env);
+        const fl = Elements(c.jfloat).get(env, run_floats) orelse return null;
+        defer fl.release(env);
+        const n_runs = ints.items.len / style_ints;
+        if (ints.items.len % style_ints != 0 or fl.items.len != n_runs * style_floats or (n_runs > 0 and (run_names == null or jni(env, "GetArrayLength", .{run_names}) != n_runs))) {
+            throwMessage(env, J.argument_exception, "Style runs don't match");
+            return null;
+        }
+        const runs = allocOrThrow(env, capi.StyleRun, n_runs) orelse return null;
+        const names = allocOrThrow(env, ?[:0]u8, n_runs) orelse {
+            allocator.free(runs);
+            return null;
+        };
+        @memset(names, null);
+        const self: StyleRuns = .{ .runs = runs, .names = names };
+        for (runs, names, 0..) |*run, *name, k| {
+            name.* = optUtf8At(env, run_names, k) catch {
+                self.deinit();
+                throwStatus(env, .out_of_memory, null, "Out of memory");
+                return null;
+            };
+            run.* = styleRun(ints.items[k * style_ints ..][0..style_ints].*, fl.items[k * style_floats ..][0..style_floats].*, if (name.*) |n| n.ptr else null);
+        }
+        return self;
+    }
+
+    fn deinit(self: StyleRuns) void {
+        for (self.names) |n| free(n);
+        allocator.free(self.names);
+        allocator.free(self.runs);
+    }
+};
 
 fn primitiveArray(env: Env, comptime T: type, items: []const T) Return("New" ++ jniTypeName(T) ++ "Array") {
     const name = comptime jniTypeName(T);
@@ -1385,31 +1428,8 @@ const Native = struct {
         recognized: c.jboolean,
     ) callconv(.c) c.jboolean {
         const r = floats(env, remove, 4, "Four coordinates, please") orelse return 0;
-        // The runs, each as `styleInts` and `styleFloats` give them, and a family name or null
-        const ints = Elements(c.jint).get(env, run_ints) orelse return 0;
-        defer ints.release(env);
-        const fl = Elements(c.jfloat).get(env, run_floats) orelse return 0;
-        defer fl.release(env);
-        const n_runs = ints.items.len / style_ints;
-        if (ints.items.len % style_ints != 0 or fl.items.len != n_runs * style_floats or (n_runs > 0 and (run_names == null or jni(env, "GetArrayLength", .{run_names}) != n_runs))) {
-            throwMessage(env, J.argument_exception, "Style runs don't match");
-            return 0;
-        }
-        const runs = allocOrThrow(env, capi.StyleRun, n_runs) orelse return 0;
-        defer allocator.free(runs);
-        const names = allocOrThrow(env, ?[:0]u8, n_runs) orelse return 0;
-        @memset(names, null);
-        defer {
-            for (names) |n| free(n);
-            allocator.free(names);
-        }
-        for (runs, names, 0..) |*run, *name, k| {
-            name.* = optUtf8At(env, run_names, k) catch {
-                throwStatus(env, .out_of_memory, null, "Out of memory");
-                return 0;
-            };
-            run.* = styleRun(ints.items[k * style_ints ..][0..style_ints].*, fl.items[k * style_floats ..][0..style_floats].*, if (name.*) |n| n.ptr else null);
-        }
+        const runs = StyleRuns.get(env, run_ints, run_floats, run_names) orelse return 0;
+        defer runs.deinit();
         const t = utf8(env, text) orelse return 0;
         defer free(t);
         const rem: capi.Rect = .{ .x0 = r[0], .y0 = r[1], .x1 = r[2], .y1 = r[3] };
@@ -1419,9 +1439,22 @@ const Native = struct {
             break :blk .{ .left = w[0], .right = w[1], .pitch = w[2], .alignment = alignment };
         };
         var overflows = false;
-        const st = capi.tpz_replace_text(handle(Document, doc), page, &rem, t.ptr, origin_x, origin_y, if (para) |*p| p else null, new_alignment, spacing, runs.ptr, @intCast(runs.len), recognized != 0, &overflows);
+        const st = capi.tpz_replace_text(handle(Document, doc), page, &rem, t.ptr, origin_x, origin_y, if (para) |*p| p else null, new_alignment, spacing, runs.runs.ptr, @intCast(runs.runs.len), recognized != 0, &overflows);
         _ = edited(env, st, doc, "Can't edit text on page");
         return jbool(overflows);
+    }
+
+    /// [run, bytes] as tpz_retype_whole_font gives them, null if no run would add a font whole
+    pub fn retypeWholeFont(env: Env, _: Class, doc: c.jlong, text: String, run_ints: c.jintArray, run_floats: c.jfloatArray, run_names: c.jobjectArray) callconv(.c) c.jlongArray {
+        const runs = StyleRuns.get(env, run_ints, run_floats, run_names) orelse return null;
+        defer runs.deinit();
+        const t = utf8(env, text) orelse return null;
+        defer free(t);
+        var run: i32 = -1;
+        var bytes: i64 = 0;
+        if (!read(env, capi.tpz_retype_whole_font(handle(Document, doc), t.ptr, runs.runs.ptr, @intCast(runs.runs.len), &run, &bytes), "Can't look at the fonts")) return null;
+        if (run < 0) return null;
+        return primitiveArray(env, c.jlong, &.{ run, bytes });
     }
 
     pub fn fontFamilies(env: Env, _: Class) callconv(.c) c.jobjectArray {

@@ -686,6 +686,13 @@ tpz_status tpz_replace_text(tpz_document *doc, int32_t page, const tpz_rect *rem
                             const tpz_style_run *runs, int32_t n_runs, bool recognized,
                             bool *overflows);
 
+/* Before tpz_replace_text with text and runs: *run is the first run set in an installed
+ * font it would add to the document whole, as MuPDF can't reduce some fonts (CID-keyed
+ * CFF ones, as Noto CJK) to the letters used, -1 if none, and *bytes about how much that
+ * adds; to ask first */
+tpz_status tpz_retype_whole_font(tpz_document *doc, const char *text, const tpz_style_run *runs,
+                                 int32_t n_runs, int32_t *run, int64_t *bytes);
+
 /* An installed font family */
 typedef struct {
     const char *name;

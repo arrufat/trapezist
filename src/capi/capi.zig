@@ -1811,18 +1811,8 @@ pub export fn tpz_replace_text(
     if (spacing < 0 or spacing > 10) return .invalid_argument;
     const paragraph: ?Document.Wrap = if (wrap) |w| (w.toCore() orelse return .invalid_argument) else null;
     const aligned: ?Document.Wrap.Alignment = if (alignment < 0) null else std.enums.fromInt(Document.Wrap.Alignment, alignment) orelse return .invalid_argument;
-    // A style for each character, from the runs
-    const n_chars = std.unicode.utf8CountCodepoints(t) catch return .invalid_argument;
-    const styles: ?[]Document.CharStyle = if (runs != null and n_runs > 0) allocator.alloc(Document.CharStyle, n_chars) catch return .out_of_memory else null;
+    const styles = charStyles(t, runs, n_runs) catch |e| return failed(e, .invalid_argument);
     defer if (styles) |st| allocator.free(st);
-    if (styles) |st| {
-        @memset(st, .{});
-        for (runs.?[0..@intCast(n_runs)]) |run| {
-            if (run.start < 0 or run.len < 0 or @as(usize, @intCast(run.start)) + @as(usize, @intCast(run.len)) > n_chars) return .invalid_argument;
-            const look = run.change() catch return .invalid_argument;
-            @memset(st[@intCast(run.start)..][0..@intCast(run.len)], look);
-        }
-    }
 
     const fit = doc.replaceText(i, .{ .x0 = rem.x0, .y0 = rem.y0, .x1 = rem.x1, .y1 = rem.y1 }, .{
         .text = t,
@@ -1834,6 +1824,47 @@ pub export fn tpz_replace_text(
         .recognized = recognized,
     }) catch |e| return editFailed(e);
     if (overflows) |o| o.* = fit == .overflows;
+    return .ok;
+}
+
+/// A style for each character of `text`, from `runs`; null for none
+fn charStyles(text: []const u8, runs: ?[*]const StyleRun, n_runs: i32) error{ InvalidArgument, OutOfMemory }!?[]Document.CharStyle {
+    if (runs == null or n_runs <= 0) return null;
+    const n_chars = std.unicode.utf8CountCodepoints(text) catch return error.InvalidArgument;
+    const st = try allocator.alloc(Document.CharStyle, n_chars);
+    errdefer allocator.free(st);
+    @memset(st, .{});
+    for (runs.?[0..@intCast(n_runs)]) |run| {
+        if (run.start < 0 or run.len < 0 or @as(usize, @intCast(run.start)) + @as(usize, @intCast(run.len)) > n_chars) return error.InvalidArgument;
+        @memset(st[@intCast(run.start)..][0..@intCast(run.len)], try run.change());
+    }
+    return st;
+}
+
+/// Before `tpz_replace_text` with `text` and `runs`: *run the first run set in an
+/// installed font that it would add to the document whole, as MuPDF can't reduce it to the
+/// letters used, -1 if none, and *bytes about how much that adds
+pub export fn tpz_retype_whole_font(
+    doc: *Document,
+    text: ?[*:0]const u8,
+    runs: ?[*]const StyleRun,
+    n_runs: i32,
+    run: *i32,
+    bytes: *i64,
+) Status {
+    run.* = -1;
+    bytes.* = 0;
+    const t = std.mem.span(text orelse return .invalid_argument);
+    const styles = charStyles(t, runs, n_runs) catch |e| return failed(e, .invalid_argument);
+    defer if (styles) |st| allocator.free(st);
+    const whole = (doc.retypeWholeFont(.{ .text = t, .origin = .{ .x = 0, .y = 0 }, .styles = styles }) catch |e| return failed(e, .invalid_argument)) orelse return .ok;
+    for (runs.?[0..@intCast(n_runs)], 0..) |r, i| {
+        const name = r.family_name orelse continue;
+        if (r.document_font > 0 or std.mem.span(name).ptr != whole.family.ptr) continue;
+        run.* = @intCast(i);
+        bytes.* = @intCast(whole.bytes);
+        return .ok;
+    }
     return .ok;
 }
 
@@ -4452,6 +4483,36 @@ test "C API text block reports its family and colour, kept when retyped" {
     try std.testing.expectEqual(Status.ok, tpz_text_block_at(d, 0, 100, 88, &sans));
     defer tpz_free(sans);
     try std.testing.expectEqual(@as(i32, @backingInt(Document.FreeTextFont.sans)), sans.?.family);
+}
+
+test "C API tells no run would add a font whole for fonts it subsets or hasn't" {
+    const tests = @import("core").testing;
+    const path = tests.tmpPath("trapezist_capi_whole_font.pdf");
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, path) catch {};
+    try tests.writeBlankPdf(std.testing.io, path, 1);
+    var doc: ?*Document = null;
+    try std.testing.expectEqual(Status.ok, tpz_open(path.ptr, null, &doc, null, 0));
+    defer tpz_close(doc);
+    const d = doc.?;
+
+    var look = std.mem.zeroes(StyleRun);
+    look.len = 5;
+    look.family = -1;
+    look.family_name = "No Such Family";
+    look.bold = -1;
+    look.italic = -1;
+    look.underline = -1;
+    look.strikethrough = -1;
+    look.has_highlight = -1;
+    var run: i32 = 0;
+    var bytes: i64 = 1;
+    try std.testing.expectEqual(Status.ok, tpz_retype_whole_font(d, "Hello", @ptrCast(&look), 1, &run, &bytes));
+    try std.testing.expectEqual(@as(i32, -1), run);
+    try std.testing.expectEqual(@as(i64, 0), bytes);
+    try std.testing.expectEqual(Status.ok, tpz_retype_whole_font(d, "Hello", null, 0, &run, &bytes));
+    try std.testing.expectEqual(@as(i32, -1), run);
+    look.len = 6;
+    try std.testing.expectEqual(Status.invalid_argument, tpz_retype_whole_font(d, "Hello", @ptrCast(&look), 1, &run, &bytes));
 }
 
 test "C API retypes a paragraph wrapping as it did" {
