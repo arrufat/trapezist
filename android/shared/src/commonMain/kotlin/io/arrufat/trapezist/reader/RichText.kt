@@ -132,10 +132,6 @@ internal data class RichText(
         return copy(looks = looks.mapIndexed { i, look -> if (i in from until to) change(look) else look })
     }
 
-    /** The selected characters changed by [change]; none when nothing is selected */
-    fun restyledSelection(change: (Look) -> Look): RichText =
-        if (collapsed) this else restyled(change)
-
     /** The selection's characters' looks, or the one typing would take when nothing is selected */
     fun selectedLooks(): List<Look> =
         if (collapsed) listOfNotNull(looks.getOrNull(start - 1) ?: looks.getOrNull(start)) else looks.subList(start, end)
@@ -175,7 +171,7 @@ internal data class RichText(
 
     /** Whether every paragraph the selection touches is a list item of [kind] */
     fun isList(kind: ListKind): Boolean =
-        touchedParagraphs().all { listKindAt(text, it.first) == kind }
+        touchedParagraphs().all { (listMarker(text, it.first, it.last + 1)?.kind ?: ListKind.None) == kind }
 
     /** The paragraphs (between "\n") the selection touches, as `start until end` of their text */
     private fun touchedParagraphs(): List<IntRange> = paragraphs(text).filter { p ->
@@ -193,8 +189,9 @@ internal data class RichText(
 
     private fun enteredInList(newText: String, newStart: Int, newEnd: Int): RichText? {
         if (!collapsed || newStart != newEnd || newStart != start + 1) return null
-        if (newText != text.substring(0, start) + "\n" + text.substring(start)) return null
+        if (newText.length != text.length + 1 || newText[start] != '\n') return null
         val edit = listEnter(text, start) ?: return null
+        if (!newText.regionMatches(0, text, 0, start) || !newText.regionMatches(newStart, text, start, text.length - start)) return null
         // Enter on an empty item ends the list
         if (edit.end > edit.start) return replaced(listOf(edit)).renumbered()
         val item = text.lastIndexOf('\n', start - 1) + 1
@@ -205,8 +202,9 @@ internal data class RichText(
 
     private fun backspacedInList(newText: String, newStart: Int, newEnd: Int): RichText? {
         if (!collapsed || newStart != newEnd || newStart != start - 1 || start == 0) return null
-        if (newText != text.removeRange(start - 1, start)) return null
+        if (newText.length != text.length - 1) return null
         val edit = listBackspace(text, start) ?: return null
+        if (!newText.regionMatches(0, text, 0, newStart) || !newText.regionMatches(newStart, text, start, text.length - start)) return null
         return replaced(listOf(edit)).renumbered()
     }
 

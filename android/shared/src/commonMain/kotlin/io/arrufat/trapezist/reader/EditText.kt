@@ -422,7 +422,7 @@ private class RichPreview(
         }
         if (text.isNotEmpty()) {
             for (p in paragraphs(text.text)) {
-                val marker = markerLength(text.text, p.first)
+                val marker = listMarker(text.text, p.first, p.last + 1)?.length ?: 0
                 styled.addStyle(
                     ParagraphStyle(
                         textAlign = alignment.textAlign,

@@ -70,12 +70,6 @@ private class Paragraph(val start: Int, val end: Int, val marker: Int, val kind:
     }
 }
 
-/** The kind of item the paragraph at [at] of [text] is */
-internal fun listKindAt(text: String, at: Int): ListKind = Paragraph.at(text, at).kind
-
-/** The length of the marker, with its spaces, the paragraph starting at [at] of [text] starts with; 0 for none */
-internal fun markerLength(text: String, at: Int): Int = Paragraph.at(text, at).marker
-
 /**
  * Turn [kind] items on for the paragraphs that [from] until [to] touches, replacing other
  * markers, or off if all are such items already. New numbers are 1: [listRenumbered] after.
