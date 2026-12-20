@@ -78,6 +78,21 @@
     <string name="edit_text_title">Edit Text on Page</string>
     <string name="edit_text_recognized_hint">Editing invisible recognized text layer</string>
     <string name="edit_text_none_here">No editable text here</string>
+    <string name="bold">Bold</string>
+    <string name="italic">Italic</string>
+    <string name="strikethrough">Strikethrough</string>
+    <string name="font">Font</string>
+    <string name="fonts_in_text">In this text</string>
+    <string name="fonts_installed">Installed</string>
+    <string name="search_fonts">Search fonts</string>
+    <string name="no_highlight">None</string>
+    <string name="align_left">Align Left</string>
+    <string name="align_center">Center</string>
+    <string name="align_right">Align Right</string>
+    <string name="justify">Justify</string>
+    <string name="line_spacing">Line Spacing</string>
+    <string name="bulleted_list">Bulleted List</string>
+    <string name="numbered_list">Numbered List</string>
 
     <!-- Caret / Notes Enhancements -->
     <string name="new_caret">Insertion Mark</string>

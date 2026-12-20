@@ -1,0 +1,627 @@
+package io.arrufat.trapezist.reader
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.rememberSliderState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.ParagraphStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextIndent
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import io.arrufat.trapezist.Tooltip
+import io.arrufat.trapezist.core.InstalledFont
+import io.arrufat.trapezist.core.ListKind
+import io.arrufat.trapezist.core.StyleRun
+import io.arrufat.trapezist.core.TextBlock
+import io.arrufat.trapezist.core.TextFont
+import io.arrufat.trapezist.core.TextWrap
+import io.arrufat.trapezist.data.MarkupColors
+import io.arrufat.trapezist.data.PenColors
+import io.arrufat.trapezist.resources.*
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.DrawableResource
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.stringResource
+
+/** State for editing existing PDF page text via `Document.replaceText` */
+internal class EditingText(val page: Int, val block: TextBlock)
+
+/** Line spacings offered, in ems, besides the text's own */
+internal val LineSpacings = listOf(1f, 1.15f, 1.5f, 2f)
+
+/** [spacing] as "1.0", "1.15" */
+internal fun spacingLabel(spacing: Float): String {
+    val hundredths = (spacing * 100).roundToInt()
+    val frac = hundredths % 100
+    val decimals = when {
+        frac % 10 == 0 -> "${frac / 10}"
+        else -> frac.toString().padStart(2, '0')
+    }
+    return "${hundredths / 100}.$decimals"
+}
+
+/** Installed families read so far, by path: null where they couldn't be */
+private val loadedFonts = mutableMapOf<String, FontFamily?>()
+
+/**
+ * Sheet editing an existing line or paragraph of PDF page text (Tool.EditText): the selected
+ * words, or the text typed next, restyled; family, size and colour for all when nothing is
+ * selected; the paragraphs aligned, spaced and listed. [onSave] gets the text, its style runs
+ * (null unless restyled), and the alignment and spacing if changed.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun EditTextSheet(
+    editing: EditingText,
+    fonts: List<InstalledFont>,
+    onSave: (text: String, styles: List<StyleRun>?, alignment: TextWrap.Alignment?, spacing: Float?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val block = editing.block
+    val key = "${editing.page}:${block.x0}:${block.y0}"
+    val initial = remember(key) { RichText(block.text, block.looks()) }
+    val fallback = remember(key) { Look(block.family, null, block.fontSize, block.color, block.bold, block.italic) }
+    var rich by remember(key) { mutableStateOf(initial) }
+    var field by remember(key) { mutableStateOf(TextFieldValue(block.text, TextRange(block.text.length))) }
+    // How text typed next looks, when set with nothing selected
+    var typing by remember(key) { mutableStateOf<Look?>(null) }
+    var touched by remember(key) { mutableStateOf(false) }
+    val initialAlignment = block.wrap?.alignment ?: TextWrap.Alignment.Left
+    var alignment by remember(key) { mutableStateOf(initialAlignment) }
+    var spacing by remember(key) { mutableFloatStateOf(block.spacing) }
+    val focus = remember { FocusRequester() }
+    val styled = !block.recognized
+
+    // The field drops its selection as a button or menu takes the focus: what it was just before
+    val dropped = remember(key) { DroppedSelection() }
+    fun keepSelection() {
+        dropped.take()?.let { kept ->
+            rich = kept.rich
+            typing = kept.typing
+            field = field.copy(selection = TextRange(kept.rich.start, kept.rich.end))
+        }
+    }
+
+    fun onField(value: TextFieldValue) {
+        if (value.text == rich.text && value.selection.collapsed && !rich.collapsed) dropped.drop(rich, typing)
+        val next = rich.edited(value.text, value.selection.min, value.selection.max, typing)
+        if (value.text != rich.text && typing != null) touched = true
+        if (value.text != rich.text || value.selection != field.selection) typing = null
+        rich = next
+        field = if (next.text == value.text && next.start == value.selection.min && next.end == value.selection.max) {
+            value
+        } else {
+            TextFieldValue(next.text, TextRange(next.start, next.end))
+        }
+    }
+
+    // Back to typing, the selection kept, after a button took the focus
+    fun refocus() = runCatching { focus.requestFocus() }
+
+    fun showing(next: RichText) {
+        rich = next
+        field = TextFieldValue(next.text, TextRange(next.start, next.end))
+        refocus()
+    }
+
+    // Weight, slant, decoration and highlight: the selection's, else the caret's for typing on
+    val caret = typing ?: rich.selectedLooks().firstOrNull() ?: fallback
+    fun isOn(attr: (Look) -> Boolean) =
+        if (rich.collapsed) attr(caret) else rich.selectedLooks().all(attr)
+
+    fun decorate(change: (Look) -> Look) {
+        touched = true
+        if (rich.collapsed) typing = change(caret) else rich = rich.restyled(change)
+        refocus()
+    }
+
+    fun toggle(attr: (Look) -> Boolean, set: Look.(Boolean) -> Look) {
+        val on = !isOn(attr)
+        decorate { it.set(on) }
+    }
+
+    // Family, size and colour: the selection's, or all text's
+    fun restyle(refocusing: Boolean = true, change: (Look) -> Look) {
+        touched = true
+        rich = rich.restyled(change)
+        typing = typing?.let(change)
+        if (refocusing) refocus()
+    }
+    val targets = rich.targetLooks().ifEmpty { listOf(typing ?: fallback) }
+    fun <T> common(of: (Look) -> T): T? = targets.map(of).distinct().singleOrNull()
+
+    val toggleBold = { toggle({ it.bold }) { copy(bold = it) } }
+    val toggleItalic = { toggle({ it.italic }) { copy(italic = it) } }
+    val toggleUnderline = { toggle({ it.underline }) { copy(underline = it) } }
+    val toggleStrikethrough = { toggle({ it.strikethrough }) { copy(strikethrough = it) } }
+
+    // Installed families the text shows in, read off the main thread
+    val installed = remember(fonts) { fonts.associateBy { it.name.lowercase() } }
+    val faces = remember { mutableStateMapOf<String, FontFamily>() }
+    val names = rich.looks.mapNotNullTo(mutableSetOf()) { it.familyName }
+    LaunchedEffect(names, installed) {
+        for (name in names) {
+            if (name in faces) continue
+            val path = installed[name.lowercase()]?.path ?: continue
+            val face = if (path in loadedFonts) loadedFonts[path] else withContext(Dispatchers.Default) { fontFamilyFromFile(path) }
+            loadedFonts[path] = face
+            if (face != null) faces[name] = face
+        }
+    }
+
+    val base = MaterialTheme.typography.bodyLarge
+    val transformation = if (!styled) VisualTransformation.None else remember(rich, alignment, spacing, faces.toMap()) {
+        RichPreview(rich, alignment, spacing, block.fontSize.takeIf { it > 0f } ?: 12f, base.fontSize.value, faces.toMap())
+    }
+
+    ReaderSheet(stringResource(Res.string.edit_text_title), onDismiss, Modifier.imePadding().verticalScroll(rememberScrollState())) { close ->
+        if (block.recognized) {
+            Text(
+                stringResource(Res.string.edit_text_recognized_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        OutlinedTextField(
+            value = field,
+            onValueChange = ::onField,
+            textStyle = base.copy(
+                fontFamily = if (block.recognized) base.fontFamily else block.family.family(),
+                color = if (block.recognized) MaterialTheme.colorScheme.onSurface else Color(block.color),
+            ),
+            visualTransformation = transformation,
+            // The text shows in its page colour, so it sits on paper white, not the sheet's surface
+            colors = if (block.recognized) OutlinedTextFieldDefaults.colors() else OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = Color.White,
+                unfocusedContainerColor = Color.White,
+                cursorColor = Color.Black,
+            ),
+            minLines = 2,
+            maxLines = 8,
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(focus)
+                .onFocusChanged { if (!it.isFocused) keepSelection() }
+                .onPreviewKeyEvent { e ->
+                    if (!styled || e.type != KeyEventType.KeyDown || !(e.isCtrlPressed || e.isMetaPressed)) return@onPreviewKeyEvent false
+                    when {
+                        e.key == Key.B && !e.isShiftPressed -> toggleBold()
+                        e.key == Key.I && !e.isShiftPressed -> toggleItalic()
+                        e.key == Key.U && !e.isShiftPressed -> toggleUnderline()
+                        e.key == Key.X && e.isShiftPressed -> toggleStrikethrough()
+                        else -> return@onPreviewKeyEvent false
+                    }
+                    true
+                },
+        )
+        if (styled) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ToggleGroup(
+                    Toggle(Res.string.bold, Res.drawable.ic_format_bold, isOn { it.bold }, toggleBold),
+                    Toggle(Res.string.italic, Res.drawable.ic_format_italic, isOn { it.italic }, toggleItalic),
+                    Toggle(Res.string.underline, Res.drawable.ic_format_underlined, isOn { it.underline }, toggleUnderline),
+                    Toggle(Res.string.strikethrough, Res.drawable.ic_format_strikethrough, isOn { it.strikethrough }, toggleStrikethrough),
+                )
+                val highlight = if (rich.collapsed) caret.highlight else rich.selectedLooks().map { it.highlight }.distinct().singleOrNull()
+                HighlightButton(highlight) { color -> decorate { it.copy(highlight = color) } }
+                ToggleGroup(
+                    Toggle(Res.string.bulleted_list, Res.drawable.ic_format_list_bulleted, rich.isList(ListKind.Bulleted)) {
+                        showing(rich.toggledList(ListKind.Bulleted))
+                    },
+                    Toggle(Res.string.numbered_list, Res.drawable.ic_format_list_numbered, rich.isList(ListKind.Numbered)) {
+                        showing(rich.toggledList(ListKind.Numbered))
+                    },
+                )
+                ToggleGroup(
+                    *TextWrap.Alignment.entries.map { a ->
+                        Toggle(a.label, a.icon, a == alignment) {
+                            alignment = a
+                            refocus()
+                        }
+                    }.toTypedArray(),
+                )
+                SpacingButton(spacing, block.spacing) {
+                    spacing = it
+                    refocus()
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FontFamilyButtons(common { l -> l.family.takeIf { l.familyName == null || !l.familyChanged } }) { f ->
+                    restyle { it.withFamily(f) }
+                }
+                val own = remember(key) {
+                    initial.looks.mapNotNull { l -> l.familyName?.let { it to l.family } }.distinctBy { it.first }
+                }
+                val label = common { it.familyName } ?: common { it.family }?.let { stringResource(it.label) } ?: stringResource(Res.string.font)
+                FontMenu(label, own, fonts, Modifier.weight(1f)) { name, family -> restyle { it.withFamilyName(name, family) } }
+            }
+            val size = targets.first().size
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    stringResource(Res.string.points, size.roundToInt()),
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.fillMaxWidth(0.18f),
+                )
+                val sizeSlider = rememberSliderState(size.coerceIn(FreeTextSizes), 0, FreeTextSizes)
+                LaunchedEffect(size) {
+                    val clamped = size.coerceIn(FreeTextSizes)
+                    if (sizeSlider.value != clamped) sizeSlider.value = clamped
+                }
+                Slider(
+                    state = sizeSlider,
+                    onValueChange = {
+                        val rounded = it.roundToInt().toFloat()
+                        sizeSlider.value = rounded
+                        restyle(refocusing = false) { look -> look.withSize(rounded) }
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            ColorChoices(PenColors, common { it.color } ?: 0) { c -> restyle { it.withColor(c) } }
+        }
+        val styles = if (styled && touched) rich.runs() else null
+        val newAlignment = alignment.takeIf { styled && it != initialAlignment }
+        val newSpacing = spacing.takeIf { styled && it != block.spacing }
+        val changed = rich.text != block.text || (styles != null && rich.looks != initial.looks) || newAlignment != null || newSpacing != null
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { close(onDismiss) }, shapes = ButtonDefaults.shapes()) {
+                Text(stringResource(Res.string.cancel))
+            }
+            Button(
+                enabled = changed,
+                shapes = ButtonDefaults.shapes(),
+                onClick = {
+                    close {
+                        onSave(rich.text, styles, newAlignment, newSpacing)
+                    }
+                },
+            ) { Text(stringResource(Res.string.apply)) }
+        }
+    }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+}
+
+/**
+ * A selection the field collapsed: kept for a moment, as the field collapses it right before it
+ * reports losing the focus, to be taken back then
+ */
+private class DroppedSelection {
+    class Kept(val rich: RichText, val typing: Look?, val at: TimeMark)
+
+    private var kept: Kept? = null
+
+    fun drop(rich: RichText, typing: Look?) {
+        kept = Kept(rich, typing, TimeSource.Monotonic.markNow())
+    }
+
+    fun take(): Kept? = kept?.takeIf { it.at.elapsedNow() < 500.milliseconds }.also { kept = null }
+}
+
+/**
+ * The edited text as it will look: each character's family, weight, slant, decoration, colour,
+ * highlight and size (from the field's [baseSize] at the text's [refSize]), and its paragraphs'
+ * alignment, spacing and list items' hanging indent
+ */
+private class RichPreview(
+    val rich: RichText,
+    val alignment: TextWrap.Alignment,
+    val spacing: Float,
+    val refSize: Float,
+    val baseSize: Float,
+    val faces: Map<String, FontFamily>,
+) : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        if (text.text != rich.text) return TransformedText(text, OffsetMapping.Identity)
+        val styled = AnnotatedString.Builder(text.text)
+        val looks = rich.looks
+        var i = 0
+        while (i < looks.size) {
+            val look = looks[i]
+            var j = i
+            while (j < looks.size && looks[j] == look) j++
+            styled.addStyle(spanStyle(look), i, j)
+            i = j
+        }
+        if (text.isNotEmpty()) {
+            for (p in paragraphs(text.text)) {
+                val marker = markerLength(text.text, p.first)
+                styled.addStyle(
+                    ParagraphStyle(
+                        textAlign = alignment.textAlign,
+                        lineHeight = spacing.em,
+                        textIndent = if (marker > 0) TextIndent(0.sp, (marker * 0.55f).em) else null,
+                    ),
+                    p.first,
+                    minOf(p.last + 2, text.length),
+                )
+            }
+        }
+        return TransformedText(styled.toAnnotatedString(), OffsetMapping.Identity)
+    }
+
+    private fun spanStyle(look: Look) = SpanStyle(
+        color = Color(look.color),
+        fontSize = (baseSize * look.size / refSize).coerceIn(8f, 48f).sp,
+        fontWeight = if (look.bold) FontWeight.Bold else FontWeight.Normal,
+        fontStyle = if (look.italic) FontStyle.Italic else FontStyle.Normal,
+        fontFamily = look.familyName?.let(faces::get) ?: (look.family ?: TextFont.Sans).family(),
+        textDecoration = TextDecoration.combine(
+            listOfNotNull(
+                TextDecoration.Underline.takeIf { look.underline },
+                TextDecoration.LineThrough.takeIf { look.strikethrough },
+            ),
+        ),
+        background = look.highlight?.let(::Color) ?: Color.Unspecified,
+    )
+
+    override fun equals(other: Any?) = other is RichPreview && other.rich == rich && other.alignment == alignment &&
+        other.spacing == spacing && other.refSize == refSize && other.baseSize == baseSize && other.faces == faces
+
+    override fun hashCode() = rich.hashCode()
+}
+
+private val TextWrap.Alignment.textAlign
+    get() = when (this) {
+        TextWrap.Alignment.Left -> TextAlign.Left
+        TextWrap.Alignment.Center -> TextAlign.Center
+        TextWrap.Alignment.Right -> TextAlign.Right
+        TextWrap.Alignment.Justify -> TextAlign.Justify
+    }
+
+private val TextWrap.Alignment.label
+    get() = when (this) {
+        TextWrap.Alignment.Left -> Res.string.align_left
+        TextWrap.Alignment.Center -> Res.string.align_center
+        TextWrap.Alignment.Right -> Res.string.align_right
+        TextWrap.Alignment.Justify -> Res.string.justify
+    }
+
+private val TextWrap.Alignment.icon
+    get() = when (this) {
+        TextWrap.Alignment.Left -> Res.drawable.ic_format_align_left
+        TextWrap.Alignment.Center -> Res.drawable.ic_format_align_center
+        TextWrap.Alignment.Right -> Res.drawable.ic_format_align_right
+        TextWrap.Alignment.Justify -> Res.drawable.ic_format_align_justify
+    }
+
+private class Toggle(val label: StringResource, val icon: DrawableResource, val checked: Boolean, val onClick: () -> Unit)
+
+/** Icon toggles joined in one group */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ToggleGroup(vararg toggles: Toggle) {
+    Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+        toggles.forEachIndexed { index, toggle ->
+            Tooltip(toggle.label) {
+                ToggleButton(
+                    checked = toggle.checked,
+                    onCheckedChange = { toggle.onClick() },
+                    shapes = connectedChoiceShapes(index, toggles.lastIndex),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                ) {
+                    Icon(painterResource(toggle.icon), contentDescription = stringResource(toggle.label))
+                }
+            }
+        }
+    }
+}
+
+/** The highlight colour, [color] null for none, its swatch under the button; [onColor] gets a new one */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun HighlightButton(color: Int?, onColor: (Int?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Tooltip(Res.string.highlight, enabled = !open) {
+            IconButton(onClick = { open = true }, shapes = IconButtonDefaults.shapes()) {
+                Box(contentAlignment = Alignment.BottomCenter) {
+                    Icon(painterResource(Res.drawable.ic_ink_highlighter), contentDescription = stringResource(Res.string.highlight))
+                    if (color != null) {
+                        Box(Modifier.offset(y = 4.dp).size(20.dp, 4.dp).background(Color(color), RoundedCornerShape(2.dp)))
+                    }
+                }
+            }
+        }
+        DropdownMenu(open, onDismissRequest = { open = false }) {
+            Box(Modifier.padding(horizontal = 8.dp)) {
+                ColorChoices(MarkupColors, color ?: 0) {
+                    open = false
+                    onColor(it)
+                }
+            }
+            DropdownMenuItem(
+                text = { Text(stringResource(Res.string.no_highlight)) },
+                leadingIcon = { Icon(painterResource(Res.drawable.ic_format_color_reset), contentDescription = null) },
+                onClick = {
+                    open = false
+                    onColor(null)
+                },
+            )
+        }
+    }
+}
+
+/** Line spacing in ems: the presets and the text's [own], [spacing] checked */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun SpacingButton(spacing: Float, own: Float, onSpacing: (Float) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val choices = (LineSpacings + own).distinctBy { spacingLabel(it) }.sorted()
+    Box {
+        Tooltip(Res.string.line_spacing, enabled = !open) {
+            TextButton(onClick = { open = true }, shapes = ButtonDefaults.shapes()) {
+                Icon(painterResource(Res.drawable.ic_format_line_spacing), contentDescription = stringResource(Res.string.line_spacing))
+                Spacer(Modifier.size(6.dp))
+                Text(spacingLabel(spacing))
+            }
+        }
+        DropdownMenu(open, onDismissRequest = { open = false }) {
+            for (choice in choices) {
+                DropdownMenuItem(
+                    text = { Text(spacingLabel(choice)) },
+                    trailingIcon = if (abs(choice - spacing) < 0.005f) {
+                        { Icon(painterResource(Res.drawable.ic_check), contentDescription = null) }
+                    } else {
+                        null
+                    },
+                    onClick = {
+                        open = false
+                        onSpacing(choice)
+                    },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * A family by name, [label] the chosen one's: the text's [own] families (with their closest
+ * standard one) first, then the [installed] ones, searched by name
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
+@Composable
+private fun FontMenu(
+    label: String,
+    own: List<Pair<String, TextFont?>>,
+    installed: List<InstalledFont>,
+    modifier: Modifier = Modifier,
+    onFamily: (name: String, family: TextFont?) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    Box(modifier) {
+        Tooltip(Res.string.font, enabled = !open) {
+            OutlinedButton(
+                onClick = { open = true },
+                shapes = ButtonDefaults.shapes(),
+                contentPadding = PaddingValues(start = 16.dp, end = 8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Icon(painterResource(Res.drawable.ic_arrow_drop_down), contentDescription = null)
+            }
+        }
+        DropdownMenu(
+            open,
+            onDismissRequest = {
+                open = false
+                query = ""
+            },
+            modifier = Modifier.heightIn(max = 420.dp).widthIn(min = 260.dp),
+        ) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text(stringResource(Res.string.search_fonts)) },
+                leadingIcon = { Icon(painterResource(Res.drawable.ic_search), contentDescription = null) },
+                singleLine = true,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth(),
+            )
+            val q = query.trim()
+            val ownNames = own.mapTo(mutableSetOf()) { it.first.lowercase() }
+            val ownShown = own.filter { it.first.contains(q, ignoreCase = true) }
+            val installedShown = installed.filter { it.name.lowercase() !in ownNames && it.name.contains(q, ignoreCase = true) }
+            fun pick(name: String, family: TextFont?) {
+                open = false
+                query = ""
+                onFamily(name, family)
+            }
+            if (ownShown.isNotEmpty()) {
+                MenuHeader(Res.string.fonts_in_text)
+                for ((name, family) in ownShown) DropdownMenuItem(text = { Text(name) }, onClick = { pick(name, family) })
+            }
+            if (installedShown.isNotEmpty()) {
+                MenuHeader(Res.string.fonts_installed)
+                for (font in installedShown) DropdownMenuItem(text = { Text(font.name) }, onClick = { pick(font.name, null) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuHeader(text: StringResource) {
+    Text(
+        stringResource(text),
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+    )
+}

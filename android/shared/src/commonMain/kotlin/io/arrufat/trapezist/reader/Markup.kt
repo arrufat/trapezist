@@ -268,9 +268,10 @@ internal fun ShapeKindButtons(
     }
 }
 
+/** Sans, Serif and Mono, [font] checked: none when null */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun FontFamilyButtons(font: TextFont, onFont: (TextFont) -> Unit) {
+internal fun FontFamilyButtons(font: TextFont?, onFont: (TextFont) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
         TextFont.entries.forEachIndexed { index, choice ->
             ToggleButton(

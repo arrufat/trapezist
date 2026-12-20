@@ -78,6 +78,7 @@ private val ShortcutGroups = listOf(
             Res.string.shortcut_toggle_annotate to "Ctrl+Shift+A",
             Res.string.shortcut_undo_redo to "Ctrl+Z / Ctrl+Y",
             Res.string.shortcut_clipboard to "Ctrl+C / X / V",
+            Res.string.shortcut_text_style to "Ctrl+B / I / U / Shift+X",
             Res.string.shortcut_delete_annot to "Delete",
         ),
     ),

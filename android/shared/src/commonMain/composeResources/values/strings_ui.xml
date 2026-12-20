@@ -108,6 +108,7 @@
     <string name="shortcut_toggle_annotate">Toggle annotation mode</string>
     <string name="shortcut_undo_redo">Undo / redo</string>
     <string name="shortcut_clipboard">Copy / cut / paste annotation</string>
+    <string name="shortcut_text_style">Bold / italic / underline / strike through edited text</string>
     <string name="shortcut_delete_annot">Delete selected annotation</string>
     <string name="shortcut_open">Open document</string>
     <string name="shortcut_save">Save changes</string>

@@ -73,6 +73,7 @@ import io.arrufat.trapezist.Opened
 import io.arrufat.trapezist.WindowLayout
 import io.arrufat.trapezist.core.Annot
 import io.arrufat.trapezist.core.FormDataFormat
+import io.arrufat.trapezist.core.InstalledFont
 import io.arrufat.trapezist.data.Fit
 import io.arrufat.trapezist.data.Flow
 import io.arrufat.trapezist.data.Position
@@ -284,6 +285,8 @@ fun Reader(
         if (target != null && page != null) state.extractSinglePage(page, target)
     }
     var insertingAt by remember { mutableStateOf<Int?>(null) }
+    // Installed font families, for Edit Text, read once it opens
+    var installedFonts by remember(document) { mutableStateOf<List<InstalledFont>?>(null) }
     val insertPagesPicker = rememberOpenDocument { source ->
         val at = insertingAt
         insertingAt = null
@@ -439,15 +442,22 @@ fun Reader(
             )
         }
         state.editingText?.let { editing ->
+            LaunchedEffect(document) {
+                if (installedFonts == null) installedFonts = document.fontFamilies()
+            }
             EditTextSheet(
                 editing = editing,
-                onSave = { text, font, size, color ->
+                fonts = installedFonts.orEmpty(),
+                onSave = { text, styles, alignment, spacing ->
                     state.editingText = null
+                    // The standard family and colour last chosen write new text too
+                    val font = styles?.firstNotNullOfOrNull { it.family }
+                    val color = styles?.firstNotNullOfOrNull { it.color }
                     if (font != null || color != null) {
                         onUpdateSettings { it.copy(freeTextFont = font ?: it.freeTextFont, freeTextColor = color ?: it.freeTextColor) }
                     }
                     state.editPage(editing.page) {
-                        document.replaceText(editing.page, editing.block, text, font, size, color)
+                        document.replaceText(editing.page, editing.block, text, null, null, null, styles, alignment, spacing)
                     }
                 },
                 onDismiss = { state.editingText = null },
