@@ -2439,12 +2439,15 @@ pub fn finishInlineText(self: *Annotator) void {
 fn commitInlineText(self: *Annotator) ?AnnotRef {
     const w = self.window();
     const done = self.inline_text.finish(w.allocator) orelse return null;
+    if (done.target.replaces != null) {
+        self.commitLineEdit(done);
+        return null;
+    }
     defer done.deinit(w.allocator);
     defer self.updateUndoRedoState();
     defer self.syncBar();
     const doc = w.doc orelse return null;
     const t = done.target;
-    if (t.replaces != null) return self.commitLineEdit(done);
     const editing = t.obj_num != 0;
     if (editing) doc.setHiddenAnnot(null);
     if (t.page_index >= w.layout.page_sizes_pt.len) return null;
@@ -2477,20 +2480,62 @@ fn commitInlineText(self: *Annotator) ?AnnotRef {
 }
 
 /// Replace the retyped line's text in the page, or remove it when emptied; no-op if
-/// unchanged. Leaves nothing selected, as the line is page text again.
-fn commitLineEdit(self: *Annotator, done: InlineText.Committed) ?AnnotRef {
+/// unchanged. Takes `done`. Leaves nothing selected, as the line is page text again.
+/// Asks first if it would add a font to the document whole.
+fn commitLineEdit(self: *Annotator, done: InlineText.Committed) void {
     const w = self.window();
-    const t = done.target;
     Canvas.queueDraw(w.canvas);
-    if (!done.modified) return null;
-    const doc = w.doc orelse return null;
+    const doc = if (done.modified) w.doc else null;
+    const whole = if (doc) |d| d.retypeWholeFont(done.retype()) catch null else null;
+    const font = whole orelse {
+        if (doc) |d| self.retypeLine(d, done);
+        done.deinit(w.allocator);
+        return;
+    };
+    const pending = w.allocator.create(PendingRetype) catch {
+        done.deinit(w.allocator);
+        return;
+    };
+    pending.* = .{ .annotator = self, .allocator = w.allocator, .doc = doc.?, .done = done };
+    const size = c.g_format_size(font.bytes);
+    defer c.g_free(size);
+    var body_buf: [512]u8 = undefined;
+    // Translators: %.*s is a font's family, %s a size such as "15.2 MB"
+    const body = i18n.print(&body_buf, tr("“%.*s” can't be reduced to the letters used, so the whole font is added to the document, about %s."), .{ @as(c_int, @intCast(@min(font.family.len, 256))), font.family.ptr, size });
+    dialogs.confirm(cast(*c.GtkWidget, w.window), tr("Add Whole Font?"), body.ptr, tr("_Add Font"), PendingRetype, pending, PendingRetype.apply, PendingRetype.drop);
+}
+
+fn retypeLine(self: *Annotator, doc: *Document, done: InlineText.Committed) void {
+    const w = self.window();
+    defer self.updateUndoRedoState();
+    defer self.syncBar();
+    const t = done.target;
     const fit = doc.replaceText(t.page_index, t.replaces.?.band, done.retype()) catch {
         w.showDocError(tr("Couldn't edit the text"));
-        return null;
+        return;
     };
     if (fit == .overflows) w.showToast(tr("The text no longer fits on the page"));
-    return null;
 }
+
+/// A line edit waiting for the user to agree to add a font whole
+const PendingRetype = struct {
+    annotator: *Annotator,
+    allocator: Allocator,
+    /// The document it edits, unless another is open by then
+    doc: *Document,
+    done: InlineText.Committed,
+
+    fn apply(self: *PendingRetype) void {
+        const a = self.annotator;
+        if (a.window().doc == self.doc) a.retypeLine(self.doc, self.done);
+        self.drop();
+    }
+
+    fn drop(self: *PendingRetype) void {
+        self.done.deinit(self.allocator);
+        self.allocator.destroy(self);
+    }
+};
 
 /// Edit `ref`'s text: in place for FreeText, in a popover for a note
 pub fn editAnnot(self: *Annotator, ref: AnnotRef) void {

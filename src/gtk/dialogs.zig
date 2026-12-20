@@ -371,16 +371,47 @@ pub fn confirmDestructive(
     target: *T,
     comptime onConfirm: fn (*T) void,
 ) void {
+    ask(parent, heading, body, action, c.ADW_RESPONSE_DESTRUCTIVE, "cancel", T, target, onConfirm, null);
+}
+
+/// Ask before `onConfirm(target)` does `action`, the default; else `onCancel(target)`
+pub fn confirm(
+    parent: *c.GtkWidget,
+    heading: [*:0]const u8,
+    body: [*:0]const u8,
+    action: [*:0]const u8,
+    comptime T: type,
+    target: *T,
+    comptime onConfirm: fn (*T) void,
+    comptime onCancel: fn (*T) void,
+) void {
+    ask(parent, heading, body, action, c.ADW_RESPONSE_SUGGESTED, "confirm", T, target, onConfirm, onCancel);
+}
+
+fn ask(
+    parent: *c.GtkWidget,
+    heading: [*:0]const u8,
+    body: [*:0]const u8,
+    action: [*:0]const u8,
+    appearance: c.AdwResponseAppearance,
+    default: [*:0]const u8,
+    comptime T: type,
+    target: *T,
+    comptime onConfirm: fn (*T) void,
+    comptime onCancel: ?fn (*T) void,
+) void {
     const Handler = struct {
         fn response(_: *c.AdwAlertDialog, name: [*:0]const u8, data: ?*anyopaque) callconv(.c) void {
-            if (std.mem.eql(u8, std.mem.span(name), "confirm")) onConfirm(ui.cast(*T, data.?));
+            if (std.mem.eql(u8, std.mem.span(name), "confirm"))
+                onConfirm(ui.cast(*T, data.?))
+            else if (onCancel) |f| f(ui.cast(*T, data.?));
         }
     };
     const alert = alertDialog(heading, body);
     c.adw_alert_dialog_add_response(alert, "cancel", tr("_Cancel"));
     c.adw_alert_dialog_add_response(alert, "confirm", action);
-    c.adw_alert_dialog_set_response_appearance(alert, "confirm", c.ADW_RESPONSE_DESTRUCTIVE);
-    c.adw_alert_dialog_set_default_response(alert, "cancel");
+    c.adw_alert_dialog_set_response_appearance(alert, "confirm", appearance);
+    c.adw_alert_dialog_set_default_response(alert, default);
     c.adw_alert_dialog_set_close_response(alert, "cancel");
     ui.connect(alert, "response", &Handler.response, target);
     present(alert, parent);
