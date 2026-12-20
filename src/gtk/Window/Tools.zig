@@ -348,12 +348,17 @@ fn askPdfDest(self: *Tools, title: [*:0]const u8, suffix: []const u8, many: bool
 }
 
 fn onDest(self: *Tools, dest: [:0]const u8) void {
-    if (self.pending.readsDocument() and self.dirty()) {
-        const session = &self.window().tab.session;
-        session.save();
-        if (session.dirty) return self.forget();
-    }
+    if (self.pending.readsDocument() and !self.saveFirst()) return self.forget();
     self.start(self.pending, dest);
+}
+
+/// Save the open document's changes, as the tool reads its file; false if they are
+/// still unsaved, the error shown
+fn saveFirst(self: *Tools) bool {
+    if (!self.dirty()) return true;
+    const session = &self.window().tab.session;
+    session.save();
+    return !session.dirty;
 }
 
 // ---- Compress, Flatten, Repair, Pages per Sheet, Cut Pages, Poster, Protect, Remove Password, Marks ----
@@ -666,7 +671,25 @@ pub fn compare(self: *Tools) void {
 
 fn onCompareChosen(self: *Tools, opts: tools.compare.Options) void {
     if (!self.setSources(&.{ opts.old, opts.new })) return self.forget();
+    if (self.openedSource()) |i| {
+        // The review replaces this window's; saving would first compare that again
+        if (i == 1) self.window().comparing.stop();
+        if (!self.saveFirst()) return self.forget();
+    }
     self.unlockSources(review);
+}
+
+/// Which of the sources is the open document's file, the last if several, if any
+fn openedSource(self: *Tools) ?usize {
+    const w = self.window();
+    if (w.doc == null) return null;
+    const path = w.tab.session.path orelse return null;
+    var i = self.sources.items.len;
+    while (i > 0) {
+        i -= 1;
+        if (std.mem.eql(u8, self.sources.items[i], path)) return i;
+    }
+    return null;
 }
 
 /// Review the new version in a window, the old one beside it
@@ -675,9 +698,7 @@ fn review(self: *Tools) void {
     defer self.forget();
     const old = self.sources.items[0];
     const new = self.sources.items[1];
-    if (w.doc != null) if (w.tab.session.path) |open_path| if (std.mem.eql(u8, open_path, new)) {
-        return w.comparing.start(old, self.passwordOf(0));
-    };
+    if (self.openedSource() == 1) return w.comparing.start(old, self.passwordOf(0));
     const new_win = if (w.doc != null) w.tabs.newWindow() orelse return w.showToast(tr("Couldn't open the PDF")) else null;
     const target = new_win orelse w;
     target.comparing.expect(old, self.passwordOf(0), new);
