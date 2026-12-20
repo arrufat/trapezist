@@ -17,6 +17,7 @@ import io.arrufat.trapezist.core.PasswordChange
 import io.arrufat.trapezist.core.PosterOptions
 import io.arrufat.trapezist.core.Rewrite
 import io.arrufat.trapezist.core.SearchOptions
+import io.arrufat.trapezist.core.SignatureInfo
 import io.arrufat.trapezist.core.SplitMode
 import io.arrufat.trapezist.core.TextFont
 import io.arrufat.trapezist.core.TextMark
@@ -597,6 +598,29 @@ class CoreParityTest {
         platform.documents.open(platform.documents.fetch(Place(pdf.absolutePath)), null, Document.Options()).use { doc ->
             assertEquals(emptyList(), doc.signatures())
             assertEquals(emptyList(), doc.checkedSignatures())
+        }
+
+        // A self-signed certificate from the JDK's keytool
+        val p12 = File(root, "signer.p12")
+        val keytool = File(System.getProperty("java.home"), "bin/keytool").path
+        val made = ProcessBuilder(
+            keytool, "-genkeypair", "-keystore", p12.path, "-storetype", "PKCS12", "-storepass", "secret",
+            "-alias", "signer", "-dname", "CN=Test Signer", "-keyalg", "RSA", "-keysize", "2048", "-validity", "2",
+        ).redirectErrorStream(true).start()
+        assertEquals(0, made.waitFor(), made.inputStream.bufferedReader().readText())
+        val unsigned = platform.documents.fetch(Place(pdf.absolutePath))
+        val signed = platform.documents.signPdf(unsigned, null, p12.readBytes(), "secret", "Approval", "Here")
+        unsigned.close()
+        platform.documents.open(signed, null, Document.Options()).use { doc ->
+            val listed = doc.signatures().single()
+            assertEquals(SignatureInfo.UNCHECKED, listed.verdict)
+            assertEquals("Test Signer", listed.signer)
+            assertEquals("Approval", listed.reason)
+            val checked = doc.checkedSignatures().single()
+            assertEquals(SignatureInfo.SELF_SIGNED, checked.verdict)
+            assertEquals(SignatureInfo.SEVERITY_WARNING, checked.severity)
+            assertEquals(SignatureInfo.CHANGE_UNCHANGED, checked.changed)
+            assertEquals("Test Signer", checked.issuer)
         }
     }
 

@@ -5116,6 +5116,9 @@ test "a signature is checked: intact until a byte it covers changes, and by whos
         try std.testing.expectEqualStrings("Test Signer", check.signer.?.name);
         try std.testing.expectEqual(0, sigs[0].page.?);
         try std.testing.expect(sigs[0].widget != null);
+        try std.testing.expectEqual(Document.Signature.Verdict.self_signed, sigs[0].verdict());
+        try std.testing.expectEqual(Document.Signature.Severity.warning, sigs[0].severity());
+        try std.testing.expectEqualStrings("Test Signer", sigs[0].signerName().?);
     }
 
     // A byte of the page's MediaBox, inside the first signed range
@@ -5129,6 +5132,48 @@ test "a signature is checked: intact until a byte it covers changes, and by whos
     const sigs = try doc.signatures(alloc);
     defer Document.freeSignatures(alloc, sigs);
     try std.testing.expect(!sigs[0].check.?.intact);
+    try std.testing.expectEqual(Document.Signature.Verdict.broken, sigs[0].verdict());
+    try std.testing.expectEqual(Document.Signature.Severity.bad, sigs[0].severity());
+}
+
+test "a signature's verdict, severity and notes follow its check and whether the file changed since" {
+    const Sig = Document.Signature;
+    var sig: Sig = .{ .changed = false, .field = @constCast("Signature1") };
+    try std.testing.expectEqual(Sig.Verdict.unchecked, sig.verdict());
+    try std.testing.expectEqual(Sig.Severity.none, sig.severity());
+    try std.testing.expectEqualStrings("Signature1", sig.signerName().?);
+    try std.testing.expectEqual(null, sig.revocationNote());
+    try std.testing.expectEqual(false, sig.changeNote().?);
+    sig.changed = true;
+    try std.testing.expectEqual(Sig.Severity.warning, sig.severity());
+
+    sig.check = .{ .intact = true, .trust = .trusted, .signer = null };
+    try std.testing.expectEqual(Sig.Verdict.trusted, sig.verdict());
+    try std.testing.expectEqual(Sig.Severity.warning, sig.severity());
+    try std.testing.expectEqual(Sig.RevocationNote.unchecked, sig.revocationNote().?);
+    sig.changed = false;
+    try std.testing.expectEqual(Sig.Severity.good, sig.severity());
+    sig.check.?.revocation = .{ .status = .good, .stored = true };
+    try std.testing.expectEqual(Sig.RevocationNote.stored, sig.revocationNote().?);
+    sig.check.?.revocation.revoked_at = 1_700_000_000;
+    try std.testing.expectEqual(Sig.RevocationNote.revoked_after, sig.revocationNote().?);
+
+    sig.check.?.revocation = .{ .status = .revoked };
+    try std.testing.expectEqual(Sig.Verdict.revoked, sig.verdict());
+    try std.testing.expectEqual(Sig.Severity.bad, sig.severity());
+    try std.testing.expectEqual(null, sig.revocationNote());
+
+    sig.check.?.revocation = .{ .status = .unknown };
+    sig.check.?.trust = .untrusted;
+    try std.testing.expectEqual(Sig.Verdict.untrusted, sig.verdict());
+    try std.testing.expectEqual(null, sig.revocationNote());
+
+    // Broken and unchanged says nothing of changes, as that would read as untouched
+    sig.check.?.intact = false;
+    try std.testing.expectEqual(Sig.Verdict.broken, sig.verdict());
+    try std.testing.expectEqual(null, sig.changeNote());
+    sig.changed = true;
+    try std.testing.expectEqual(true, sig.changeNote().?);
 }
 
 test "a signature's preview is drawn at the size of its box" {

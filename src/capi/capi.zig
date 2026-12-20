@@ -1846,41 +1846,52 @@ pub export fn tpz_remove_attachment(doc: *Document, page: i32, index_or_obj_num:
 
 pub const Signature = extern struct {
     date: i64,
+    /// When its timestamp says it was made; 0 if none
+    timestamp_time: i64,
+    /// When its certificate was revoked; 0 if not known to be
+    revoked_at: i64,
     signer: [*:0]const u8,
+    /// Who issued the signer's certificate
+    issuer: [*:0]const u8,
     reason: [*:0]const u8,
     location: [*:0]const u8,
-    detail: [*:0]const u8,
+    timestamp_server: [*:0]const u8,
     page: i32,
     obj_num: i32,
-    status: i32,
+    verdict: SignatureVerdict,
+    severity: SignatureSeverity,
+    timestamp: SignatureTimestamp,
+    revocation: SignatureRevocation,
+    changed: SignatureChange,
     removable: bool,
 };
 
-fn signatureStatus(sig: Document.Signature) struct { code: i32, detail: []const u8 } {
-    const check = sig.check orelse return .{ .code = 0, .detail = if (signing.available) "Not verified" else "Verification unavailable" };
-    if (!check.intact) return .{ .code = 3, .detail = "Document modified or signature invalid" };
-    if (check.revoked()) return .{ .code = 3, .detail = "Certificate was revoked" };
-    return switch (check.trust) {
-        .trusted => if (sig.changed == true)
-            .{ .code = 1, .detail = "Valid (changes made after signing)" }
-        else
-            .{ .code = 1, .detail = "Valid and trusted" },
-        .self_signed => .{ .code = 2, .detail = "Valid signature, self-signed certificate" },
-        .untrusted => .{ .code = 2, .detail = "Valid signature, certificate not trusted" },
-        .expired => .{ .code = 2, .detail = "Certificate has expired" },
-        .not_yet_valid => .{ .code = 2, .detail = "Certificate is not yet valid" },
-        .invalid => .{ .code = 3, .detail = "Invalid certificate chain" },
-    };
+// As web/core.js reads it
+comptime {
+    if (@sizeOf(usize) == 4) {
+        std.debug.assert(@offsetOf(Signature, "signer") == 24);
+        std.debug.assert(@offsetOf(Signature, "page") == 44);
+        std.debug.assert(@offsetOf(Signature, "removable") == 72);
+        std.debug.assert(@sizeOf(Signature) == 80);
+    }
 }
 
-fn signatureSignerName(sig: Document.Signature) []const u8 {
-    if (sig.check) |check| if (check.signer) |s| {
-        if (s.display_name.len > 0) return s.display_name;
-        if (s.name.len > 0) return s.name;
+/// As `Document.Signature.Verdict`, in TPZ_SIG_* order
+pub const SignatureVerdict = enum(i32) { unchecked, broken, revoked, trusted, untrusted, self_signed, expired, not_yet_valid, invalid };
+/// As `Document.Signature.Severity`, in TPZ_SIG_SEVERITY_* order
+pub const SignatureSeverity = enum(i32) { none, good, warning, bad };
+/// In TPZ_SIG_TIMESTAMP_* order
+pub const SignatureTimestamp = enum(i32) { none, holds, untrusted };
+/// As `Document.Signature.RevocationNote`, else none, in TPZ_SIG_REVOCATION_* order
+pub const SignatureRevocation = enum(i32) { none, revoked_after, stored, good, unknown, unchecked };
+/// As `Document.Signature.changeNote`, in TPZ_SIG_CHANGE_* order
+pub const SignatureChange = enum(i32) { none, unchanged, changed };
+
+/// The value of `E` named as `v`
+fn sameTag(comptime E: type, v: anytype) E {
+    return switch (v) {
+        inline else => |t| @field(E, @tagName(t)),
     };
-    if (sig.signer) |s| if (s.len > 0) return s;
-    if (sig.field) |f| if (f.len > 0) return f;
-    return "";
 }
 
 /// Each signature checked offline, which reads all the file it covers
@@ -1919,30 +1930,47 @@ fn signatureBlock(list: []const Document.Signature, out: *?[*]Signature, count: 
     if (list.len == 0) return .ok;
     var strings: usize = 0;
     for (list) |s| {
-        const st = signatureStatus(s);
-        strings += signatureSignerName(s).len + 1;
-        strings += (if (s.reason) |r| r.len else 0) + 1;
-        strings += (if (s.location) |l| l.len else 0) + 1;
-        strings += st.detail.len + 1;
+        for (signatureStrings(s)) |t| strings += t.len + 1;
     }
     var block = Block(Signature).alloc(list.len, strings) orelse return .out_of_memory;
     for (list, block.items) |s, *dst| {
-        const st = signatureStatus(s);
+        const strs = signatureStrings(s);
+        const ch = s.check;
+        const stamp = if (ch) |c| c.timestamp else null;
         dst.* = .{
             .date = s.date orelse 0,
-            .signer = block.string(signatureSignerName(s)),
-            .reason = block.string(s.reason orelse ""),
-            .location = block.string(s.location orelse ""),
-            .detail = block.string(st.detail),
+            .timestamp_time = if (stamp) |t| t.time else 0,
+            .revoked_at = if (ch) |c| c.revocation.revoked_at orelse 0 else 0,
+            .signer = block.string(strs[0]),
+            .issuer = block.string(strs[1]),
+            .reason = block.string(strs[2]),
+            .location = block.string(strs[3]),
+            .timestamp_server = block.string(strs[4]),
             .page = if (s.page) |p| @intCast(p) else -1,
             .obj_num = s.widget orelse 0,
-            .status = st.code,
+            .verdict = sameTag(SignatureVerdict, s.verdict()),
+            .severity = sameTag(SignatureSeverity, s.severity()),
+            .timestamp = if (stamp) |t| (if (t.holds) .holds else .untrusted) else .none,
+            .revocation = if (s.revocationNote()) |n| sameTag(SignatureRevocation, n) else .none,
+            .changed = if (s.changeNote()) |c| (if (c) .changed else .unchanged) else .none,
             .removable = s.removable,
         };
     }
     out.* = block.items.ptr;
     count.* = @intCast(list.len);
     return .ok;
+}
+
+/// Signer, issuer, reason, location and timestamp server, each empty if none
+fn signatureStrings(s: Document.Signature) [5][]const u8 {
+    const ch = s.check;
+    return .{
+        s.signerName() orelse "",
+        if (ch) |c| if (c.signer) |i| i.issuer else "" else "",
+        s.reason orelse "",
+        s.location orelse "",
+        if (ch) |c| if (c.timestamp) |t| t.server else "" else "",
+    };
 }
 
 pub export fn tpz_sign_document(
@@ -3941,7 +3969,9 @@ test "C API lists signatures unchecked at once, then checks them from the file" 
     try std.testing.expectEqual(Status.ok, tpz_list_signatures(doc.?, &listed, &listed_n));
     defer tpz_free(listed);
     try std.testing.expectEqual(@as(i32, 1), listed_n);
-    try std.testing.expectEqual(@as(i32, 0), listed.?[0].status);
+    try std.testing.expectEqual(SignatureVerdict.unchecked, listed.?[0].verdict);
+    try std.testing.expectEqual(SignatureSeverity.none, listed.?[0].severity);
+    try std.testing.expectEqual(SignatureChange.unchanged, listed.?[0].changed);
     try std.testing.expectEqualStrings("Test Signer", std.mem.span(listed.?[0].signer));
     try std.testing.expectEqualStrings("Approval", std.mem.span(listed.?[0].reason));
     try std.testing.expect(listed.?[0].removable);
@@ -3951,8 +3981,13 @@ test "C API lists signatures unchecked at once, then checks them from the file" 
     try std.testing.expectEqual(Status.ok, tpz_check_signatures(signed.ptr, null, &checked, &checked_n));
     defer tpz_free(checked);
     try std.testing.expectEqual(listed_n, checked_n);
-    // Intact, by a certificate nobody trusts
-    try std.testing.expectEqual(@as(i32, 2), checked.?[0].status);
+    // Intact, by a certificate that issued itself
+    try std.testing.expectEqual(SignatureVerdict.self_signed, checked.?[0].verdict);
+    try std.testing.expectEqual(SignatureSeverity.warning, checked.?[0].severity);
+    try std.testing.expect(std.mem.span(checked.?[0].issuer).len > 0);
+    try std.testing.expectEqual(SignatureTimestamp.none, checked.?[0].timestamp);
+    try std.testing.expectEqual(SignatureRevocation.none, checked.?[0].revocation);
+    try std.testing.expectEqual(SignatureChange.unchanged, checked.?[0].changed);
     try std.testing.expectEqual(listed.?[0].obj_num, checked.?[0].obj_num);
     try std.testing.expectEqual(listed.?[0].removable, checked.?[0].removable);
 

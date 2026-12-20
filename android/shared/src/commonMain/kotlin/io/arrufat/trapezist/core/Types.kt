@@ -460,24 +460,60 @@ data class AttachmentInfo(
 @Keep
 class ExtractedImage(val bytes: ByteArray, val isJpeg: Boolean)
 
-/** A certificate signature in a PDF document */
+/**
+ * A certificate signature in a PDF document, as tpz_signature: [verdict], [severity],
+ * [timestamp], [revocation] and [changed] are its TPZ_SIG_* numbers, below; times are Unix
+ * seconds, 0 if none.
+ */
 @Keep
 data class SignatureInfo(
     val signer: String,
+    val issuer: String,
     val date: Long,
     val reason: String,
     val location: String,
     val page: Int,
     val objNum: Int,
-    val status: Int,
-    val detail: String,
+    val verdict: Int,
+    val severity: Int,
+    val timestamp: Int,
+    val timestampTime: Long,
+    val timestampServer: String,
+    val revocation: Int,
+    val revokedAt: Long,
+    val changed: Int,
     val removable: Boolean,
 ) {
     companion object {
-        const val STATUS_UNCHECKED = 0
-        const val STATUS_VALID = 1
-        const val STATUS_UNTRUSTED = 2
-        const val STATUS_INVALID = 3
+        const val UNCHECKED = 0
+        const val BROKEN = 1
+        const val REVOKED = 2
+        const val TRUSTED = 3
+        const val UNTRUSTED = 4
+        const val SELF_SIGNED = 5
+        const val EXPIRED = 6
+        const val NOT_YET_VALID = 7
+        const val INVALID_CHAIN = 8
+
+        const val SEVERITY_NONE = 0
+        const val SEVERITY_GOOD = 1
+        const val SEVERITY_WARNING = 2
+        const val SEVERITY_BAD = 3
+
+        const val TIMESTAMP_NONE = 0
+        const val TIMESTAMP_HOLDS = 1
+        const val TIMESTAMP_UNTRUSTED = 2
+
+        const val REVOCATION_NONE = 0
+        const val REVOCATION_REVOKED_AFTER = 1
+        const val REVOCATION_STORED = 2
+        const val REVOCATION_GOOD = 3
+        const val REVOCATION_UNKNOWN = 4
+        const val REVOCATION_UNCHECKED = 5
+
+        const val CHANGE_NONE = 0
+        const val CHANGE_UNCHANGED = 1
+        const val CHANGE_CHANGED = 2
     }
 }
 

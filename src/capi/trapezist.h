@@ -672,22 +672,69 @@ tpz_status tpz_add_attachment_icon(tpz_document *doc, int32_t page, float x, flo
 tpz_status tpz_remove_attachment(tpz_document *doc, int32_t page, int32_t index_or_obj_num);
 
 /* Certificate signatures */
+
+/* Whether a signature holds: altered, revoked, else how far its certificate is trusted */
 enum {
     TPZ_SIG_UNCHECKED = 0,
-    TPZ_SIG_VALID = 1,
-    TPZ_SIG_UNTRUSTED = 2,
-    TPZ_SIG_INVALID = 3,
+    TPZ_SIG_BROKEN = 1, /* the signed content was altered */
+    TPZ_SIG_REVOKED = 2, /* its certificate was revoked before it signed (revoked_at, if known) */
+    TPZ_SIG_TRUSTED = 3,
+    TPZ_SIG_UNTRUSTED = 4, /* its issuer isn't a trusted authority */
+    TPZ_SIG_SELF_SIGNED = 5,
+    TPZ_SIG_EXPIRED = 6,
+    TPZ_SIG_NOT_YET_VALID = 7,
+    TPZ_SIG_INVALID_CHAIN = 8, /* its certificate can't be checked */
+};
+
+/* How much to worry, for an icon or badge */
+enum {
+    TPZ_SIG_SEVERITY_NONE = 0, /* unchecked and unchanged */
+    TPZ_SIG_SEVERITY_GOOD = 1,
+    TPZ_SIG_SEVERITY_WARNING = 2, /* not fully trusted, or the file changed since */
+    TPZ_SIG_SEVERITY_BAD = 3, /* broken or revoked */
+};
+
+enum {
+    TPZ_SIG_TIMESTAMP_NONE = 0,
+    TPZ_SIG_TIMESTAMP_HOLDS = 1, /* timestamp_time, by timestamp_server */
+    TPZ_SIG_TIMESTAMP_UNTRUSTED = 2,
+};
+
+/* What its issuers said of revocation, beside the verdict; NONE when the verdict says it's
+   revoked or no certificate is trusted to ask about */
+enum {
+    TPZ_SIG_REVOCATION_NONE = 0,
+    TPZ_SIG_REVOCATION_REVOKED_AFTER = 1, /* revoked at revoked_at, after it signed */
+    TPZ_SIG_REVOCATION_STORED = 2, /* not revoked when signed, as the file keeps */
+    TPZ_SIG_REVOCATION_GOOD = 3, /* not revoked, as its issuer said */
+    TPZ_SIG_REVOCATION_UNKNOWN = 4, /* couldn't be checked */
+    TPZ_SIG_REVOCATION_UNCHECKED = 5,
+};
+
+/* Whether the file was saved again since; NONE if that can't be told, or broken and
+   unchanged, where saying so would read as untouched */
+enum {
+    TPZ_SIG_CHANGE_NONE = 0,
+    TPZ_SIG_CHANGE_UNCHANGED = 1,
+    TPZ_SIG_CHANGE_CHANGED = 2,
 };
 
 typedef struct {
     int64_t date; /* Unix seconds; 0 if unknown */
-    const char *signer;
+    int64_t timestamp_time; /* Unix seconds; 0 if none */
+    int64_t revoked_at; /* Unix seconds; 0 if not known to be */
+    const char *signer; /* the certificate's name, else the signature's, else its field's */
+    const char *issuer; /* who issued the signer's certificate */
     const char *reason;
     const char *location;
-    const char *detail;
+    const char *timestamp_server;
     int32_t page; /* -1 if invisible */
     int32_t obj_num;
-    int32_t status; /* TPZ_SIG_* */
+    int32_t verdict; /* TPZ_SIG_* */
+    int32_t severity; /* TPZ_SIG_SEVERITY_* */
+    int32_t timestamp; /* TPZ_SIG_TIMESTAMP_* */
+    int32_t revocation; /* TPZ_SIG_REVOCATION_* */
+    int32_t changed; /* TPZ_SIG_CHANGE_* */
     bool removable;
 } tpz_signature;
 

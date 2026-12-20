@@ -421,7 +421,10 @@ internal class WebDocument private constructor(
 
     private suspend fun signatureInfos(method: String): List<SignatureInfo> = list(js.invoke(method)) {
         val s = it!!.unsafeCast<JsSignature>()
-        SignatureInfo(s.signer, s.date.toLong(), s.reason, s.location, s.page, s.objNum, s.status, s.detail, s.removable)
+        SignatureInfo(
+            s.signer, s.issuer, s.date.toLong(), s.reason, s.location, s.page, s.objNum, s.verdict, s.severity,
+            s.timestamp, s.timestampTime.toLong(), s.timestampServer, s.revocation, s.revokedAt.toLong(), s.changed, s.removable,
+        )
     }
 
     override suspend fun hasRecognizedText(): Boolean = (js.invoke("hasRecognizedText") as JsBoolean).toBoolean()
@@ -655,13 +658,20 @@ private external interface JsAttachment : JsAny {
 
 private external interface JsSignature : JsAny {
     val date: Double
+    val timestampTime: Double
+    val revokedAt: Double
     val signer: String
+    val issuer: String
     val reason: String
     val location: String
-    val detail: String
+    val timestampServer: String
     val page: Int
     val objNum: Int
-    val status: Int
+    val verdict: Int
+    val severity: Int
+    val timestamp: Int
+    val revocation: Int
+    val changed: Int
     val removable: Boolean
 }
 

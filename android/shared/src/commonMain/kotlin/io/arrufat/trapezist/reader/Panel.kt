@@ -528,13 +528,13 @@ private fun SignatureList(content: PanelContent, onJump: (Int) -> Unit, modifier
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         items(signatures) { sig ->
-            val checking = content.signaturesChecking && sig.status == SignatureInfo.STATUS_UNCHECKED
+            val unchecked = sig.verdict == SignatureInfo.UNCHECKED
             val (statusLabel, badgeBg, badgeFg) = when {
-                checking -> Triple(Res.string.sig_status_checking, colors.surfaceContainerHighest, colors.onSurfaceVariant)
-                sig.status == SignatureInfo.STATUS_VALID -> Triple(Res.string.sig_status_valid, colors.primaryContainer, colors.onPrimaryContainer)
-                sig.status == SignatureInfo.STATUS_UNTRUSTED -> Triple(Res.string.sig_status_untrusted, colors.tertiaryContainer, colors.onTertiaryContainer)
-                sig.status == SignatureInfo.STATUS_INVALID -> Triple(Res.string.sig_status_invalid, colors.errorContainer, colors.onErrorContainer)
-                else -> Triple(Res.string.sig_status_unchecked, colors.surfaceContainerHighest, colors.onSurfaceVariant)
+                unchecked && content.signaturesChecking -> Triple(Res.string.sig_status_checking, colors.surfaceContainerHighest, colors.onSurfaceVariant)
+                unchecked -> Triple(Res.string.sig_status_unchecked, colors.surfaceContainerHighest, colors.onSurfaceVariant)
+                sig.severity == SignatureInfo.SEVERITY_GOOD -> Triple(Res.string.sig_status_valid, colors.primaryContainer, colors.onPrimaryContainer)
+                sig.severity == SignatureInfo.SEVERITY_BAD -> Triple(Res.string.sig_status_invalid, colors.errorContainer, colors.onErrorContainer)
+                else -> Triple(Res.string.sig_status_warning, colors.tertiaryContainer, colors.onTertiaryContainer)
             }
             Card(
                 onClick = { if (sig.page >= 0) onJump(sig.page) },
@@ -577,28 +577,12 @@ private fun SignatureList(content: PanelContent, onJump: (Int) -> Unit, modifier
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                         )
                     }
-                    if (sig.detail.isNotBlank() && !checking) {
-                        Text(sig.detail, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                    }
-                    if (sig.date > 0L) {
+                    sig.lines(platform::formatDateTime).forEachIndexed { i, line ->
                         Text(
-                            stringResource(Res.string.sig_signed_on, platform.formatDateTime(sig.date)),
+                            stringResource(line.text, *line.args.toTypedArray()),
                             style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant,
-                        )
-                    }
-                    if (sig.reason.isNotBlank()) {
-                        Text(
-                            stringResource(Res.string.sig_reason, sig.reason),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant,
-                        )
-                    }
-                    if (sig.location.isNotBlank()) {
-                        Text(
-                            stringResource(Res.string.sig_location, sig.location),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant,
+                            // Whether it holds first, darker, as the rest only qualifies it
+                            color = if (i == 0 && !unchecked) colors.onSurface else colors.onSurfaceVariant,
                         )
                     }
                     val remove = content.onRemoveLatestSignature

@@ -155,7 +155,7 @@ fn load(env: Env) !void {
     J.font_info_new = try method(env, J.font_info, "<init>", "(Ljava/lang/String;Ljava/lang/String;ZZ)V");
     J.attachment_info_new = try method(env, J.attachment_info, "<init>", "(Ljava/lang/String;Ljava/lang/String;JII)V");
     J.extracted_image_new = try method(env, J.extracted_image, "<init>", "([BZ)V");
-    J.signature_info_new = try method(env, J.signature_info, "<init>", "(Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;IIILjava/lang/String;Z)V");
+    J.signature_info_new = try method(env, J.signature_info, "<init>", "(Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;IIIIIJLjava/lang/String;IJIZ)V");
     if (is_android) {
         J.bitmap = try globalClass(env, "android/graphics/Bitmap");
         J.bitmap_create = jni(env, "GetStaticMethodID", .{ J.bitmap, "createBitmap", "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;" }) orelse
@@ -1749,13 +1749,32 @@ fn signatureInfos(env: Env, items: []const capi.Signature) c.jobjectArray {
         fn make(e: Env, s: capi.Signature) !Object {
             const signer = try stringOrFail(e, s.signer);
             defer dropLocal(e, signer);
+            const issuer = try stringOrFail(e, s.issuer);
+            defer dropLocal(e, issuer);
             const reason = try stringOrFail(e, s.reason);
             defer dropLocal(e, reason);
             const location = try stringOrFail(e, s.location);
             defer dropLocal(e, location);
-            const detail = try stringOrFail(e, s.detail);
-            defer dropLocal(e, detail);
-            return new(e, J.signature_info, J.signature_info_new, .{ signer, s.date, reason, location, s.page, s.obj_num, s.status, detail, jbool(s.removable) }) orelse error.Failed;
+            const server = try stringOrFail(e, s.timestamp_server);
+            defer dropLocal(e, server);
+            return new(e, J.signature_info, J.signature_info_new, .{
+                signer,
+                issuer,
+                s.date,
+                reason,
+                location,
+                s.page,
+                s.obj_num,
+                @backingInt(s.verdict),
+                @backingInt(s.severity),
+                @backingInt(s.timestamp),
+                s.timestamp_time,
+                server,
+                @backingInt(s.revocation),
+                s.revoked_at,
+                @backingInt(s.changed),
+                jbool(s.removable),
+            }) orelse error.Failed;
         }
     }.make);
 }

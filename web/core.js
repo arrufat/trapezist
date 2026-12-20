@@ -834,17 +834,26 @@ export class Core {
         return this.#signatures(handle, (out, count) => this.#x.tpz_list_signatures(handle, out, count));
     }
 
+    /** Each as tpz_signature: verdict, severity, timestamp, revocation and changed are
+        its TPZ_SIG_* numbers, times Unix seconds, 0 if none */
     #signatures(handle, read) {
-        return this.#list(handle, read, 40, (v, p) => ({
+        return this.#list(handle, read, 80, (v, p) => ({
             date: Number(v.getBigInt64(p, true)),
-            signer: this.#string(v.getUint32(p + 8, true)),
-            reason: this.#string(v.getUint32(p + 12, true)),
-            location: this.#string(v.getUint32(p + 16, true)),
-            detail: this.#string(v.getUint32(p + 20, true)),
-            page: v.getInt32(p + 24, true),
-            objNum: v.getInt32(p + 28, true),
-            status: v.getInt32(p + 32, true),
-            removable: !!v.getUint8(p + 36),
+            timestampTime: Number(v.getBigInt64(p + 8, true)),
+            revokedAt: Number(v.getBigInt64(p + 16, true)),
+            signer: this.#string(v.getUint32(p + 24, true)),
+            issuer: this.#string(v.getUint32(p + 28, true)),
+            reason: this.#string(v.getUint32(p + 32, true)),
+            location: this.#string(v.getUint32(p + 36, true)),
+            timestampServer: this.#string(v.getUint32(p + 40, true)),
+            page: v.getInt32(p + 44, true),
+            objNum: v.getInt32(p + 48, true),
+            verdict: v.getInt32(p + 52, true),
+            severity: v.getInt32(p + 56, true),
+            timestamp: v.getInt32(p + 60, true),
+            revocation: v.getInt32(p + 64, true),
+            changed: v.getInt32(p + 68, true),
+            removable: !!v.getUint8(p + 72),
         }));
     }
 

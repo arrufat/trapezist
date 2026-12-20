@@ -1445,6 +1445,77 @@ pub const Signature = struct {
         inline for (.{ self.field, self.signer, self.reason, self.location }) |s| if (s) |t| allocator.free(t);
         if (self.check) |c| c.deinit(allocator);
     }
+
+    /// The certificate's name, else the one the signature gives, else its field's; null if
+    /// none has one
+    pub fn signerName(self: Signature) ?[:0]const u8 {
+        if (self.check) |ch| if (ch.signer) |s| {
+            if (s.display_name.len > 0) return s.display_name;
+            if (s.name.len > 0) return s.name;
+        };
+        if (self.signer) |s| if (s.len > 0) return s;
+        if (self.field) |f| if (f.len > 0) return f;
+        return null;
+    }
+
+    /// Whether it holds: altered, revoked, else how far its certificate is trusted
+    pub const Verdict = enum { unchecked, broken, revoked, trusted, untrusted, self_signed, expired, not_yet_valid, invalid };
+
+    pub fn verdict(self: Signature) Verdict {
+        const ch = self.check orelse return .unchecked;
+        if (!ch.intact) return .broken;
+        if (ch.revoked()) return .revoked;
+        return switch (ch.trust) {
+            inline else => |t| @field(Verdict, @tagName(t)),
+        };
+    }
+
+    /// How much to worry: `none` if unchecked and unchanged
+    pub const Severity = enum { none, good, warning, bad };
+
+    /// Bad if broken or revoked, a warning if not fully trusted or changed since, else good
+    pub fn severity(self: Signature) Severity {
+        const changed = self.changed orelse false;
+        return switch (self.verdict()) {
+            .unchecked => if (changed) .warning else .none,
+            .broken, .revoked => .bad,
+            .trusted => if (changed) .warning else .good,
+            .untrusted, .self_signed, .expired, .not_yet_valid, .invalid => .warning,
+        };
+    }
+
+    /// What its issuers said of revocation, beside the verdict
+    pub const RevocationNote = enum {
+        /// Revoked after it signed, at `signing.Revocation.revoked_at`
+        revoked_after,
+        /// Not revoked when it signed, as the file keeps, so it checks later too
+        stored,
+        /// Not revoked, as its issuer said
+        good,
+        unknown,
+        unchecked,
+    };
+
+    /// Null when the verdict says it's revoked, or no certificate is trusted to ask about
+    pub fn revocationNote(self: Signature) ?RevocationNote {
+        const ch = self.check orelse return null;
+        if (ch.trust != .trusted and ch.trust != .expired) return null;
+        const r = ch.revocation;
+        return switch (r.status) {
+            .revoked => null,
+            .good => if (r.revoked_at != null) .revoked_after else if (r.stored) .stored else .good,
+            .unknown => .unknown,
+            .unchecked => .unchecked,
+        };
+    }
+
+    /// Whether to say the file was saved again since, or not; null if that can't be told,
+    /// or broken and unchanged, where that would read as untouched
+    pub fn changeNote(self: Signature) ?bool {
+        const changed = self.changed orelse return null;
+        if (!changed and self.verdict() == .broken) return null;
+        return changed;
+    }
 };
 
 /// The document's signed signatures, each checked offline; empty if none or not a PDF.
