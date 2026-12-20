@@ -11,7 +11,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,7 +22,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -355,52 +353,44 @@ internal fun AnnotateMainToolbar(
         modifier = modifier,
         colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
     ) {
-        Column(
-            modifier = Modifier
-                .weight(1f, fill = false)
-                .verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            groups.forEachIndexed { groupIndex, items ->
-                if (groupIndex > 0) {
-                    HorizontalDivider(
-                        modifier = Modifier.width(28.dp).padding(vertical = 4.dp),
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.24f),
-                    )
-                }
-                for (item in items) {
-                    val itemTool = item.tool
-                    if (itemTool != null) {
-                        val icon = itemTool.icon(settings)
-                        val label = itemTool.label(settings)
-                        ToolTipped(label) {
-                            VibrantToggleButton(
-                                checked = tool == itemTool,
-                                onCheckedChange = { checked ->
-                                    onTool(if (checked) itemTool else Tool.Select)
-                                },
-                                icon = icon,
-                                contentDescription = label,
+        groups.forEachIndexed { groupIndex, items ->
+            if (groupIndex > 0) {
+                HorizontalDivider(
+                    modifier = Modifier.width(28.dp).padding(vertical = 4.dp),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.24f),
+                )
+            }
+            for (item in items) {
+                val itemTool = item.tool
+                if (itemTool != null) {
+                    val icon = itemTool.icon(settings)
+                    val label = itemTool.label(settings)
+                    ToolTipped(label) {
+                        VibrantToggleButton(
+                            checked = tool == itemTool,
+                            onCheckedChange = { checked ->
+                                onTool(if (checked) itemTool else Tool.Select)
+                            },
+                            icon = icon,
+                            contentDescription = label,
+                        )
+                    }
+                } else if (item == AnnotToolbarItem.Image) {
+                    ToolTipped(Res.string.picture) {
+                        IconButton(onClick = onPicture, shapes = IconButtonDefaults.shapes()) {
+                            Icon(
+                                painterResource(Res.drawable.ic_add_photo_alternate),
+                                contentDescription = stringResource(Res.string.picture),
                             )
                         }
-                    } else if (item == AnnotToolbarItem.Image) {
-                        ToolTipped(Res.string.picture) {
-                            IconButton(onClick = onPicture, shapes = IconButtonDefaults.shapes()) {
-                                Icon(
-                                    painterResource(Res.drawable.ic_add_photo_alternate),
-                                    contentDescription = stringResource(Res.string.picture),
-                                )
-                            }
-                        }
-                    } else if (item == AnnotToolbarItem.Signature && onSign != null) {
-                        ToolTipped(Res.string.signature) {
-                            IconButton(onClick = onSign, shapes = IconButtonDefaults.shapes()) {
-                                Icon(
-                                    painterResource(Res.drawable.ic_signature),
-                                    contentDescription = stringResource(Res.string.signature),
-                                )
-                            }
+                    }
+                } else if (item == AnnotToolbarItem.Signature && onSign != null) {
+                    ToolTipped(Res.string.signature) {
+                        IconButton(onClick = onSign, shapes = IconButtonDefaults.shapes()) {
+                            Icon(
+                                painterResource(Res.drawable.ic_signature),
+                                contentDescription = stringResource(Res.string.signature),
+                            )
                         }
                     }
                 }
@@ -478,6 +468,7 @@ internal fun AnnotateOptionsBar(
         val activeKind = kind ?: return@AnimatedVisibility
         HorizontalFloatingToolbar(
             expanded = true,
+            modifier = Modifier.height(FloatingToolbarDefaults.ContainerSize),
             colors = FloatingToolbarDefaults.standardFloatingToolbarColors(),
         ) {
             Row(
