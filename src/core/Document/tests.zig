@@ -1583,6 +1583,15 @@ fn timesPdf(comptime name: []const u8, comptime content: []const u8) ![:0]const 
     return path;
 }
 
+/// The line at `x`, `y` on page 0 is `text`, on baseline `base`
+fn expectLineAt(doc: *Document, x: f32, y: f32, text: []const u8, base: f32) !void {
+    const alloc = std.testing.allocator;
+    const line = doc.lineAt(alloc, 0, x, y) orelse return error.TestUnexpectedResult;
+    defer line.deinit(alloc);
+    try std.testing.expectEqualStrings(text, line.text);
+    try std.testing.expectApproxEqAbs(base, line.origin.y, 0.01);
+}
+
 fn runsAt(doc: *Document, x: f32, y: f32) ![]Document.LineFont {
     const alloc = std.testing.allocator;
     const line = doc.lineAt(alloc, 0, x, y) orelse return error.TestUnexpectedResult;
@@ -2074,6 +2083,37 @@ test "text pushed past the page's bottom margin overflows, kept on the page" {
     try std.testing.expect(last.origin.y >= 702 - 0.01 and last.origin.y < 712);
 }
 
+test "a paragraph that grows on a page starting low pushes the text under it down to its footer" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    var err_buf: [256]u8 = @splat(0);
+    // As a chapter's first page: its text from y = 200 in MuPDF page space, so its top
+    // margin is wider than its bottom one; a paragraph at 650 and 662, its first line
+    // indented, an item under it at 674 and 686, its text hanging, as low as the page's
+    // text goes; and its number at 740 under them, in the footer
+    const path = try timesPdf("trapezist_paragraph_footer_test.pdf", "BT /F1 24 Tf 72 592 Td (Chapter 5) Tj ET " ++
+        "BT /F1 10 Tf 87 142 Td (The quick brown fox jumps over the) Tj -15 -12 Td (lazy dog, and then it runs away, far away.) Tj ET " ++
+        "BT /F1 10 Tf 82 118 Td (\\227 An item under it, with) Tj 16 -12 Td (its text hanging.) Tj ET " ++
+        "BT /F1 10 Tf 150 52 Td (55) Tj ET");
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    const para = doc.paragraphAt(alloc, 0, 100, 660) orelse return error.TestUnexpectedResult;
+    defer para.deinit(alloc);
+    const wrap = para.wrap orelse return error.TestUnexpectedResult;
+    const longer = "The quick brown fox jumps over the lazy dog, and then it runs away, far away into the woodland.";
+    try std.testing.expectEqual(.fits, try doc.replaceText(0, para.band(), .{ .text = longer, .origin = para.origin, .wrap = wrap }));
+    const grown = doc.paragraphAt(alloc, 0, 100, 660) orelse return error.TestUnexpectedResult;
+    defer grown.deinit(alloc);
+    try std.testing.expectApproxEqAbs(para.last_y + wrap.pitch, grown.last_y, 0.5);
+    // The item a line lower, into the bottom margin; the footer and the heading stay
+    try expectLineAt(doc, 100, 672 + wrap.pitch, "\u{2014} An item under it, with", 674 + wrap.pitch);
+    try expectLineAt(doc, 100, 684 + wrap.pitch, "its text hanging.", 686 + wrap.pitch);
+    try expectLineAt(doc, 155, 738, "55", 740);
+    try expectLineAt(doc, 100, 195, "Chapter 5", 200);
+}
+
 test "a paragraph that grows in one column pushes down only that column" {
     const alloc = std.testing.allocator;
     const io = std.testing.io;
@@ -2099,20 +2139,11 @@ test "a paragraph that grows in one column pushes down only that column" {
     defer grown.deinit(alloc);
     const push = grown.last_y - para.last_y;
     try std.testing.expect(push > 6);
-    const Line = struct {
-        fn at(d: *Document, x: f32, y: f32, text: []const u8, base: f32) !void {
-            const a = std.testing.allocator;
-            const line = d.lineAt(a, 0, x, y) orelse return error.TestUnexpectedResult;
-            defer line.deinit(a);
-            try std.testing.expectEqualStrings(text, line.text);
-            try std.testing.expectApproxEqAbs(base, line.origin.y, 0.01);
-        }
-    };
     // The left column's line pushed down; the right column's, and the line across, not
-    try Line.at(doc, 80, 138 + push, "Left, under it.", 140 + push);
-    try Line.at(doc, 330, 114, "stay where they are.", 116);
-    try Line.at(doc, 330, 138, "Right, lower.", 140);
-    try Line.at(doc, 80, 230, "A footnote reaching across both columns, under them all, as a rule.", 232);
+    try expectLineAt(doc, 80, 138 + push, "Left, under it.", 140 + push);
+    try expectLineAt(doc, 330, 114, "stay where they are.", 116);
+    try expectLineAt(doc, 330, 138, "Right, lower.", 140);
+    try expectLineAt(doc, 80, 230, "A footnote reaching across both columns, under them all, as a rule.", 232);
 }
 
 /// The object at `path` from page 0's dictionary

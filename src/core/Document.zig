@@ -3513,8 +3513,8 @@ const BelowText = struct {
 /// The text under `was`, retyped in `column`, to push down as it grows: the horizontal
 /// lines starting lower in the column, but in the page's bottom margin, and those from
 /// one reaching past a column with text beside it on, which spans columns; with the text
-/// markup on them. How low text may go is the bottom margin, as wide as the top one, or
-/// the lowest of that text if lower.
+/// markup on them. How low text may go is the top of a footer, else the bottom margin,
+/// as wide as the top one; or the lowest of that text if lower.
 fn textBelow(self: *Document, page_index: usize, column: [2]f32, was: []const Edit.LineChar, out: *BelowText) !void {
     if (was.len == 0) return;
     const stext = self.stextFor(page_index) orelse return;
@@ -3574,8 +3574,12 @@ fn textBelow(self: *Document, page_index: usize, column: [2]f32, was: []const Ed
         const box = u.line.bbox;
         const tol = @max(2, u.size);
         if (beside and (box.x0 < column[0] - tol or box.x1 > column[1] + tol)) break;
-        // A footer, well apart in the bottom margin
-        if (box.y0 >= page.y1 - margin and box.y0 - prev_bottom > u.size) break;
+        // A footer, well apart in the bottom margin, stays: text may go down to it. A page
+        // starting lower, as a chapter's first, has a wider top margin than its bottom one
+        if (box.y0 >= page.y1 - margin and box.y0 - prev_bottom > u.size) {
+            out.limit = @max(out.limit, box.y0);
+            break;
+        }
         prev_bottom = @max(prev_bottom, box.y1);
         out.limit = @max(out.limit, box.y1);
         try lines.append(self.allocator, u.line);
