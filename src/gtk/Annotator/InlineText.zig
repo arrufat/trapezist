@@ -611,6 +611,12 @@ pub fn contains(self: *const InlineText, x: f64, y: f64) bool {
 pub fn finish(self: *InlineText, allocator: Allocator) ?Committed {
     if (self.view == null) return null;
     defer self.cancel(true);
+    return self.peek(allocator);
+}
+
+/// The text `finish` would return, the editor left open
+pub fn peek(self: *InlineText, allocator: Allocator) ?Committed {
+    if (self.view == null) return null;
     return self.committed(allocator) catch null;
 }
 

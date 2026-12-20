@@ -2342,9 +2342,8 @@ fn onAnnotBarEvent(userdata: ?*anyopaque, event: Annotator.Bar.Event) void {
     const self: *Window = cast(*Window, userdata orelse return);
     switch (event) {
         .tool => |tool| {
-            self.annotator.setTool(tool);
             // Back to the page, so its keys (e, Esc…) work at once
-            _ = c.gtk_widget_grab_focus(self.canvas);
+            if (self.annotator.pickTool(tool)) _ = c.gtk_widget_grab_focus(self.canvas);
         },
         .color => |rgb| self.annotator.setColor(rgb),
         .markup => |m| self.annotator.setMarkupKind(m),

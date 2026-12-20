@@ -196,6 +196,9 @@ ink_stroke_width: f32 = 2.0,
 field_editor: FieldEditor = .{},
 /// Text being typed on the page with the Text tool
 inline_text: InlineText = .{},
+/// What follows once the user agrees to add a font whole, while Add Whole Font? asks
+/// with the editor still open; null when no longer wanted
+whole_font_then: ?AfterWholeFont = null,
 /// The font families of the document whose text was last retyped, which it can be set in,
 /// as its content was when they were read
 doc_families: fonts.DocFamilies = .{},
@@ -246,6 +249,7 @@ pub fn reset(self: *Annotator, update_ui: bool) void {
     self.radio_join = null;
     self.comments.cancel();
     self.inline_text.cancel(update_ui);
+    self.whole_font_then = null;
     self.ink.clear();
     self.dropTransform();
     self.area = null;
@@ -264,6 +268,24 @@ fn fontOf(a: PageAnnot) Document.FreeTextFont {
 }
 
 // ---------------- Tools, undo ----------------
+
+/// A tool picked in the bar; false while asking first, if the text being typed would
+/// add a font whole
+pub fn pickTool(self: *Annotator, tool: Tool) bool {
+    if (self.askWholeFont(.{ .tool = tool })) {
+        // The bar shows the tool still in use, once done with the button's toggling
+        _ = c.g_idle_add_once(&onToolKept, self);
+        return false;
+    }
+    self.setTool(tool);
+    return true;
+}
+
+fn onToolKept(userdata: ?*anyopaque) callconv(.c) void {
+    const self = cast(*Annotator, userdata.?);
+    self.window().annot_bar.setTool(self.tool);
+    self.syncBar();
+}
 
 pub fn setTool(self: *Annotator, tool: Tool) void {
     const w = self.window();
@@ -1442,6 +1464,9 @@ fn drawShapeDraft(self: *Annotator, snapshot: draw.Snapshot, page_index: usize, 
 /// Handle a press before the window does; true if consumed
 pub fn preClick(self: *Annotator, button: c.guint, x: f64, y: f64) bool {
     if (self.inline_text.contains(x, y)) return true;
+    // A click outside the text being typed finishes it, but only asks if it would add a
+    // font whole
+    if (self.askWholeFont(.finish)) return true;
     // A click outside the field commits it and continues
     if (self.field_editor.contains(x, y)) return true;
     self.finishField();
@@ -2428,6 +2453,7 @@ fn onPlaceInlineText(userdata: ?*anyopaque, _: *c.GtkWidget) void {
 /// Esc or Ctrl+Enter: commit and select the text, whatever the tool
 fn onInlineTextDone(userdata: ?*anyopaque) void {
     const self: *Annotator = cast(*Annotator, userdata orelse return);
+    if (self.askWholeFont(.finish)) return;
     self.select(self.commitInlineText());
 }
 
@@ -2438,16 +2464,18 @@ pub fn finishInlineText(self: *Annotator) void {
 /// Add, update or (when emptied) delete the FreeText annotation; returns it if it remains
 fn commitInlineText(self: *Annotator) ?AnnotRef {
     const w = self.window();
+    // Any question about it is moot: it's committed as is
+    self.whole_font_then = null;
     const done = self.inline_text.finish(w.allocator) orelse return null;
-    if (done.target.replaces != null) {
-        self.commitLineEdit(done);
-        return null;
-    }
     defer done.deinit(w.allocator);
     defer self.updateUndoRedoState();
     defer self.syncBar();
-    const doc = w.doc orelse return null;
     const t = done.target;
+    if (t.replaces != null) {
+        self.commitLineEdit(done);
+        return null;
+    }
+    const doc = w.doc orelse return null;
     const editing = t.obj_num != 0;
     if (editing) doc.setHiddenAnnot(null);
     if (t.page_index >= w.layout.page_sizes_pt.len) return null;
@@ -2480,62 +2508,71 @@ fn commitInlineText(self: *Annotator) ?AnnotRef {
 }
 
 /// Replace the retyped line's text in the page, or remove it when emptied; no-op if
-/// unchanged. Takes `done`. Leaves nothing selected, as the line is page text again.
-/// Asks first if it would add a font to the document whole.
+/// unchanged. Leaves nothing selected, as the line is page text again.
 fn commitLineEdit(self: *Annotator, done: InlineText.Committed) void {
     const w = self.window();
     Canvas.queueDraw(w.canvas);
-    const doc = if (done.modified) w.doc else null;
-    const whole = if (doc) |d| d.retypeWholeFont(done.retype()) catch null else null;
-    const font = whole orelse {
-        if (doc) |d| self.retypeLine(d, done);
-        done.deinit(w.allocator);
-        return;
-    };
-    const pending = w.allocator.create(PendingRetype) catch {
-        done.deinit(w.allocator);
-        return;
-    };
-    pending.* = .{ .annotator = self, .allocator = w.allocator, .doc = doc.?, .done = done };
-    const size = c.g_format_size(font.bytes);
-    defer c.g_free(size);
-    var body_buf: [512]u8 = undefined;
-    // Translators: %.*s is a font's family, %s a size such as "15.2 MB"
-    const body = i18n.print(&body_buf, tr("“%.*s” can't be reduced to the letters used, so the whole font is added to the document, about %s."), .{ @as(c_int, @intCast(@min(font.family.len, 256))), font.family.ptr, size });
-    dialogs.confirm(cast(*c.GtkWidget, w.window), tr("Add Whole Font?"), body.ptr, tr("_Add Font"), PendingRetype, pending, PendingRetype.apply, PendingRetype.drop);
-}
-
-fn retypeLine(self: *Annotator, doc: *Document, done: InlineText.Committed) void {
-    const w = self.window();
-    defer self.updateUndoRedoState();
-    defer self.syncBar();
-    const t = done.target;
-    const fit = doc.replaceText(t.page_index, t.replaces.?.band, done.retype()) catch {
+    if (!done.modified) return;
+    const doc = w.doc orelse return;
+    const fit = doc.replaceText(done.target.page_index, done.target.replaces.?.band, done.retype()) catch {
         w.showDocError(tr("Couldn't edit the text"));
         return;
     };
     if (fit == .overflows) w.showToast(tr("The text no longer fits on the page"));
 }
 
-/// A line edit waiting for the user to agree to add a font whole
-const PendingRetype = struct {
-    annotator: *Annotator,
-    allocator: Allocator,
-    /// The document it edits, unless another is open by then
-    doc: *Document,
-    done: InlineText.Committed,
-
-    fn apply(self: *PendingRetype) void {
-        const a = self.annotator;
-        if (a.window().doc == self.doc) a.retypeLine(self.doc, self.done);
-        self.drop();
-    }
-
-    fn drop(self: *PendingRetype) void {
-        self.done.deinit(self.allocator);
-        self.allocator.destroy(self);
-    }
+/// What a commit the user asked for goes on to do once the text is in
+pub const AfterWholeFont = union(enum) {
+    finish,
+    tool: Tool,
+    save,
+    save_as,
 };
+
+/// If the line being retyped would add an installed font to the document whole, ask
+/// first, the editor kept open: Add Font commits it and goes on with `then`, Cancel goes
+/// back to the editor to pick another font. True while asking, when the caller stops.
+/// Commits that can't wait don't ask, and add the font.
+pub fn askWholeFont(self: *Annotator, then: AfterWholeFont) bool {
+    if (self.whole_font_then != null) return true;
+    if (!self.inline_text.isActive() or self.inline_text.target.replaces == null) return false;
+    const w = self.window();
+    const doc = w.doc orelse return false;
+    const done = self.inline_text.peek(w.allocator) orelse return false;
+    defer done.deinit(w.allocator);
+    if (!done.modified) return false;
+    const font = (doc.retypeWholeFont(done.retype()) catch null) orelse return false;
+    const size = c.g_format_size(font.bytes);
+    defer c.g_free(size);
+    var body_buf: [512]u8 = undefined;
+    // Translators: %.*s is a font's family, %s a size such as "15.2 MB"
+    const body = i18n.print(&body_buf, tr("“%.*s” can't be reduced to the letters used, so the whole font is added to the document, about %s."), .{ @as(c_int, @intCast(@min(font.family.len, 256))), font.family.ptr, size });
+    self.whole_font_then = then;
+    dialogs.confirm(cast(*c.GtkWidget, w.window), tr("Add Whole Font?"), body.ptr, tr("_Add Font"), Annotator, self, onAddWholeFont, onKeepEditing);
+    return true;
+}
+
+fn onAddWholeFont(self: *Annotator) void {
+    const then = self.whole_font_then orelse return;
+    self.whole_font_then = null;
+    if (!self.inline_text.isActive()) return;
+    // Committed first, so what follows doesn't ask again
+    self.select(self.commitInlineText());
+    const w = self.window();
+    switch (then) {
+        .finish => {},
+        .tool => |tool| self.setTool(tool),
+        .save => w.tab.session.save(),
+        .save_as => w.tab.session.saveAs(),
+    }
+}
+
+/// Back to the editor, its text, styles, selection and history as they were
+fn onKeepEditing(self: *Annotator) void {
+    if (self.whole_font_then == null) return;
+    self.whole_font_then = null;
+    self.inline_text.grabFocus();
+}
 
 /// Edit `ref`'s text: in place for FreeText, in a popover for a note
 pub fn editAnnot(self: *Annotator, ref: AnnotRef) void {

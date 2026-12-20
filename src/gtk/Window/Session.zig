@@ -344,6 +344,7 @@ pub fn prepareSave(self: *Session) ?*Document {
 
 pub fn save(self: *Session) void {
     const w = self.window();
+    if (self.shown() and w.annotator.askWholeFont(.save)) return;
     const doc = self.prepareSave() orelse return;
     if (!doc.hasUnsavedChanges()) {
         self.setDirty(false);
@@ -384,6 +385,7 @@ pub fn save(self: *Session) void {
 
 pub fn saveAs(self: *Session) void {
     const w = self.window();
+    if (self.shown() and w.annotator.askWholeFont(.save_as)) return;
     _ = self.prepareSave() orelse return;
     var name_buf: [256]u8 = undefined;
     const name_z: [:0]const u8 = if (self.path) |p|
