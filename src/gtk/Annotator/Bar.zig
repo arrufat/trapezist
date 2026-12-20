@@ -108,8 +108,10 @@ text_family: *c.GtkDropDown,
 family_lists: [3]*c.GtkStringList,
 /// The document's families, which the second list names; the annotator's
 doc_families: []const fonts.DocFamily = &.{},
-/// Installed families listed
-installed_count: usize = 0,
+/// Installed families listed, which the third list names, sorted by name
+installed: []const installed_fonts.Family = &.{},
+/// The options shown are page text's
+shows_text: bool = false,
 /// Bold, italic, underline and strikethrough, in `InlineText.Decoration` order
 decoration_btns: [decoration_specs.len]*c.GtkWidget,
 highlight_btn: *c.GtkWidget,
@@ -549,6 +551,7 @@ pub fn showOptions(self: *Bar, kind: Tool) void {
 
 /// `text`: page text being retyped, with options of its own
 fn showOptionsFor(self: *Bar, kind: Tool, text: bool) void {
+    self.shows_text = text;
     self.has_options = switch (kind) {
         .select, .select_area, .edit_text, .image => false,
         // Only the kind of field to add; a selected field has no options here
@@ -577,7 +580,7 @@ fn showOptionsFor(self: *Bar, kind: Tool, text: bool) void {
 
 /// Show the options of page text being retyped, as `look`
 pub fn showTextLook(self: *Bar, look: InlineText.Look) void {
-    self.showOptionsFor(.freetext, true);
+    if (!self.shows_text) self.showOptionsFor(.freetext, true);
     self.updating = true;
     defer self.updating = false;
     c.gtk_drop_down_set_selected(self.text_family, self.familyPosition(look.family));
@@ -605,12 +608,12 @@ pub fn setFamilies(self: *Bar, document: []const fonts.DocFamily, installed: []c
         for (own, document) |*n, f| n.* = f.name;
         setStrings(self.family_lists[1], own) catch {};
     } else |_| {}
-    if (installed.len == self.installed_count) return;
+    if (installed.len == self.installed.len) return;
     const names = a.alloc([:0]const u8, installed.len) catch return;
     defer a.free(names);
     for (names, installed) |*n, f| n.* = f.name;
     setStrings(self.family_lists[2], names) catch return;
-    self.installed_count = installed.len;
+    self.installed = installed;
 }
 
 fn setStrings(list: *c.GtkStringList, strings: []const [:0]const u8) !void {
@@ -630,17 +633,15 @@ fn familyPosition(self: *const Bar, family: InlineText.Family) c.guint {
         .standard => |f| return @backingInt(f),
         .document => |id| return if (fonts.docFamilyOf(self.doc_families, id)) |i| n_standard + @as(c.guint, @intCast(i)) else c.GTK_INVALID_LIST_POSITION,
         .named => |name| {
-            var offset: c.guint = n_standard;
-            for (self.family_lists[1..]) |list| {
-                const model = ui.cast(*c.GListModel, list);
-                const n = c.g_list_model_get_n_items(model);
-                for (0..n) |i| {
-                    const s = c.gtk_string_list_get_string(list, @intCast(i)) orelse continue;
-                    if (std.ascii.eqlIgnoreCase(std.mem.span(s), name)) return offset + @as(c.guint, @intCast(i));
-                }
-                offset += n;
+            for (self.doc_families, 0..) |f, i| {
+                if (std.ascii.eqlIgnoreCase(f.name, name)) return n_standard + @as(c.guint, @intCast(i));
             }
-            return c.GTK_INVALID_LIST_POSITION;
+            const i = std.sort.binarySearch(installed_fonts.Family, self.installed, name, struct {
+                fn order(key: []const u8, f: installed_fonts.Family) std.math.Order {
+                    return std.ascii.orderIgnoreCase(key, f.name);
+                }
+            }.order) orelse return c.GTK_INVALID_LIST_POSITION;
+            return n_standard + @as(c.guint, @intCast(self.doc_families.len + i));
         },
     }
 }
@@ -945,9 +946,11 @@ fn setFamilyHeaders(self: *Bar) void {
     c.g_object_unref(headers);
 }
 
-/// Which of `family_lists` `item` is in
-fn familyListOf(self: *const Bar, item: ?*anyopaque) ?usize {
-    for (self.family_lists, 0..) |list, l| {
+/// Which of `family_lists` `item` is in: the installed one unless one of the short ones
+/// before it. Not by its position, which counts only the families a search shows.
+fn familyListOf(self: *const Bar, item: ?*anyopaque) usize {
+    if (item == null) return 0;
+    for (self.family_lists[0..2], 0..) |list, l| {
         const model = ui.cast(*c.GListModel, list);
         for (0..c.g_list_model_get_n_items(model)) |i| {
             const obj = c.g_list_model_get_item(model, @intCast(i));
@@ -955,7 +958,7 @@ fn familyListOf(self: *const Bar, item: ?*anyopaque) ?usize {
             if (obj == item) return l;
         }
     }
-    return null;
+    return 2;
 }
 
 fn onHeaderSetup(_: *c.GtkSignalListItemFactory, object: *c.GObject, _: ?*anyopaque) callconv(.c) void {
@@ -973,7 +976,7 @@ fn onHeaderBind(_: *c.GtkSignalListItemFactory, object: *c.GObject, data: ?*anyo
     const header = ui.cast(*c.GtkListHeader, object);
     const label = c.gtk_list_header_get_child(header) orelse return;
     // The standard families go unheaded
-    const title: ?[*:0]const u8 = switch (self.familyListOf(c.gtk_list_header_get_item(header)) orelse 0) {
+    const title: ?[*:0]const u8 = switch (self.familyListOf(c.gtk_list_header_get_item(header))) {
         1 => tr("In this document"),
         2 => tr("Installed"),
         else => null,
