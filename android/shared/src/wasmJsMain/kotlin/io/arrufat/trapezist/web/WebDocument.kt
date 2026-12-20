@@ -396,13 +396,13 @@ internal class WebDocument private constructor(
         spacing: Float,
         styles: List<StyleRun>,
     ): Boolean {
-        fun flag(b: Boolean?) = when (b) { null -> -1; true -> 1; false -> 0 }
         val runs = JsArray<JsAny?>()
         styles.forEachIndexed { i, r ->
             runs[i] = styleRunObj(
                 r.start, r.length, r.family?.ordinal ?: -1, r.familyName, (r.size ?: 0f).toDouble(),
                 r.color?.let { floats(channels(it)) }, r.highlight?.let { floats(channels(it)) },
-                flag(r.bold), flag(r.italic), flag(r.underline), flag(r.strikethrough), r.documentFont ?: 0,
+                r.bold?.toJsBoolean(), r.italic?.toJsBoolean(), r.underline?.toJsBoolean(), r.strikethrough?.toJsBoolean(),
+                r.documentFont ?: 0,
             )
         }
         return (js.invoke(
@@ -894,7 +894,7 @@ private fun choiceOptionObj(label: String, exportValue: String): JsAny = js("({ 
 
 private fun textWrapObj(left: Float, right: Float, pitch: Float, alignment: Int): JsAny = js("({ left, right, pitch, alignment })")
 
-/** A run as core.js takes it: flags -1 kept; highlight null for none */
+/** A run as core.js takes it: flags null kept; highlight null for none */
 private fun styleRunObj(
     start: Int,
     length: Int,
@@ -903,12 +903,12 @@ private fun styleRunObj(
     size: Double,
     rgb: JsAny?,
     highlight: JsAny?,
-    bold: Int,
-    italic: Int,
-    underline: Int,
-    strikethrough: Int,
+    bold: JsBoolean?,
+    italic: JsBoolean?,
+    underline: JsBoolean?,
+    strikethrough: JsBoolean?,
     documentFont: Int,
-): JsAny = js("({ start, length, family, familyName, size, rgb, highlight, bold: bold < 0 ? null : bold == 1, italic: italic < 0 ? null : italic == 1, underline: underline < 0 ? null : underline == 1, strikethrough: strikethrough < 0 ? null : strikethrough == 1, documentFont })")
+): JsAny = js("({ start, length, family, familyName, size, rgb, highlight, bold, italic, underline, strikethrough, documentFont })")
 
 private fun fieldPropsObj(
     name: String,
