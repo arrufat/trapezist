@@ -1719,6 +1719,16 @@ test "retyped text aligned, spaced, and listed with a hanging indent" {
     try std.testing.expect(wrapped.origin.x > 76 and wrapped.origin.x < 84);
     // Lines two ems of 12 points apart
     try std.testing.expectApproxEqAbs(@as(f32, 24), wrapped.origin.y - first.origin.y, 0.5);
+
+    // Read back as items, one paragraph each, at the usual spacing
+    try doc.replaceText(0, first.band(), .{
+        .text = "\u{2022} one two three four five six seven\n\u{2022} eight",
+        .origin = first.origin,
+        .wrap = .{ .left = 72, .right = 160, .pitch = 14, .alignment = .left },
+    });
+    const items = doc.paragraphAt(alloc, 0, 74, 88) orelse return error.TestUnexpectedResult;
+    defer items.deinit(alloc);
+    try std.testing.expectEqualStrings("\u{2022} one two three four five six seven\n\u{2022} eight", items.text);
 }
 
 test "selected words are retyped in an installed family, where there are any" {

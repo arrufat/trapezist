@@ -2248,15 +2248,29 @@ fn joinLines(allocator: Allocator, chars: []const Edit.LineChar) Allocator.Error
     for (chars, 0..) |ch, i| {
         if (prev) |p| if (ch.line != chars[p].line) {
             const c = chars[p].char;
-            const soft = c == 0xAD;
-            const hyphen = c == '-' and p > 0 and isLetter(chars[p - 1].char) and isLetter(ch.char) and !(ch.char < 128 and std.ascii.isUpper(@intCast(ch.char)));
-            if (soft or hyphen) {
-                text.items.len -= std.unicode.utf8CodepointSequenceLength(c) catch 1;
-                at[p] = null;
-                count -= 1;
-            } else if (!FontMap.isSpace(c)) {
-                try text.append(allocator, ' ');
+            // A list item starts a paragraph of its own
+            var head: [8]u21 = undefined;
+            var n_head: usize = 0;
+            while (n_head < head.len and i + n_head < chars.len and chars[i + n_head].line == ch.line) : (n_head += 1) head[n_head] = chars[i + n_head].char;
+            if (Edit.listMarker(head[0..n_head]) != null) {
+                if (FontMap.isSpace(c)) {
+                    text.items.len -= std.unicode.utf8CodepointSequenceLength(c) catch 1;
+                    at[p] = null;
+                    count -= 1;
+                }
+                try text.append(allocator, '\n');
                 count += 1;
+            } else {
+                const soft = c == 0xAD;
+                const hyphen = c == '-' and p > 0 and isLetter(chars[p - 1].char) and isLetter(ch.char) and !(ch.char < 128 and std.ascii.isUpper(@intCast(ch.char)));
+                if (soft or hyphen) {
+                    text.items.len -= std.unicode.utf8CodepointSequenceLength(c) catch 1;
+                    at[p] = null;
+                    count -= 1;
+                } else if (!FontMap.isSpace(c)) {
+                    try text.append(allocator, ' ');
+                    count += 1;
+                }
             }
         };
         var buf: [4]u8 = undefined;
