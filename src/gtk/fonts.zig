@@ -148,3 +148,21 @@ pub fn editorFamilies(allocator: Allocator, io: std.Io, run: Document.LineFont) 
     list.appendSlice(allocator, standardFamilies(run.family)) catch return null;
     return list.toOwnedSliceSentinel(allocator, 0) catch null;
 }
+
+/// The installed families, sorted by name: read the first time, which takes a moment
+pub fn installedFamilies(io: std.Io) []const core.installed_fonts.Family {
+    return core.installed_fonts.families(io);
+}
+
+var reading_installed = std.atomic.Value(bool).init(false);
+
+/// Read the installed families in the background, if not yet, so the font choice has
+/// them at once
+pub fn readInstalledFamilies(io: std.Io) void {
+    if (reading_installed.swap(true, .acq_rel)) return;
+    ui.spawn(io, readInstalled, .{io}) catch {};
+}
+
+fn readInstalled(io: std.Io) void {
+    _ = core.installed_fonts.families(io);
+}

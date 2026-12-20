@@ -10,6 +10,8 @@ const ui = @import("../ui.zig");
 const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
 const MarkupPicker = @import("MarkupPicker.zig");
+const InlineText = @import("InlineText.zig");
+const installed_fonts = @import("core").installed_fonts;
 const Document = @import("core").Document;
 const FreeTextFont = Document.FreeTextFont;
 const Bar = @This();
@@ -40,6 +42,15 @@ pub const Event = union(enum) {
     shape: Document.Shape,
     field: Document.FieldKind,
     font: struct { family: FreeTextFont, size: f32 },
+    /// Page text being retyped: its selected words, or all; names valid during the call only
+    text_family: InlineText.Family,
+    /// Its selected words, or the words typed next
+    decoration: struct { d: InlineText.Decoration, on: bool },
+    /// Null for none
+    highlight: ?[3]f32,
+    alignment: Document.Wrap.Alignment,
+    spacing: f32,
+    list: Document.ListKind,
     stroke_width: f32,
     /// Valid during the call only
     overlay_text: [:0]const u8,
@@ -91,6 +102,28 @@ font_box: *c.GtkWidget,
 font_family: *c.GtkDropDown,
 font_size: *c.GtkSpinButton,
 width_spin: *c.GtkSpinButton,
+/// Page text's family: the standard ones, its own, then the installed ones, a list each
+text_family: *c.GtkDropDown,
+family_lists: [3]*c.GtkStringList,
+/// Installed families listed
+installed_count: usize = 0,
+/// Bold, italic, underline and strikethrough, in `InlineText.Decoration` order
+decoration_btns: [decoration_specs.len]*c.GtkWidget,
+highlight_btn: *c.GtkWidget,
+/// In `MarkupPicker.colors` order
+highlight_swatches: [MarkupPicker.colors.len]*c.GtkWidget,
+/// The selected words' background, for the ring around its swatch
+highlight: ?[3]f32 = null,
+align_group: *c.AdwToggleGroup,
+spacing_drop: *c.GtkDropDown,
+spacing_list: *c.GtkStringList,
+/// The values `spacing_list` lists: the presets, and the text's own
+spacing_values: [spacing_presets.len + 1]f32 = undefined,
+spacing_count: usize = 0,
+/// Bulleted and numbered, in `Document.ListKind` order after none
+list_btns: [list_specs.len]*c.GtkWidget,
+/// Shown only for page text being retyped
+text_widgets: [5]*c.GtkWidget,
 apply_btn: *c.GtkWidget,
 /// Redact only: text drawn on the areas once applied
 overlay_entry: *c.GtkWidget,
@@ -141,6 +174,31 @@ const field_specs = [_]ToggleSpec{
     .{ "field-dropdown-symbolic", i18n.mark("Drop-Down List") },
     .{ "field-signature-symbolic", i18n.mark("Signature Field") },
 };
+
+/// In `InlineText.Decoration` order
+const decoration_specs = [_]ToggleSpec{
+    .{ "format-text-bold-symbolic", i18n.mark("Bold") },
+    .{ "format-text-italic-symbolic", i18n.mark("Italic") },
+    .{ "format-text-underline-symbolic", i18n.mark("Underline") },
+    .{ "format-text-strikethrough-symbolic", i18n.mark("Strikethrough") },
+};
+
+/// In `Document.Wrap.Alignment` order
+const align_specs = [_]ToggleSpec{
+    .{ "format-justify-left-symbolic", i18n.mark("Align Left") },
+    .{ "format-justify-center-symbolic", i18n.mark("Center") },
+    .{ "format-justify-right-symbolic", i18n.mark("Align Right") },
+    .{ "format-justify-fill-symbolic", i18n.mark("Justify") },
+};
+
+/// Bulleted, then numbered, as in `Document.ListKind`
+const list_specs = [_]ToggleSpec{
+    .{ "view-list-bullet-symbolic", i18n.mark("Bulleted List") },
+    .{ "view-list-ordered-symbolic", i18n.mark("Numbered List") },
+};
+
+/// Line spacings offered, in ems
+const spacing_presets = [_]f32{ 1.0, 1.15, 1.5, 2.0 };
 
 /// In `Document.Markup` order
 const markup_specs = blk: {
@@ -225,11 +283,57 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     const font_family = c.gtk_drop_down_new_from_strings(@ptrCast(&family_names));
     c.gtk_widget_set_tooltip_text(font_family, tr("Font"));
     c.gtk_box_append(ui.cast(*c.GtkBox, font_box), font_family);
+    const text_family = familyDropDown();
+    c.gtk_box_append(ui.cast(*c.GtkBox, font_box), text_family.widget);
     const font_size = c.gtk_spin_button_new_with_range(6.0, 300.0, 1.0);
     c.gtk_spin_button_set_value(ui.cast(*c.GtkSpinButton, font_size), 12.0);
     c.gtk_widget_set_tooltip_text(font_size, tr("Font Size"));
     c.gtk_box_append(ui.cast(*c.GtkBox, font_box), font_size);
     c.adw_wrap_box_append(options, font_box);
+
+    // For page text being retyped
+    const decoration_box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
+    c.gtk_widget_add_css_class(decoration_box, "linked");
+    var decoration_btns: [decoration_specs.len]*c.GtkWidget = undefined;
+    for (&decoration_btns, decoration_specs) |*btn, spec| {
+        btn.* = ui.iconToggle(spec[0], tr(spec[1]));
+        c.gtk_box_append(ui.cast(*c.GtkBox, decoration_box), btn.*);
+    }
+    c.adw_wrap_box_append(options, decoration_box);
+
+    const highlight_btn = c.gtk_menu_button_new();
+    c.gtk_menu_button_set_icon_name(ui.cast(*c.GtkMenuButton, highlight_btn), "marker-symbolic");
+    c.gtk_widget_set_tooltip_text(highlight_btn, tr("Highlight"));
+    const highlight_box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
+    const none_btn = c.gtk_button_new_with_label(tr("None"));
+    c.gtk_widget_add_css_class(none_btn, "flat");
+    c.gtk_box_append(ui.cast(*c.GtkBox, highlight_box), none_btn);
+    var highlight_swatches: [MarkupPicker.colors.len]*c.GtkWidget = undefined;
+    for (&highlight_swatches) |*slot| {
+        slot.* = MarkupPicker.swatch(22);
+        c.gtk_box_append(ui.cast(*c.GtkBox, highlight_box), c.gtk_widget_get_parent(slot.*));
+    }
+    const highlight_popover = c.gtk_popover_new();
+    c.gtk_popover_set_child(ui.cast(*c.GtkPopover, highlight_popover), highlight_box);
+    c.gtk_menu_button_set_popover(ui.cast(*c.GtkMenuButton, highlight_btn), highlight_popover);
+    c.adw_wrap_box_append(options, highlight_btn);
+
+    const align_group = toggleGroup(&align_specs);
+    c.adw_wrap_box_append(options, ui.cast(*c.GtkWidget, align_group));
+
+    const spacing_list = c.gtk_string_list_new(null).?;
+    const spacing_drop = c.gtk_drop_down_new(ui.cast(*c.GListModel, spacing_list), null);
+    c.gtk_widget_set_tooltip_text(spacing_drop, tr("Line Spacing"));
+    c.adw_wrap_box_append(options, spacing_drop);
+
+    const list_box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
+    c.gtk_widget_add_css_class(list_box, "linked");
+    var list_btns: [list_specs.len]*c.GtkWidget = undefined;
+    for (&list_btns, list_specs) |*btn, spec| {
+        btn.* = ui.iconToggle(spec[0], tr(spec[1]));
+        c.gtk_box_append(ui.cast(*c.GtkBox, list_box), btn.*);
+    }
+    c.adw_wrap_box_append(options, list_box);
 
     const width_spin = c.gtk_spin_button_new_with_range(0.5, 12.0, 0.5);
     c.gtk_spin_button_set_value(ui.cast(*c.GtkSpinButton, width_spin), 2.0);
@@ -298,6 +402,16 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
         .font_family = ui.cast(*c.GtkDropDown, font_family),
         .font_size = ui.cast(*c.GtkSpinButton, font_size),
         .width_spin = ui.cast(*c.GtkSpinButton, width_spin),
+        .text_family = ui.cast(*c.GtkDropDown, text_family.widget),
+        .family_lists = text_family.lists,
+        .decoration_btns = decoration_btns,
+        .highlight_btn = highlight_btn,
+        .highlight_swatches = highlight_swatches,
+        .align_group = align_group,
+        .spacing_drop = ui.cast(*c.GtkDropDown, spacing_drop),
+        .spacing_list = spacing_list,
+        .list_btns = list_btns,
+        .text_widgets = .{ decoration_box, highlight_btn, ui.cast(*c.GtkWidget, align_group), spacing_drop, list_box },
         .apply_btn = apply_btn,
         .overlay_entry = overlay_entry,
         .repeat_btn = repeat_btn,
@@ -310,6 +424,7 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     };
     self.showOptions(.select);
     self.setNarrow(false);
+    self.setFamilyHeaders();
 
     for (tool_btns) |btn| ui.connect(btn, "toggled", &onToolToggled, self);
     ui.connect(color_btn, "notify::rgba", &onColorNotify, self);
@@ -323,6 +438,16 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     ui.connect(font_family, "notify::selected", &onFontNotify, self);
     ui.connect(font_size, "value-changed", &onFontSizeChanged, self);
     ui.connect(width_spin, "value-changed", &onStrokeWidthChanged, self);
+    ui.connect(text_family.widget, "notify::selected", &onTextFamilyNotify, self);
+    for (decoration_btns) |btn| ui.connect(btn, "toggled", &onDecorationToggled, self);
+    ui.connect(none_btn, "clicked", &onHighlightNone, self);
+    for (highlight_swatches) |dot| {
+        c.gtk_drawing_area_set_draw_func(ui.cast(*c.GtkDrawingArea, dot), &drawHighlightSwatch, self, null);
+        ui.connect(c.gtk_widget_get_parent(dot).?, "clicked", &onHighlightClicked, self);
+    }
+    ui.connect(align_group, "notify::active", &onAlignNotify, self);
+    ui.connect(spacing_drop, "notify::selected", &onSpacingNotify, self);
+    for (list_btns) |btn| ui.connect(btn, "toggled", &onListToggled, self);
     ui.connect(overlay_entry, "changed", &onOverlayChanged, self);
     ui.connect(repeat_btn, "toggled", &onRepeatToggled, self);
     ui.connect(apply_btn, "clicked", &buttonHandler(.apply_redactions), self);
@@ -416,6 +541,11 @@ pub fn setTool(self: *Bar, tool: Tool) void {
 
 /// Show the options for `kind` without changing the tool, e.g. for a selected annotation
 pub fn showOptions(self: *Bar, kind: Tool) void {
+    self.showOptionsFor(kind, false);
+}
+
+/// `text`: page text being retyped, with options of its own
+fn showOptionsFor(self: *Bar, kind: Tool, text: bool) void {
     self.has_options = switch (kind) {
         .select, .select_area, .edit_text, .image => false,
         // Only the kind of field to add; a selected field has no options here
@@ -431,12 +561,112 @@ pub fn showOptions(self: *Bar, kind: Tool) void {
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.shape_group), @intFromBool(kind == .shape and shapes_tool));
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.field_group), @intFromBool(kind == .form_field and self.activeTool() == .form_field));
     c.gtk_widget_set_visible(self.font_box, @intFromBool(kind == .freetext));
+    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.font_family), @intFromBool(!text));
+    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.text_family), @intFromBool(text));
+    for (self.text_widgets) |w| c.gtk_widget_set_visible(w, @intFromBool(text));
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.width_spin), @intFromBool(kind == .ink or kind == .shape));
     c.gtk_widget_set_visible(self.apply_btn, @intFromBool(kind == .redact));
     c.gtk_widget_set_visible(self.overlay_entry, @intFromBool(kind == .redact));
     c.gtk_widget_set_visible(self.repeat_btn, @intFromBool(kind == .redact));
     c.gtk_widget_set_visible(self.change_image_btn, 0);
     self.sync();
+}
+
+/// Show the options of page text being retyped, as `look`
+pub fn showTextLook(self: *Bar, look: InlineText.Look) void {
+    self.showOptionsFor(.freetext, true);
+    self.updating = true;
+    defer self.updating = false;
+    c.gtk_drop_down_set_selected(self.text_family, self.familyPosition(look.family));
+    for (self.decoration_btns, std.enums.values(InlineText.Decoration)) |btn, d| {
+        c.gtk_toggle_button_set_active(ui.cast(*c.GtkToggleButton, btn), @intFromBool(look.decorated(d)));
+    }
+    self.highlight = look.highlight;
+    for (self.highlight_swatches) |dot| c.gtk_widget_queue_draw(dot);
+    c.adw_toggle_group_set_active(self.align_group, @intFromEnum(look.alignment));
+    self.showSpacing(look.spacing);
+    for (self.list_btns, [_]Document.ListKind{ .bullet, .numbered }) |btn, kind| {
+        c.gtk_toggle_button_set_active(ui.cast(*c.GtkToggleButton, btn), @intFromBool(look.list == kind));
+    }
+}
+
+/// List the page text's own families, then the installed ones
+pub fn setFamilies(self: *Bar, own: []const [:0]const u8, installed: []const installed_fonts.Family) void {
+    self.updating = true;
+    defer self.updating = false;
+    const a = std.heap.c_allocator;
+    setStrings(self.family_lists[1], own) catch {};
+    if (installed.len == self.installed_count) return;
+    const names = a.alloc([:0]const u8, installed.len) catch return;
+    defer a.free(names);
+    for (names, installed) |*n, f| n.* = f.name;
+    setStrings(self.family_lists[2], names) catch return;
+    self.installed_count = installed.len;
+}
+
+fn setStrings(list: *c.GtkStringList, strings: []const [:0]const u8) !void {
+    const a = std.heap.c_allocator;
+    const strv = try a.alloc(?[*:0]const u8, strings.len + 1);
+    defer a.free(strv);
+    for (strv[0..strings.len], strings) |*p, s| p.* = s.ptr;
+    strv[strings.len] = null;
+    const model = ui.cast(*c.GListModel, list);
+    c.gtk_string_list_splice(list, 0, c.g_list_model_get_n_items(model), @ptrCast(strv.ptr));
+}
+
+/// Where `family` is in the font choice; the standard ones first, then the text's own
+fn familyPosition(self: *const Bar, family: InlineText.Family) c.guint {
+    switch (family) {
+        .standard => |f| return @intFromEnum(f),
+        .named => |name| {
+            var offset: c.guint = c.g_list_model_get_n_items(ui.cast(*c.GListModel, self.family_lists[0]));
+            for (self.family_lists[1..]) |list| {
+                const model = ui.cast(*c.GListModel, list);
+                const n = c.g_list_model_get_n_items(model);
+                for (0..n) |i| {
+                    const s = c.gtk_string_list_get_string(list, @intCast(i)) orelse continue;
+                    if (std.ascii.eqlIgnoreCase(std.mem.span(s), name)) return offset + @as(c.guint, @intCast(i));
+                }
+                offset += n;
+            }
+            return c.GTK_INVALID_LIST_POSITION;
+        },
+    }
+}
+
+/// Select `spacing`, listing it if no preset is it
+fn showSpacing(self: *Bar, spacing: f32) void {
+    var values: [spacing_presets.len + 1]f32 = undefined;
+    @memcpy(values[0..spacing_presets.len], &spacing_presets);
+    var count: usize = spacing_presets.len;
+    const preset = for (spacing_presets) |p| {
+        if (@abs(p - spacing) < 0.005) break true;
+    } else false;
+    if (!preset) {
+        // In order
+        var i: usize = count;
+        while (i > 0 and values[i - 1] > spacing) : (i -= 1) values[i] = values[i - 1];
+        values[i] = spacing;
+        count += 1;
+    }
+    if (count != self.spacing_count or !std.mem.eql(f32, values[0..count], self.spacing_values[0..count])) {
+        var labels: [spacing_presets.len + 1][16]u8 = undefined;
+        var strings: [spacing_presets.len + 1][:0]const u8 = undefined;
+        for (values[0..count], 0..) |v, i| {
+            // One decimal at least, as "1.0"
+            const digits: usize = if (@abs(v * 10.0 - @round(v * 10.0)) < 0.001) 1 else 2;
+            strings[i] = (if (digits == 1)
+                std.fmt.bufPrintSentinel(&labels[i], "{d:.1}", .{v}, 0)
+            else
+                std.fmt.bufPrintSentinel(&labels[i], "{d:.2}", .{v}, 0)) catch "?";
+        }
+        setStrings(self.spacing_list, strings[0..count]) catch return;
+        self.spacing_values = values;
+        self.spacing_count = count;
+    }
+    for (self.spacing_values[0..self.spacing_count], 0..) |v, i| {
+        if (@abs(v - spacing) < 0.005) c.gtk_drop_down_set_selected(self.spacing_drop, @intCast(i));
+    }
 }
 
 /// Call after `showOptions`
@@ -613,6 +843,130 @@ fn onFontNotify(_: *c.GtkDropDown, _: ?*c.GParamSpec, data: ?*anyopaque) callcon
 fn onFontSizeChanged(spin: *c.GtkSpinButton, data: ?*anyopaque) callconv(.c) void {
     updateFontSizeStep(spin);
     ui.cast(*Bar, data.?).emitFont();
+}
+
+fn onTextFamilyNotify(drop: *c.GtkDropDown, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
+    const self = ui.cast(*Bar, data.?);
+    if (self.updating) return;
+    const item = c.gtk_drop_down_get_selected_item(drop) orelse return;
+    const string = c.gtk_string_object_get_string(ui.cast(*c.GtkStringObject, item)) orelse return;
+    // The standard families come first
+    const position = c.gtk_drop_down_get_selected(drop);
+    if (position < font_families.len) return self.emit(.{ .text_family = .{ .standard = @enumFromInt(position) } });
+    self.emit(.{ .text_family = .{ .named = std.mem.span(string) } });
+}
+
+fn onDecorationToggled(btn: *c.GtkToggleButton, data: ?*anyopaque) callconv(.c) void {
+    const self = ui.cast(*Bar, data.?);
+    const i = std.mem.findScalar(*c.GtkWidget, &self.decoration_btns, ui.cast(*c.GtkWidget, btn)) orelse return;
+    self.emit(.{ .decoration = .{ .d = @enumFromInt(i), .on = c.gtk_toggle_button_get_active(btn) != 0 } });
+}
+
+fn onHighlightNone(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
+    const self = ui.cast(*Bar, data.?);
+    c.gtk_menu_button_popdown(ui.cast(*c.GtkMenuButton, self.highlight_btn));
+    self.emit(.{ .highlight = null });
+}
+
+fn onHighlightClicked(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
+    const self = ui.cast(*Bar, data.?);
+    const dot = c.gtk_button_get_child(btn) orelse return;
+    const i = std.mem.findScalar(*c.GtkWidget, &self.highlight_swatches, dot) orelse return;
+    c.gtk_menu_button_popdown(ui.cast(*c.GtkMenuButton, self.highlight_btn));
+    self.emit(.{ .highlight = MarkupPicker.colors[i] });
+}
+
+fn drawHighlightSwatch(area: ?*c.GtkDrawingArea, cr: ?*c.cairo_t, w: c_int, h: c_int, data: ?*anyopaque) callconv(.c) void {
+    const self = ui.cast(*Bar, data.?);
+    const i = std.mem.findScalar(*c.GtkWidget, &self.highlight_swatches, ui.cast(*c.GtkWidget, area.?)) orelse return;
+    const color = MarkupPicker.colors[i];
+    const current = if (self.highlight) |h_rgb| @abs(h_rgb[0] - color[0]) < 0.01 and @abs(h_rgb[1] - color[1]) < 0.01 and @abs(h_rgb[2] - color[2]) < 0.01 else false;
+    MarkupPicker.drawDot(area.?, cr, w, h, color, current);
+}
+
+fn onAlignNotify(group: *c.AdwToggleGroup, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
+    const index = c.adw_toggle_group_get_active(group);
+    if (index >= align_specs.len) return;
+    ui.cast(*Bar, data.?).emit(.{ .alignment = @enumFromInt(index) });
+}
+
+fn onSpacingNotify(drop: *c.GtkDropDown, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
+    const self = ui.cast(*Bar, data.?);
+    const i = c.gtk_drop_down_get_selected(drop);
+    if (i >= self.spacing_count) return;
+    self.emit(.{ .spacing = self.spacing_values[i] });
+}
+
+fn onListToggled(btn: *c.GtkToggleButton, data: ?*anyopaque) callconv(.c) void {
+    const self = ui.cast(*Bar, data.?);
+    const i = std.mem.findScalar(*c.GtkWidget, &self.list_btns, ui.cast(*c.GtkWidget, btn)) orelse return;
+    self.emit(.{ .list = if (i == 0) .bullet else .numbered });
+}
+
+/// The page text's family choice: searchable, in three lists, the text's own and the
+/// installed ones headed
+fn familyDropDown() struct { widget: *c.GtkWidget, lists: [3]*c.GtkStringList } {
+    var standard: [font_families.len + 1]?[*:0]const u8 = undefined;
+    for (standard[0..font_families.len], font_families) |*n, f| n.* = tr(f);
+    standard[font_families.len] = null;
+    const lists: [3]*c.GtkStringList = .{ c.gtk_string_list_new(@ptrCast(&standard)).?, c.gtk_string_list_new(null).?, c.gtk_string_list_new(null).? };
+    const store = c.g_list_store_new(c.gtk_string_list_get_type());
+    for (lists) |l| c.g_list_store_append(store, l);
+    for (lists) |l| c.g_object_unref(l);
+    const model = c.gtk_flatten_list_model_new(ui.cast(*c.GListModel, store));
+    const expression = c.gtk_property_expression_new(c.gtk_string_object_get_type(), null, "string");
+    const drop = c.gtk_drop_down_new(ui.cast(*c.GListModel, model), expression);
+    const dd = ui.cast(*c.GtkDropDown, drop);
+    c.gtk_drop_down_set_enable_search(dd, 1);
+    c.gtk_drop_down_set_search_match_mode(dd, c.GTK_STRING_FILTER_MATCH_MODE_SUBSTRING);
+    c.gtk_widget_set_tooltip_text(drop, tr("Font"));
+    return .{ .widget = drop, .lists = lists };
+}
+
+/// Head the text's own families and the installed ones
+fn setFamilyHeaders(self: *Bar) void {
+    const headers = c.gtk_signal_list_item_factory_new();
+    ui.connect(headers, "setup", &onHeaderSetup, null);
+    ui.connect(headers, "bind", &onHeaderBind, self);
+    c.gtk_drop_down_set_header_factory(self.text_family, headers);
+    c.g_object_unref(headers);
+}
+
+/// Which of `family_lists` `item` is in
+fn familyListOf(self: *const Bar, item: ?*anyopaque) ?usize {
+    for (self.family_lists, 0..) |list, l| {
+        const model = ui.cast(*c.GListModel, list);
+        for (0..c.g_list_model_get_n_items(model)) |i| {
+            const obj = c.g_list_model_get_item(model, @intCast(i));
+            defer c.g_object_unref(obj);
+            if (obj == item) return l;
+        }
+    }
+    return null;
+}
+
+fn onHeaderSetup(_: *c.GtkSignalListItemFactory, object: *c.GObject, _: ?*anyopaque) callconv(.c) void {
+    const label = c.gtk_label_new(null);
+    c.gtk_label_set_xalign(ui.cast(*c.GtkLabel, label), 0.0);
+    c.gtk_widget_add_css_class(label, "heading");
+    // In line with the families
+    c.gtk_widget_set_margin_start(label, 6);
+    c.gtk_widget_set_margin_top(label, 6);
+    c.gtk_list_header_set_child(ui.cast(*c.GtkListHeader, object), label);
+}
+
+fn onHeaderBind(_: *c.GtkSignalListItemFactory, object: *c.GObject, data: ?*anyopaque) callconv(.c) void {
+    const self = ui.cast(*Bar, data.?);
+    const header = ui.cast(*c.GtkListHeader, object);
+    const label = c.gtk_list_header_get_child(header) orelse return;
+    // The standard families go unheaded
+    const title: ?[*:0]const u8 = switch (self.familyListOf(c.gtk_list_header_get_item(header)) orelse 0) {
+        1 => tr("In this text"),
+        2 => tr("Installed"),
+        else => null,
+    };
+    c.gtk_widget_set_visible(label, @intFromBool(title != null));
+    if (title) |t| c.gtk_label_set_text(ui.cast(*c.GtkLabel, label), t);
 }
 
 fn onStrokeWidthChanged(spin: *c.GtkSpinButton, data: ?*anyopaque) callconv(.c) void {

@@ -267,6 +267,8 @@ pub fn setTool(self: *Annotator, tool: Tool) void {
     if (tool != self.tool) self.commitInk();
     self.tool = tool;
     self.radio_join = null;
+    // For the font choice of the text it edits
+    if (tool == .edit_text) fonts.readInstalledFamilies(w.io);
     if (tool != .select) self.selected = null;
     w.annot_bar.setTool(tool);
     self.syncBar();
@@ -332,6 +334,12 @@ pub fn syncBar(self: *Annotator) void {
         const t = self.inline_text.target;
         // Recognized text stays unseen, so it has no look to change
         if (t.replaces) |r| if (r.recognized) return bar.showOptions(.edit_text);
+        if (self.inline_text.look()) |look| {
+            bar.showTextLook(look);
+            bar.setColor(look.color);
+            bar.setFont(t.font, @round(look.size * 2.0) / 2.0);
+            return;
+        }
         bar.showOptions(.freetext);
         bar.setFont(t.font, t.font_size);
         bar.setColor(t.color);
@@ -412,6 +420,7 @@ fn stylesNext(self: *Annotator) bool {
 
 pub fn setColor(self: *Annotator, rgb: [3]f32) void {
     defer self.refocusAfterToolbar();
+    if (self.inline_text.isRich()) return self.restyleWords(InlineText.setColor, .{rgb});
     if (self.inline_text.isActive()) {
         const t = self.inline_text.target;
         return self.restyleInlineText(t.font, t.font_size, rgb);
@@ -425,6 +434,8 @@ pub fn setColor(self: *Annotator, rgb: [3]f32) void {
 
 pub fn setFont(self: *Annotator, family: Document.FreeTextFont, size_pt: f32) void {
     defer self.refocusAfterToolbar();
+    // Page text takes its family from a choice of its own
+    if (self.inline_text.isRich()) return self.restyleWords(InlineText.setSize, .{size_pt});
     if (self.inline_text.isActive()) {
         return self.restyleInlineText(family, size_pt, self.inline_text.target.color);
     }
@@ -434,6 +445,43 @@ pub fn setFont(self: *Annotator, family: Document.FreeTextFont, size_pt: f32) vo
     }
     const sel = self.selectedAnnot() orelse return;
     if (sel.annot.annot_type == .free_text) self.restyleFreeText(sel, family, size_pt, sel.annot.color);
+}
+
+/// Change the selected words of the page text being retyped, else all of it or the
+/// words typed next, as `f` does
+fn restyleWords(self: *Annotator, comptime f: anytype, args: anytype) void {
+    @call(.auto, f, .{&self.inline_text} ++ args);
+    self.syncBar();
+}
+
+pub fn setTextFamily(self: *Annotator, family: InlineText.Family) void {
+    defer self.refocusAfterToolbar();
+    self.restyleWords(InlineText.setFamily, .{family});
+}
+
+pub fn setTextDecoration(self: *Annotator, d: InlineText.Decoration, on: bool) void {
+    defer self.refocusAfterToolbar();
+    self.restyleWords(InlineText.setDecoration, .{ d, on });
+}
+
+pub fn setTextHighlight(self: *Annotator, rgb: ?[3]f32) void {
+    defer self.refocusAfterToolbar();
+    self.restyleWords(InlineText.setHighlight, .{rgb});
+}
+
+pub fn setTextAlignment(self: *Annotator, alignment: Document.Wrap.Alignment) void {
+    defer self.refocusAfterToolbar();
+    self.restyleWords(InlineText.setAlignment, .{alignment});
+}
+
+pub fn setTextSpacing(self: *Annotator, spacing: f32) void {
+    defer self.refocusAfterToolbar();
+    self.restyleWords(InlineText.setSpacing, .{spacing});
+}
+
+pub fn toggleTextList(self: *Annotator, kind: Document.ListKind) void {
+    defer self.refocusAfterToolbar();
+    self.restyleWords(InlineText.toggleList, .{kind});
 }
 
 /// Set the Highlight tool's markup kind, and change the selected markup's
@@ -2252,7 +2300,8 @@ fn beginInlineText(self: *Annotator, target: InlineText.Target, initial_text: []
     // Colour as the page will draw it
     var rgb = target.color;
     if (w.dark_mode) rgb = dark.color(target.color);
-    self.inline_text.begin(w.canvas, target, text, runs, rgb, &onPlaceInlineText, &onInlineTextDone, self);
+    self.inline_text.begin(w.canvas, target, text, runs, rgb, w.dark_mode, &onPlaceInlineText, &onInlineTextDone, &onInlineTextLook, self);
+    if (self.inline_text.isRich()) self.listFamilies(runs);
     self.syncBar();
 }
 
@@ -2275,7 +2324,21 @@ fn beginLineEdit(self: *Annotator, x: f64, y: f64) bool {
     }
     for (line_fonts) |f| {
         const families = fonts.editorFamilies(w.allocator, w.io, f) orelse break;
-        runs.append(w.allocator, .{ .start = f.start, .families = families, .bold = f.bold, .italic = f.italic, .small_caps = f.small_caps, .scale = f.scale }) catch {
+        runs.append(w.allocator, .{
+            .start = f.start,
+            .families = families,
+            .family_name = f.family_name,
+            .family = f.family,
+            .bold = f.bold,
+            .italic = f.italic,
+            .small_caps = f.small_caps,
+            .scale = f.scale,
+            .size = f.size,
+            .color = f.color,
+            .underline = f.underline,
+            .strikethrough = f.strikethrough,
+            .highlight = f.highlight,
+        }) catch {
             w.allocator.free(families);
             break;
         };
@@ -2293,6 +2356,24 @@ fn beginLineEdit(self: *Annotator, x: f64, y: f64) bool {
     }, line.text, runs.items);
     Canvas.queueDraw(w.canvas);
     return true;
+}
+
+/// The families the page text's font choice offers: its own, then the installed ones
+fn listFamilies(self: *Annotator, runs: []const InlineText.Run) void {
+    const w = self.window();
+    var own: std.ArrayList([:0]const u8) = .empty;
+    defer own.deinit(w.allocator);
+    for (runs) |r| {
+        const known = for (own.items) |n| {
+            if (std.mem.eql(u8, n, r.family_name)) break true;
+        } else false;
+        if (!known) own.append(w.allocator, r.family_name) catch break;
+    }
+    w.annot_bar.setFamilies(own.items, fonts.installedFamilies(w.io));
+}
+
+fn onInlineTextLook(userdata: ?*anyopaque) void {
+    cast(*Annotator, userdata orelse return).syncBar();
 }
 
 /// Cover the page line being retyped, so only the editor's text shows
@@ -2343,7 +2424,7 @@ pub fn finishInlineText(self: *Annotator) void {
 fn commitInlineText(self: *Annotator) ?AnnotRef {
     const w = self.window();
     const done = self.inline_text.finish(w.allocator) orelse return null;
-    defer w.allocator.free(done.text);
+    defer done.deinit(w.allocator);
     defer self.syncBar();
     const doc = w.doc orelse return null;
     const t = done.target;
@@ -2571,4 +2652,5 @@ fn finishField(self: *Annotator) void {
 
 test {
     _ = Ink;
+    _ = @import("Annotator/InlineText/lists.zig");
 }

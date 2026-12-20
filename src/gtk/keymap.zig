@@ -439,6 +439,10 @@ pub const shortcut_sections = [_]struct { [*:0]const u8, []const Shortcut }{
         .{ .title = i18n.mark("Edit Selected Text"), .accel = "Return" },
         .{ .title = i18n.mark("Delete Selected Annotation"), .accel = "Delete BackSpace" },
         .{ .title = i18n.mark("Finish Typing or Drawing"), .accel = "Escape <Control>Return" },
+        .{ .title = i18n.mark("Bold"), .accel = "<Control>b", .subtitle = i18n.mark("While editing page text") },
+        .{ .title = i18n.mark("Italic"), .accel = "<Control>i", .subtitle = i18n.mark("While editing page text") },
+        .{ .title = i18n.mark("Underline"), .accel = "<Control>u", .subtitle = i18n.mark("While editing page text") },
+        .{ .title = i18n.mark("Strikethrough"), .accel = "<Control><Shift>x", .subtitle = i18n.mark("While editing page text") },
     } },
     .{ i18n.mark("Organize Pages"), &.{
         .{ .title = i18n.mark("Organize Pages"), .accel = "<Control><Shift>p", .action = .organize_pages },
@@ -468,7 +472,8 @@ pub fn scopeOf(comptime accel: []const u8) Scope {
     const ctrl = std.mem.find(u8, accel, "<Control>") != null;
     const alt = std.mem.find(u8, accel, "<Alt>") != null;
     const key = accel[if (std.mem.findScalarLast(u8, accel, '>')) |i| i + 1 else 0..];
-    if (ctrl and !alt and key.len == 1 and std.mem.findScalar(u8, "acvxyz", key[0]) != null) return .editing;
+    // Ctrl+B also makes text bold where it is edited
+    if (ctrl and !alt and key.len == 1 and std.mem.findScalar(u8, "abcvxyz", key[0]) != null) return .editing;
     const function_key = key.len >= 2 and key[0] == 'F' and std.ascii.isDigit(key[1]);
     return if (ctrl or alt or function_key) .app else .view;
 }
@@ -511,6 +516,7 @@ test "keymap scopes" {
     try std.testing.expectEqual(Scope.editing, scopeOf("<Control>c"));
     try std.testing.expectEqual(Scope.editing, scopeOf("<Control><Shift>z"));
     try std.testing.expectEqual(Scope.editing, scopeOf("<Control><Shift>v"));
+    try std.testing.expectEqual(Scope.editing, scopeOf("<Control>b"));
     try std.testing.expectEqual(Scope.view, scopeOf("f"));
     try std.testing.expectEqual(Scope.view, scopeOf("<Shift>g"));
     try std.testing.expectEqual(Scope.view, scopeOf("Page_Down"));
