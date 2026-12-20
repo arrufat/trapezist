@@ -1609,8 +1609,8 @@ pub const StyleRun = extern struct {
     len: i32,
     /// TPZ_FONT_*, its font's closest; -1 to keep each character's
     family: i32,
-    /// Its font's family's name; to set it in a family of the line's fonts or installed
-    /// by name, instead of `family`, else null
+    /// Its font's family's name, as people know it; to set it in a family of the line's
+    /// fonts or installed by name, instead of `family`, else null
     family_name: ?[*:0]const u8,
     /// Points; 0 to keep
     size: f32,
@@ -1625,6 +1625,9 @@ pub const StyleRun = extern struct {
     has_rgb: bool,
     /// 1 to set `highlight`, 0 for none, -1 to keep
     has_highlight: i8,
+    /// Its font's id among `tpz_document_fonts`, 0 if none; to set it in that font's
+    /// family of the document's own fonts, instead of `family` and `family_name`, else 0
+    document_font: i32,
 
     fn of(run: Document.LineFont, len: usize, family_name: [*:0]const u8) StyleRun {
         return .{
@@ -1641,6 +1644,7 @@ pub const StyleRun = extern struct {
             .strikethrough = @intFromBool(run.strikethrough),
             .has_rgb = true,
             .has_highlight = @intFromBool(run.highlight != null),
+            .document_font = run.id,
         };
     }
 
@@ -1657,7 +1661,9 @@ pub const StyleRun = extern struct {
         }.f;
         if (self.size != 0 and !validFontSize(self.size)) return error.InvalidArgument;
         return .{
-            .family = if (self.family_name) |n|
+            .family = if (self.document_font > 0)
+                .{ .document = self.document_font }
+            else if (self.family_name) |n|
                 .{ .named = std.mem.span(n) }
             else if (self.family < 0)
                 null
@@ -1733,7 +1739,11 @@ comptime {
         std.debug.assert(@offsetOf(StyleRun, "bold") == 44);
         std.debug.assert(@offsetOf(StyleRun, "has_rgb") == 48);
         std.debug.assert(@offsetOf(StyleRun, "has_highlight") == 49);
-        std.debug.assert(@sizeOf(StyleRun) == 52);
+        std.debug.assert(@offsetOf(StyleRun, "document_font") == 52);
+        std.debug.assert(@sizeOf(StyleRun) == 56);
+        std.debug.assert(@offsetOf(DocumentFont, "family") == 12);
+        std.debug.assert(@offsetOf(DocumentFont, "bold") == 16);
+        std.debug.assert(@sizeOf(DocumentFont) == 20);
         std.debug.assert(@sizeOf(FontFamily) == 12);
         std.debug.assert(@sizeOf(Wrap) == 16);
     }
@@ -1867,6 +1877,55 @@ pub export fn tpz_font_families(out: *?[*]FontFamily, n_out: *i32) Status {
     };
     out.* = block.items.ptr;
     n_out.* = @intCast(families.len);
+    return .ok;
+}
+
+/// A font the document's pages draw text in, as `tpz_document_fonts` lists them
+pub const DocumentFont = extern struct {
+    /// Its PDF font object's number, for `StyleRun.document_font`
+    id: i32,
+    /// Its PostScript name, without a subset's prefix
+    name: [*:0]const u8,
+    /// Its family, as people know it: "Times" for Times-Roman and its clones, say
+    family_name: [*:0]const u8,
+    /// TPZ_FONT_*, its closest
+    family: i32,
+    bold: bool,
+    italic: bool,
+    /// Whether `tpz_document_font_file` has its program
+    has_file: bool,
+};
+
+pub export fn tpz_document_fonts(doc: *Document, out: *?[*]DocumentFont, n_out: *i32) Status {
+    out.* = null;
+    n_out.* = 0;
+    const fonts = doc.documentFonts(allocator, false) catch |e| return failed(e, .invalid_argument);
+    defer Document.DocumentFont.deinitAll(fonts, allocator);
+    if (fonts.len == 0) return .ok;
+    var names_len: usize = 0;
+    for (fonts) |f| names_len += f.name.len + 1 + f.family_name.len + 1;
+    var block = Block(DocumentFont).alloc(fonts.len, names_len) orelse return .out_of_memory;
+    for (fonts, block.items) |f, *o| o.* = .{
+        .id = f.id,
+        .name = block.string(f.name),
+        .family_name = block.string(f.family_name),
+        .family = @backingInt(f.family),
+        .bold = f.bold,
+        .italic = f.italic,
+        .has_file = f.has_file,
+    };
+    out.* = block.items.ptr;
+    n_out.* = @intCast(fonts.len);
+    return .ok;
+}
+
+/// The program of the document's font `id`, if TrueType or OpenType: *out for tpz_free,
+/// NULL if it has none text layout can read
+pub export fn tpz_document_font_file(doc: *Document, id: i32, out: *?[*]u8, len: *usize) Status {
+    out.* = null;
+    len.* = 0;
+    const bytes = doc.documentFontFile(allocator, id) orelse return .ok;
+    setBytesOut(bytes, out, len);
     return .ok;
 }
 
@@ -4284,6 +4343,60 @@ test "C API lists signatures unchecked at once, then checks them from the file" 
     try std.testing.expectEqual(Status.invalid_argument, tpz_check_signatures(null, null, &checked, &checked_n));
 }
 
+test "C API lists the document's fonts by family, and sets words in one" {
+    const tests = @import("core").testing;
+    const path = tests.tmpPath("trapezist_capi_document_fonts.pdf");
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, path) catch {};
+    const content = "BT /F1 12 Tf 72 700 Td (Hello) Tj ET BT /F2 12 Tf 72 600 Td (Times) Tj ET";
+    try tests.writePdf(std.testing.io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ content.len, content }),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /ABCDEF+NimbusRomNo9L-Regu /Encoding /WinAnsiEncoding >>",
+    });
+    var doc: ?*Document = null;
+    try std.testing.expectEqual(Status.ok, tpz_open(path.ptr, null, &doc, null, 0));
+    defer tpz_close(doc);
+    const d = doc.?;
+
+    var fonts: ?[*]DocumentFont = null;
+    var n: i32 = 0;
+    try std.testing.expectEqual(Status.ok, tpz_document_fonts(d, &fonts, &n));
+    defer tpz_free(fonts);
+    try std.testing.expectEqual(@as(i32, 2), n);
+    try std.testing.expectEqual(@as(i32, 5), fonts.?[0].id);
+    try std.testing.expectEqualStrings("Helvetica", std.mem.span(fonts.?[0].family_name));
+    try std.testing.expectEqual(@as(i32, 6), fonts.?[1].id);
+    // Without the subset's prefix, by the standard font it clones
+    try std.testing.expectEqualStrings("NimbusRomNo9L-Regu", std.mem.span(fonts.?[1].name));
+    try std.testing.expectEqualStrings("Times", std.mem.span(fonts.?[1].family_name));
+    try std.testing.expectEqual(@as(i32, @backingInt(Document.FreeTextFont.serif)), fonts.?[1].family);
+    // Not embedded: no program to show
+    var file: ?[*]u8 = null;
+    var len: usize = 0;
+    try std.testing.expectEqual(Status.ok, tpz_document_font_file(d, 6, &file, &len));
+    try std.testing.expect(file == null and len == 0);
+
+    var tb: ?*TextBlock = null;
+    try std.testing.expectEqual(Status.ok, tpz_text_block_at(d, 0, 80, 88, &tb));
+    defer tpz_free(tb);
+    const b = tb.?;
+    try std.testing.expectEqual(@as(i32, 5), b.runs[0].document_font);
+    try std.testing.expectEqualStrings("Helvetica", std.mem.span(b.runs[0].family_name.?));
+
+    // "Hello" in the document's Times
+    var run = std.mem.zeroes(StyleRun);
+    run = .{ .start = 0, .len = 5, .family = -1, .family_name = null, .size = 0, .rgb = .{ 0, 0, 0 }, .highlight = .{ 0, 0, 0 }, .bold = -1, .italic = -1, .underline = -1, .strikethrough = -1, .has_rgb = false, .has_highlight = -1, .document_font = 6 };
+    try std.testing.expectEqual(Status.ok, tpz_replace_text(d, 0, &b.band, "Hello", b.origin_x, b.origin_y, -1, 0, null, null, -1, 0, @ptrCast(&run), 1, b.recognized, null));
+    var again: ?*TextBlock = null;
+    try std.testing.expectEqual(Status.ok, tpz_text_block_at(d, 0, 80, 88, &again));
+    defer tpz_free(again);
+    try std.testing.expectEqual(@as(i32, 6), again.?.runs[0].document_font);
+    try std.testing.expectEqualStrings("Times", std.mem.span(again.?.runs[0].family_name.?));
+}
+
 test "C API text block reports its family and colour, kept when retyped" {
     const tests = @import("core").testing;
     const path = tests.tmpPath("trapezist_capi_text_family.pdf");
@@ -4318,7 +4431,7 @@ test "C API text block reports its family and colour, kept when retyped" {
 
     // No font, size or colour given: still Times, still red; "Times" bold
     var bold_run = std.mem.zeroes(StyleRun);
-    bold_run = .{ .start = 9, .len = 5, .family = -1, .family_name = null, .size = 0, .rgb = .{ 0, 0, 0 }, .highlight = .{ 0, 0, 0 }, .bold = 1, .italic = -1, .underline = -1, .strikethrough = -1, .has_rgb = false, .has_highlight = -1 };
+    bold_run = .{ .start = 9, .len = 5, .family = -1, .family_name = null, .size = 0, .rgb = .{ 0, 0, 0 }, .highlight = .{ 0, 0, 0 }, .bold = 1, .italic = -1, .underline = -1, .strikethrough = -1, .has_rgb = false, .has_highlight = -1, .document_font = 0 };
     try std.testing.expectEqual(Status.ok, tpz_replace_text(d, 0, &b.band, "Still in Times Roman", b.origin_x, b.origin_y, -1, 0, null, null, -1, 0, @ptrCast(&bold_run), 1, b.recognized, null));
     var kept: ?*TextBlock = null;
     try std.testing.expectEqual(Status.ok, tpz_text_block_at(d, 0, 100, 88, &kept));

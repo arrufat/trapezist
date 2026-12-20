@@ -567,6 +567,17 @@ class CoreParityTest {
             assertEquals(true, number.underline)
             assertEquals(false, styled.styles.first().bold)
             assertTrue(doc.fontFamilies().all { it.name.isNotBlank() && it.path.isNotBlank() })
+            // The document's own fonts, by family, as the runs name them
+            val documentFonts = doc.documentFonts()
+            assertTrue(documentFonts.isNotEmpty() && documentFonts.all { it.familyName.isNotBlank() })
+            val ids = documentFonts.map { it.id }.toSet()
+            assertTrue(styled.styles.all { it.documentFont in ids })
+            // "Settled" in the family of the text's own first font, by id
+            val first = assertNotNull(styled.styles.first().documentFont)
+            doc.replaceText(0, styled, styled.text, null, null, null, listOf(StyleRun(15, 7, documentFont = first)))
+            val again = assertNotNull(doc.textBlockAt(0, cx, cy))
+            val settled = assertNotNull(again.styles.lastOrNull { it.start <= 15 })
+            assertEquals(documentFonts.first { it.id == first }.familyName, doc.documentFonts().first { it.id == settled.documentFont }.familyName)
 
             // Render Area PNG
             val areaPng = doc.renderAreaPng(0, 50f, 50f, 250f, 150f, 1f)

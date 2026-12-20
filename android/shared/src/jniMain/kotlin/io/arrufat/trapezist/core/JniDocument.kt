@@ -303,6 +303,10 @@ internal class JniDocument private constructor(
         Native.fontFamilies().toList().chunked(2) { (name, path) -> InstalledFont(name, path) }
     }
 
+    override suspend fun documentFonts(): List<DocumentFont> = onThread { Native.documentFonts(handle).asList() }
+
+    override suspend fun documentFontFile(id: Int): ByteArray? = onThread { Native.documentFontFile(handle, id) }
+
     override suspend fun tableAt(page: Int, x: Float, y: Float, csv: Boolean): String? =
         onThread { Native.tableAt(handle, page, x, y, csv) }
 

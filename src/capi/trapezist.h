@@ -626,8 +626,8 @@ typedef struct {
     int32_t start, len;
     /* TPZ_FONT_*, its font's closest; -1 to keep each character's */
     int32_t family;
-    /* Its font's family's name; to set it in a family of the line's fonts or an
-     * installed one by name instead of family, else NULL */
+    /* Its font's family's name, as people know it; to set it in a family of the line's
+     * fonts or an installed one by name instead of family, else NULL */
     const char *family_name;
     /* Points; 0 to keep */
     float size;
@@ -639,6 +639,9 @@ typedef struct {
     bool has_rgb;
     /* 1 to set highlight, 0 for none, -1 to keep */
     int8_t has_highlight;
+    /* Its font's id among tpz_document_fonts, 0 if none; to set it in that font's family
+     * of the document's own fonts instead of family and family_name, else 0 */
+    int32_t document_font;
 } tpz_style_run;
 
 /* Editable line, or paragraph of lines, on a page */
@@ -697,6 +700,28 @@ typedef struct {
 /* The fonts installed in the system's font folders, by family, sorted: *out one block
  * for tpz_free. None on the web. */
 tpz_status tpz_font_families(tpz_font_family **out, int32_t *n_out);
+
+/* A font the document's pages draw text in */
+typedef struct {
+    /* Its PDF font object's number, for tpz_style_run's document_font */
+    int32_t id;
+    /* Its PostScript name, without a subset's prefix */
+    const char *name;
+    /* Its family, as people know it: "Times" for Times-Roman and its clones, say */
+    const char *family_name;
+    /* TPZ_FONT_*, its closest */
+    int32_t family;
+    bool bold, italic;
+    /* Whether tpz_document_font_file has its program */
+    bool has_file;
+} tpz_document_font;
+
+/* The fonts the document's pages draw text in, one per font object, in the order the
+ * pages first use them; not Type 3 or symbol fonts: *out one block for tpz_free */
+tpz_status tpz_document_fonts(tpz_document *doc, tpz_document_font **out, int32_t *n_out);
+/* The program of the document's font id, if TrueType or OpenType, to show text in:
+ * *out for tpz_free, NULL if it has none that text layout can read */
+tpz_status tpz_document_font_file(tpz_document *doc, int32_t id, uint8_t **out, size_t *len);
 
 /* Extract structured table at (x, y) as TSV or CSV (*out for tpz_free, NULL if none) */
 tpz_status tpz_table_at(tpz_document *doc, int32_t page, float x, float y, bool csv, char **out);

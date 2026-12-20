@@ -31,6 +31,7 @@ pub const ocr = @import("ocr.zig");
 const Write = @import("Document/Write.zig");
 const Tables = @import("Document/Tables.zig");
 const FontMap = @import("Document/FontMap.zig");
+pub const DocFonts = @import("Document/DocFonts.zig");
 const installed_fonts = @import("installed_fonts.zig");
 pub const FormData = @import("Document/FormData.zig");
 const Document = @This();
@@ -2022,6 +2023,9 @@ pub const FontFamily = union(enum) {
     standard: FreeTextFont,
     /// A family of the line's fonts, or installed, by name
     named: []const u8,
+    /// The family of the document's font of this id, as `documentFonts` lists them:
+    /// in the document's own fonts of it
+    document: i32,
 };
 
 /// How a character of retyped text is to look; null keeps what the character, or the
@@ -2305,8 +2309,10 @@ pub const LineFont = struct {
     start: usize,
     /// The font's PostScript name, without a subset's prefix
     name: [:0]u8,
-    /// Its family's name, as its program gives it, else as its PostScript name begins
+    /// Its family's name, as people know it; see `DocFonts.displayFamily`
     family_name: [:0]u8,
+    /// Its font's id among `documentFonts`, 0 if none
+    id: i32 = 0,
     /// Its embedded program, if TrueType or OpenType, which text layout can use
     file: ?[]u8,
     /// Its size over the line's first character's
@@ -2346,11 +2352,92 @@ pub fn lineFonts(self: *Document, allocator: Allocator, page_index: usize, line:
     const joined = joinLines(self.allocator, chars.items) catch return null;
     defer self.allocator.free(joined.text);
     defer self.allocator.free(joined.at);
-    return lineRuns(fz, allocator, chars.items, joined.at) catch null;
+    var doc_fonts = self.listFonts() catch DocFonts{};
+    defer doc_fonts.deinit(fz, self.allocator);
+    return lineRuns(fz, allocator, chars.items, joined.at, &doc_fonts) catch null;
+}
+
+/// The document's fonts, as `DocFonts.list` finds them; none if not a PDF
+fn listFonts(self: *Document) !DocFonts {
+    self.doc.lock(self.io);
+    defer self.doc.unlock(self.io);
+    const pdf = self.needPdf() catch return .{};
+    return DocFonts.list(mupdf.context(self.root_ctx), pdf, self.allocator);
+}
+
+/// A font the document's pages draw text in
+pub const DocumentFont = struct {
+    /// Its PDF font object's number, to set text in with `FontFamily.document`
+    id: i32,
+    /// Its PostScript name, without a subset's prefix
+    name: [:0]u8,
+    /// Its family, as people know it: "Times" for Times-Roman and its clones, say
+    family_name: [:0]u8,
+    family: FreeTextFont,
+    bold: bool,
+    italic: bool,
+    /// Whether `documentFontFile` has its program
+    has_file: bool,
+    /// That program, if asked for
+    file: ?[]u8 = null,
+
+    fn deinit(f: DocumentFont, allocator: Allocator) void {
+        allocator.free(f.name);
+        allocator.free(f.family_name);
+        if (f.file) |bytes| allocator.free(bytes);
+    }
+
+    pub fn deinitAll(list: []const DocumentFont, allocator: Allocator) void {
+        for (list) |f| f.deinit(allocator);
+        allocator.free(list);
+    }
+};
+
+/// The fonts the document's pages draw text in, one for each of its font objects, in the
+/// order the pages first use them; not Type 3 or symbol fonts; with their programs
+/// `documentFontFile` gives, if `with_files`. Free with `DocumentFont.deinitAll`.
+pub fn documentFonts(self: *Document, allocator: Allocator, with_files: bool) ![]DocumentFont {
+    const fz = mupdf.context(self.root_ctx);
+    var list = try self.listFonts();
+    defer list.deinit(fz, self.allocator);
+    var out: std.ArrayList(DocumentFont) = .empty;
+    errdefer {
+        for (out.items) |f| f.deinit(allocator);
+        out.deinit(allocator);
+    }
+    try out.ensureTotalCapacity(allocator, list.faces.items.len);
+    for (list.faces.items) |f| {
+        const name_z = try allocator.dupeSentinel(u8, f.name, 0);
+        errdefer allocator.free(name_z);
+        const family_z = try allocator.dupeSentinel(u8, f.family_name, 0);
+        errdefer allocator.free(family_z);
+        const program = DocFonts.sfntProgram(fz, f.font);
+        out.appendAssumeCapacity(.{
+            .id = f.id,
+            .name = name_z,
+            .family_name = family_z,
+            .family = @fromBackingInt(@intCast(@backingInt(f.family))),
+            .bold = f.bold,
+            .italic = f.italic,
+            .has_file = program != null,
+            .file = if (with_files and program != null) try allocator.dupe(u8, program.?) else null,
+        });
+    }
+    return out.toOwnedSlice(allocator);
+}
+
+/// The program of the document's font `id`, if TrueType or OpenType, which text layout
+/// can show text in; null if not, or no such font. Caller frees.
+pub fn documentFontFile(self: *Document, allocator: Allocator, id: i32) ?[]u8 {
+    const fz = mupdf.context(self.root_ctx);
+    var list = self.listFonts() catch return null;
+    defer list.deinit(fz, self.allocator);
+    const face = list.byId(id) orelse return null;
+    return allocator.dupe(u8, DocFonts.sfntProgram(fz, face.font) orelse return null) catch null;
 }
 
 /// `at` gives where each of `chars` is in the text, null if left out
-fn lineRuns(fz: *mupdf.Context, allocator: Allocator, chars: []const Edit.LineChar, at: []const ?usize) Allocator.Error![]LineFont {
+fn lineRuns(fz: *mupdf.Context, allocator: Allocator, chars: []const Edit.LineChar, at: []const ?usize, doc_fonts: *const DocFonts) Allocator.Error![]LineFont {
     var runs: std.ArrayList(LineFont) = .empty;
     errdefer {
         for (runs.items) |r| {
@@ -2379,14 +2466,18 @@ fn lineRuns(fz: *mupdf.Context, allocator: Allocator, chars: []const Edit.LineCh
         try runs.ensureUnusedCapacity(allocator, 1);
         const name = try allocator.dupeSentinel(u8, mupdf.withoutSubsetPrefix(std.mem.span(mc.fz_font_name(fz, ch.font))), 0);
         errdefer allocator.free(name);
-        const own_family = std.mem.span(mc.tpz_font_family(ch.font));
-        const family_name = try allocator.dupeSentinel(u8, if (own_family.len > 0) own_family else name[0 .. std.mem.findAny(u8, name, "-,") orelse name.len], 0);
+        const face = doc_fonts.of(fz, ch.font);
+        const family_name = if (face) |f|
+            try allocator.dupeSentinel(u8, f.family_name, 0)
+        else
+            try DocFonts.displayFamily(allocator, name, mupdf.withoutSubsetPrefix(std.mem.span(mc.tpz_font_family(ch.font))));
         errdefer allocator.free(family_name);
-        const file = if (fontProgram(fz, ch.font)) |f| try allocator.dupe(u8, f) else null;
+        const file = if (DocFonts.sfntProgram(fz, ch.font)) |f| try allocator.dupe(u8, f) else null;
         runs.appendAssumeCapacity(.{
             .start = start,
             .name = name,
             .family_name = family_name,
+            .id = if (face) |f| f.id else 0,
             .file = file,
             .scale = if (chars[0].size > 0) ch.size / chars[0].size else 1,
             .family = @fromBackingInt(@intCast(@backingInt(style.family))),
@@ -2401,19 +2492,6 @@ fn lineRuns(fz: *mupdf.Context, allocator: Allocator, chars: []const Edit.LineCh
         });
     }
     return runs.toOwnedSlice(allocator);
-}
-
-/// `font`'s program if it's TrueType or OpenType; not Type 1 or bare CFF, which text
-/// layout can't read
-fn fontProgram(fz: *mupdf.Context, font: *mc.fz_font) ?[]const u8 {
-    const buffer = mc.tpz_font_buffer(font) orelse return null;
-    var data: [*c]u8 = null;
-    const len = mc.fz_buffer_storage(fz, buffer, &data);
-    if (len < 12 or data == null) return null;
-    const bytes = data[0..len];
-    const magic = bytes[0..4];
-    const known = std.mem.eql(u8, magic, "\x00\x01\x00\x00") or std.mem.eql(u8, magic, "true") or std.mem.eql(u8, magic, "OTTO");
-    return if (known) bytes else null;
 }
 
 pub fn pageCount(self: *const Document) usize {

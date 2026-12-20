@@ -421,9 +421,11 @@ data class TextWrap(val left: Float, val right: Float, val pitch: Float, val ali
 
 /**
  * How a run of characters of edited text looks: as a [TextBlock] reports it, each field set,
- * [family] its font's closest and [familyName] its font's family; or how it is to, as
- * [Document.replaceText] takes it, null keeping each character's, but [highlight]: null for
- * none. [familyName], when sent, names a family of the line's fonts or an installed one.
+ * [family] its font's closest, [familyName] its font's family as people know it and
+ * [documentFont] its font's id among [Document.documentFonts], if it is one; or how it is to,
+ * as [Document.replaceText] takes it, null keeping each character's, but [highlight]: null
+ * for none. [familyName], when sent, names a family of the line's fonts or an installed one;
+ * [documentFont], instead, the family of that document font, set in the document's own fonts.
  */
 data class StyleRun(
     val start: Int,
@@ -439,10 +441,11 @@ data class StyleRun(
     val strikethrough: Boolean? = null,
     /** ARGB background, null for none */
     val highlight: Int? = null,
+    val documentFont: Int? = null,
 ) {
     companion object {
         /** Ints and floats a run takes, flattened as the C API's bridges pass them */
-        const val INTS = 9
+        const val INTS = 10
         const val FLOATS = 7
 
         /** Runs from [ints], [floats] and [names], flattened by the C API's bridges */
@@ -462,6 +465,7 @@ data class StyleRun(
                     underline = ints[i + 5] == 1,
                     strikethrough = ints[i + 6] == 1,
                     highlight = if (ints[i + 8] == 1) rgb(floats[f + 4], floats[f + 5], floats[f + 6]) else null,
+                    documentFont = ints[i + 9].takeIf { it > 0 },
                 )
             }
 
@@ -482,6 +486,7 @@ data class StyleRun(
                 ints[i + 6] = flag(r.strikethrough)
                 ints[i + 7] = if (r.color != null) 1 else 0
                 ints[i + 8] = if (r.highlight != null) 1 else 0
+                ints[i + 9] = r.documentFont ?: 0
                 floats[f] = r.size ?: 0f
                 r.color?.let { channels(it).copyInto(floats, f + 1) }
                 r.highlight?.let { channels(it).copyInto(floats, f + 4) }
@@ -493,6 +498,26 @@ data class StyleRun(
 
 /** An installed font family, and its regular face's file, to show text in */
 data class InstalledFont(val name: String, val path: String)
+
+/**
+ * A font the document's pages draw text in, one of its PDF font objects: [id] to set text in
+ * its family, [familyName] as people know it ("Times" for Times-Roman and its clones, say),
+ * [family] its closest standard one; [hasFile] whether [Document.documentFontFile] has its
+ * program, TrueType or OpenType, to show text in
+ */
+@Keep
+data class DocumentFont(
+    val id: Int,
+    val name: String,
+    val familyName: String,
+    val family: TextFont?,
+    val bold: Boolean,
+    val italic: Boolean,
+    val hasFile: Boolean,
+) {
+    constructor(id: Int, name: String, familyName: String, family: Int, bold: Boolean, italic: Boolean, hasFile: Boolean) :
+        this(id, name, familyName, TextFont.entries.getOrNull(family), bold, italic, hasFile)
+}
 
 /** What a paragraph of edited text is, as its text starts */
 enum class ListKind { None, Bulleted, Numbered }

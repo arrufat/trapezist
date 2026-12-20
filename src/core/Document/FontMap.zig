@@ -71,10 +71,8 @@ pub fn find(fz: *mc.fz_context, pdf: *mc.pdf_document, allocator: Allocator, pag
             const desc = mupdf.call(fz, .pdf_load_font, .{ pdf, &stack, obj }) catch continue orelse continue;
             defer mc.pdf_drop_font(fz, desc);
             if (!try sameFont(fz, desc.*.font, font, &digest)) continue;
-            var map: FontMap = .{ .obj = mc.pdf_keep_obj(fz, obj).?, .flags = desc.*.flags };
+            var map = try ofDesc(fz, allocator, obj, desc);
             errdefer map.deinit(fz, allocator);
-            const simple = try mupdf.get(fz, obj, "Subtype") != name("Type0");
-            try map.fill(fz, allocator, desc, simple);
             if (best) |*b| {
                 if (b.codes.count() >= map.codes.count()) {
                     map.deinit(fz, allocator);
@@ -94,6 +92,23 @@ pub fn find(fz: *mc.fz_context, pdf: *mc.pdf_document, allocator: Allocator, pag
         }
     }
     return best;
+}
+
+/// Font `obj`, of any page, as MuPDF loads it; null if it can't. Not for Type 3 fonts,
+/// whose glyphs need their resources.
+pub fn ofObj(fz: *mc.fz_context, pdf: *mc.pdf_document, allocator: Allocator, obj: *mc.pdf_obj) Error!?FontMap {
+    var stack: mc.pdf_resource_stack = .{ .next = null, .resources = null };
+    const desc = mupdf.call(fz, .pdf_load_font, .{ pdf, &stack, obj }) catch return null orelse return null;
+    defer mc.pdf_drop_font(fz, desc);
+    return try ofDesc(fz, allocator, obj, desc);
+}
+
+fn ofDesc(fz: *mc.fz_context, allocator: Allocator, obj: *mc.pdf_obj, desc: *mc.pdf_font_desc) Error!FontMap {
+    var map: FontMap = .{ .obj = mc.pdf_keep_obj(fz, obj).?, .flags = desc.flags };
+    errdefer map.deinit(fz, allocator);
+    const simple = try mupdf.get(fz, obj, "Subtype") != name("Type0");
+    try map.fill(fz, allocator, desc, simple);
+    return map;
 }
 
 fn dictLen(fz: *mc.fz_context, dict: ?*mc.pdf_obj) mupdf.Error!usize {

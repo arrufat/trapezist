@@ -743,7 +743,7 @@ export class Core {
     /** tpz_style_run's at p, n of them */
     #styleRuns(v, p, n) {
         const runs = [];
-        for (let i = 0; i < n; i++, p += 52) {
+        for (let i = 0; i < n; i++, p += 56) {
             const name = v.getUint32(p + 12, true);
             runs.push({
                 start: v.getInt32(p, true),
@@ -757,6 +757,7 @@ export class Core {
                 italic: v.getInt8(p + 45) === 1,
                 underline: v.getInt8(p + 46) === 1,
                 strikethrough: v.getInt8(p + 47) === 1,
+                documentFont: v.getInt32(p + 52, true) || null,
             });
         }
         return runs;
@@ -765,20 +766,21 @@ export class Core {
     /**
      * remove: a block's band; wrap: its { left, right, pitch, alignment }, null for one line.
      * alignment: as wrap's, -1 to keep; spacing: in ems, 0 to keep. runs: [{ start, length,
-     * family, familyName, size, rgb, highlight, bold, italic, underline, strikethrough }],
-     * each left out or null to keep, but highlight: null for none, undefined to keep.
+     * family, familyName, size, rgb, highlight, bold, italic, underline, strikethrough,
+     * documentFont }], each left out or null to keep, but highlight: null for none,
+     * undefined to keep; documentFont, an id of documentFonts', sets them in its family.
      * Text below moves down as far as it grows; returns whether it no longer fits the page.
      */
     replaceText(handle, page, remove, text, originX, originY, font, size, rgb, wrap, recognized, alignment = -1, spacing = 0, runs = null) {
         const w = wrap ? [wrap.left, wrap.right, wrap.pitch, 0] : [];
         const list = runs ?? [];
         const names = list.map((r) => (r.familyName == null ? 0 : this.#cString(r.familyName)));
-        const at = this.#malloc(list.length * 52);
+        const at = this.#malloc(list.length * 56);
         try {
             const v = this.#view();
             const flag = (b) => (b == null ? -1 : b ? 1 : 0);
             list.forEach((r, i) => {
-                const p = at + i * 52;
+                const p = at + i * 56;
                 v.setInt32(p, r.start, true);
                 v.setInt32(p + 4, r.length, true);
                 v.setInt32(p + 8, r.family ?? -1, true);
@@ -795,6 +797,7 @@ export class Core {
                 v.setUint8(p + 48, r.rgb ? 1 : 0);
                 v.setInt8(p + 49, r.highlight === undefined ? -1 : r.highlight ? 1 : 0);
                 v.setUint16(p + 50, 0, true);
+                v.setInt32(p + 52, r.documentFont ?? 0, true);
             });
             return this.#withString(text, (t) => this.#withFloats([remove, rgb ?? [], w], ([r, c, wp]) => {
                 // tpz_wrap's alignment is an int32
@@ -814,6 +817,34 @@ export class Core {
     fontFamilies() {
         return this.#list(0, (out, count) => this.#x.tpz_font_families(out, count), 12,
             (v, p) => ({ name: this.#string(v.getUint32(p, true)), path: this.#string(v.getUint32(p + 4, true)) }));
+    }
+
+    /** The fonts the document's pages draw text in, as { id, name, familyName, family, bold, italic, hasFile } */
+    documentFonts(handle) {
+        return this.#list(handle, (out, count) => this.#x.tpz_document_fonts(handle, out, count), 20, (v, p) => ({
+            id: v.getInt32(p, true),
+            name: this.#string(v.getUint32(p + 4, true)),
+            familyName: this.#string(v.getUint32(p + 8, true)),
+            family: v.getInt32(p + 12, true),
+            bold: !!v.getUint8(p + 16),
+            italic: !!v.getUint8(p + 17),
+            hasFile: !!v.getUint8(p + 18),
+        }));
+    }
+
+    /** The program of document font id, if TrueType or OpenType, as bytes; else null */
+    documentFontFile(handle, id) {
+        const s = this.#scratch;
+        this.#check(this.#x.tpz_document_font_file(handle, id, s, s + 4), handle);
+        const v = this.#view();
+        const ptr = v.getUint32(s, true);
+        const len = v.getUint32(s + 4, true);
+        if (!ptr) return null;
+        try {
+            return this.#bytes().slice(ptr, ptr + len);
+        } finally {
+            this.#x.tpz_free(ptr);
+        }
     }
 
     tableAt(handle, page, x, y, csv) {

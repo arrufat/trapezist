@@ -304,6 +304,20 @@ test('retypes a paragraph wrapping as it did', () => {
         const quick = styled.runs.find((r) => r.start === 4);
         assert.ok(quick && quick.bold && quick.underline && quick.highlight);
         assert.deepEqual(core.fontFamilies(), []);
+        // Its Helvetica, and the bold one embedded for "quick", by the name people know them
+        const fonts = core.documentFonts(doc.handle);
+        assert.equal(fonts[0].id, 6);
+        assert.equal(fonts[0].hasFile, false);
+        assert.ok(fonts.every((f) => f.familyName === 'Helvetica'));
+        assert.ok(fonts.some((f) => f.bold));
+        assert.equal(core.documentFontFile(doc.handle, 6), null);
+        assert.equal(styled.runs[0].documentFont, 6);
+        // "quick" back in it, by id
+        const styledBand = [styled.band.x0, styled.band.y0, styled.band.x1, styled.band.y1];
+        core.replaceText(doc.handle, 0, styledBand, longer, styled.originX, styled.originY, -1, 0, null, styled.wrap, false, -1, 0,
+            [{ start: 4, length: 5, bold: false, documentFont: 6 }]);
+        const plain = core.textBlockAt(doc.handle, 0, (again.wrap.left + again.wrap.right) / 2, 92);
+        assert.ok(plain.runs.every((r) => r.documentFont === 6 && !r.bold));
     } finally {
         core.close(doc.handle);
     }

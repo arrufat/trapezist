@@ -87,6 +87,8 @@ var J: struct {
     text_block_new: c.jmethodID,
     font_info: Class,
     font_info_new: c.jmethodID,
+    document_font: Class,
+    document_font_new: c.jmethodID,
     attachment_info: Class,
     attachment_info_new: c.jmethodID,
     extracted_image: Class,
@@ -138,6 +140,7 @@ fn load(env: Env) !void {
     J.compare_result = try globalClass(env, core ++ "CompareResult");
     J.text_block = try globalClass(env, core ++ "TextBlock");
     J.font_info = try globalClass(env, core ++ "FontInfo");
+    J.document_font = try globalClass(env, core ++ "DocumentFont");
     J.attachment_info = try globalClass(env, core ++ "AttachmentInfo");
     J.extracted_image = try globalClass(env, core ++ "ExtractedImage");
     J.signature_info = try globalClass(env, core ++ "SignatureInfo");
@@ -153,6 +156,7 @@ fn load(env: Env) !void {
     J.compare_result_new = try method(env, J.compare_result, "<init>", "(IIIII[Lio/arrufat/trapezist/core/CompareChange;)V");
     J.text_block_new = try method(env, J.text_block, "<init>", "(FFFFFFLjava/lang/String;FZFFFFZFFFIIFFFZZ[I[F[Ljava/lang/String;FI)V");
     J.font_info_new = try method(env, J.font_info, "<init>", "(Ljava/lang/String;Ljava/lang/String;ZZ)V");
+    J.document_font_new = try method(env, J.document_font, "<init>", "(ILjava/lang/String;Ljava/lang/String;IZZZ)V");
     J.attachment_info_new = try method(env, J.attachment_info, "<init>", "(Ljava/lang/String;Ljava/lang/String;JII)V");
     J.extracted_image_new = try method(env, J.extracted_image, "<init>", "([BZ)V");
     J.signature_info_new = try method(env, J.signature_info, "<init>", "(Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;IIIIIJLjava/lang/String;IJIZ)V");
@@ -292,13 +296,14 @@ fn utf8At(env: Env, array: c.jobjectArray, i: usize) ?[:0]u8 {
 }
 
 /// A style run as ints: start, length, family, bold, italic, underline, strikethrough,
-/// whether it sets its colour, and its highlight's (1 set, 0 none, -1 kept)
-const style_ints = 9;
+/// whether it sets its colour, its highlight's (1 set, 0 none, -1 kept), and its document
+/// font's id (0 none)
+const style_ints = 10;
 /// And as floats: size, colour, highlight colour
 const style_floats = 7;
 
 fn styleInts(r: capi.StyleRun) [style_ints]c.jint {
-    return .{ r.start, r.len, r.family, r.bold, r.italic, r.underline, r.strikethrough, @intFromBool(r.has_rgb), r.has_highlight };
+    return .{ r.start, r.len, r.family, r.bold, r.italic, r.underline, r.strikethrough, @intFromBool(r.has_rgb), r.has_highlight, r.document_font };
 }
 
 fn styleFloats(r: capi.StyleRun) [style_floats]c.jfloat {
@@ -322,6 +327,7 @@ fn styleRun(i: [style_ints]c.jint, f: [style_floats]c.jfloat, family_name: ?[*:0
         .strikethrough = byte(i[6]),
         .has_rgb = i[7] != 0,
         .has_highlight = byte(i[8]),
+        .document_font = i[9],
         .size = f[0],
         .rgb = f[1..4].*,
         .highlight = f[4..7].*,
@@ -1458,6 +1464,30 @@ const Native = struct {
                 return stringOrFail(e, s);
             }
         }.make);
+    }
+
+    pub fn documentFonts(env: Env, _: Class, doc: c.jlong) callconv(.c) c.jobjectArray {
+        var list: ?[*]capi.DocumentFont = null;
+        var n: i32 = 0;
+        if (!read(env, capi.tpz_document_fonts(handle(Document, doc), &list, &n), "Can't list the document's fonts")) return null;
+        defer release(list);
+        return objects(env, J.document_font, cSlice(list, n), struct {
+            fn make(e: Env, f: capi.DocumentFont) !Object {
+                const name = try stringOrFail(e, f.name);
+                defer dropLocal(e, name);
+                const family_name = try stringOrFail(e, f.family_name);
+                defer dropLocal(e, family_name);
+                return new(e, J.document_font, J.document_font_new, .{ f.id, name, family_name, f.family, jbool(f.bold), jbool(f.italic), jbool(f.has_file) }) orelse error.Failed;
+            }
+        }.make);
+    }
+
+    pub fn documentFontFile(env: Env, _: Class, doc: c.jlong, id: c.jint) callconv(.c) c.jbyteArray {
+        var data: ?[*]u8 = null;
+        var len: usize = 0;
+        if (!read(env, capi.tpz_document_font_file(handle(Document, doc), id, &data, &len), "Can't read the font")) return null;
+        if (data == null) return null;
+        return byteArrayOut(env, data, len);
     }
 
     pub fn tableAt(env: Env, _: Class, doc: c.jlong, page: c.jint, x: c.jfloat, y: c.jfloat, csv: c.jboolean) callconv(.c) String {

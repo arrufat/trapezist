@@ -10,6 +10,7 @@ import io.arrufat.trapezist.core.BookmarkEdit
 import io.arrufat.trapezist.core.ChoiceOption
 import io.arrufat.trapezist.core.Copy
 import io.arrufat.trapezist.core.Document
+import io.arrufat.trapezist.core.DocumentFont
 import io.arrufat.trapezist.core.ExportFormat
 import io.arrufat.trapezist.core.ExtractedImage
 import io.arrufat.trapezist.core.FieldProps
@@ -376,6 +377,7 @@ internal class WebDocument private constructor(
                         underline = run.underline,
                         strikethrough = run.strikethrough,
                         highlight = run.highlight?.let { h -> floatsOf(h).let { c -> rgb(c[0], c[1], c[2]) } },
+                        documentFont = run.documentFont,
                     )
                 },
                 it.spacing.toFloat(),
@@ -404,7 +406,7 @@ internal class WebDocument private constructor(
             runs[i] = styleRunObj(
                 r.start, r.length, r.family?.ordinal ?: -1, r.familyName, (r.size ?: 0f).toDouble(),
                 r.color?.let { floats(channels(it)) }, r.highlight?.let { floats(channels(it)) },
-                flag(r.bold), flag(r.italic), flag(r.underline), flag(r.strikethrough),
+                flag(r.bold), flag(r.italic), flag(r.underline), flag(r.strikethrough), r.documentFont ?: 0,
             )
         }
         return (js.invoke(
@@ -436,6 +438,14 @@ internal class WebDocument private constructor(
 
     override suspend fun importFormData(bytes: ByteArray): Int =
         int(js.invoke("importFormData", bytes(bytes)))
+
+    override suspend fun documentFonts(): List<DocumentFont> = list(js.invoke("documentFonts")) {
+        val f = it!!.unsafeCast<JsDocumentFont>()
+        DocumentFont(f.id, f.name, f.familyName, f.family, f.bold, f.italic, f.hasFile)
+    }
+
+    override suspend fun documentFontFile(id: Int): ByteArray? =
+        (js.invoke("documentFontFile", id.toJsNumber()) as Uint8Array?)?.let(::byteArrayOf)
 
     override suspend fun fonts(): List<FontInfo> = list(js.invoke("fonts")) {
         val f = it!!.unsafeCast<JsFontInfo>()
@@ -693,6 +703,17 @@ private external interface JsStyleRun : JsAny {
     val italic: Boolean
     val underline: Boolean
     val strikethrough: Boolean
+    val documentFont: Int?
+}
+
+private external interface JsDocumentFont : JsAny {
+    val id: Int
+    val name: String
+    val familyName: String
+    val family: Int
+    val bold: Boolean
+    val italic: Boolean
+    val hasFile: Boolean
 }
 
 private external interface JsTextWrap : JsAny {
@@ -878,7 +899,8 @@ private fun styleRunObj(
     italic: Int,
     underline: Int,
     strikethrough: Int,
-): JsAny = js("({ start, length, family, familyName, size, rgb, highlight, bold: bold < 0 ? null : bold == 1, italic: italic < 0 ? null : italic == 1, underline: underline < 0 ? null : underline == 1, strikethrough: strikethrough < 0 ? null : strikethrough == 1 })")
+    documentFont: Int,
+): JsAny = js("({ start, length, family, familyName, size, rgb, highlight, bold: bold < 0 ? null : bold == 1, italic: italic < 0 ? null : italic == 1, underline: underline < 0 ? null : underline == 1, strikethrough: strikethrough < 0 ? null : strikethrough == 1, documentFont })")
 
 private fun fieldPropsObj(
     name: String,

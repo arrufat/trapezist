@@ -1599,6 +1599,101 @@ fn runsAt(doc: *Document, x: f32, y: f32) ![]Document.LineFont {
     return doc.lineFonts(alloc, 0, line) orelse error.TestUnexpectedResult;
 }
 
+test "words are retyped in a font of another page, through its own object, missing letters from another font" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    var err_buf: [256]u8 = @splat(0);
+    const path = tmpPath("trapezist_retype_document_font_test.pdf");
+    const page1 = "BT /F1 12 Tf 72 700 Td (Hello world) Tj ET";
+    const page2 = "BT /F2 12 Tf 72 700 Td (Times page) Tj ET";
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R /Resources << /Font << /F1 7 0 R >> >> >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R /Resources << /Font << /F2 8 0 R >> >> >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ page1.len, page1 }),
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ page2.len, page2 }),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+        // Widths only for ASCII, as a subset has: no code for the euro sign
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding /FirstChar 32 /LastChar 126 /Widths [" ++ comptime repeat("500 ", 95) ++ "] >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const fz = mupdf.context(doc.root_ctx);
+
+    const listed = try doc.documentFonts(alloc, false);
+    defer Document.DocumentFont.deinitAll(listed, alloc);
+    try std.testing.expectEqual(@as(usize, 2), listed.len);
+    try std.testing.expectEqual(@as(i32, 7), listed[0].id);
+    try std.testing.expectEqualStrings("Helvetica", listed[0].family_name);
+    try std.testing.expectEqual(@as(i32, 8), listed[1].id);
+    try std.testing.expectEqualStrings("Times", listed[1].family_name);
+    try std.testing.expect(listed[1].family == .serif and !listed[1].bold and !listed[1].italic);
+
+    const line = doc.lineAt(alloc, 0, 80, 88) orelse return error.TestUnexpectedResult;
+    defer line.deinit(alloc);
+    {
+        const runs = try runsAt(doc, 80, 88);
+        defer Document.LineFont.deinitAll(runs, alloc);
+        try std.testing.expectEqual(@as(i32, 7), runs[0].id);
+        try std.testing.expectEqualStrings("Helvetica", runs[0].family_name);
+    }
+    // "world" in page 2's Times, through its object itself
+    var styles: [11]Document.CharStyle = @splat(.{});
+    for (6..11) |i| styles[i] = .{ .family = .{ .document = 8 } };
+    _ = try doc.replaceText(0, line.band(), .{ .text = "Hello world", .origin = line.origin, .styles = &styles });
+    try expectTextFonts(doc, &.{ 7, 8 });
+    {
+        const runs = try runsAt(doc, 80, 88);
+        defer Document.LineFont.deinitAll(runs, alloc);
+        try std.testing.expectEqual(@as(usize, 2), runs.len);
+        try std.testing.expectEqual(@as(usize, 6), runs[1].start);
+        try std.testing.expectEqual(@as(i32, 8), runs[1].id);
+        try std.testing.expectEqualStrings("Times", runs[1].family_name);
+    }
+
+    // Bold, which the document hasn't, is its Times faked bold
+    const bold = doc.lineAt(alloc, 0, 80, 88) orelse return error.TestUnexpectedResult;
+    defer bold.deinit(alloc);
+    for (6..11) |i| styles[i] = .{ .family = .{ .document = 8 }, .bold = true };
+    _ = try doc.replaceText(0, bold.band(), .{ .text = "Hello world", .origin = bold.origin, .styles = &styles });
+    try expectTextFonts(doc, &.{ 7, 8 });
+
+    // A euro sign, which it has no code for, from a font of its own
+    const again = doc.lineAt(alloc, 0, 80, 88) orelse return error.TestUnexpectedResult;
+    defer again.deinit(alloc);
+    const text = "Hello world \u{20AC}";
+    var more: [13]Document.CharStyle = @splat(.{});
+    for (6..13) |i| more[i] = .{ .family = .{ .document = 8 } };
+    _ = try doc.replaceText(0, again.band(), .{ .text = text, .origin = again.origin, .styles = &more });
+    const copied = (try doc.copySelection(alloc, 0, 0, 88, 612, 88, .flow)) orelse return error.TestUnexpectedResult;
+    defer alloc.free(copied);
+    try std.testing.expectEqualStrings(text, std.mem.trim(u8, copied, " \n"));
+    const used = try textFonts(doc);
+    try std.testing.expectEqual(@as(c_int, 3), mc.pdf_dict_len(fz, used));
+    try std.testing.expectEqual(@as(c_int, 8), mc.pdf_to_num(fz, mc.pdf_dict_gets(fz, used, "TpzText1")));
+}
+
+/// The fonts of page 0's retyped text
+fn textFonts(doc: *Document) !*mc.pdf_obj {
+    const fz = mupdf.context(doc.root_ctx);
+    const xobjects = try pageObj(doc, "Resources/XObject");
+    for (0..@intCast(mc.pdf_dict_len(fz, xobjects))) |i| {
+        const f = try mupdf.getPath(fz, mc.pdf_dict_get_val(fz, xobjects, @intCast(i)), "Resources/Font") orelse continue;
+        if (mc.pdf_dict_gets(fz, f, "TpzText0") != null) return f;
+    }
+    return error.TestUnexpectedResult;
+}
+
+/// That page 0's retyped text is drawn in font objects `nums`, in order
+fn expectTextFonts(doc: *Document, nums: []const c_int) !void {
+    const fz = mupdf.context(doc.root_ctx);
+    const used = try textFonts(doc);
+    try std.testing.expectEqual(@as(c_int, @intCast(nums.len)), mc.pdf_dict_len(fz, used));
+    for (nums, 0..) |n, i| try std.testing.expectEqual(n, mc.pdf_to_num(fz, mc.pdf_dict_get_val(fz, used, @intCast(i))));
+}
+
 test "selected words are retyped bold, italic, in another family or size, coloured, decorated" {
     const alloc = std.testing.allocator;
     const io = std.testing.io;
