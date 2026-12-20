@@ -1281,7 +1281,10 @@ fn applyStyle(self: *InlineText, font_px: f64) void {
     self.font_px = font_px;
     self.cached_size = null;
 
-    var buf: [512]u8 = undefined;
+    var families_buf: [1024]u8 = undefined;
+    var families: std.Io.Writer = .fixed(&families_buf);
+    cssFamilies(&families, self.family) catch return;
+    var buf: [1536]u8 = undefined;
     const rule = std.fmt.bufPrintSentinel(&buf,
         \\textview.tpz-inline-{0x}, textview.tpz-inline-{0x} > text {{
         \\  color: rgb({1d},{2d},{3d}); caret-color: rgb({1d},{2d},{3d});
@@ -1293,7 +1296,7 @@ fn applyStyle(self: *InlineText, font_px: f64) void {
         self.rgb[0],
         self.rgb[1],
         self.rgb[2],
-        self.family,
+        families.buffered(),
         font_px,
         if (self.bold) "bold" else "normal",
         if (self.italic) "italic" else "normal",
@@ -1320,6 +1323,39 @@ fn applyStyle(self: *InlineText, font_px: f64) void {
     self.ascent_px = ascent;
     self.line_px = ascent + descent + @as(f64, @floatFromInt(gap));
     self.updateHangsLater();
+}
+
+/// Pango's comma-separated `families` as a CSS font-family value: each a quoted string
+/// but the generic ones, as a name such as "Tpz Document Font 3" is no CSS identifier
+fn cssFamilies(out: *std.Io.Writer, families: []const u8) std.Io.Writer.Error!void {
+    var it = std.mem.splitScalar(u8, families, ',');
+    var first = true;
+    while (it.next()) |part| {
+        const name = std.mem.trim(u8, part, " \t");
+        if (name.len == 0) continue;
+        if (!first) try out.writeAll(", ");
+        first = false;
+        const generic = for ([_][]const u8{ "serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui" }) |g| {
+            if (std.ascii.eqlIgnoreCase(name, g)) break true;
+        } else false;
+        if (generic) {
+            try out.writeAll(name);
+            continue;
+        }
+        try out.writeByte('"');
+        for (name) |ch| {
+            if (ch == '"' or ch == '\\') try out.writeByte('\\');
+            try out.writeByte(ch);
+        }
+        try out.writeByte('"');
+    }
+}
+
+test cssFamilies {
+    var buf: [128]u8 = undefined;
+    var out: std.Io.Writer = .fixed(&buf);
+    try cssFamilies(&out, "Tpz Document Font 3, Liberation Serif,serif, A\"b");
+    try std.testing.expectEqualStrings("\"Tpz Document Font 3\", \"Liberation Serif\", serif, \"A\\\"b\"", out.buffered());
 }
 
 /// The largest text's size over the base size

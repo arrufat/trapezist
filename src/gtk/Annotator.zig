@@ -2701,5 +2701,6 @@ fn finishField(self: *Annotator) void {
 
 test {
     _ = Ink;
+    _ = InlineText;
     _ = @import("Annotator/InlineText/history.zig");
 }
