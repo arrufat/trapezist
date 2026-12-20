@@ -339,7 +339,14 @@ abstract class Document : AutoCloseable {
 
     abstract suspend fun removeAttachment(attachment: AttachmentInfo)
 
+    /** The certificate signatures as they say, none checked yet: quick, to show at once */
     abstract suspend fun signatures(): List<SignatureInfo>
+
+    /**
+     * [signatures], each checked; reading all the file each covers takes a while, so it
+     * doesn't hold up the document's other calls
+     */
+    abstract suspend fun checkedSignatures(): List<SignatureInfo>
 
     abstract suspend fun hasRecognizedText(): Boolean
 

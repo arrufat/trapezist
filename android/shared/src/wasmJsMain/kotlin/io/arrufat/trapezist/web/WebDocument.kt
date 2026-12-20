@@ -414,7 +414,12 @@ internal class WebDocument private constructor(
         js.invoke("removeAttachment", attachment.page.toJsNumber(), attachment.indexOrObjNum.toJsNumber())
     }
 
-    override suspend fun signatures(): List<SignatureInfo> = list(js.invoke("signatures")) {
+    override suspend fun signatures(): List<SignatureInfo> = signatureInfos("listSignatures")
+
+    /** In the worker, behind the page */
+    override suspend fun checkedSignatures(): List<SignatureInfo> = signatureInfos("signatures")
+
+    private suspend fun signatureInfos(method: String): List<SignatureInfo> = list(js.invoke(method)) {
         val s = it!!.unsafeCast<JsSignature>()
         SignatureInfo(s.signer, s.date.toLong(), s.reason, s.location, s.page, s.objNum, s.status, s.detail, s.removable)
     }

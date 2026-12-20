@@ -135,6 +135,8 @@ internal class PanelContent(
     val onToggleLayer: (Int) -> Unit = {},
     /** Signed certificate signatures in the PDF; empty when unsigned */
     val signatures: List<SignatureInfo> = emptyList(),
+    /** [signatures] are listed, their checks still to come */
+    val signaturesChecking: Boolean = false,
     val onRemoveLatestSignature: (() -> Unit)? = null,
     /** Per-thumbnail context menu actions for PDFs */
     val pageMenu: PageMenuActions? = null,
@@ -526,10 +528,12 @@ private fun SignatureList(content: PanelContent, onJump: (Int) -> Unit, modifier
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         items(signatures) { sig ->
-            val (statusLabel, badgeBg, badgeFg) = when (sig.status) {
-                SignatureInfo.STATUS_VALID -> Triple(Res.string.sig_status_valid, colors.primaryContainer, colors.onPrimaryContainer)
-                SignatureInfo.STATUS_UNTRUSTED -> Triple(Res.string.sig_status_untrusted, colors.tertiaryContainer, colors.onTertiaryContainer)
-                SignatureInfo.STATUS_INVALID -> Triple(Res.string.sig_status_invalid, colors.errorContainer, colors.onErrorContainer)
+            val checking = content.signaturesChecking && sig.status == SignatureInfo.STATUS_UNCHECKED
+            val (statusLabel, badgeBg, badgeFg) = when {
+                checking -> Triple(Res.string.sig_status_checking, colors.surfaceContainerHighest, colors.onSurfaceVariant)
+                sig.status == SignatureInfo.STATUS_VALID -> Triple(Res.string.sig_status_valid, colors.primaryContainer, colors.onPrimaryContainer)
+                sig.status == SignatureInfo.STATUS_UNTRUSTED -> Triple(Res.string.sig_status_untrusted, colors.tertiaryContainer, colors.onTertiaryContainer)
+                sig.status == SignatureInfo.STATUS_INVALID -> Triple(Res.string.sig_status_invalid, colors.errorContainer, colors.onErrorContainer)
                 else -> Triple(Res.string.sig_status_unchecked, colors.surfaceContainerHighest, colors.onSurfaceVariant)
             }
             Card(
@@ -573,7 +577,7 @@ private fun SignatureList(content: PanelContent, onJump: (Int) -> Unit, modifier
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                         )
                     }
-                    if (sig.detail.isNotBlank()) {
+                    if (sig.detail.isNotBlank() && !checking) {
                         Text(sig.detail, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                     }
                     if (sig.date > 0L) {

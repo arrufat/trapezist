@@ -824,8 +824,18 @@ export class Core {
         this.#check(this.#x.tpz_remove_attachment(handle, page, indexOrObjNum), handle);
     }
 
+    /** Each checked, which reads all the file each covers */
     signatures(handle) {
-        return this.#list(handle, (out, count) => this.#x.tpz_signatures(handle, out, count), 40, (v, p) => ({
+        return this.#signatures(handle, (out, count) => this.#x.tpz_signatures(handle, out, count));
+    }
+
+    /** As signatures, none checked, so quick */
+    listSignatures(handle) {
+        return this.#signatures(handle, (out, count) => this.#x.tpz_list_signatures(handle, out, count));
+    }
+
+    #signatures(handle, read) {
+        return this.#list(handle, read, 40, (v, p) => ({
             date: Number(v.getBigInt64(p, true)),
             signer: this.#string(v.getUint32(p + 8, true)),
             reason: this.#string(v.getUint32(p + 12, true)),

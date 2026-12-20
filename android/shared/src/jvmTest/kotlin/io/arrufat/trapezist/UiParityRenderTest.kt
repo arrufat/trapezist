@@ -546,6 +546,7 @@ class UiParityRenderTest {
         override suspend fun addAttachmentIcon(page: Int, x: Float, y: Float, name: String, data: ByteArray): Int = 0
         override suspend fun removeAttachment(attachment: AttachmentInfo) {}
         override suspend fun signatures(): List<SignatureInfo> = emptyList()
+        override suspend fun checkedSignatures(): List<SignatureInfo> = emptyList()
         override suspend fun hasRecognizedText(): Boolean = true
         override suspend fun recognizePages(pages: IntArray, language: String, skipText: Boolean): Int = 0
         override suspend fun removeRecognizedText(pages: IntArray): Int = 0

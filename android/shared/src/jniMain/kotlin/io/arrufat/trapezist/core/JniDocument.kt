@@ -317,7 +317,11 @@ internal class JniDocument private constructor(
     override suspend fun removeAttachment(attachment: AttachmentInfo) =
         onThread { Native.removeAttachment(handle, attachment.page, attachment.indexOrObjNum) }
 
-    override suspend fun signatures(): List<SignatureInfo> = onThread { Native.signatures(handle).asList() }
+    override suspend fun signatures(): List<SignatureInfo> = onThread { Native.listSignatures(handle).asList() }
+
+    /** From the copy, opened apart on a thread of its own, so the document's goes on */
+    override suspend fun checkedSignatures(): List<SignatureInfo> =
+        withContext(Dispatchers.IO) { Native.checkSignatures(copy.file.path, password).asList() }
 
     override suspend fun hasRecognizedText(): Boolean = onThread { Native.hasRecognizedText(handle) }
 

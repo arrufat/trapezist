@@ -369,6 +369,9 @@ internal class ReaderState(
     /** Certificate signatures in the open PDF */
     var signatures by mutableStateOf<List<SignatureInfo>>(emptyList())
 
+    /** [signatures] are listed, and being checked on another thread */
+    var signaturesChecking by mutableStateOf(false)
+
     /** Turns the view clockwise by as many degrees, a multiple of 90; the pages stay as they are */
     var rotateBy: (Int) -> Unit = {}
 
@@ -1581,6 +1584,7 @@ internal class ReaderState(
         layers = layers,
         onToggleLayer = ::toggleLayer,
         signatures = signatures,
+        signaturesChecking = signaturesChecking,
         onRemoveLatestSignature = onRemoveLatestSignature,
         pageMenu = if (document.isPdf) {
             PageMenuActions(
@@ -1814,13 +1818,28 @@ internal fun rememberReaderState(opened: Opened, settings: Settings, rows: Rows,
             false
         }
     }.value
-    state.signatures = produceState(emptyList(), document) {
-        value = if (!document.isPdf) emptyList() else try {
+    // Listed at once, then checked on another thread, as the pages show meanwhile
+    val signatures = produceState(SignatureList(), document) {
+        val listed = if (!document.isPdf) emptyList() else try {
             document.signatures()
         } catch (_: IOException) {
             emptyList()
         }
+        if (listed.isEmpty()) return@produceState
+        value = SignatureList(listed, checking = true)
+        val checked = try {
+            document.checkedSignatures()
+        } catch (_: IOException) {
+            null
+        }
+        // As listed but checked; the file read may hold others, as when it changed since
+        value = SignatureList(checked?.takeIf { it.size == listed.size } ?: listed, checking = false)
     }.value
+    state.signatures = signatures.items
+    state.signaturesChecking = signatures.checking
     LaunchedEffect(state, rows) { state.follow() }
     return state
 }
+
+/** A document's signatures, and whether they're still being checked */
+private class SignatureList(val items: List<SignatureInfo> = emptyList(), val checking: Boolean = false)

@@ -28,6 +28,7 @@
     <string name="sig_status_untrusted">Untrusted certificate</string>
     <string name="sig_status_invalid">Invalid or modified</string>
     <string name="sig_status_unchecked">Not verified</string>
+    <string name="sig_status_checking">Checking…</string>
     <string name="sig_unknown_signer">Unknown signer</string>
     <string name="sig_signed_on">Signed %1$s</string>
     <string name="sig_reason">Reason: %1$s</string>

@@ -1451,14 +1451,19 @@ pub const Signature = struct {
 /// Free with `freeSignatures`. Checking reads all the file each covers: `listSignatures`,
 /// then `checkedSignaturesOf` on another thread, keep that off a UI's.
 pub fn signatures(self: *Document, allocator: Allocator) ![]Signature {
-    if (comptime !signing.available and @sizeOf(usize) < 8) return &.{};
+    if (comptime signatures_hidden) return &.{};
     return self.readSignatures(allocator, .{});
 }
 
 /// As `signatures`, none checked
 pub fn listSignatures(self: *Document, allocator: Allocator) ![]Signature {
+    if (comptime signatures_hidden) return &.{};
     return self.readSignatures(allocator, null);
 }
+
+/// None in 32-bit builds that can't check, where `signing.CheckOptions` doesn't build: it
+/// takes in the network
+const signatures_hidden = !signing.available and @sizeOf(usize) < 8;
 
 /// Null for none checked; the file's own DSS is read for `checking.stored`
 fn readSignatures(self: *Document, allocator: Allocator, checking: ?signing.CheckOptions) ![]Signature {
@@ -1472,10 +1477,20 @@ fn readSignatures(self: *Document, allocator: Allocator, checking: ?signing.Chec
 /// `signatures` but asking issuers `online` if set; on a thread of its own, the file
 /// opened apart from any other
 pub fn checkedSignaturesOf(allocator: Allocator, io: Io, path_z: [:0]const u8, password_z: ?[:0]const u8, online: bool) ![]Signature {
+    return checkSignaturesOf(allocator, io, path_z, password_z, if (online) .{ .online = .{ .io = io } } else .{});
+}
+
+/// As `checkedSignaturesOf`, never asking issuers online
+pub fn offlineCheckedSignaturesOf(allocator: Allocator, io: Io, path_z: [:0]const u8, password_z: ?[:0]const u8) ![]Signature {
+    if (comptime signatures_hidden) return &.{};
+    return checkSignaturesOf(allocator, io, path_z, password_z, .{});
+}
+
+fn checkSignaturesOf(allocator: Allocator, io: Io, path_z: [:0]const u8, password_z: ?[:0]const u8, checking: signing.CheckOptions) ![]Signature {
     var err_buf: [256]u8 = @splat(0);
     const doc = try open(allocator, io, path_z, password_z, &err_buf);
     defer doc.deinit();
-    return doc.readSignatures(allocator, .{ .online = if (online) .{ .io = io } else null });
+    return doc.readSignatures(allocator, checking);
 }
 
 /// When a certificate signed a document before

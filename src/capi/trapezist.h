@@ -691,7 +691,14 @@ typedef struct {
     bool removable;
 } tpz_signature;
 
+/* Each checked offline, which reads all the file each covers: slow on a large one */
 tpz_status tpz_signatures(tpz_document *doc, tpz_signature **out, int32_t *count);
+/* As tpz_signatures, none checked (TPZ_SIG_UNCHECKED), so quick */
+tpz_status tpz_list_signatures(tpz_document *doc, tpz_signature **out, int32_t *count);
+/* The signatures of the file at path, opened apart, each checked offline. Takes no
+   document, so it can run on another thread while the document's own goes on. */
+tpz_status tpz_check_signatures(const char *path, const char *password, tpz_signature **out,
+                                int32_t *count);
 tpz_status tpz_sign_document(const char *src, const char *password, const uint8_t *cert_bytes,
                              size_t cert_len, const char *cert_password, const char *reason,
                              const char *location, const char *dst, char *err, size_t err_len);

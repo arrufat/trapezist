@@ -1883,12 +1883,39 @@ fn signatureSignerName(sig: Document.Signature) []const u8 {
     return "";
 }
 
+/// Each signature checked offline, which reads all the file it covers
 pub export fn tpz_signatures(doc: *Document, out: *?[*]Signature, count: *i32) Status {
     out.* = null;
     count.* = 0;
     if (!doc.isPdf()) return .ok;
     const list = doc.signatures(allocator) catch |e| return failed(e, .read_failed);
     defer Document.freeSignatures(allocator, list);
+    return signatureBlock(list, out, count);
+}
+
+/// As `tpz_signatures`, none checked, so quick
+pub export fn tpz_list_signatures(doc: *Document, out: *?[*]Signature, count: *i32) Status {
+    out.* = null;
+    count.* = 0;
+    if (!doc.isPdf()) return .ok;
+    const list = doc.listSignatures(allocator) catch |e| return failed(e, .read_failed);
+    defer Document.freeSignatures(allocator, list);
+    return signatureBlock(list, out, count);
+}
+
+/// The signatures of the file at `path`, opened apart from any document, each checked
+/// offline: safe on any thread, beside the document's own
+pub export fn tpz_check_signatures(path: ?[*:0]const u8, password: ?[*:0]const u8, out: *?[*]Signature, count: *i32) Status {
+    out.* = null;
+    count.* = 0;
+    const p = std.mem.span(path orelse return .invalid_argument);
+    const pw: ?[:0]const u8 = if (password) |w| std.mem.span(w) else null;
+    const list = Document.offlineCheckedSignaturesOf(allocator, io(), p, pw) catch |e| return failed(e, .read_failed);
+    defer Document.freeSignatures(allocator, list);
+    return signatureBlock(list, out, count);
+}
+
+fn signatureBlock(list: []const Document.Signature, out: *?[*]Signature, count: *i32) Status {
     if (list.len == 0) return .ok;
     var strings: usize = 0;
     for (list) |s| {
@@ -3889,6 +3916,47 @@ test "C API form fields, choice options, form data FDF/XFDF, fonts, attachments,
     var removed: i32 = -1;
     try std.testing.expectEqual(Status.ok, tpz_remove_recognized_text(d, null, 0, &removed));
     try std.testing.expectEqual(@as(i32, 0), removed);
+}
+
+test "C API lists signatures unchecked at once, then checks them from the file" {
+    if (comptime !signing.available) return error.SkipZigTest;
+    const tests = @import("core").testing;
+    const io_ = std.testing.io;
+    const path = tests.tmpPath("trapezist_capi_sig_list.pdf");
+    const signed = tests.tmpPath("trapezist_capi_sig_list_signed.pdf");
+    defer for ([_][:0]const u8{ path, signed }) |p| std.Io.Dir.deleteFileAbsolute(io_, p) catch {};
+    try tests.writeBlankPdf(io_, path, 1);
+    const leaf = try signing.TestPki.issue("Test Signer", null, "critical,digitalSignature,nonRepudiation", false);
+    defer leaf.deinit();
+    const p12 = try signing.TestPki.p12(leaf, &.{}, "secret", 0, true);
+    defer std.testing.allocator.free(p12);
+    var err: [256]u8 = @splat(0);
+    try std.testing.expectEqual(Status.ok, tpz_sign_document(path.ptr, null, p12.ptr, p12.len, "secret", "Approval", "", signed.ptr, &err, err.len));
+
+    var doc: ?*Document = null;
+    try std.testing.expectEqual(Status.ok, tpz_open(signed.ptr, null, &doc, null, 0));
+    defer tpz_close(doc);
+    var listed: ?[*]Signature = null;
+    var listed_n: i32 = 0;
+    try std.testing.expectEqual(Status.ok, tpz_list_signatures(doc.?, &listed, &listed_n));
+    defer tpz_free(listed);
+    try std.testing.expectEqual(@as(i32, 1), listed_n);
+    try std.testing.expectEqual(@as(i32, 0), listed.?[0].status);
+    try std.testing.expectEqualStrings("Test Signer", std.mem.span(listed.?[0].signer));
+    try std.testing.expectEqualStrings("Approval", std.mem.span(listed.?[0].reason));
+    try std.testing.expect(listed.?[0].removable);
+
+    var checked: ?[*]Signature = null;
+    var checked_n: i32 = 0;
+    try std.testing.expectEqual(Status.ok, tpz_check_signatures(signed.ptr, null, &checked, &checked_n));
+    defer tpz_free(checked);
+    try std.testing.expectEqual(listed_n, checked_n);
+    // Intact, by a certificate nobody trusts
+    try std.testing.expectEqual(@as(i32, 2), checked.?[0].status);
+    try std.testing.expectEqual(listed.?[0].obj_num, checked.?[0].obj_num);
+    try std.testing.expectEqual(listed.?[0].removable, checked.?[0].removable);
+
+    try std.testing.expectEqual(Status.invalid_argument, tpz_check_signatures(null, null, &checked, &checked_n));
 }
 
 test "C API rewrite_ex, merge, split, export, compare, text edit" {

@@ -397,6 +397,7 @@ test('extended M1 APIs: capabilities, numbering, polygon, caret, forms, attachme
 
         assert.ok(Array.isArray(core.fonts(doc.handle)));
         assert.deepEqual(core.signatures(doc.handle), []);
+        assert.deepEqual(core.listSignatures(doc.handle), []);
         assert.equal(core.hasRecognizedText(doc.handle), false);
         assert.equal(core.removeRecognizedText(doc.handle, null), 0);
 

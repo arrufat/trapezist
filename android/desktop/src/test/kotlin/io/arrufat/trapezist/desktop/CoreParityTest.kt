@@ -591,6 +591,15 @@ class CoreParityTest {
         }
     }
 
+    @Test
+    fun signaturesListAndCheckOffTheDocumentThread() = withSandbox { root, platform ->
+        val pdf = File(root, "unsigned.pdf").apply { writeBytes(textPdf(listOf("Not signed"))) }
+        platform.documents.open(platform.documents.fetch(Place(pdf.absolutePath)), null, Document.Options()).use { doc ->
+            assertEquals(emptyList(), doc.signatures())
+            assertEquals(emptyList(), doc.checkedSignatures())
+        }
+    }
+
     private fun assertPngMagic(bytes: ByteArray) {
         assertTrue(bytes.size > 16, "PNG too small: ${bytes.size}")
         val expected = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)

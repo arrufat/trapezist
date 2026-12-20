@@ -288,7 +288,11 @@ internal object Native {
 
     @JvmStatic external fun removeAttachment(doc: Long, page: Int, indexOrObjNum: Int)
 
-    @JvmStatic external fun signatures(doc: Long): Array<SignatureInfo>
+    /** None checked, so quick */
+    @JvmStatic external fun listSignatures(doc: Long): Array<SignatureInfo>
+
+    /** The file's signatures, each checked; takes no document, so any thread will do */
+    @JvmStatic external fun checkSignatures(path: String, password: String?): Array<SignatureInfo>
 
     @JvmStatic external fun hasRecognizedText(doc: Long): Boolean
 

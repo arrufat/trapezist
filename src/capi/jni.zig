@@ -1423,24 +1423,29 @@ const Native = struct {
         _ = edited(env, capi.tpz_remove_attachment(handle(Document, doc), page, index_or_obj_num), doc, "Can't remove attachment");
     }
 
-    pub fn signatures(env: Env, _: Class, doc: c.jlong) callconv(.c) c.jobjectArray {
+    pub fn listSignatures(env: Env, _: Class, doc: c.jlong) callconv(.c) c.jobjectArray {
         var items: ?[*]capi.Signature = null;
         var n: i32 = 0;
-        if (!edited(env, capi.tpz_signatures(handle(Document, doc), &items, &n), doc, "Can't read signatures")) return null;
+        if (!edited(env, capi.tpz_list_signatures(handle(Document, doc), &items, &n), doc, "Can't read signatures")) return null;
         defer release(items);
-        return objects(env, J.signature_info, cSlice(items, n), struct {
-            fn make(e: Env, s: capi.Signature) !Object {
-                const signer = try stringOrFail(e, s.signer);
-                defer dropLocal(e, signer);
-                const reason = try stringOrFail(e, s.reason);
-                defer dropLocal(e, reason);
-                const location = try stringOrFail(e, s.location);
-                defer dropLocal(e, location);
-                const detail = try stringOrFail(e, s.detail);
-                defer dropLocal(e, detail);
-                return new(e, J.signature_info, J.signature_info_new, .{ signer, s.date, reason, location, s.page, s.obj_num, s.status, detail, jbool(s.removable) }) orelse error.Failed;
-            }
-        }.make);
+        return signatureInfos(env, cSlice(items, n));
+    }
+
+    /// Takes no document: any thread, beside the document's own
+    pub fn checkSignatures(env: Env, _: Class, path: String, password: String) callconv(.c) c.jobjectArray {
+        const p = utf8(env, path) orelse return null;
+        defer free(p);
+        const pw = optUtf8(env, password) catch return null;
+        defer freeSecret(pw);
+        var items: ?[*]capi.Signature = null;
+        var n: i32 = 0;
+        const st = capi.tpz_check_signatures(p.ptr, ptr(pw), &items, &n);
+        if (st != .ok) {
+            throwStatus(env, st, null, "Can't check signatures");
+            return null;
+        }
+        defer release(items);
+        return signatureInfos(env, cSlice(items, n));
     }
 
     pub fn hasRecognizedText(_: Env, _: Class, doc: c.jlong) callconv(.c) c.jboolean {
@@ -1738,6 +1743,22 @@ const Native = struct {
         _ = err.check(env, st, "Can't remove signature");
     }
 };
+
+fn signatureInfos(env: Env, items: []const capi.Signature) c.jobjectArray {
+    return objects(env, J.signature_info, items, struct {
+        fn make(e: Env, s: capi.Signature) !Object {
+            const signer = try stringOrFail(e, s.signer);
+            defer dropLocal(e, signer);
+            const reason = try stringOrFail(e, s.reason);
+            defer dropLocal(e, reason);
+            const location = try stringOrFail(e, s.location);
+            defer dropLocal(e, location);
+            const detail = try stringOrFail(e, s.detail);
+            defer dropLocal(e, detail);
+            return new(e, J.signature_info, J.signature_info_new, .{ signer, s.date, reason, location, s.page, s.obj_num, s.status, detail, jbool(s.removable) }) orelse error.Failed;
+        }
+    }.make);
+}
 
 /// A Bitmap on Android, or a NativeBitmap holding RGBA bytes on desktop JVM
 fn bitmapOf(env: Env, pix: *const capi.Pixmap) Object {
