@@ -1,6 +1,8 @@
-//! Fonts installed on the system, by family, as the folders each system keeps them in
-//! hold them: for retyped text to be set in. Their names and styles are read from the
-//! files' own tables, which MuPDF has no call for without loading each whole.
+//! Fonts installed on the system, by family: for retyped text to be set in. As the app
+//! lists them where it can (as fontconfig, with the user's own folders and settings and the
+//! names the toolkit shows), else as the folders each system keeps them in hold them, their
+//! names and styles read from the files' own tables, which MuPDF has no call for without
+//! loading each whole.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -9,6 +11,8 @@ const Allocator = std.mem.Allocator;
 
 pub const Face = struct {
     path: [:0]const u8,
+    /// Its face in the file, if a collection
+    index: u16 = 0,
     bold: bool,
     italic: bool,
     /// 100 to 900, 400 regular
@@ -56,6 +60,44 @@ pub fn styleMiss(has_bold: bool, has_italic: bool, bold: bool, italic: bool) u2 
     return @as(u2, @intFromBool(has_italic != italic)) * 2 + @intFromBool(has_bold != bold);
 }
 
+/// Installed families, gathered a face at a time
+pub const Collector = struct {
+    arena: Allocator,
+    faces: std.StringArrayHashMapUnmanaged(std.ArrayList(Face)) = .empty,
+
+    /// Face `face` of family `family`, both copied, unless the family has one of its style
+    /// already, as some systems keep a font in two folders
+    pub fn add(self: *Collector, family: []const u8, face: Face) Allocator.Error!void {
+        const gop = try self.faces.getOrPut(self.arena, family);
+        if (!gop.found_existing) {
+            gop.key_ptr.* = try self.arena.dupeSentinel(u8, family, 0);
+            gop.value_ptr.* = .empty;
+        }
+        for (gop.value_ptr.items) |f| {
+            if (f.bold == face.bold and f.italic == face.italic and f.weight == face.weight) return;
+        }
+        var copy = face;
+        copy.path = try self.arena.dupeSentinel(u8, face.path, 0);
+        try gop.value_ptr.append(self.arena, copy);
+    }
+
+    /// The families, sorted by name
+    fn sorted(self: *Collector) Allocator.Error![]const Family {
+        const list = try self.arena.alloc(Family, self.faces.count());
+        for (self.faces.keys(), self.faces.values(), list) |name, f, *out| out.* = .{ .name = name.ptr[0..name.len :0], .faces = f.items };
+        std.mem.sortUnstable(Family, list, {}, struct {
+            fn lessThan(_: void, a: Family, b: Family) bool {
+                return std.ascii.lessThanIgnoreCase(a.name, b.name);
+            }
+        }.lessThan);
+        return list;
+    }
+};
+
+/// Adds the installed families to the collector; set by the app if the platform lists
+/// fonts, before the first `families`. The folders are read if unset, or if it fails.
+pub var listFamilies: ?*const fn (into: *Collector) anyerror!void = null;
+
 var lock: Io.Mutex = .init;
 var arena_state: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
 var found: ?[]const Family = null;
@@ -65,7 +107,7 @@ pub fn families(io: Io) []const Family {
     lock.lockUncancelable(io);
     defer lock.unlock(io);
     if (found) |f| return f;
-    const list = scan(io, arena_state.allocator()) catch &.{};
+    const list = collect(io, arena_state.allocator()) catch &.{};
     found = list;
     return list;
 }
@@ -76,45 +118,41 @@ pub fn find(list: []const Family, name: []const u8) ?Family {
     return null;
 }
 
-fn scan(io: Io, arena: Allocator) ![]const Family {
-    var faces: std.StringArrayHashMapUnmanaged(std.ArrayList(Face)) = .empty;
+fn collect(io: Io, arena: Allocator) ![]const Family {
+    if (listFamilies) |list| {
+        var into: Collector = .{ .arena = arena };
+        if (list(&into)) {
+            if (into.faces.count() > 0) return into.sorted();
+        } else |_| {}
+    }
+    var into: Collector = .{ .arena = arena };
+    try scan(io, &into);
+    return into.sorted();
+}
+
+fn scan(io: Io, into: *Collector) !void {
     var path_buf: [3][std.fs.max_path_bytes]u8 = undefined;
     for (folders(&path_buf)) |folder| {
         const dir_path = folder orelse continue;
         var dir = Io.Dir.openDirAbsolute(io, dir_path, .{ .iterate = true }) catch continue;
         defer dir.close(io);
-        var walker = dir.walk(arena) catch continue;
+        var walker = dir.walk(into.arena) catch continue;
         defer walker.deinit();
         while (walker.next(io) catch null) |entry| {
             if (entry.kind != .file and entry.kind != .sym_link) continue;
             if (!isFontFile(entry.basename)) continue;
             const info = readFace(io, entry.dir, entry.basename) catch continue orelse continue;
-            const path = try std.fs.path.joinZ(arena, &.{ dir_path, entry.path });
-            const gop = try faces.getOrPut(arena, info.family);
-            if (!gop.found_existing) {
-                gop.key_ptr.* = try arena.dupe(u8, info.family);
-                gop.value_ptr.* = .empty;
-            }
-            // One file for each style, as some systems keep a font in two folders
-            const twin = for (gop.value_ptr.items) |f| {
-                if (f.bold == info.bold and f.italic == info.italic and f.weight == info.weight) break true;
-            } else false;
-            if (!twin) try gop.value_ptr.append(arena, .{ .path = path, .bold = info.bold, .italic = info.italic, .weight = info.weight });
+            var full_buf: [std.fs.max_path_bytes]u8 = undefined;
+            const path = std.fmt.bufPrintSentinel(&full_buf, "{s}{c}{s}", .{ dir_path, std.fs.path.sep, entry.path }, 0) catch continue;
+            try into.add(info.family, .{ .path = path, .bold = info.bold, .italic = info.italic, .weight = info.weight });
         }
     }
-    const list = try arena.alloc(Family, faces.count());
-    for (faces.keys(), faces.values(), list) |name, f, *out| out.* = .{ .name = try arena.dupeSentinel(u8, name, 0), .faces = f.items };
-    std.mem.sortUnstable(Family, list, {}, struct {
-        fn lessThan(_: void, a: Family, b: Family) bool {
-            return std.ascii.lessThanIgnoreCase(a.name, b.name);
-        }
-    }.lessThan);
-    return list;
 }
 
 fn isFontFile(name: []const u8) bool {
     const ext = std.fs.path.extension(name);
-    // Collections hold many faces, which retyped text can't embed a subset of
+    // Collections are left to `listFamilies`: their faces' tables sit behind a header of
+    // their own
     return std.ascii.eqlIgnoreCase(ext, ".ttf") or std.ascii.eqlIgnoreCase(ext, ".otf");
 }
 

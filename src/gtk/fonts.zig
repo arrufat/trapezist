@@ -34,6 +34,51 @@ pub fn find(allocator: Allocator, name: []const u8) ?mupdf.SystemFont {
     return .{ .path = path, .index = index };
 }
 
+/// The installed families as fontconfig lists them, by the names Pango shows: each font
+/// with outlines Pango draws, except a variable font's named instances, which would embed as
+/// its default one
+pub fn listFamilies(into: *core.installed_fonts.Collector) !void {
+    const pattern = c.FcPatternCreate() orelse return error.OutOfMemory;
+    defer c.FcPatternDestroy(pattern);
+    if (c.FcPatternAddBool(pattern, c.FC_OUTLINE, c.FcTrue) == 0) return error.OutOfMemory;
+    if (c.FcPatternAddBool(pattern, c.FC_SCALABLE, c.FcTrue) == 0) return error.OutOfMemory;
+    const objects = c.FcObjectSetCreate() orelse return error.OutOfMemory;
+    defer c.FcObjectSetDestroy(objects);
+    for ([_][*:0]const u8{ c.FC_FAMILY, c.FC_FILE, c.FC_INDEX, c.FC_WEIGHT, c.FC_SLANT, c.FC_VARIABLE, c.FC_FONTFORMAT }) |o| {
+        if (c.FcObjectSetAdd(objects, o) == 0) return error.OutOfMemory;
+    }
+    const set = c.FcFontList(null, pattern, objects) orelse return error.NoFonts;
+    defer c.FcFontSetDestroy(set);
+    for (set.*.fonts[0..@intCast(set.*.nfont)]) |font| {
+        var family: [*c]c.FcChar8 = null;
+        var file: [*c]c.FcChar8 = null;
+        var format: [*c]c.FcChar8 = null;
+        var index: c_int = 0;
+        var weight: c_int = c.FC_WEIGHT_REGULAR;
+        var slant: c_int = c.FC_SLANT_ROMAN;
+        var variable: c.FcBool = c.FcFalse;
+        if (c.FcPatternGetString(font, c.FC_FAMILY, 0, &family) != c.FcResultMatch) continue;
+        if (c.FcPatternGetString(font, c.FC_FILE, 0, &file) != c.FcResultMatch) continue;
+        // As Pango, which leaves out Type 1 and bitmap formats
+        if (c.FcPatternGetString(font, c.FC_FONTFORMAT, 0, &format) != c.FcResultMatch) continue;
+        const fmt = std.mem.span(format);
+        if (!std.mem.eql(u8, fmt, "TrueType") and !std.mem.eql(u8, fmt, "CFF")) continue;
+        _ = c.FcPatternGetBool(font, c.FC_VARIABLE, 0, &variable);
+        _ = c.FcPatternGetInteger(font, c.FC_INDEX, 0, &index);
+        if (variable != c.FcFalse or index < 0 or index > 0xFFFF) continue;
+        _ = c.FcPatternGetInteger(font, c.FC_WEIGHT, 0, &weight);
+        _ = c.FcPatternGetInteger(font, c.FC_SLANT, 0, &slant);
+        const open_type: u16 = @intCast(std.math.clamp(c.FcWeightToOpenType(weight), 1, 1000));
+        try into.add(std.mem.span(family), .{
+            .path = std.mem.span(file),
+            .index = @intCast(index),
+            .bold = open_type >= 600,
+            .italic = slant != c.FC_SLANT_ROMAN,
+            .weight = open_type,
+        });
+    }
+}
+
 /// Installed families metric-compatible with the standard font MuPDF draws `font` in
 pub fn standardFamilies(font: Document.FreeTextFont) [:0]const u8 {
     return switch (font) {

@@ -11,8 +11,9 @@ const recognize = @import("recognize.zig");
 const i18n = @import("i18n.zig");
 const shortcuts = @import("shortcuts.zig");
 const fonts = @import("fonts.zig");
-const mupdf = @import("core").mupdf;
-const signing = @import("core").signing;
+const core = @import("core");
+const mupdf = core.mupdf;
+const signing = core.signing;
 const App = @This();
 
 /// Debug builds are an app of their own, for one to run beside the installed app rather than
@@ -25,6 +26,8 @@ io: Io,
 pub fn run(allocator: Allocator, io: Io, argv: [][*:0]u8) u8 {
     i18n.init(io);
     mupdf.findSystemFont = &fonts.find;
+    // Where Pango draws with fontconfig's fonts, the families it shows
+    if (builtin.os.tag != .windows and !builtin.os.tag.isDarwin()) core.installed_fonts.listFamilies = &fonts.listFamilies;
     // Windows GSettings uses the registry, which uninstalling leaves behind; ours are in a
     // file, see `settings.load`
     if (builtin.os.tag == .windows) _ = c.g_setenv("GSETTINGS_BACKEND", "memory", 0);

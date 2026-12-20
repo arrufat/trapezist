@@ -2989,9 +2989,9 @@ const LineWriter = struct {
         page,
         /// The standard font of this name, which `variant` loaded and drops
         standard: [*:0]const u8,
-        /// The installed font of this file, which `variant` loaded and drops, drawn as its
-        /// subset
-        file: [*:0]const u8,
+        /// The installed font of this file and face, which `variant` loaded and drops,
+        /// drawn as its subset
+        file: struct { path: [*:0]const u8, index: u16 },
     };
 
     const Style = struct {
@@ -3019,21 +3019,32 @@ const LineWriter = struct {
         gids: std.ArrayList(c_int) = .empty,
         chars: std.ArrayList(u21) = .empty,
 
-        /// The font file at `path`, named `as` if given, else as its program names
-        /// itself; null if it can't be read
-        fn open(edit: Edit, path: [*:0]const u8, as: ?[]const u8) Error!?Installed {
-            const file = try edit.call(.fz_read_file, .{path}) orelse return null;
-            errdefer mc.fz_drop_buffer(edit.fz, file);
+        /// Face `index` of the font file at `path`, named `as` if given, else as its
+        /// program names itself; null if it can't be read
+        fn open(edit: Edit, path: [*:0]const u8, index: c_int, as: ?[]const u8) Error!?Installed {
+            const read = try edit.call(.fz_read_file, .{path}) orelse return null;
+            defer mc.fz_drop_buffer(edit.fz, read);
             const given: ?[:0]u8 = if (as) |n| try edit.allocator.dupeSentinel(u8, n, 0) else null;
             errdefer if (given) |n| edit.allocator.free(n);
-            const font = try edit.call(.fz_new_font_from_buffer, .{ if (given) |n| n.ptr else null, file, @as(c_int, 0), @as(c_int, 0) }) orelse {
+            const font = try edit.call(.fz_new_font_from_buffer, .{ if (given) |n| n.ptr else null, read, index, @as(c_int, 0) }) orelse {
                 if (given) |n| edit.allocator.free(n);
-                mc.fz_drop_buffer(edit.fz, file);
                 return null;
             };
             errdefer mc.fz_drop_font(edit.fz, font);
+            // Subsetting takes a single font, not a collection's face
+            const file = if (isCollection(edit.fz, read))
+                try edit.call(.fz_extract_ttf_from_ttc, .{font}) orelse return edit.fail("No font")
+            else
+                mc.fz_keep_buffer(edit.fz, read).?;
+            errdefer mc.fz_drop_buffer(edit.fz, file);
             const name_z = given orelse try edit.allocator.dupeSentinel(u8, std.mem.span(mc.fz_font_name(edit.fz, font)), 0);
             return .{ .font = font, .file = file, .name = name_z };
+        }
+
+        fn isCollection(fz: *mc.fz_context, file: *mc.fz_buffer) bool {
+            var data: [*c]u8 = undefined;
+            const len = mc.fz_buffer_storage(fz, file, &data);
+            return len >= 4 and std.mem.eql(u8, data[0..4], "ttcf");
         }
 
         fn deinit(i: *Installed, fz: *mc.fz_context, allocator: Allocator) void {
@@ -3134,7 +3145,7 @@ const LineWriter = struct {
         // Installed
         if (named) |n| if (installed_fonts.find(w.installed_families, n)) |fam| {
             const match = fam.face(bold, italic);
-            return .{ .font = try w.loadFace(match.face.path), .fake = .{ .bold = match.fake_bold, .italic = match.fake_italic } };
+            return .{ .font = try w.loadFace(match.face), .fake = .{ .bold = match.fake_bold, .italic = match.fake_italic } };
         };
         const name14 = mupdf.Base14.styled(standard, bold, italic);
         for (w.styles.items) |s| if (s.origin == .standard and s.origin.standard == name14) return .{ .font = s.font };
@@ -3200,18 +3211,18 @@ const LineWriter = struct {
         return null;
     }
 
-    /// The installed font of file `path`, loaded once
-    fn loadFace(w: *LineWriter, path: [:0]const u8) Error!*mc.fz_font {
-        for (w.styles.items) |s| if (s.origin == .file and s.origin.file == path.ptr) return s.font;
+    /// Installed face `f`, loaded once
+    fn loadFace(w: *LineWriter, f: installed_fonts.Face) Error!*mc.fz_font {
+        for (w.styles.items) |s| if (s.origin == .file and s.origin.file.path == f.path.ptr and s.origin.file.index == f.index) return s.font;
         const edit = w.edit;
         try w.styles.ensureUnusedCapacity(edit.allocator, 1);
-        const face = try Installed.open(edit, path.ptr, null) orelse return edit.fail("No font");
+        const face = try Installed.open(edit, f.path.ptr, f.index, null) orelse return edit.fail("No font");
         w.styles.appendAssumeCapacity(.{
             .font = mc.fz_keep_font(edit.fz, face.font).?,
             .map = null,
             .installed = face,
             .looked = true,
-            .origin = .{ .file = path.ptr },
+            .origin = .{ .file = .{ .path = f.path.ptr, .index = f.index } },
         });
         return face.font;
     }
@@ -3265,9 +3276,9 @@ const LineWriter = struct {
         const font_name = mupdf.withoutSubsetPrefix(std.mem.span(mc.fz_font_name(edit.fz, font)));
         const found = find(edit.allocator, font_name) orelse return null;
         defer edit.allocator.free(found.path);
-        // Subsetting takes a single font, not a collection's face
-        if (found.index != 0) return null;
-        return Installed.open(edit, found.path.ptr, font_name);
+        // A variable font's named instance, in the upper bits, would embed as its default
+        if (found.index < 0 or found.index > 0xFFFF) return null;
+        return Installed.open(edit, found.path.ptr, found.index, font_name);
     }
 
     /// Whether the line draws letters starting words, and those within them, in their
@@ -3410,15 +3421,24 @@ const LineWriter = struct {
         const inst = for (w.styles.items) |*s| {
             if (s.installed) |*i| if (i.font == font) break i;
         } else unreachable;
-        const sub = try edit.call(.fz_subset_ttf_for_gids, .{ inst.file, inst.gids.items.ptr, @as(c_int, @intCast(inst.gids.items.len)), @as(c_int, 0), @as(c_int, 1) }) orelse return edit.fail("No font");
-        defer mc.fz_drop_buffer(edit.fz, sub);
-        const subset = try edit.call(.fz_new_font_from_buffer, .{ inst.name.ptr, sub, @as(c_int, 0), @as(c_int, 0) }) orelse return edit.fail("No font");
-        defer mc.fz_drop_font(edit.fz, subset);
-        const obj = try edit.call(.pdf_add_cid_font, .{ edit.pdf, subset }) orelse return edit.fail("No font");
+        const obj = try w.addSubset(inst) orelse
+            // MuPDF can't subset some CID-keyed CFF fonts, as Noto CJK: whole, then
+            try edit.call(.pdf_add_cid_font, .{ edit.pdf, inst.font }) orelse return edit.fail("No font");
         errdefer mc.pdf_drop_obj(edit.fz, obj);
         // The subset keeps glyph numbers but no cmap, which MuPDF reads characters from
         try w.putToUnicode(obj, inst.gids.items, inst.chars.items);
         return obj;
+    }
+
+    /// `inst` with only the glyphs drawn from it, added to the document; null if MuPDF
+    /// can't subset it
+    fn addSubset(w: *LineWriter, inst: *const Installed) Error!?*Obj {
+        const edit = w.edit;
+        const sub = edit.call(.fz_subset_ttf_for_gids, .{ inst.file, inst.gids.items.ptr, @as(c_int, @intCast(inst.gids.items.len)), @as(c_int, 0), @as(c_int, 1) }) catch return null;
+        defer mc.fz_drop_buffer(edit.fz, sub);
+        const subset = try edit.call(.fz_new_font_from_buffer, .{ inst.name.ptr, sub, @as(c_int, 0), @as(c_int, 0) }) orelse return edit.fail("No font");
+        defer mc.fz_drop_font(edit.fz, subset);
+        return try edit.call(.pdf_add_cid_font, .{ edit.pdf, subset }) orelse return edit.fail("No font");
     }
 
     /// Give Type0 font `obj`, whose codes are glyphs, the characters `chars[i]` for glyphs

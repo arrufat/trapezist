@@ -108,6 +108,7 @@ extern "C" {
     GET(fz_buffer *, fz_read_file, (fz_context *fz, const char *path), (fz, path)) \
     GET(fz_font *, fz_new_font_from_memory, (fz_context *fz, const char *name, const unsigned char *data, int len, int index, int use_glyph_bbox), (fz, name, data, len, index, use_glyph_bbox)) \
     GET(fz_font *, fz_new_font_from_buffer, (fz_context *fz, const char *name, fz_buffer *buffer, int index, int use_glyph_bbox), (fz, name, buffer, index, use_glyph_bbox)) \
+    GET(fz_buffer *, fz_extract_ttf_from_ttc, (fz_context *fz, fz_font *font), (fz, font)) \
     GET(fz_buffer *, fz_subset_ttf_for_gids, (fz_context *fz, fz_buffer *orig, int *gids, int num_gids, int symbolic, int cidfont), (fz, orig, gids, num_gids, symbolic, cidfont)) \
     DO(fz_font_digest, (fz_context *fz, fz_font *font, unsigned char *digest), (fz, font, digest)) \
     GET(pdf_font_desc *, pdf_load_font, (fz_context *fz, pdf_document *doc, pdf_resource_stack *rdb, pdf_obj *obj), (fz, doc, rdb, obj)) \
