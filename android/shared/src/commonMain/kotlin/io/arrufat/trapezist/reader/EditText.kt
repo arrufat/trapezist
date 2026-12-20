@@ -58,14 +58,18 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
@@ -81,7 +85,9 @@ import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.node.LayoutModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -232,8 +238,10 @@ internal fun EditTextSheet(
     }
 
     val base = MaterialTheme.typography.bodyLarge
-    val transformation = if (!styled) VisualTransformation.None else remember(rich, alignment, spacing, faces) {
-        RichPreview(rich, alignment, spacing, block.fontSize.takeIf { it > 0f } ?: 12f, base.fontSize.value, faces)
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val transformation = if (!styled) VisualTransformation.None else remember(rich, alignment, spacing, faces, base, measurer, density) {
+        RichPreview(rich, alignment, spacing, block.fontSize.takeIf { it > 0f } ?: 12f, base, faces, measurer, density)
     }
 
     ReaderSheet(stringResource(Res.string.edit_text_title), onDismiss, Modifier.imePadding().verticalScroll(rememberScrollState())) { close ->
@@ -429,29 +437,34 @@ private class DroppedSelection {
 
 /**
  * The edited text as it will look: each character's family, weight, slant, decoration, colour,
- * highlight and size (from the field's [baseSize] at the text's [refSize]), and its paragraphs'
- * alignment, spacing and list items' hanging indent
+ * highlight and size (from the field's [style] at the text's [refSize]), and its paragraphs'
+ * alignment, spacing and list items' hanging indent: where the item's text starts after its
+ * marker, measured by [measurer] as the core places it
  */
 private class RichPreview(
     val rich: RichText,
     val alignment: TextWrap.Alignment,
     val spacing: Float,
     val refSize: Float,
-    val baseSize: Float,
+    val style: TextStyle,
     val faces: Map<String, FontFamily>,
+    val measurer: TextMeasurer,
+    val density: Density,
 ) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
         if (text.text != rich.text) return TransformedText(text, OffsetMapping.Identity)
-        val styled = AnnotatedString.Builder(text.text)
+        val spans = AnnotatedString.Builder(text.text)
         val looks = rich.looks
         var i = 0
         while (i < looks.size) {
             val look = looks[i]
             var j = i
             while (j < looks.size && looks[j] == look) j++
-            styled.addStyle(spanStyle(look), i, j)
+            spans.addStyle(spanStyle(look), i, j)
             i = j
         }
+        val spanned = spans.toAnnotatedString()
+        val styled = AnnotatedString.Builder(spanned)
         if (text.isNotEmpty()) {
             for (p in paragraphs(text.text)) {
                 val marker = listMarker(text.text, p.first, p.last + 1)?.length ?: 0
@@ -459,7 +472,7 @@ private class RichPreview(
                     ParagraphStyle(
                         textAlign = alignment.textAlign,
                         lineHeight = spacing.em,
-                        textIndent = if (marker > 0) TextIndent(0.sp, (marker * 0.55f).em) else null,
+                        textIndent = if (marker > 0) TextIndent(0.sp, markerWidth(spanned, p.first, marker)) else null,
                     ),
                     p.first,
                     minOf(p.last + 2, text.length),
@@ -469,9 +482,15 @@ private class RichPreview(
         return TransformedText(styled.toAnnotatedString(), OffsetMapping.Identity)
     }
 
+    /** How far the text after the [length] long marker starting at [start] of [text] starts */
+    private fun markerWidth(text: AnnotatedString, start: Int, length: Int): TextUnit {
+        val layout = measurer.measure(text.subSequence(start, start + length), style, softWrap = false, density = density)
+        return with(density) { layout.getHorizontalPosition(length, usePrimaryDirection = true).toSp() }
+    }
+
     private fun spanStyle(look: Look) = SpanStyle(
         color = Color(look.color),
-        fontSize = (baseSize * look.size / refSize).coerceIn(8f, 48f).sp,
+        fontSize = (style.fontSize.value * look.size / refSize).coerceIn(8f, 48f).sp,
         fontWeight = if (look.bold) FontWeight.Bold else FontWeight.Normal,
         fontStyle = if (look.italic) FontStyle.Italic else FontStyle.Normal,
         fontFamily = look.familyName?.let(faces::get) ?: (look.family ?: TextFont.Sans).family(),
@@ -485,7 +504,8 @@ private class RichPreview(
     )
 
     override fun equals(other: Any?) = other is RichPreview && other.rich == rich && other.alignment == alignment &&
-        other.spacing == spacing && other.refSize == refSize && other.baseSize == baseSize && other.faces == faces
+        other.spacing == spacing && other.refSize == refSize && other.style == style && other.faces == faces &&
+        other.measurer == measurer && other.density == density
 
     override fun hashCode() = rich.hashCode()
 }
