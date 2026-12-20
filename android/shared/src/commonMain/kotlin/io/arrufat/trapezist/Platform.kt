@@ -3,6 +3,7 @@ package io.arrufat.trapezist
 import androidx.compose.material3.ColorScheme
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.window.DialogProperties
@@ -23,6 +24,9 @@ import kotlinx.io.IOException
  * was given on the web. Opening it again, and saving to it, go through [Documents].
  */
 data class Place(val key: String)
+
+/** A file's name and raw bytes returned by [rememberPickFile] or [rememberPickFiles] */
+class PickedFile(val name: String, val bytes: ByteArray)
 
 /** Size and last change as the source tells them, to see whether it changed meanwhile */
 data class Stamp(val size: Long?, val modified: Long?)
@@ -158,6 +162,9 @@ interface Platform {
 
     fun copyText(label: String, text: String)
 
+    /** Copies PNG image bytes to the system clipboard; false where unsupported */
+    fun copyImageToClipboard(pngBytes: ByteArray): Boolean = false
+
     fun shareText(text: String)
 
     /** Whether [shareDocument] can */
@@ -188,6 +195,9 @@ interface Platform {
 
 val LocalPlatform = staticCompositionLocalOf<Platform> { error("No platform") }
 
+/** Toggles window fullscreen on platforms that support it (Desktop); null elsewhere */
+val LocalToggleFullscreen = staticCompositionLocalOf<(() -> Unit)?> { null }
+
 /** The theme's colors: the wallpaper's where the platform has them */
 @Composable
 expect fun platformColorScheme(dark: Boolean): ColorScheme
@@ -196,9 +206,39 @@ expect fun platformColorScheme(dark: Boolean): ColorScheme
 @Composable
 expect fun rememberOpenDocument(onPick: (Place) -> Unit): () -> Unit
 
+/** Asks for one or more documents to open; [onPick] gets them in chosen order */
+@Composable
+expect fun rememberOpenDocuments(onPick: (List<Place>) -> Unit): () -> Unit
+
 /** Asks where to save a copy, suggesting a name; [onPick] gets the place, or null if none was chosen */
 @Composable
 expect fun rememberSaveCopy(onPick: (Place?) -> Unit): (name: String) -> Unit
+
+/** Asks where to save a copy with a given MIME type; [onPick] gets the place, or null if cancelled */
+@Composable
+expect fun rememberSaveCopyAs(onPick: (Place?) -> Unit): (name: String, mimeType: String) -> Unit
+
+/**
+ * Saves arbitrary [bytes] under a suggested [name] and [mimeType]. [onResult] receives true when
+ * written, false on cancel or failure.
+ */
+@Composable
+expect fun rememberSaveBytes(onResult: (Boolean) -> Unit = {}): (name: String, mimeType: String, bytes: ByteArray) -> Unit
+
+/** Convenience wrapper over [rememberSaveBytes] bound to a single [mimeType] */
+@Composable
+fun rememberSaveFile(mimeType: String, onResult: (Boolean) -> Unit = {}): (name: String, bytes: ByteArray) -> Unit {
+    val save = rememberSaveBytes(onResult)
+    return remember(save, mimeType) { { name, bytes -> save(name, mimeType, bytes) } }
+}
+
+/** Asks for a single file matching [mimeTypes]; [onPick] gets it, or null on cancel or read failure */
+@Composable
+expect fun rememberPickFile(mimeTypes: List<String>, onPick: (PickedFile?) -> Unit): () -> Unit
+
+/** Asks for one or more files matching [mimeTypes]; [onPick] gets those that could be read */
+@Composable
+expect fun rememberPickFiles(mimeTypes: List<String>, onPick: (List<PickedFile>) -> Unit): () -> Unit
 
 /**
  * Asks for a picture; [onPick] gets it, or null if it can't be read. Nothing if the person changes

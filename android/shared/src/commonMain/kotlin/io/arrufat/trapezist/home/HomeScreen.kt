@@ -135,6 +135,7 @@ fun Home(
         when (settings.homeSort) {
             HomeSort.Recent -> recents
             HomeSort.Name -> recents.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+            HomeSort.NameDesc -> recents.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.name })
         }
     }
     // Worked out again only as what it reads changes, not on each document the search goes through

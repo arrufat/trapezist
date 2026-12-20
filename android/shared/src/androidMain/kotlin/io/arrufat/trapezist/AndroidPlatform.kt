@@ -1,5 +1,6 @@
 package io.arrufat.trapezist
 
+import android.app.Activity
 import android.app.ActivityManager
 import android.content.ActivityNotFoundException
 import android.content.ClipData
@@ -21,6 +22,7 @@ import android.widget.Toast
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
@@ -30,6 +32,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.graphics.ImageBitmap
@@ -398,11 +401,137 @@ actual fun rememberOpenDocument(onPick: (Place) -> Unit): () -> Unit {
 }
 
 @Composable
+actual fun rememberOpenDocuments(onPick: (List<Place>) -> Unit): () -> Unit {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { picked ->
+        if (picked.isNotEmpty()) onPick(picked.map { Place(it.toString()) })
+    }
+    return { picker.launch(documentTypes) }
+}
+
+private class CreateDocumentWithMime : ActivityResultContract<Pair<String, String>, Uri?>() {
+    override fun createIntent(context: Context, input: Pair<String, String>): Intent =
+        Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(input.second.ifBlank { "application/octet-stream" })
+            .putExtra(Intent.EXTRA_TITLE, input.first)
+
+    override fun parseResult(resultCode: Int, intent: Intent?): Uri? =
+        if (resultCode == Activity.RESULT_OK) intent?.data else null
+}
+
+@Composable
 actual fun rememberSaveCopy(onPick: (Place?) -> Unit): (name: String) -> Unit {
     val copier = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { target ->
         onPick(target?.let { Place(it.toString()) })
     }
     return { name -> copier.launch(name) }
+}
+
+@Composable
+actual fun rememberSaveCopyAs(onPick: (Place?) -> Unit): (name: String, mimeType: String) -> Unit {
+    val current = rememberUpdatedState(onPick)
+    val copier = rememberLauncherForActivityResult(CreateDocumentWithMime()) { target ->
+        current.value(target?.let { Place(it.toString()) })
+    }
+    return { name, mimeType -> copier.launch(name to mimeType) }
+}
+
+@Composable
+actual fun rememberSaveBytes(onResult: (Boolean) -> Unit): (name: String, mimeType: String, bytes: ByteArray) -> Unit {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val currentResult = rememberUpdatedState(onResult)
+    val pending = remember { arrayOfNulls<ByteArray>(1) }
+    val saver = rememberLauncherForActivityResult(CreateDocumentWithMime()) { target ->
+        val data = pending[0]
+        pending[0] = null
+        if (target == null || data == null) {
+            currentResult.value(false)
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val out = context.contentResolver.openOutputStream(target, "wt")
+                        ?: context.contentResolver.openOutputStream(target)
+                        ?: throw IOException("Can't write $target")
+                    out.use { it.write(data) }
+                }.isSuccess
+            }
+            currentResult.value(ok)
+        }
+    }
+    return { name, mimeType, bytes ->
+        pending[0] = bytes
+        saver.launch(name to mimeType)
+    }
+}
+
+private fun androidMimeTypes(mimeTypes: List<String>): Array<String> {
+    if (mimeTypes.isEmpty()) return arrayOf("*/*")
+    val out = LinkedHashSet<String>()
+    for (entry in mimeTypes) {
+        val trimmed = entry.trim()
+        when {
+            trimmed == "*/*" || trimmed == "*" -> return arrayOf("*/*")
+            trimmed.contains('/') -> out += trimmed
+            trimmed.startsWith('.') -> {
+                val ext = trimmed.removePrefix(".").lowercase()
+                val mapped = when (ext) {
+                    "p12", "pfx" -> "application/x-pkcs12"
+                    "fdf" -> "application/vnd.fdf"
+                    "xfdf" -> "application/vnd.adobe.xfdf"
+                    else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+                }
+                if (mapped != null) out += mapped else return arrayOf("*/*")
+            }
+            else -> return arrayOf("*/*")
+        }
+    }
+    return if (out.isEmpty()) arrayOf("*/*") else out.toTypedArray()
+}
+
+private fun readPickedUri(context: Context, uri: Uri): PickedFile? = runCatching {
+    val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) cursor.getString(0) else null
+    }?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment.orEmpty().ifBlank { "file" }
+    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+    PickedFile(name, bytes)
+}.getOrNull()
+
+@Composable
+actual fun rememberPickFile(mimeTypes: List<String>, onPick: (PickedFile?) -> Unit): () -> Unit {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val current = rememberUpdatedState(onPick)
+    val types = remember(mimeTypes) { androidMimeTypes(mimeTypes) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) {
+            current.value(null)
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            val file = withContext(Dispatchers.IO) { readPickedUri(context, uri) }
+            current.value(file)
+        }
+    }
+    return { picker.launch(types) }
+}
+
+@Composable
+actual fun rememberPickFiles(mimeTypes: List<String>, onPick: (List<PickedFile>) -> Unit): () -> Unit {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val current = rememberUpdatedState(onPick)
+    val types = remember(mimeTypes) { androidMimeTypes(mimeTypes) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        scope.launch {
+            val files = withContext(Dispatchers.IO) { uris.mapNotNull { readPickedUri(context, it) } }
+            current.value(files)
+        }
+    }
+    return { picker.launch(types) }
 }
 
 /** Pictures this many pixels across at most: a page shows no more */

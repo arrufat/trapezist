@@ -145,7 +145,11 @@ private object WebDocuments : Documents {
 
     override suspend fun write(copy: Copy, place: Place) {
         if (!place.key.startsWith(DOWNLOAD)) throw IOException("Can't write ${place.key}")
-        download((copy as MemoryCopy).bytes, place.key.removePrefix(DOWNLOAD))
+        val payload = place.key.removePrefix(DOWNLOAD)
+        val sep = payload.indexOf('\u0000')
+        val mime = if (sep >= 0) payload.substring(0, sep) else "application/pdf"
+        val name = if (sep >= 0) payload.substring(sep + 1) else payload
+        downloadBytes((copy as MemoryCopy).bytes, name, mime)
     }
 
     /** A download, which isn't opened again */
@@ -325,10 +329,11 @@ fun placeOf(file: JsAny): Place = PickedFiles.add(file)
 /** The document at [url], fetched */
 fun urlPlace(url: String): Place = Place(URL + url)
 
-/** A save's place: a download named [name] */
-fun downloadPlace(name: String): Place = Place(DOWNLOAD + name)
+/** A save's place: a download named [name] with [mimeType] */
+fun downloadPlace(name: String, mimeType: String = "application/pdf"): Place =
+    Place("$DOWNLOAD$mimeType\u0000$name")
 
-private fun fileName(file: JsAny): String = js("file.name")
+internal fun fileName(file: JsAny): String = js("file.name")
 
 private fun fileSize(file: JsAny): Double = js("file.size")
 
@@ -340,10 +345,10 @@ internal fun readFile(file: JsAny): Promise<JsAny> = js("file.arrayBuffer().then
 private fun fetchBytes(url: String): Promise<JsAny> =
     js("fetch(url).then((r) => r.ok ? r.arrayBuffer() : Promise.reject(new Error(url + ': HTTP ' + r.status))).then((b) => new Uint8Array(b))")
 
-private fun download(bytes: JsAny, name: String) {
+internal fun downloadBytes(bytes: JsAny, name: String, mimeType: String = "application/octet-stream") {
     js(
         """{
-        const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+        const url = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
         const a = document.createElement('a');
         a.href = url;
         a.download = name;

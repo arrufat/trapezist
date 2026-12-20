@@ -1,0 +1,9 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="960"
+    android:viewportHeight="960">
+  <path
+      android:fillColor="#FFFFFFFF"
+      android:pathData="M840 120H120C76.88 120 39.38 155.62 39.38 200.62V759.38C39.38 804.38 76.88 840 120 840H840C883.12 840 920.62 804.38 920.62 759.38V200.62C920.62 155.62 883.12 120 840 120ZM800.62 759.38H519.38C498.75 759.38 480 742.5 480 720V560.62C480 538.12 498.75 519.38 519.38 519.38H800.62C821.25 519.38 840 538.12 840 560.62V720C840 742.5 821.25 759.38 800.62 759.38Z"/>
+</vector>

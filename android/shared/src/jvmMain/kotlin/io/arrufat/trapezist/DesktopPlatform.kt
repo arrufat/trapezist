@@ -19,9 +19,14 @@ import io.arrufat.trapezist.data.Settings
 import io.arrufat.trapezist.data.StoreJson
 import java.awt.Desktop
 import java.awt.Toolkit
+import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
+import java.awt.datatransfer.Transferable
+import java.awt.datatransfer.UnsupportedFlavorException
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
+import javax.imageio.ImageIO
 import java.net.URI
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
@@ -114,6 +119,20 @@ class DesktopPlatform(
             Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
         }
     }
+
+    override fun copyImageToClipboard(pngBytes: ByteArray): Boolean = runCatching {
+        val image = ImageIO.read(ByteArrayInputStream(pngBytes)) ?: return false
+        val selection = object : Transferable {
+            override fun getTransferDataFlavors(): Array<DataFlavor> = arrayOf(DataFlavor.imageFlavor)
+            override fun isDataFlavorSupported(flavor: DataFlavor): Boolean = flavor == DataFlavor.imageFlavor
+            override fun getTransferData(flavor: DataFlavor): Any {
+                if (!isDataFlavorSupported(flavor)) throw UnsupportedFlavorException(flavor)
+                return image
+            }
+        }
+        Toolkit.getDefaultToolkit().systemClipboard.setContents(selection, null)
+        true
+    }.getOrDefault(false)
 
     override fun shareText(text: String) {
         copyText("Trapezist", text)
