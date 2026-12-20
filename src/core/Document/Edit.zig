@@ -2998,6 +2998,31 @@ const LineWriter = struct {
         /// Glyphs drawn from it, and the characters they stand for
         gids: std.ArrayList(c_int) = .empty,
         chars: std.ArrayList(u21) = .empty,
+
+        /// The font file at `path`, named `as` if given, else as its program names
+        /// itself; null if it can't be read
+        fn open(edit: Edit, path: [*:0]const u8, as: ?[]const u8) Error!?Installed {
+            const file = try edit.call(.fz_read_file, .{path}) orelse return null;
+            errdefer mc.fz_drop_buffer(edit.fz, file);
+            const given: ?[:0]u8 = if (as) |n| try edit.allocator.dupeSentinel(u8, n, 0) else null;
+            errdefer if (given) |n| edit.allocator.free(n);
+            const font = try edit.call(.fz_new_font_from_buffer, .{ if (given) |n| n.ptr else null, file, @as(c_int, 0), @as(c_int, 0) }) orelse {
+                if (given) |n| edit.allocator.free(n);
+                mc.fz_drop_buffer(edit.fz, file);
+                return null;
+            };
+            errdefer mc.fz_drop_font(edit.fz, font);
+            const name_z = given orelse try edit.allocator.dupeSentinel(u8, std.mem.span(mc.fz_font_name(edit.fz, font)), 0);
+            return .{ .font = font, .file = file, .name = name_z };
+        }
+
+        fn deinit(i: *Installed, fz: *mc.fz_context, allocator: Allocator) void {
+            mc.fz_drop_font(fz, i.font);
+            mc.fz_drop_buffer(fz, i.file);
+            allocator.free(i.name);
+            i.gids.deinit(allocator);
+            i.chars.deinit(allocator);
+        }
     };
 
     const Run = struct {
@@ -3016,13 +3041,7 @@ const LineWriter = struct {
         const fz = w.edit.fz;
         for (w.styles.items) |*s| {
             if (s.map) |*m| m.deinit(fz, w.edit.allocator);
-            if (s.installed) |*i| {
-                mc.fz_drop_font(fz, i.font);
-                mc.fz_drop_buffer(fz, i.file);
-                w.edit.allocator.free(i.name);
-                i.gids.deinit(w.edit.allocator);
-                i.chars.deinit(w.edit.allocator);
-            }
+            if (s.installed) |*i| i.deinit(fz, w.edit.allocator);
             mc.fz_drop_font(fz, s.standard);
             if (s.owned != null) mc.fz_drop_font(fz, s.font);
         }
@@ -3163,32 +3182,22 @@ const LineWriter = struct {
     fn loadFace(w: *LineWriter, path: [:0]const u8) Error!*mc.fz_font {
         for (w.styles.items) |s| if (s.from_file and s.owned == path.ptr) return s.font;
         const edit = w.edit;
-        const file = try edit.call(.fz_read_file, .{path.ptr}) orelse return edit.fail("No font");
-        errdefer mc.fz_drop_buffer(edit.fz, file);
-        const font = try edit.call(.fz_new_font_from_buffer, .{ null, file, @as(c_int, 0), @as(c_int, 0) }) orelse return edit.fail("No font");
-        errdefer mc.fz_drop_font(edit.fz, font);
-        const name_z = try edit.allocator.dupeSentinel(u8, std.mem.span(mc.fz_font_name(edit.fz, font)), 0);
-        errdefer edit.allocator.free(name_z);
-        try w.styles.append(edit.allocator, .{
-            .font = font,
+        try w.styles.ensureUnusedCapacity(edit.allocator, 1);
+        const face = try Installed.open(edit, path.ptr, null) orelse return edit.fail("No font");
+        w.styles.appendAssumeCapacity(.{
+            .font = mc.fz_keep_font(edit.fz, face.font).?,
             .map = null,
-            .installed = .{ .font = mc.fz_keep_font(edit.fz, font).?, .file = file, .name = name_z },
+            .installed = face,
             .looked = true,
             .owned = path.ptr,
             .from_file = true,
         });
-        return font;
+        return face.font;
     }
 
-    /// A font's name without a subset's prefix, its style, or a foundry's "MT" or "PS",
-    /// alike for the fonts of a family
+    /// `font`'s `DocFonts.familyKey`, alike for the fonts of a family
     fn nameKey(fz: *mc.fz_context, font: *mc.fz_font) []const u8 {
-        var key = mupdf.withoutSubsetPrefix(std.mem.span(mc.fz_font_name(fz, font)));
-        if (std.mem.findAny(u8, key, "-,")) |i| key = key[0..i];
-        for ([_][]const u8{ "MT", "PS" }) |suffix| {
-            if (key.len > suffix.len and std.mem.endsWith(u8, key, suffix)) key = key[0 .. key.len - suffix.len];
-        }
-        return key;
+        return DocFonts.familyKey(mupdf.withoutSubsetPrefix(std.mem.span(mc.fz_font_name(fz, font))));
     }
 
     fn style(w: *LineWriter, font: *mc.fz_font) *Style {
@@ -3237,16 +3246,7 @@ const LineWriter = struct {
         defer edit.allocator.free(found.path);
         // Subsetting takes a single font, not a collection's face
         if (found.index != 0) return null;
-        const file = try edit.call(.fz_read_file, .{found.path.ptr}) orelse return null;
-        errdefer mc.fz_drop_buffer(edit.fz, file);
-        const name_z = try edit.allocator.dupeSentinel(u8, font_name, 0);
-        errdefer edit.allocator.free(name_z);
-        const loaded = try edit.call(.fz_new_font_from_buffer, .{ name_z.ptr, file, @as(c_int, 0), @as(c_int, 0) }) orelse {
-            edit.allocator.free(name_z);
-            mc.fz_drop_buffer(edit.fz, file);
-            return null;
-        };
-        return .{ .font = loaded, .file = file, .name = name_z };
+        return Installed.open(edit, found.path.ptr, font_name);
     }
 
     /// Whether the line draws letters starting words, and those within them, in their

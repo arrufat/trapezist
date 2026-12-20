@@ -254,6 +254,12 @@ pub fn get(fz: *Context, obj: ?*Obj, comptime key: []const u8) Error!?*Obj {
     return call(fz, .pdf_dict_get, .{ obj, pdfName(key) });
 }
 
+/// How many entries dictionary `dict` has; none if null
+pub fn dictLen(fz: *Context, dict: ?*Obj) Error!usize {
+    if (dict == null) return 0;
+    return @intCast(try call(fz, .pdf_dict_len, .{dict}));
+}
+
 /// The value at `path` ("Root/AcroForm/Fields"…) from dictionary `obj`
 pub fn getPath(fz: *Context, obj: ?*Obj, path: [*:0]const u8) Error!?*Obj {
     return call(fz, .pdf_dict_getp, .{ obj, path });

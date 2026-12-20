@@ -65,7 +65,7 @@ pub fn find(fz: *mc.fz_context, pdf: *mc.pdf_document, allocator: Allocator, pag
         const res = queue.items[next];
         var stack: mc.pdf_resource_stack = .{ .next = null, .resources = res };
         const fonts = try mupdf.get(fz, res, "Font");
-        for (0..try dictLen(fz, fonts)) |i| {
+        for (0..try mupdf.dictLen(fz, fonts)) |i| {
             const obj = try mupdf.call(fz, .pdf_dict_get_val, .{ fonts, @as(c_int, @intCast(i)) }) orelse continue;
             if (try mupdf.call(fz, .pdf_is_dict, .{obj}) == 0) continue;
             const desc = mupdf.call(fz, .pdf_load_font, .{ pdf, &stack, obj }) catch continue orelse continue;
@@ -84,7 +84,7 @@ pub fn find(fz: *mc.fz_context, pdf: *mc.pdf_document, allocator: Allocator, pag
         }
         // Forms drawn by this one, each once
         const xobjects = try mupdf.get(fz, res, "XObject");
-        for (0..try dictLen(fz, xobjects)) |i| {
+        for (0..try mupdf.dictLen(fz, xobjects)) |i| {
             const xo = try mupdf.call(fz, .pdf_dict_get_val, .{ xobjects, @as(c_int, @intCast(i)) }) orelse continue;
             if (mc.pdf_is_indirect(fz, xo) != 0 and (try seen.getOrPut(allocator, mc.pdf_to_num(fz, xo))).found_existing) continue;
             if (try mupdf.get(fz, xo, "Subtype") != name("Form")) continue;
@@ -109,11 +109,6 @@ fn ofDesc(fz: *mc.fz_context, allocator: Allocator, obj: *mc.pdf_obj, desc: *mc.
     const simple = try mupdf.get(fz, obj, "Subtype") != name("Type0");
     try map.fill(fz, allocator, desc, simple);
     return map;
-}
-
-fn dictLen(fz: *mc.fz_context, dict: ?*mc.pdf_obj) mupdf.Error!usize {
-    if (dict == null) return 0;
-    return @intCast(try mupdf.call(fz, .pdf_dict_len, .{dict}));
 }
 
 /// The same object, or, as the store may have loaded the font again since, the same

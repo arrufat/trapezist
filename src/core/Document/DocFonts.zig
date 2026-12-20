@@ -7,6 +7,7 @@ const mc = @import("mupdf_c");
 const mupdf = @import("../mupdf.zig");
 const name = mupdf.pdfName;
 const FontMap = @import("FontMap.zig");
+const installed_fonts = @import("../installed_fonts.zig");
 pub const OpenType = @import("DocFonts/OpenType.zig");
 
 const DocFonts = @This();
@@ -74,17 +75,14 @@ pub fn of(self: *const DocFonts, fz: *mc.fz_context, font: *mc.fz_font) ?*const 
 
 /// The face of font `id`'s family closest to `bold` and `italic`: of faces as close, `own`,
 /// a character's font, else `id` itself, else one MuPDF loaded as one of `near`. Null if
-/// there's no font `id`; else whether it has to fake either.
-pub fn face(self: *const DocFonts, id: i32, bold: bool, italic: bool, own: ?*mc.fz_font, near: []const *mc.fz_font) ?struct { face: *const Face, fake_bold: bool, fake_italic: bool } {
+/// there's no font `id`.
+pub fn face(self: *const DocFonts, id: i32, bold: bool, italic: bool, own: ?*mc.fz_font, near: []const *mc.fz_font) ?installed_fonts.Match(*const Face) {
     const family_name = (self.byId(id) orelse return null).family_name;
     var best: ?*const Face = null;
     var best_score: u8 = 0;
     for (self.faces.items) |*f| {
         if (!std.ascii.eqlIgnoreCase(f.family_name, family_name)) continue;
-        // Slant first, as faking it shows least; then weight
-        var score: u8 = 1;
-        if (f.italic == italic) score += 32;
-        if (f.bold == bold) score += 16;
+        var score: u8 = 1 + @as(u8, 3 - installed_fonts.styleMiss(f.bold, f.italic, bold, italic)) * 16;
         if (f.font == own) score += 8;
         if (f.id == id) score += 4;
         if (std.mem.findScalar(*mc.fz_font, near, f.font) != null) score += 2;
@@ -94,7 +92,7 @@ pub fn face(self: *const DocFonts, id: i32, bold: bool, italic: bool, own: ?*mc.
         }
     }
     const f = best orelse return null;
-    return .{ .face = f, .fake_bold = bold and !f.bold, .fake_italic = italic and !f.italic };
+    return .of(f, f.bold, f.italic, bold, italic);
 }
 
 /// Font objects looked at, at most
@@ -122,7 +120,7 @@ pub fn list(fz: *mc.fz_context, pdf: *mc.pdf_document, allocator: Allocator) Err
             looked += 1;
             const res = queue.items[next];
             const font_dict = try mupdf.get(fz, res, "Font");
-            for (0..try dictLen(fz, font_dict)) |i| {
+            for (0..try mupdf.dictLen(fz, font_dict)) |i| {
                 if (out.faces.items.len >= max_faces) break;
                 const obj = try mupdf.call(fz, .pdf_dict_get_val, .{ font_dict, @as(c_int, @intCast(i)) }) orelse continue;
                 // Named by object number: a font written into the resources has none
@@ -131,7 +129,7 @@ pub fn list(fz: *mc.fz_context, pdf: *mc.pdf_document, allocator: Allocator) Err
                 try add(fz, pdf, allocator, &out, obj);
             }
             const xobjects = try mupdf.get(fz, res, "XObject");
-            for (0..try dictLen(fz, xobjects)) |i| {
+            for (0..try mupdf.dictLen(fz, xobjects)) |i| {
                 const xo = try mupdf.call(fz, .pdf_dict_get_val, .{ xobjects, @as(c_int, @intCast(i)) }) orelse continue;
                 if (mc.pdf_is_indirect(fz, xo) == 0) continue;
                 if ((try seen.getOrPut(allocator, -mc.pdf_to_num(fz, xo))).found_existing) continue;
@@ -187,11 +185,6 @@ fn isEmbedded(fz: *mc.fz_context, obj: *mc.pdf_obj) mupdf.Error!bool {
     return false;
 }
 
-fn dictLen(fz: *mc.fz_context, dict: ?*mc.pdf_obj) mupdf.Error!usize {
-    if (dict == null) return 0;
-    return @intCast(try mupdf.call(fz, .pdf_dict_len, .{dict}));
-}
-
 /// Fonts of symbols, arrows and dingbats, by name: not for typing words in
 fn isSymbolic(font_name: []const u8) bool {
     const words = [_][]const u8{ "symbol", "dingbat", "wingding", "webding", "cmsy", "cmex", "msam", "msbm", "wasy", "stmary", "esint" };
@@ -205,26 +198,30 @@ fn isUrwMedium(ps_name: []const u8) bool {
     return std.ascii.startsWithIgnoreCase(ps_name, "Nimbus") and std.ascii.startsWithIgnoreCase(ps_name[dash + 1 ..], "Medi");
 }
 
-/// The family `ps_name` (without a subset's prefix) is of, as people know it: the
-/// standard fonts' names for them and for the clones TeX and Ghostscript embed, else the
-/// name its program gives, else its PostScript name before the style, without a
-/// foundry's "MT" or "PS"
-pub fn displayFamily(allocator: Allocator, ps_name: []const u8, program_family: []const u8) Allocator.Error![:0]u8 {
-    const base = ps_name[0 .. std.mem.findAny(u8, ps_name, "-,") orelse ps_name.len];
-    const standard = [_]struct { []const u8, []const u8 }{
-        .{ "Times", "Times" },          .{ "Times-Roman", "Times" },     .{ "NimbusRomNo9L", "Times" },
-        .{ "NimbusRoman", "Times" },    .{ "TeXGyreTermes", "Times" },   .{ "Helvetica", "Helvetica" },
-        .{ "NimbusSanL", "Helvetica" }, .{ "NimbusSans", "Helvetica" },  .{ "TeXGyreHeros", "Helvetica" },
-        .{ "Courier", "Courier" },      .{ "NimbusMonL", "Courier" },    .{ "NimbusMonoPS", "Courier" },
-        .{ "NimbusMono", "Courier" },   .{ "TeXGyreCursor", "Courier" },
-    };
-    for (standard) |s| if (std.ascii.eqlIgnoreCase(base, s[0])) return allocator.dupeSentinel(u8, s[1], 0);
-    // Not as MuPDF names a substitute's family, from the font's name with its style
-    if (program_family.len > 0 and !std.mem.startsWith(u8, ps_name, program_family)) return allocator.dupeSentinel(u8, program_family, 0);
-    var key = base;
+/// `ps_name` (without a subset's prefix) before its style, without a foundry's "MT" or
+/// "PS": alike for the fonts of a family
+pub fn familyKey(ps_name: []const u8) []const u8 {
+    var key = ps_name[0 .. std.mem.findAny(u8, ps_name, "-,") orelse ps_name.len];
     for ([_][]const u8{ "MT", "PS" }) |suffix| {
         if (key.len > suffix.len and std.mem.endsWith(u8, key, suffix)) key = key[0 .. key.len - suffix.len];
     }
+    return key;
+}
+
+/// The family `ps_name` (without a subset's prefix) is of, as people know it: the
+/// standard fonts' names for them and for the clones TeX and Ghostscript embed, else the
+/// name its program gives, else its `familyKey`
+pub fn displayFamily(allocator: Allocator, ps_name: []const u8, program_family: []const u8) Allocator.Error![:0]u8 {
+    const key = familyKey(ps_name);
+    const standard = [_]struct { []const u8, []const u8 }{
+        .{ "Times", "Times" },          .{ "NimbusRomNo9L", "Times" },  .{ "NimbusRoman", "Times" },
+        .{ "TeXGyreTermes", "Times" },  .{ "Helvetica", "Helvetica" },  .{ "NimbusSanL", "Helvetica" },
+        .{ "NimbusSans", "Helvetica" }, .{ "TeXGyreHeros", "Helvetica" }, .{ "Courier", "Courier" },
+        .{ "NimbusMonL", "Courier" },   .{ "NimbusMono", "Courier" },   .{ "TeXGyreCursor", "Courier" },
+    };
+    for (standard) |s| if (std.ascii.eqlIgnoreCase(key, s[0])) return allocator.dupeSentinel(u8, s[1], 0);
+    // Not as MuPDF names a substitute's family, from the font's name with its style
+    if (program_family.len > 0 and !std.mem.startsWith(u8, ps_name, program_family)) return allocator.dupeSentinel(u8, program_family, 0);
     return allocator.dupeSentinel(u8, key, 0);
 }
 

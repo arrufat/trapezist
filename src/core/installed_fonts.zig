@@ -20,25 +20,41 @@ pub const Family = struct {
     faces: []const Face,
 
     /// The face closest to `bold` and `italic`, and which of them it would have to fake
-    pub fn face(self: Family, bold: bool, italic: bool) Match {
+    pub fn face(self: Family, bold: bool, italic: bool) Match(Face) {
         var best: ?Face = null;
         var best_score: u32 = std.math.maxInt(u32);
         for (self.faces) |f| {
             const want: u16 = if (bold) 700 else 400;
-            var score: u32 = @abs(@as(i32, f.weight) - want);
-            if (f.bold != bold) score += 1000;
-            if (f.italic != italic) score += 2000;
+            const score = @as(u32, styleMiss(f.bold, f.italic, bold, italic)) * 1000 + @abs(@as(i32, f.weight) - want);
             if (score < best_score) {
                 best = f;
                 best_score = score;
             }
         }
         const f = best.?;
-        return .{ .face = f, .fake_bold = bold and !f.bold, .fake_italic = italic and !f.italic };
+        return .of(f, f.bold, f.italic, bold, italic);
     }
 };
 
-pub const Match = struct { face: Face, fake_bold: bool, fake_italic: bool };
+/// A face of a family picked for a style, and which of the style it has to fake
+pub fn Match(comptime FaceT: type) type {
+    return struct {
+        face: FaceT,
+        fake_bold: bool,
+        fake_italic: bool,
+
+        /// `face`, `has_bold` and `has_italic`, for text `bold` and `italic`
+        pub fn of(face: FaceT, has_bold: bool, has_italic: bool, bold: bool, italic: bool) @This() {
+            return .{ .face = face, .fake_bold = bold and !has_bold, .fake_italic = italic and !has_italic };
+        }
+    };
+}
+
+/// How far a face `has_bold` and `has_italic` is from `bold` and `italic`, 0 to 3: the
+/// slant first, then the weight
+pub fn styleMiss(has_bold: bool, has_italic: bool, bold: bool, italic: bool) u2 {
+    return @as(u2, @intFromBool(has_italic != italic)) * 2 + @intFromBool(has_bold != bold);
+}
 
 var lock: Io.Mutex = .init;
 var arena_state: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
