@@ -2462,7 +2462,28 @@ pub const RetypedLine = struct {
     spacing: ?f32 = null,
     /// The text under it in its column, pushed down as far as it grows
     below: Below = .{},
+    /// Where to note installed faces added whole, as MuPDF couldn't subset them
+    added_whole: ?*std.ArrayList(installed_fonts.FaceKey) = null,
 };
+
+/// Installed face `face`'s size in bytes if MuPDF can't reduce it to its glyphs for
+/// `chars`, as it can't some CID-keyed CFF fonts such as Noto CJK's for some glyphs, so
+/// retyped text adds it whole; else null
+pub fn wholeFontSize(self: Edit, face: installed_fonts.FaceKey, chars: []const u21) Error!?usize {
+    var inst = try LineWriter.Installed.open(self, face.path, face.index, null) orelse return null;
+    defer inst.deinit(self.fz, self.allocator);
+    // The glyphs drawn from it, as `LineWriter.resolveElse` takes them
+    for (chars) |char| {
+        if (FontMap.isSpace(char)) continue;
+        const gid = try self.call(.fz_encode_character, .{ inst.font, @as(c_int, char) });
+        if (gid <= 0 or !try mupdf.hasOutline(self.fz, inst.font, gid)) continue;
+        if (std.mem.findScalar(c_int, inst.gids.items, gid) == null) try inst.gids.append(self.allocator, gid);
+    }
+    if (inst.gids.items.len == 0) return null;
+    const sub = inst.subset(self, inst.gids.items) orelse return mc.fz_buffer_storage(self.fz, inst.file, null);
+    mc.fz_drop_buffer(self.fz, sub);
+    return null;
+}
 
 /// Text under retyped text, moved down unchanged as the retyped text grows
 pub const Below = struct {
@@ -2501,7 +2522,7 @@ pub fn replaceText(self: Edit, page_index: usize, remove: Rect, line: RetypedLin
     const alloc = self.allocator;
     const pv = try self.pageView(page_index);
 
-    var text: LineWriter = .{ .edit = self, .page = pv.obj, .installed_families = line.installed, .document = line.fonts orelse &no_fonts, .ops = .init(alloc) };
+    var text: LineWriter = .{ .edit = self, .page = pv.obj, .installed_families = line.installed, .document = line.fonts orelse &no_fonts, .ops = .init(alloc), .added_whole = line.added_whole };
     defer text.deinit();
     // Before the erasure, which may leave the fonts out of the page's resources
     try text.addStyle(line.font);
@@ -2965,6 +2986,8 @@ const LineWriter = struct {
     installed_families: []const installed_fonts.Family = &.{},
     /// The document's fonts, which characters may be set in by id
     document: *const DocFonts,
+    /// Where to note installed faces added whole
+    added_whole: ?*std.ArrayList(installed_fonts.FaceKey) = null,
     ops: std.Io.Writer.Allocating,
     /// The fonts the text is styled in, with their PDF fonts where the page has them
     styles: std.ArrayList(Style) = .empty,
@@ -2991,7 +3014,7 @@ const LineWriter = struct {
         standard: [*:0]const u8,
         /// The installed font of this file and face, which `variant` loaded and drops,
         /// drawn as its subset
-        file: struct { path: [*:0]const u8, index: u16 },
+        file: installed_fonts.FaceKey,
     };
 
     const Style = struct {
@@ -3039,6 +3062,12 @@ const LineWriter = struct {
             errdefer mc.fz_drop_buffer(edit.fz, file);
             const name_z = given orelse try edit.allocator.dupeSentinel(u8, std.mem.span(mc.fz_font_name(edit.fz, font)), 0);
             return .{ .font = font, .file = file, .name = name_z };
+        }
+
+        /// Its font program with only glyphs `gids`, keeping their numbers; null if MuPDF
+        /// can't subset it, as some CID-keyed CFF fonts such as Noto CJK's
+        fn subset(i: *const Installed, edit: Edit, gids: []c_int) ?*mc.fz_buffer {
+            return edit.call(.fz_subset_ttf_for_gids, .{ i.file, gids.ptr, @as(c_int, @intCast(gids.len)), @as(c_int, 0), @as(c_int, 1) }) catch null;
         }
 
         fn isCollection(fz: *mc.fz_context, file: *mc.fz_buffer) bool {
@@ -3213,7 +3242,8 @@ const LineWriter = struct {
 
     /// Installed face `f`, loaded once
     fn loadFace(w: *LineWriter, f: installed_fonts.Face) Error!*mc.fz_font {
-        for (w.styles.items) |s| if (s.origin == .file and s.origin.file.path == f.path.ptr and s.origin.file.index == f.index) return s.font;
+        const key: installed_fonts.FaceKey = .of(f);
+        for (w.styles.items) |s| if (s.origin == .file and std.meta.eql(s.origin.file, key)) return s.font;
         const edit = w.edit;
         try w.styles.ensureUnusedCapacity(edit.allocator, 1);
         const face = try Installed.open(edit, f.path.ptr, f.index, null) orelse return edit.fail("No font");
@@ -3222,7 +3252,7 @@ const LineWriter = struct {
             .map = null,
             .installed = face,
             .looked = true,
-            .origin = .{ .file = .{ .path = f.path.ptr, .index = f.index } },
+            .origin = .{ .file = key },
         });
         return face.font;
     }
@@ -3418,15 +3448,21 @@ const LineWriter = struct {
     /// codes are still its glyphs
     fn embedInstalled(w: *LineWriter, font: *mc.fz_font) Error!*Obj {
         const edit = w.edit;
-        const inst = for (w.styles.items) |*s| {
-            if (s.installed) |*i| if (i.font == font) break i;
+        const s = for (w.styles.items) |*s| {
+            if (s.installed) |*i| if (i.font == font) break s;
         } else unreachable;
-        const obj = try w.addSubset(inst) orelse
-            // MuPDF can't subset some CID-keyed CFF fonts, as Noto CJK: whole, then
-            try edit.call(.pdf_add_cid_font, .{ edit.pdf, inst.font }) orelse return edit.fail("No font");
+        const inst = &s.installed.?;
+        if (try w.addSubset(inst)) |obj| {
+            errdefer mc.pdf_drop_obj(edit.fz, obj);
+            // The subset keeps glyph numbers but no cmap, which MuPDF reads characters from
+            try w.putToUnicode(obj, inst.gids.items, inst.chars.items);
+            return obj;
+        }
+        // Whole, then, with all its characters, which MuPDF reads from its cmap. MuPDF adds
+        // a font once, so later text in it shares this object.
+        const obj = try edit.call(.pdf_add_cid_font, .{ edit.pdf, inst.font }) orelse return edit.fail("No font");
         errdefer mc.pdf_drop_obj(edit.fz, obj);
-        // The subset keeps glyph numbers but no cmap, which MuPDF reads characters from
-        try w.putToUnicode(obj, inst.gids.items, inst.chars.items);
+        if (s.origin == .file) if (w.added_whole) |list| try list.append(edit.allocator, s.origin.file);
         return obj;
     }
 
@@ -3434,7 +3470,7 @@ const LineWriter = struct {
     /// can't subset it
     fn addSubset(w: *LineWriter, inst: *const Installed) Error!?*Obj {
         const edit = w.edit;
-        const sub = edit.call(.fz_subset_ttf_for_gids, .{ inst.file, inst.gids.items.ptr, @as(c_int, @intCast(inst.gids.items.len)), @as(c_int, 0), @as(c_int, 1) }) catch return null;
+        const sub = inst.subset(edit, inst.gids.items) orelse return null;
         defer mc.fz_drop_buffer(edit.fz, sub);
         const subset = try edit.call(.fz_new_font_from_buffer, .{ inst.name.ptr, sub, @as(c_int, 0), @as(c_int, 0) }) orelse return edit.fail("No font");
         defer mc.fz_drop_font(edit.fz, subset);

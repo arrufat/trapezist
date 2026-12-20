@@ -2006,6 +2006,32 @@ test "selected words are retyped in an installed family, where there are any" {
     try std.testing.expect(std.ascii.eqlIgnoreCase(family.name, runs[1].family_name));
 }
 
+test "a font MuPDF can't reduce to the glyphs used is told apart, with its size" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    var err_buf: [256]u8 = @splat(0);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    // Noto Sans CJK JP (SIL Open Font License) cut to A to z, still CID-keyed CFF, which
+    // MuPDF subsets for some letters but not others
+    const cid_keyed = @embedFile("cid-keyed.otf");
+    try tmp.dir.writeFile(io, .{ .sub_path = "cid-keyed.otf", .data = cid_keyed });
+    var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const dir = path_buf[0..try tmp.dir.realPath(io, &path_buf)];
+    const font_path = try std.fmt.allocPrintSentinel(alloc, "{s}/cid-keyed.otf", .{dir}, 0);
+    defer alloc.free(font_path);
+    const face: @import("../installed_fonts.zig").FaceKey = .{ .path = font_path.ptr, .index = 0 };
+
+    const path = try timesPdf("trapezist_whole_font_test.pdf", "BT /F1 12 Tf 72 700 Td (Hello) Tj ET");
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    try std.testing.expectEqual(@as(?usize, null), doc.faceWholeSize(face, &.{ 'A', ' ' }));
+    try std.testing.expectEqual(@as(?usize, cid_keyed.len), doc.faceWholeSize(face, &.{ 'A', 'h' }));
+    // Nothing it draws
+    try std.testing.expectEqual(@as(?usize, null), doc.faceWholeSize(face, &.{ ' ', 0x65E5 }));
+}
+
 test "of two objects of one font, the one giving its letters widths is retyped in" {
     const alloc = std.testing.allocator;
     const io = std.testing.io;

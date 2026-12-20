@@ -419,6 +419,9 @@ has_text_layer: ?bool = null,
 /// `content_changes` was `doc_fonts_at`; null until needed. Requires the document lock.
 doc_fonts: ?DocFonts = null,
 doc_fonts_at: u64 = 0,
+/// Installed faces retyped text added whole, which MuPDF adds once. Requires the
+/// document lock.
+added_whole: std.ArrayList(installed_fonts.FaceKey) = .empty,
 
 pub const OpenError = error{
     ContextInitFailed,
@@ -841,6 +844,7 @@ pub fn deinit(self: *Document) void {
     if (self.epub_title) |t| self.allocator.free(t);
     self.unhideAnnot();
     self.dropFonts();
+    self.added_whole.deinit(self.allocator);
     mc.fz_drop_document(self.root_ctx.fz, self.doc.fz);
     if (self.memory) |buf| mc.fz_drop_buffer(self.root_ctx.fz, buf);
     self.dropPreviewedImage();
@@ -3665,9 +3669,71 @@ pub fn replaceText(self: *Document, page_index: usize, remove: SelectionRect, li
         .right = remove.x1,
         .spacing = line.spacing,
         .below = below.edit(),
+        .added_whole = &self.added_whole,
     } });
     self.edited(page_index);
     return fit;
+}
+
+/// An installed font retyped text would add to the document whole
+pub const WholeFont = struct {
+    family: []const u8,
+    /// About how much it adds to the file
+    bytes: usize,
+};
+
+/// The first family `line.styles` sets text in whose installed face `replaceText` would
+/// add to the document whole, as MuPDF can't reduce some fonts (CID-keyed CFF ones, as
+/// Noto CJK) to the letters used, to ask first; null if none would, or the document has
+/// it whole already. A style keeping a character's bold or italic counts either.
+pub fn retypeWholeFont(self: *Document, line: Retype) !?WholeFont {
+    const styles = line.styles orelse return null;
+    if (line.recognized) return null;
+    // Each face, and the characters set in it
+    const Uses = struct { key: installed_fonts.FaceKey, family: []const u8, chars: std.ArrayList(u21) = .empty };
+    var uses: std.ArrayList(Uses) = .empty;
+    defer {
+        for (uses.items) |*u| u.chars.deinit(self.allocator);
+        uses.deinit(self.allocator);
+    }
+    const families = installed_fonts.families(self.io);
+    var it = (std.unicode.Utf8View.init(line.text) catch return error.InvalidArgument).iterator();
+    var i: usize = 0;
+    while (it.nextCodepoint()) |char| : (i += 1) {
+        if (i >= styles.len) return error.InvalidArgument;
+        const st = styles[i];
+        const f = st.family orelse continue;
+        if (f != .named) continue;
+        const fam = installed_fonts.find(families, f.named) orelse continue;
+        for ([_]bool{ false, true }) |b| {
+            if (st.bold) |want| if (want != b) continue;
+            for ([_]bool{ false, true }) |slant| {
+                if (st.italic) |want| if (want != slant) continue;
+                const key: installed_fonts.FaceKey = .of(fam.face(b, slant).face);
+                const use = for (uses.items) |*u| {
+                    if (std.meta.eql(u.key, key)) break u;
+                } else blk: {
+                    try uses.append(self.allocator, .{ .key = key, .family = f.named });
+                    break :blk &uses.items[uses.items.len - 1];
+                };
+                try use.chars.append(self.allocator, char);
+            }
+        }
+    }
+    for (uses.items) |u| {
+        if (self.faceWholeSize(u.key, u.chars.items)) |bytes| return .{ .family = u.family, .bytes = bytes };
+    }
+    return null;
+}
+
+/// Installed face `face`'s size in bytes if text of `chars` in it would add it whole,
+/// and the document hasn't it whole already; else null
+pub fn faceWholeSize(self: *Document, face: installed_fonts.FaceKey, chars: []const u21) ?usize {
+    self.doc.lock(self.io);
+    defer self.doc.unlock(self.io);
+    for (self.added_whole.items) |added| if (std.meta.eql(added, face)) return null;
+    const edit = self.editor() catch return null;
+    return edit.wholeFontSize(face, chars) catch null;
 }
 
 /// `Edit.replaceText`, in the document's fonts if `in_doc_fonts`; under the document lock

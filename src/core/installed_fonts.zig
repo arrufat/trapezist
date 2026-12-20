@@ -19,6 +19,17 @@ pub const Face = struct {
     weight: u16,
 };
 
+/// A face by its file and index in it, as `families` keeps them: the same pointer for
+/// the same face
+pub const FaceKey = struct {
+    path: [*:0]const u8,
+    index: u16,
+
+    pub fn of(f: Face) FaceKey {
+        return .{ .path = f.path.ptr, .index = f.index };
+    }
+};
+
 pub const Family = struct {
     name: [:0]const u8,
     faces: []const Face,
