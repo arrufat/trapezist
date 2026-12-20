@@ -583,7 +583,7 @@ pub fn showTextLook(self: *Bar, look: InlineText.Look) void {
     }
     self.highlight = look.highlight;
     for (self.highlight_swatches) |dot| c.gtk_widget_queue_draw(dot);
-    c.adw_toggle_group_set_active(self.align_group, @intFromEnum(look.alignment));
+    c.adw_toggle_group_set_active(self.align_group, @backingInt(look.alignment));
     self.showSpacing(look.spacing);
     for (self.list_btns, [_]Document.ListKind{ .bullet, .numbered }) |btn, kind| {
         c.gtk_toggle_button_set_active(ui.cast(*c.GtkToggleButton, btn), @intFromBool(look.list == kind));
@@ -617,7 +617,7 @@ fn setStrings(list: *c.GtkStringList, strings: []const [:0]const u8) !void {
 /// Where `family` is in the font choice; the standard ones first, then the text's own
 fn familyPosition(self: *const Bar, family: InlineText.Family) c.guint {
     switch (family) {
-        .standard => |f| return @intFromEnum(f),
+        .standard => |f| return @backingInt(f),
         .named => |name| {
             var offset: c.guint = c.g_list_model_get_n_items(ui.cast(*c.GListModel, self.family_lists[0]));
             for (self.family_lists[1..]) |list| {
@@ -852,14 +852,14 @@ fn onTextFamilyNotify(drop: *c.GtkDropDown, _: ?*c.GParamSpec, data: ?*anyopaque
     const string = c.gtk_string_object_get_string(ui.cast(*c.GtkStringObject, item)) orelse return;
     // The standard families come first
     const position = c.gtk_drop_down_get_selected(drop);
-    if (position < font_families.len) return self.emit(.{ .text_family = .{ .standard = @enumFromInt(position) } });
+    if (position < font_families.len) return self.emit(.{ .text_family = .{ .standard = @fromBackingInt(@intCast(position)) } });
     self.emit(.{ .text_family = .{ .named = std.mem.span(string) } });
 }
 
 fn onDecorationToggled(btn: *c.GtkToggleButton, data: ?*anyopaque) callconv(.c) void {
     const self = ui.cast(*Bar, data.?);
     const i = std.mem.findScalar(*c.GtkWidget, &self.decoration_btns, ui.cast(*c.GtkWidget, btn)) orelse return;
-    self.emit(.{ .decoration = .{ .d = @enumFromInt(i), .on = c.gtk_toggle_button_get_active(btn) != 0 } });
+    self.emit(.{ .decoration = .{ .d = @fromBackingInt(@intCast(i)), .on = c.gtk_toggle_button_get_active(btn) != 0 } });
 }
 
 fn onHighlightNone(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
@@ -887,7 +887,7 @@ fn drawHighlightSwatch(area: ?*c.GtkDrawingArea, cr: ?*c.cairo_t, w: c_int, h: c
 fn onAlignNotify(group: *c.AdwToggleGroup, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
     const index = c.adw_toggle_group_get_active(group);
     if (index >= align_specs.len) return;
-    ui.cast(*Bar, data.?).emit(.{ .alignment = @enumFromInt(index) });
+    ui.cast(*Bar, data.?).emit(.{ .alignment = @fromBackingInt(@intCast(index)) });
 }
 
 fn onSpacingNotify(drop: *c.GtkDropDown, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {

@@ -695,7 +695,7 @@ fn changed(self: *InlineText) void {
 fn changeTag(self: *InlineText, kind: Kind, value: []const u8) ?*c.GtkTextTag {
     const table = c.gtk_text_buffer_get_tag_table(self.textBuffer());
     var name_buf: [256]u8 = undefined;
-    const name = std.fmt.bufPrintSentinel(&name_buf, "tpz:{c}:{s}", .{ @intFromEnum(kind), value }, 0) catch return null;
+    const name = std.fmt.bufPrintSentinel(&name_buf, "tpz:{c}:{s}", .{ @backingInt(kind), value }, 0) catch return null;
     if (c.gtk_text_tag_table_lookup(table, name.ptr)) |tag| return tag;
     const tag = c.gtk_text_tag_new(name.ptr) orelse return null;
     defer c.g_object_unref(tag);
@@ -732,7 +732,7 @@ fn changeTag(self: *InlineText, kind: Kind, value: []const u8) ?*c.GtkTextTag {
             c.g_object_set(obj, "background-rgba", &bg, @as(?*anyopaque, null));
         },
     }
-    c.g_object_set_data(obj, "tpz-kind", @ptrFromInt(@intFromEnum(kind)));
+    c.g_object_set_data(obj, "tpz-kind", @ptrFromInt(@backingInt(kind)));
     c.g_object_set_data_full(obj, "tpz-value", c.g_strndup(value.ptr, value.len), &c.g_free);
     if (c.gtk_text_tag_table_add(table, tag) == 0) return null;
     return tag;
@@ -744,7 +744,7 @@ fn changeOf(tag: *c.GtkTextTag) ?struct { kind: Kind, value: [:0]const u8 } {
     const kind = @intFromPtr(c.g_object_get_data(obj, "tpz-kind"));
     if (kind == 0) return null;
     const value: [*:0]const u8 = @ptrCast(c.g_object_get_data(obj, "tpz-value") orelse return null);
-    return .{ .kind = @enumFromInt(@as(u8, @intCast(kind))), .value = std.mem.span(value) };
+    return .{ .kind = @fromBackingInt(@intCast(@as(u8, @intCast(kind)))), .value = std.mem.span(value) };
 }
 
 fn isOn(value: []const u8) bool {
@@ -752,7 +752,7 @@ fn isOn(value: []const u8) bool {
 }
 
 fn parseFamily(value: [:0]const u8) Family {
-    if (value.len == 2 and value[0] == 's' and value[1] >= '0' and value[1] <= '2') return .{ .standard = @enumFromInt(value[1] - '0') };
+    if (value.len == 2 and value[0] == 's' and value[1] >= '0' and value[1] <= '2') return .{ .standard = @fromBackingInt(@intCast(value[1] - '0')) };
     return .{ .named = value[@min(1, value.len)..] };
 }
 
@@ -843,7 +843,7 @@ fn restyleSelectedOrNext(self: *InlineText, kind: Kind, value: []const u8) void 
 pub fn setFamily(self: *InlineText, family: Family) void {
     var buf: [200]u8 = undefined;
     const value = switch (family) {
-        .standard => |f| std.fmt.bufPrint(&buf, "s{d}", .{@intFromEnum(f)}) catch return,
+        .standard => |f| std.fmt.bufPrint(&buf, "s{d}", .{@backingInt(f)}) catch return,
         .named => |n| std.fmt.bufPrint(&buf, "n{s}", .{n}) catch return,
     };
     self.restyleSelectedOrAll(.family, value);
