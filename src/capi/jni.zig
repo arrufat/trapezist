@@ -1389,40 +1389,52 @@ const Native = struct {
         run_floats: c.jfloatArray,
         run_names: c.jobjectArray,
         recognized: c.jboolean,
-    ) callconv(.c) void {
-        const r = floats(env, remove, 4, "Four coordinates, please") orelse return;
+    ) callconv(.c) c.jboolean {
+        const r = floats(env, remove, 4, "Four coordinates, please") orelse return 0;
         // The runs, each as `styleInts` and `styleFloats` give them, and a family name or null
-        const ints = Elements(c.jint).get(env, run_ints) orelse return;
+        const ints = Elements(c.jint).get(env, run_ints) orelse return 0;
         defer ints.release(env);
-        const fl = Elements(c.jfloat).get(env, run_floats) orelse return;
+        const fl = Elements(c.jfloat).get(env, run_floats) orelse return 0;
         defer fl.release(env);
         const n_runs = ints.items.len / style_ints;
         if (ints.items.len % style_ints != 0 or fl.items.len != n_runs * style_floats or (n_runs > 0 and (run_names == null or jni(env, "GetArrayLength", .{run_names}) != n_runs))) {
-            return throwMessage(env, J.argument_exception, "Style runs don't match");
+            throwMessage(env, J.argument_exception, "Style runs don't match");
+            return 0;
         }
-        const runs = allocator.alloc(capi.StyleRun, n_runs) catch return outOfMemory(env);
+        const runs = allocator.alloc(capi.StyleRun, n_runs) catch {
+            outOfMemory(env);
+            return 0;
+        };
         defer allocator.free(runs);
-        const names = allocator.alloc(?[:0]u8, n_runs) catch return outOfMemory(env);
+        const names = allocator.alloc(?[:0]u8, n_runs) catch {
+            outOfMemory(env);
+            return 0;
+        };
         @memset(names, null);
         defer {
             for (names) |n| free(n);
             allocator.free(names);
         }
         for (runs, names, 0..) |*run, *name, k| {
-            name.* = optUtf8At(env, run_names, k) catch return outOfMemory(env);
+            name.* = optUtf8At(env, run_names, k) catch {
+                outOfMemory(env);
+                return 0;
+            };
             run.* = styleRun(ints.items[k * style_ints ..][0..style_ints].*, fl.items[k * style_floats ..][0..style_floats].*, if (name.*) |n| n.ptr else null);
         }
-        const t = utf8(env, text) orelse return;
+        const t = utf8(env, text) orelse return 0;
         defer free(t);
-        const col = optRgb(env, color) catch return;
+        const col = optRgb(env, color) catch return 0;
         const rem: capi.Rect = .{ .x0 = r[0], .y0 = r[1], .x1 = r[2], .y1 = r[3] };
         // Left, right and pitch, or null for one line
         const para: ?capi.Wrap = if (wrap == null) null else blk: {
-            const w = floats(env, wrap, 3, "Left, right and pitch, please") orelse return;
+            const w = floats(env, wrap, 3, "Left, right and pitch, please") orelse return 0;
             break :blk .{ .left = w[0], .right = w[1], .pitch = w[2], .alignment = alignment };
         };
-        const st = capi.tpz_replace_text(handle(Document, doc), page, &rem, t.ptr, origin_x, origin_y, font, size, if (col) |*k| k else null, if (para) |*p| p else null, new_alignment, spacing, runs.ptr, @intCast(runs.len), recognized != 0);
+        var overflows = false;
+        const st = capi.tpz_replace_text(handle(Document, doc), page, &rem, t.ptr, origin_x, origin_y, font, size, if (col) |*k| k else null, if (para) |*p| p else null, new_alignment, spacing, runs.ptr, @intCast(runs.len), recognized != 0, &overflows);
         _ = edited(env, st, doc, "Can't edit text on page");
+        return jbool(overflows);
     }
 
     pub fn fontFamilies(env: Env, _: Class) callconv(.c) c.jobjectArray {

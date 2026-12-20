@@ -676,12 +676,15 @@ tpz_status tpz_text_block_at(tpz_document *doc, int32_t page, float x, float y, 
  * else NULL for one line. alignment (as tpz_wrap's) < 0 keeps the paragraph's, or sets a
  * line within remove's width; spacing <= 0 keeps the line spacing, else is in ems of the
  * largest text. runs, n_runs restyle characters of text, others keeping their style. A
- * paragraph starting with a list marker ("• ", "1. ", "a) ") wraps under its text. */
+ * paragraph starting with a list marker ("• ", "1. ", "a) ") wraps under its text.
+ * Text below it in its column moves down as far as it grows, to the page's bottom
+ * margin; *overflows (if not NULL) is set to whether it didn't fit there. */
 tpz_status tpz_replace_text(tpz_document *doc, int32_t page, const tpz_rect *remove,
                             const char *text, float origin_x, float origin_y,
                             int32_t font, float size, const float rgb[3],
                             const tpz_wrap *wrap, int32_t alignment, float spacing,
-                            const tpz_style_run *runs, int32_t n_runs, bool recognized);
+                            const tpz_style_run *runs, int32_t n_runs, bool recognized,
+                            bool *overflows);
 
 /* An installed font family */
 typedef struct {

@@ -284,7 +284,8 @@ test('retypes a paragraph wrapping as it did', () => {
         assert.ok(tb.band.y0 > tb.y0 && tb.band.y1 < tb.y1);
         const longer = 'The quick brown fox jumps over the lazy dog, and then it runs far, far away, over the hills and through the fields, into the deep and dark woodland.';
         const band = [tb.band.x0, tb.band.y0, tb.band.x1, tb.band.y1];
-        core.replaceText(doc.handle, 0, band, longer, tb.originX, tb.originY, -1, 0, null, tb.wrap, tb.recognized);
+        // Room to grow on the page
+        assert.equal(core.replaceText(doc.handle, 0, band, longer, tb.originX, tb.originY, -1, 0, null, tb.wrap, tb.recognized), false);
         const again = core.textBlockAt(doc.handle, 0, 80, 92);
         assert.equal(again.text, longer);
         assert.ok(again.wrap);

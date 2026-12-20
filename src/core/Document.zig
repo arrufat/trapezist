@@ -3410,18 +3410,23 @@ pub const Retype = struct {
     recognized: bool = false,
 };
 
+/// Whether retyped text, and the text it pushed down, still fit on the page
+pub const Fit = Edit.Fit;
+
 /// One undo step: erase text overlapping `remove`, keeping graphics but the line's
 /// underlines and strikethroughs, then draw `line` in the page's content, unless empty.
+/// Text under it in its column, to the page's bottom margin, moves down as far as it
+/// grows, looking the same; graphics and images stay. It overflows if there isn't room.
 /// Characters kept from the line at `line.origin`, or its paragraph, keep its fonts,
 /// sizes, colours, places and decorations, as far as the text didn't change before them
 /// and `line.styles` doesn't restyle them.
-pub fn replaceText(self: *Document, page_index: usize, remove: SelectionRect, line: Retype) !void {
+pub fn replaceText(self: *Document, page_index: usize, remove: SelectionRect, line: Retype) !Fit {
     if (line.recognized) {
         try self.editStep("Edit Text", false, error.AnnotFailed, Edit.retypeTextLayer, .{ page_index, remove, line.text, as(mc.fz_point, line.origin), line.size orelse default_font_size });
         self.invalidatePage(page_index);
         self.noteStep(.any, null, &.{});
         self.notify(.all_pages);
-        return;
+        return .fits;
     }
     const fz = mupdf.context(self.root_ctx);
     var was: std.ArrayList(Edit.LineChar) = .empty;
@@ -3432,6 +3437,11 @@ pub fn replaceText(self: *Document, page_index: usize, remove: SelectionRect, li
     var marks: std.ArrayList(mc.fz_rect) = .empty;
     defer marks.deinit(self.allocator);
     try self.lineChars(page_index, line.origin, line.wrap != null, &was, &marks);
+    // The text under it, to push down as it grows
+    var below: BelowText = .{};
+    defer below.deinit(fz, self.allocator);
+    const column: [2]f32 = if (line.wrap) |w| .{ @min(w.left, line.origin.x, remove.x0), @max(w.right, remove.x1) } else .{ remove.x0, remove.x1 };
+    try self.textBelow(page_index, column, was.items, &below);
     // For text where there was none
     const font = mupdf.call(fz, .fz_new_base14_font, .{mupdf.Base14.styled(if (line.family) |f| @backingInt(f) else 0, false, false)}) catch null orelse return error.AnnotFailed;
     defer mc.fz_drop_font(fz, font);
@@ -3459,7 +3469,7 @@ pub fn replaceText(self: *Document, page_index: usize, remove: SelectionRect, li
     const families: []const installed_fonts.Family = for (styles orelse line.styles orelse &.{}) |c| {
         if (c.family != null and c.family.? == .named) break installed_fonts.families(self.io);
     } else &.{};
-    try self.editStep("Edit Text", false, error.AnnotFailed, Edit.replaceText, .{ page_index, as(mc.fz_rect, remove), Edit.RetypedLine{
+    const fit = try self.editStep("Edit Text", false, error.AnnotFailed, Edit.replaceText, .{ page_index, as(mc.fz_rect, remove), Edit.RetypedLine{
         .text = line.text,
         .origin = as(mc.fz_point, line.origin),
         .was = was.items,
@@ -3472,8 +3482,118 @@ pub fn replaceText(self: *Document, page_index: usize, remove: SelectionRect, li
         .alignment = line.alignment,
         .right = remove.x1,
         .spacing = line.spacing,
+        .below = below.edit(),
     } });
     self.edited(page_index);
+    return fit;
+}
+
+/// Text under retyped text, as `textBelow` finds it
+const BelowText = struct {
+    chars: std.ArrayList(Edit.LineChar) = .empty,
+    marks: std.ArrayList(mc.fz_rect) = .empty,
+    bands: std.ArrayList(mc.fz_rect) = .empty,
+    /// Highlights, underlines and the like on it
+    annots: std.ArrayList(i32) = .empty,
+    limit: f32 = std.math.inf(f32),
+
+    fn deinit(self: *BelowText, fz: *mupdf.Context, allocator: Allocator) void {
+        for (self.chars.items) |ch| mc.fz_drop_font(fz, ch.font);
+        self.chars.deinit(allocator);
+        self.marks.deinit(allocator);
+        self.bands.deinit(allocator);
+        self.annots.deinit(allocator);
+    }
+
+    fn edit(self: *const BelowText) Edit.Below {
+        return .{ .chars = self.chars.items, .marks = self.marks.items, .bands = self.bands.items, .annots = self.annots.items, .limit = self.limit };
+    }
+};
+
+/// The text under `was`, retyped in `column`, to push down as it grows: the horizontal
+/// lines starting lower in the column, but in the page's bottom margin, and those from
+/// one reaching past a column with text beside it on, which spans columns; with the text
+/// markup on them. How low text may go is the bottom margin, as wide as the top one, or
+/// the lowest of that text if lower.
+fn textBelow(self: *Document, page_index: usize, column: [2]f32, was: []const Edit.LineChar, out: *BelowText) !void {
+    if (was.len == 0) return;
+    const stext = self.stextFor(page_index) orelse return;
+    const fz = mupdf.context(self.root_ctx);
+    var last_base = -std.math.inf(f32);
+    var top = std.math.inf(f32);
+    for (was) |ch| {
+        last_base = @max(last_base, ch.base);
+        top = @min(top, ch.origin.y - ch.size);
+    }
+    const bottom = Edit.bottomOf(fz, was);
+    // Annotations' text, which isn't the page's, stays
+    const annots = try self.listPageAnnots(self.allocator, page_index);
+    defer freePageAnnots(self.allocator, annots);
+    // Whether the middle of `r` is in `area`
+    const inside = struct {
+        fn f(r: mc.fz_rect, area: mc.fz_rect) bool {
+            return mc.fz_is_point_inside_rect(.{ .x = (r.x0 + r.x1) / 2, .y = (r.y0 + r.y1) / 2 }, area) != 0;
+        }
+    }.f;
+    const Line = struct { line: *const mupdf.StextLine, block: *const mc.fz_stext_block, base: f32, size: f32 };
+    var under: std.ArrayList(Line) = .empty;
+    defer under.deinit(self.allocator);
+    // Text beside it, as in another column
+    var beside = false;
+    var text_top = std.math.inf(f32);
+    var blocks: mupdf.Blocks = .init(stext);
+    while (blocks.next()) |block| {
+        if (block.type != mc.FZ_STEXT_BLOCK_TEXT) continue;
+        var line: ?*const mupdf.StextLine = block.u.t.first_line;
+        lines: while (line) |l| : (line = l.next) {
+            const first: *const mupdf.StextChar = l.first_char orelse continue;
+            text_top = @min(text_top, l.bbox.y0);
+            const across = l.bbox.x1 > column[0] + 0.5 and l.bbox.x0 < column[1] - 0.5;
+            if (!across and l.bbox.y1 > top and l.bbox.y0 < bottom) beside = true;
+            if (!across or l.wmode != 0 or l.dir.x < 0.99) continue;
+            if (first.origin.y <= last_base + first.size * 0.5) continue;
+            // Unseen, as Recognize Text lays it, it would show retyped
+            if (first.flags & (mc.FZ_STEXT_FILLED | mc.FZ_STEXT_STROKED) == 0) continue;
+            for (annots) |a| if (Markup.of(a.annot_type) == null and inside(l.bbox, as(mc.fz_rect, a.rect))) continue :lines;
+            try under.append(self.allocator, .{ .line = l, .block = block, .base = first.origin.y, .size = first.size });
+        }
+    }
+    const Order = struct {
+        fn lessThan(_: void, a: Line, b: Line) bool {
+            return a.base < b.base;
+        }
+    };
+    std.mem.sort(Line, under.items, {}, Order.lessThan);
+    const page = stext.mediabox;
+    const margin = if (text_top < page.y1) @max(0, text_top - page.y0) else 0;
+    out.limit = @max(page.y1 - margin, bottom);
+    var lines: std.ArrayList(*const mupdf.StextLine) = .empty;
+    defer lines.deinit(self.allocator);
+    var prev_bottom = bottom;
+    for (under.items, 0..) |u, i| {
+        const box = u.line.bbox;
+        const tol = @max(2, u.size);
+        if (beside and (box.x0 < column[0] - tol or box.x1 > column[1] + tol)) break;
+        // A footer, well apart in the bottom margin
+        if (box.y0 >= page.y1 - margin and box.y0 - prev_bottom > u.size) break;
+        prev_bottom = @max(prev_bottom, box.y1);
+        out.limit = @max(out.limit, box.y1);
+        try lines.append(self.allocator, u.line);
+        // One band for each run of a block's lines
+        const band: mc.fz_rect = .{ .x0 = box.x0, .y0 = u.base - u.size * 0.45, .x1 = box.x1, .y1 = u.base - u.size * 0.15 };
+        if (i > 0 and under.items[i - 1].block == u.block) {
+            const b = &out.bands.items[out.bands.items.len - 1];
+            b.* = mc.fz_union_rect(b.*, band);
+        } else try out.bands.append(self.allocator, band);
+    }
+    for (annots) |a| if (Markup.of(a.annot_type) != null) for (lines.items) |l| {
+        if (!inside(as(mc.fz_rect, a.rect), mc.fz_expand_rect(l.bbox, 1))) continue;
+        try out.annots.append(self.allocator, a.obj_num);
+        break;
+    };
+    const from = out.chars.items.len;
+    try self.charsOfLines(page_index, lines.items, &out.chars, &out.marks);
+    settleSpaces(out.chars.items[from..]);
 }
 
 /// The glyph of `glyphs` drawing `c`: in its font, for its character, at its origin, or
@@ -3511,9 +3631,13 @@ fn ligatureHead(ucs: c_int) c_int {
 /// With `marks`, the lines and fills drawing their underlines, strikethroughs and
 /// highlights too.
 fn lineChars(self: *Document, page_index: usize, origin: geometry.PointPt, paragraph: bool, out: *std.ArrayList(Edit.LineChar), marks: ?*std.ArrayList(mc.fz_rect)) !void {
+    const from = out.items.len;
     try self.lineCharsOf(page_index, origin, paragraph, out, marks);
-    // A space a line under or through a word reaches into is decorated only within a run
-    const chars = out.items;
+    settleSpaces(out.items[from..]);
+}
+
+/// A space a line under or through a word reaches into is decorated only within a run
+fn settleSpaces(chars: []Edit.LineChar) void {
     for (chars, 0..) |*ch, i| if (FontMap.isSpace(ch.char)) {
         const next: ?Edit.LineChar = if (i + 1 < chars.len and chars[i + 1].line == ch.line) chars[i + 1] else null;
         const prev: ?Edit.LineChar = if (i > 0 and chars[i - 1].line == ch.line) chars[i - 1] else null;
@@ -3525,18 +3649,25 @@ fn lineChars(self: *Document, page_index: usize, origin: geometry.PointPt, parag
 
 fn lineCharsOf(self: *Document, page_index: usize, origin: geometry.PointPt, paragraph: bool, out: *std.ArrayList(Edit.LineChar), marks: ?*std.ArrayList(mc.fz_rect)) !void {
     const stext = self.stextFor(page_index) orelse return;
-    const fz = mupdf.context(self.root_ctx);
     // Just above the baseline, inside the first character
     const hit = mupdf.textAt(stext, .{ .x = origin.x + 0.5, .y = origin.y - 1 }) orelse return;
-    const first: *const mupdf.StextLine = if (paragraph) hit.block.u.t.first_line else hit.line;
-    const last: ?*const mupdf.StextLine = if (paragraph) null else hit.line.next;
+    var lines: std.ArrayList(*const mupdf.StextLine) = .empty;
+    defer lines.deinit(self.allocator);
+    var line: ?*const mupdf.StextLine = if (paragraph) hit.block.u.t.first_line else hit.line;
+    while (line) |l| : (line = if (paragraph) l.next else null) try lines.append(self.allocator, l);
+    try self.charsOfLines(page_index, lines.items, out, marks);
+}
+
+/// The characters of `lines` of the page's text, their fonts kept, as `lineChars` gives them
+fn charsOfLines(self: *Document, page_index: usize, lines: []const *const mupdf.StextLine, out: *std.ArrayList(Edit.LineChar), marks: ?*std.ArrayList(mc.fz_rect)) !void {
+    if (lines.len == 0) return;
+    const fz = mupdf.context(self.root_ctx);
     // The glyphs drawing them, which the text doesn't tell
     var area = mc.fz_empty_rect;
     var n_chars: usize = 0;
-    var line: ?*const mupdf.StextLine = first;
-    while (line != last) : (line = line.?.next) {
-        area = mc.fz_union_rect(area, line.?.bbox);
-        var ch: ?*const mupdf.StextChar = line.?.first_char;
+    for (lines) |l| {
+        area = mc.fz_union_rect(area, l.bbox);
+        var ch: ?*const mupdf.StextChar = l.first_char;
         while (ch) |c| : (ch = c.next) n_chars += 1;
     }
     // Room for other text drawn there too
@@ -3561,9 +3692,7 @@ fn lineCharsOf(self: *Document, page_index: usize, origin: geometry.PointPt, par
     // Lines on one baseline are one, as `Wrap.Rows` takes them
     var index: u32 = 0;
     var base: ?f32 = null;
-    line = first;
-    while (line != last) : (line = line.?.next) {
-        const l = line.?;
+    for (lines) |l| {
         const c0 = l.first_char orelse continue;
         if (base) |b| {
             if (!sameRow(b, c0.*.origin.y, c0.*.size)) {

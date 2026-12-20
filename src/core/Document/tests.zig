@@ -1433,7 +1433,7 @@ test "a line of page text is found, and replaced alone, as one undo step" {
     // A pending redaction mark elsewhere on the page is left alone
     _ = try doc.addRedaction(0, &.{.{ .x0 = 400, .y0 = 400, .x1 = 450, .y1 = 450 }}, .{});
 
-    try doc.replaceText(0, line.band(), .{ .text = "Meeting on Friday.", .origin = line.origin });
+    _ = try doc.replaceText(0, line.band(), .{ .text = "Meeting on Friday.", .origin = line.origin });
     const Text = struct {
         fn at(d: *Document, x: f32, y: f32) ![:0]u8 {
             return (try d.copySelection(std.testing.allocator, 0, x, y, 400, y, .flow)) orelse try std.testing.allocator.dupeSentinel(u8, "", 0);
@@ -1467,7 +1467,7 @@ test "a line of page text is found, and replaced alone, as one undo step" {
     try std.testing.expectEqual(@as(usize, 1), doc.getPageAnnots(0).len);
 
     // Emptied, the line is only removed
-    try doc.replaceText(0, line.band(), .{ .text = "", .origin = line.origin });
+    _ = try doc.replaceText(0, line.band(), .{ .text = "", .origin = line.origin });
     try std.testing.expect(!doc.textAt(0, 80, 102));
 }
 
@@ -1495,7 +1495,7 @@ test "a line in two fonts is retyped in both, a new word in the font of the one 
     const line = doc.lineAt(alloc, 0, 80, 88) orelse return error.TestUnexpectedResult;
     defer line.deinit(alloc);
     try std.testing.expectEqualStrings("Hello World", line.text);
-    try doc.replaceText(0, line.band(), .{ .text = "Hello there World", .origin = line.origin });
+    _ = try doc.replaceText(0, line.band(), .{ .text = "Hello there World", .origin = line.origin });
 
     const text = (try doc.copySelection(alloc, 0, 72, 88, 400, 88, .flow)) orelse return error.TestUnexpectedResult;
     defer alloc.free(text);
@@ -1536,7 +1536,7 @@ test "retyped text keeps bold and italic, new letters as the word they join; in 
     try std.testing.expectEqualStrings("Lean Bold", line.text);
     try std.testing.expectEqual(.serif, line.family);
     try std.testing.expect(line.italic and !line.bold);
-    try doc.replaceText(0, line.band(), .{ .text = "Leaning Bolder", .origin = line.origin });
+    _ = try doc.replaceText(0, line.band(), .{ .text = "Leaning Bolder", .origin = line.origin });
 
     // New letters in the style of the word they join
     const kept = doc.lineAt(alloc, 0, 80, 88) orelse return error.TestUnexpectedResult;
@@ -1551,7 +1551,7 @@ test "retyped text keeps bold and italic, new letters as the word they join; in 
     try std.testing.expect(runs[1].bold and !runs[1].italic);
 
     // In another family, the standard font as italic as the text was
-    try doc.replaceText(0, kept.band(), .{ .text = "Leaning Bolder", .origin = kept.origin, .family = .sans });
+    _ = try doc.replaceText(0, kept.band(), .{ .text = "Leaning Bolder", .origin = kept.origin, .family = .sans });
     const sans = doc.lineAt(alloc, 0, 80, 88) orelse return error.TestUnexpectedResult;
     defer sans.deinit(alloc);
     try std.testing.expectEqual(.sans, sans.family);
@@ -1610,7 +1610,7 @@ test "selected words are retyped bold, italic, in another family or size, colour
     const text = "Plain very words Slanted";
     var styles = stylesFor(text, 6, 16, .{ .bold = true }, .{});
     for (16..text.len) |i| styles[i] = .{ .italic = false };
-    try doc.replaceText(0, line.band(), .{ .text = text, .origin = line.origin, .styles = &styles });
+    _ = try doc.replaceText(0, line.band(), .{ .text = text, .origin = line.origin, .styles = &styles });
     {
         const runs = try runsAt(doc, 80, 88);
         defer Document.LineFont.deinitAll(runs, alloc);
@@ -1629,7 +1629,7 @@ test "selected words are retyped bold, italic, in another family or size, colour
     styles = stylesFor(text, 6, 10, .{ .family = .{ .standard = .mono }, .size = 16 }, .{});
     for (11..16) |i| styles[i] = .{ .underline = true, .color = .{ 1, 0, 0 } };
     for (17..text.len) |i| styles[i] = .{ .strikethrough = true, .highlight = @as(?[3]f32, .{ 1, 1, 0 }) };
-    try doc.replaceText(0, bold.band(), .{ .text = text, .origin = bold.origin, .styles = &styles });
+    _ = try doc.replaceText(0, bold.band(), .{ .text = text, .origin = bold.origin, .styles = &styles });
     {
         const runs = try runsAt(doc, 80, 88);
         defer Document.LineFont.deinitAll(runs, alloc);
@@ -1661,7 +1661,7 @@ test "selected words are retyped bold, italic, in another family or size, colour
     const marked = doc.lineAt(alloc, 0, 80, 88) orelse return error.TestUnexpectedResult;
     defer marked.deinit(alloc);
     const longer = "Plain very words Slanted!";
-    try doc.replaceText(0, marked.band(), .{ .text = longer, .origin = marked.origin });
+    _ = try doc.replaceText(0, marked.band(), .{ .text = longer, .origin = marked.origin });
     const again = doc.lineAt(alloc, 0, 80, 88) orelse return error.TestUnexpectedResult;
     defer again.deinit(alloc);
     {
@@ -1676,7 +1676,7 @@ test "selected words are retyped bold, italic, in another family or size, colour
         try std.testing.expect(underlined and struck);
     }
     const plain = stylesFor(longer, 0, 0, .{}, .{ .bold = false, .underline = false, .strikethrough = false, .highlight = @as(?[3]f32, null) });
-    try doc.replaceText(0, again.band(), .{ .text = longer, .origin = again.origin, .styles = &plain });
+    _ = try doc.replaceText(0, again.band(), .{ .text = longer, .origin = again.origin, .styles = &plain });
     {
         const runs = try runsAt(doc, 80, 88);
         defer Document.LineFont.deinitAll(runs, alloc);
@@ -1698,18 +1698,19 @@ test "retyped text aligned, spaced, and listed with a hanging indent" {
     // Right-aligned within a box wider than the line
     var band = line.band();
     band.x1 = 400;
-    try doc.replaceText(0, band, .{ .text = "A short line", .origin = line.origin, .alignment = .right });
+    _ = try doc.replaceText(0, band, .{ .text = "A short line", .origin = line.origin, .alignment = .right });
     const right = doc.lineAt(alloc, 0, 390, 88) orelse return error.TestUnexpectedResult;
     defer right.deinit(alloc);
     try std.testing.expect(right.rect.x1 > 395 and right.rect.x1 < 401);
 
-    // Items wrapped within a paragraph's bounds, each line after an item's first under its text
-    try doc.replaceText(0, right.band(), .{
+    // Items wrapped within a paragraph's bounds, each line after an item's first under its
+    // text; growing with nothing under them, they fit
+    try std.testing.expectEqual(.fits, try doc.replaceText(0, right.band(), .{
         .text = "\u{2022} one two three four five six seven\n\u{2022} eight",
         .origin = line.origin,
         .wrap = .{ .left = 72, .right = 160, .pitch = 14, .alignment = .left },
         .spacing = 2,
-    });
+    }));
     const first = doc.lineAt(alloc, 0, 74, 88) orelse return error.TestUnexpectedResult;
     defer first.deinit(alloc);
     const wrapped = doc.lineAt(alloc, 0, 100, 112) orelse return error.TestUnexpectedResult;
@@ -1721,7 +1722,7 @@ test "retyped text aligned, spaced, and listed with a hanging indent" {
     try std.testing.expectApproxEqAbs(@as(f32, 24), wrapped.origin.y - first.origin.y, 0.5);
 
     // Read back as items, one paragraph each, at the usual spacing
-    try doc.replaceText(0, first.band(), .{
+    _ = try doc.replaceText(0, first.band(), .{
         .text = "\u{2022} one two three four five six seven\n\u{2022} eight",
         .origin = first.origin,
         .wrap = .{ .left = 72, .right = 160, .pitch = 14, .alignment = .left },
@@ -1748,7 +1749,7 @@ test "selected words are retyped in an installed family, where there are any" {
     defer line.deinit(alloc);
     const text = "Set in another";
     const styles = stylesFor(text, 7, text.len, .{ .family = .{ .named = family.name } }, .{});
-    try doc.replaceText(0, line.band(), .{ .text = text, .origin = line.origin, .styles = &styles });
+    _ = try doc.replaceText(0, line.band(), .{ .text = text, .origin = line.origin, .styles = &styles });
     const runs = try runsAt(doc, 80, 88);
     defer Document.LineFont.deinitAll(runs, alloc);
     try std.testing.expectEqual(@as(usize, 2), runs.len);
@@ -1788,7 +1789,7 @@ test "of two objects of one font, the one giving its letters widths is retyped i
 
     const line = doc.lineAt(alloc, 0, 80, 88) orelse return error.TestUnexpectedResult;
     defer line.deinit(alloc);
-    try doc.replaceText(0, line.band(), .{ .text = "Hello over there", .origin = line.origin });
+    _ = try doc.replaceText(0, line.band(), .{ .text = "Hello over there", .origin = line.origin });
     // Spaced by the font's widths, so read back without spaces between letters
     const again = doc.lineAt(alloc, 0, 80, 88) orelse return error.TestUnexpectedResult;
     defer again.deinit(alloc);
@@ -1836,7 +1837,7 @@ test "a letter typed within a ligature breaks it up, each letter as wide as its 
     const line = doc.lineAt(alloc, 0, 74, 88) orelse return error.TestUnexpectedResult;
     defer line.deinit(alloc);
     try std.testing.expectEqualStrings("offi", line.text);
-    try doc.replaceText(0, line.band(), .{ .text = "ofXfi", .origin = line.origin });
+    _ = try doc.replaceText(0, line.band(), .{ .text = "ofXfi", .origin = line.origin });
     const again = doc.lineAt(alloc, 0, 74, 88) orelse return error.TestUnexpectedResult;
     defer again.deinit(alloc);
     try std.testing.expectEqualStrings("ofXfi", again.text);
@@ -1870,7 +1871,7 @@ test "a ligature of three letters, kept whole, is drawn once in its own glyph" {
     const line = doc.lineAt(alloc, 0, 74, 88) orelse return error.TestUnexpectedResult;
     defer line.deinit(alloc);
     try std.testing.expectEqualStrings("coffice", line.text);
-    try doc.replaceText(0, line.band(), .{ .text = "Coffice", .origin = line.origin });
+    _ = try doc.replaceText(0, line.band(), .{ .text = "Coffice", .origin = line.origin });
     const again = doc.lineAt(alloc, 0, 74, 88) orelse return error.TestUnexpectedResult;
     defer again.deinit(alloc);
     try std.testing.expectEqualStrings("Coffice", again.text);
@@ -1922,7 +1923,7 @@ test "a paragraph is found with how it wraps, and retyped wrapping the same way"
 
     // Longer, it takes another line, each within the paragraph's width
     const longer = "The quick brown fox jumps over the lazy dog, and then it runs far, far away, over the hills and through the fields, into the deep and dark woodland.";
-    try doc.replaceText(0, para.band(), .{ .text = longer, .origin = para.origin, .wrap = wrap });
+    try std.testing.expectEqual(.fits, try doc.replaceText(0, para.band(), .{ .text = longer, .origin = para.origin, .wrap = wrap }));
     const again = doc.paragraphAt(alloc, 0, 80, 92) orelse return error.TestUnexpectedResult;
     defer again.deinit(alloc);
     try std.testing.expectEqualStrings(longer, again.text);
@@ -1932,10 +1933,11 @@ test "a paragraph is found with how it wraps, and retyped wrapping the same way"
     try std.testing.expect(again.rect.x1 <= wrap.right + 0.5);
     const after = again.wrap orelse return error.TestUnexpectedResult;
     try std.testing.expectApproxEqAbs(wrap.pitch, after.pitch, 0.01);
-    // The next paragraph is left alone
-    const next = doc.lineAt(alloc, 0, 80, 170) orelse return error.TestUnexpectedResult;
+    // The next paragraph is pushed down as far, as it was
+    const next = doc.lineAt(alloc, 0, 80, 170 + again.last_y - para.last_y) orelse return error.TestUnexpectedResult;
     defer next.deinit(alloc);
     try std.testing.expectEqualStrings("Another paragraph.", next.text);
+    try std.testing.expectApproxEqAbs(172 + again.last_y - para.last_y, next.origin.y, 0.01);
 }
 
 test "a justified paragraph is retyped justified, its last line flush left" {
@@ -1965,7 +1967,7 @@ test "a justified paragraph is retyped justified, its last line flush left" {
 
     // Shorter by a word, each line but the last still reaches the right edge
     const text = "aaaa cccc dddd eeee ffff gggg hhhh iiii jj";
-    try doc.replaceText(0, para.band(), .{ .text = text, .origin = para.origin, .wrap = wrap });
+    _ = try doc.replaceText(0, para.band(), .{ .text = text, .origin = para.origin, .wrap = wrap });
     const again = doc.paragraphAt(alloc, 0, 80, 90) orelse return error.TestUnexpectedResult;
     defer again.deinit(alloc);
     try std.testing.expectEqualStrings(text, again.text);
@@ -1974,6 +1976,143 @@ test "a justified paragraph is retyped justified, its last line flush left" {
     try std.testing.expectApproxEqAbs(wrap.right, after.right, 0.5);
     // "jj" moved up a line: three now
     try std.testing.expectApproxEqAbs(para.origin.y + 2 * wrap.pitch, again.last_y, 0.5);
+}
+
+test "a paragraph that grows pushes the text under it down, as one undo step" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    var err_buf: [256]u8 = @splat(0);
+    // Times 10 pt on baselines 12 pt apart, at y = 92, 104 and 116 in MuPDF page space;
+    // under it a paragraph in italics at 152 and 164, and a line at 192
+    const path = try timesPdf("trapezist_paragraph_push_test.pdf", "BT /F1 10 Tf 12 TL 72 700 Td (The quick brown fox jumps over the) Tj T* (lazy dog, and then it runs away) Tj T* (into the woodland.) Tj ET " ++
+        "BT /F2 10 Tf 12 TL 72 640 Td (Another paragraph, in italics,) Tj T* (follows it.) Tj ET " ++
+        "BT /F1 10 Tf 72 600 Td (A last line.) Tj ET 72 598 46 0.5 re f");
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    // A highlight over the paragraph under it
+    const marked = try doc.addTextMarkup(0, .highlight, &.{.{ .x0 = 72, .y0 = 144, .x1 = 150, .y1 = 155 }}, .{ 1, 1, 0 });
+
+    const highlighted = (doc.findAnnot(.{ .page_index = 0, .obj_num = marked }) orelse return error.TestUnexpectedResult).rect;
+
+    const para = doc.paragraphAt(alloc, 0, 80, 90) orelse return error.TestUnexpectedResult;
+    defer para.deinit(alloc);
+    const wrap = para.wrap orelse return error.TestUnexpectedResult;
+    const longer = "The quick brown fox jumps over the lazy dog, and then it runs far, far away, over the hills and through the fields, past the river and the old mill, into the woodland.";
+    try std.testing.expectEqual(.fits, try doc.replaceText(0, para.band(), .{ .text = longer, .origin = para.origin, .wrap = wrap }));
+    const grown = doc.paragraphAt(alloc, 0, 80, 90) orelse return error.TestUnexpectedResult;
+    defer grown.deinit(alloc);
+    try std.testing.expectEqualStrings(longer, grown.text);
+    // Two lines more
+    try std.testing.expectApproxEqAbs(para.last_y + 2 * wrap.pitch, grown.last_y, 0.5);
+
+    // The text under it two lines lower, as it was
+    const Under = struct {
+        fn check(d: *Document, push: f32) !void {
+            const a = std.testing.allocator;
+            const next = d.paragraphAt(a, 0, 80, 150 + push) orelse return error.TestUnexpectedResult;
+            defer next.deinit(a);
+            try std.testing.expectEqualStrings("Another paragraph, in italics, follows it.", next.text);
+            try std.testing.expectApproxEqAbs(@as(f32, 72), next.origin.x, 0.01);
+            try std.testing.expectApproxEqAbs(152 + push, next.origin.y, 0.01);
+            try std.testing.expectApproxEqAbs(164 + push, next.last_y, 0.01);
+            try std.testing.expect(next.italic and next.family == .serif);
+            try std.testing.expectApproxEqAbs(@as(f32, 10), next.size, 0.01);
+            const last = d.lineAt(a, 0, 80, 190 + push) orelse return error.TestUnexpectedResult;
+            defer last.deinit(a);
+            try std.testing.expectEqualStrings("A last line.", last.text);
+            try std.testing.expectApproxEqAbs(192 + push, last.origin.y, 0.01);
+            try std.testing.expect(!last.italic and last.family == .serif);
+            // Underlined still
+            const runs = d.lineFonts(a, 0, last) orelse return error.TestUnexpectedResult;
+            defer Document.LineFont.deinitAll(runs, a);
+            try std.testing.expect(runs[0].underline);
+        }
+    };
+    try Under.check(doc, 2 * wrap.pitch);
+    // Clear of the paragraph
+    try std.testing.expect(doc.lineAt(alloc, 0, 80, 150) == null);
+    // The highlight on it moved with it
+    const highlight = doc.findAnnot(.{ .page_index = 0, .obj_num = marked }) orelse return error.TestUnexpectedResult;
+    try std.testing.expectApproxEqAbs(highlighted.y0 + 2 * wrap.pitch, highlight.rect.y0, 0.01);
+
+    // Undone and redone in one step
+    _ = try doc.undo();
+    try Under.check(doc, 0);
+    _ = try doc.redo();
+    try Under.check(doc, 2 * wrap.pitch);
+
+    // Edited again, the text pushed down is kept, and stays
+    const again = doc.paragraphAt(alloc, 0, 80, 90) orelse return error.TestUnexpectedResult;
+    defer again.deinit(alloc);
+    try std.testing.expectEqualStrings(longer, again.text);
+    const shorter = "The quick brown fox jumps over the lazy dog.";
+    try std.testing.expectEqual(.fits, try doc.replaceText(0, again.band(), .{ .text = shorter, .origin = again.origin, .wrap = again.wrap }));
+    try Under.check(doc, 2 * wrap.pitch);
+}
+
+test "text pushed past the page's bottom margin overflows, kept on the page" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    var err_buf: [256]u8 = @splat(0);
+    // A paragraph at the top, at y = 92 and 104, the page's text from about 83 down; the
+    // last line as low as the bottom margin as wide lets
+    const path = try timesPdf("trapezist_paragraph_overflow_test.pdf", "BT /F1 10 Tf 12 TL 72 700 Td (The quick brown fox jumps over the) Tj T* (lazy dog, and then it runs away.) Tj ET " ++
+        "BT /F1 10 Tf 72 90 Td (A last line, at the bottom.) Tj ET");
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    const para = doc.paragraphAt(alloc, 0, 80, 90) orelse return error.TestUnexpectedResult;
+    defer para.deinit(alloc);
+    const longer = "The quick brown fox jumps over the lazy dog, and then it runs far, far away, over the hills and through the fields, into the woodland.";
+    try std.testing.expectEqual(.overflows, try doc.replaceText(0, para.band(), .{ .text = longer, .origin = para.origin, .wrap = para.wrap }));
+    // Still there, moved as far as it could
+    const last = doc.lineAt(alloc, 0, 80, 700) orelse return error.TestUnexpectedResult;
+    defer last.deinit(alloc);
+    try std.testing.expectEqualStrings("A last line, at the bottom.", last.text);
+    try std.testing.expect(last.origin.y >= 702 - 0.01 and last.origin.y < 712);
+}
+
+test "a paragraph that grows in one column pushes down only that column" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    var err_buf: [256]u8 = @splat(0);
+    // Two columns, from x = 72 and 320: on the left a paragraph at y = 92 and 104, and a
+    // line at 140; on the right lines at 92, 104, 116 and 140; under both a line across
+    const path = try timesPdf("trapezist_paragraph_columns_test.pdf", "BT /F1 10 Tf 12 TL 72 700 Td (The quick brown fox jumps) Tj T* (over the lazy dog.) Tj ET " ++
+        "BT /F1 10 Tf 72 652 Td (Left, under it.) Tj ET " ++
+        "BT /F1 10 Tf 12 TL 320 700 Td (The right column has) Tj T* (lines of its own, which) Tj T* (stay where they are.) Tj ET " ++
+        "BT /F1 10 Tf 320 652 Td (Right, lower.) Tj ET " ++
+        "BT /F1 10 Tf 72 560 Td (A footnote reaching across both columns, under them all, as a rule.) Tj ET");
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    const para = doc.paragraphAt(alloc, 0, 80, 90) orelse return error.TestUnexpectedResult;
+    defer para.deinit(alloc);
+    const wrap = para.wrap orelse return error.TestUnexpectedResult;
+    try std.testing.expect(wrap.right < 300);
+    const longer = "The quick brown fox jumps over the lazy dog, and the cat.";
+    try std.testing.expectEqual(.fits, try doc.replaceText(0, para.band(), .{ .text = longer, .origin = para.origin, .wrap = wrap }));
+    const grown = doc.paragraphAt(alloc, 0, 80, 90) orelse return error.TestUnexpectedResult;
+    defer grown.deinit(alloc);
+    const push = grown.last_y - para.last_y;
+    try std.testing.expect(push > 6);
+    const Line = struct {
+        fn at(d: *Document, x: f32, y: f32, text: []const u8, base: f32) !void {
+            const a = std.testing.allocator;
+            const line = d.lineAt(a, 0, x, y) orelse return error.TestUnexpectedResult;
+            defer line.deinit(a);
+            try std.testing.expectEqualStrings(text, line.text);
+            try std.testing.expectApproxEqAbs(base, line.origin.y, 0.01);
+        }
+    };
+    // The left column's line pushed down; the right column's, and the line across, not
+    try Line.at(doc, 80, 138 + push, "Left, under it.", 140 + push);
+    try Line.at(doc, 330, 114, "stay where they are.", 116);
+    try Line.at(doc, 330, 138, "Right, lower.", 140);
+    try Line.at(doc, 80, 230, "A footnote reaching across both columns, under them all, as a rule.", 232);
 }
 
 /// The object at `path` from page 0's dictionary
@@ -2027,7 +2166,7 @@ test "a line in an embedded subset is retyped in it, with only missing letters f
     const line = doc.lineAt(alloc, 0, 306, 400) orelse return error.TestUnexpectedResult;
     defer line.deinit(alloc);
     try std.testing.expectEqualStrings("Thursday", line.text);
-    try doc.replaceText(0, line.band(), .{ .text = "hardy Q", .origin = line.origin });
+    _ = try doc.replaceText(0, line.band(), .{ .text = "hardy Q", .origin = line.origin });
 
     const text = (try doc.copySelection(alloc, 0, 0, 400, 612, 400, .flow)) orelse return error.TestUnexpectedResult;
     defer alloc.free(text);
@@ -4891,7 +5030,7 @@ test "recognized text is retyped unseen in its layer, the rest of it kept" {
     try std.testing.expect(line.recognized);
     try std.testing.expect(line.wrap == null);
     try std.testing.expectEqualStrings("he11o there", line.text);
-    try doc.replaceText(0, line.band(), .{ .text = "hello there", .origin = line.origin, .recognized = true });
+    _ = try doc.replaceText(0, line.band(), .{ .text = "hello there", .origin = line.origin, .recognized = true });
     try std.testing.expect(try findFirst(doc, 0, "he11o") == null);
     const hello = try findFirst(doc, 0, "hello there") orelse return error.TestUnexpectedResult;
     try std.testing.expect(hello.x0 >= 70 and hello.x1 <= 202);

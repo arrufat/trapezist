@@ -767,6 +767,7 @@ export class Core {
      * alignment: as wrap's, -1 to keep; spacing: in ems, 0 to keep. runs: [{ start, length,
      * family, familyName, size, rgb, highlight, bold, italic, underline, strikethrough }],
      * each left out or null to keep, but highlight: null for none, undefined to keep.
+     * Text below moves down as far as it grows; returns whether it no longer fits the page.
      */
     replaceText(handle, page, remove, text, originX, originY, font, size, rgb, wrap, recognized, alignment = -1, spacing = 0, runs = null) {
         const w = wrap ? [wrap.left, wrap.right, wrap.pitch, 0] : [];
@@ -795,11 +796,13 @@ export class Core {
                 v.setInt8(p + 49, r.highlight === undefined ? -1 : r.highlight ? 1 : 0);
                 v.setUint16(p + 50, 0, true);
             });
-            this.#withString(text, (t) => this.#withFloats([remove, rgb ?? [], w], ([r, c, wp]) => {
+            return this.#withString(text, (t) => this.#withFloats([remove, rgb ?? [], w], ([r, c, wp]) => {
                 // tpz_wrap's alignment is an int32
                 if (wrap) this.#view().setInt32(wp + 12, wrap.alignment, true);
+                this.#view().setUint8(this.#scratch, 0);
                 this.#check(this.#x.tpz_replace_text(handle, page, r, t, originX, originY, font, size, rgb ? c : 0, wrap ? wp : 0,
-                    alignment, spacing, list.length ? at : 0, list.length, recognized ? 1 : 0), handle);
+                    alignment, spacing, list.length ? at : 0, list.length, recognized ? 1 : 0, this.#scratch), handle);
+                return this.#view().getUint8(this.#scratch) !== 0;
             }));
         } finally {
             this.#x.free(at);

@@ -2456,7 +2456,26 @@ pub const RetypedLine = struct {
     right: f32 = 0,
     /// From one baseline to the next, in ems of the largest text; null to keep
     spacing: ?f32 = null,
+    /// The text under it in its column, pushed down as far as it grows
+    below: Below = .{},
 };
+
+/// Text under retyped text, moved down unchanged as the retyped text grows
+pub const Below = struct {
+    /// Each character as the page shows it, drawn again as far lower
+    chars: []const LineChar = &.{},
+    /// The lines and fills drawing their underlines, strikethroughs and highlights
+    marks: []const Rect = &.{},
+    /// Erasing only its lines
+    bands: []const Rect = &.{},
+    /// Highlights, underlines and the like on it, moved with it
+    annots: []const i32 = &.{},
+    /// How low text may go, y down: the page's bottom margin
+    limit: f32 = std.math.inf(f32),
+};
+
+/// Whether retyped text, and the text it pushed down, still fit on the page
+pub const Fit = enum { fits, overflows };
 
 /// Lines of a RetypedLine that doesn't wrap are this many ems apart
 pub const RETYPED_LINE_EM = 1.2;
@@ -2468,7 +2487,9 @@ const max_compared = 2048;
 /// content. Each character is shown through the PDF font's own codes where it has the
 /// glyph, else from the font itself, else from the standard font of its style or the
 /// fallbacks MuPDF finds from it.
-pub fn replaceText(self: Edit, page_index: usize, remove: Rect, line: RetypedLine) Error!void {
+/// Text under it in its column moves down as far as it grows, as far as `line.below.limit`
+/// lets it: if not as far, or the text goes past it, it overflows.
+pub fn replaceText(self: Edit, page_index: usize, remove: Rect, line: RetypedLine) Error!Fit {
     const alloc = self.allocator;
     const pv = try self.pageView(page_index);
 
@@ -2477,7 +2498,11 @@ pub fn replaceText(self: Edit, page_index: usize, remove: Rect, line: RetypedLin
     // Before the erasure, which may leave the fonts out of the page's resources
     try text.addStyle(line.font);
     for (line.was) |ch| try text.addStyle(ch.font);
-    if (line.text.len == 0) return self.eraseLine(page_index, remove, line.marks);
+    for (line.below.chars) |ch| try text.addStyle(ch.font);
+    if (line.text.len == 0) {
+        try self.eraseLine(page_index, remove, line.marks);
+        return .fits;
+    }
 
     var chars: std.ArrayList(u21) = .empty;
     defer chars.deinit(alloc);
@@ -2597,18 +2622,45 @@ pub fn replaceText(self: Edit, page_index: usize, remove: Rect, line: RetypedLin
         for (chars.items[row.start..row.drawn], glyphs[row.start..row.drawn], row.start..) |char, g, i| {
             xs[i] = x;
             const width = g.advance + if (FontMap.isSpace(char)) row.stretch else 0;
-            const base = row.y + g.rise;
-            if (g.highlight) |h| try Decoration.add(&marks, alloc, .{ .kind = .highlight, .x0 = x, .x1 = x + width, .y0 = base - g.ascent * g.size, .y1 = base - g.descent * g.size, .rgb = h });
-            inline for (.{ .underline, .strikethrough }) |kind| if (@field(g, @tagName(kind))) {
-                const mid = base + g.size * Decoration.offset(kind);
-                const h = g.size * Decoration.thickness / 2;
-                try Decoration.add(&marks, alloc, .{ .kind = kind, .x0 = x, .x1 = x + width, .y0 = mid - h, .y1 = mid + h, .rgb = g.rgb });
-            };
+            try decorate(&marks, alloc, g, x, width, row.y + g.rise);
             x += width;
         }
     }
 
+    // The text under it moved down as far as it grows, or as far as there's room for
+    const below = line.below;
+    const was_bottom = if (was.len > 0) bottomOf(self.fz, was) else null;
+    const grown = if (was_bottom) |b| rowsBottom(rows, glyphs, line.size) - b else 0;
+    const push = if (grown > 0.5 and below.chars.len > 0) @max(0, @min(grown, below.limit - bottomOf(self.fz, below.chars))) else 0;
+    const short = below.chars.len > 0 and push < grown - 0.5;
+    const fit: Fit = if (grown > 0.5 and (short or was_bottom.? + grown > below.limit + 0.5)) .overflows else .fits;
+    const moved = try alloc.alloc(LineWriter.Shown, if (push > 0) below.chars.len else 0);
+    defer alloc.free(moved);
+    for (moved, 0..) |*shown, i| {
+        const ch = below.chars[i];
+        // A ligature's later letters are drawn by its glyph, if known
+        var head = i;
+        while (head > 0 and below.chars[head].gid == -1) head -= 1;
+        shown.* = try text.resolve(ch.font, ch.char, .{ .gid = @max(ch.gid, 0), .drawn = head != i and below.chars[head].gid > 0 });
+        const next: ?LineChar = if (i + 1 < below.chars.len) below.chars[i + 1] else null;
+        const width = if (next != null and next.?.base == ch.base and next.?.origin.x > ch.origin.x) next.?.origin.x - ch.origin.x else shown.advance * ch.size;
+        try decorate(&marks, alloc, .{
+            .size = ch.size,
+            .rgb = ch.rgb,
+            .ascent = mc.fz_font_ascender(self.fz, ch.font),
+            .descent = mc.fz_font_descender(self.fz, ch.font),
+            .underline = ch.underline,
+            .strikethrough = ch.strikethrough,
+            .highlight = ch.highlight,
+        }, ch.origin.x, width, ch.origin.y + push);
+    }
+
     try self.eraseLine(page_index, remove, line.marks);
+    if (push > 0) {
+        for (below.bands) |band| try self.eraseText(page_index, band);
+        for (below.marks) |m| try self.eraseLineArt(page_index, mc.fz_expand_rect(m, 0.5));
+        for (below.annots) |obj| try self.transformAnnot(page_index, obj, mc.fz_translate(0, push), 1);
+    }
     // y down from the top left of the page as shown, as `stampForm` takes it
     text.print("1 0 0 -1 {d} {d} cm\n", .{ -pv.view.x0, pv.h + pv.view.y0 }) catch return error.OutOfMemory;
     // Highlights behind the text, lines over it
@@ -2620,10 +2672,43 @@ pub fn replaceText(self: Edit, page_index: usize, remove: Rect, line: RetypedLin
             try text.draw(g.shown, g.size, g.rgb, g.fake, .{ .x = xs[i], .y = row.y + g.rise });
         }
     }
+    for (moved, below.chars[0..moved.len]) |shown, ch| try text.draw(shown, ch.size, ch.rgb, .{}, .{ .x = ch.origin.x, .y = ch.origin.y + push });
     try text.endRun();
     text.writeAll("ET\n") catch return error.OutOfMemory;
     for (marks.items) |m| if (m.kind != .highlight) m.write(&text.ops.writer) catch return error.OutOfMemory;
     try text.stamp(pv);
+    return fit;
+}
+
+/// How low `chars` reach, y down: their fonts' descent below their baselines
+pub fn bottomOf(fz: *mc.fz_context, chars: []const LineChar) f32 {
+    var bottom = -std.math.inf(f32);
+    for (chars) |ch| bottom = @max(bottom, ch.origin.y - mc.fz_font_descender(fz, ch.font) * ch.size);
+    return bottom;
+}
+
+/// How low laid out `rows` reach, y down; an empty line as text `size` points would
+fn rowsBottom(rows: []const Row, glyphs: []const Glyph, size: f32) f32 {
+    var bottom = -std.math.inf(f32);
+    for (rows) |row| {
+        if (row.drawn == row.start) {
+            const empty = if (row.end < glyphs.len) glyphs[row.end].size else size;
+            bottom = @max(bottom, row.y + 0.2 * empty);
+        }
+        for (glyphs[row.start..row.drawn]) |g| bottom = @max(bottom, row.y + g.rise - g.descent * g.size);
+    }
+    return bottom;
+}
+
+/// Add the lines under and through `g`, and the fill behind it, drawn `width` wide from
+/// `x` on baseline `base`, to `marks`
+fn decorate(marks: *std.ArrayList(Decoration), alloc: Allocator, g: Glyph, x: f32, width: f32, base: f32) Allocator.Error!void {
+    if (g.highlight) |h| try Decoration.add(marks, alloc, .{ .kind = .highlight, .x0 = x, .x1 = x + width, .y0 = base - g.ascent * g.size, .y1 = base - g.descent * g.size, .rgb = h });
+    inline for (.{ .underline, .strikethrough }) |kind| if (@field(g, @tagName(kind))) {
+        const mid = base + g.size * Decoration.offset(kind);
+        const h = g.size * Decoration.thickness / 2;
+        try Decoration.add(marks, alloc, .{ .kind = kind, .x0 = x, .x1 = x + width, .y0 = mid - h, .y1 = mid + h, .rgb = g.rgb });
+    };
 }
 
 /// A line drawn under or through retyped text, in its colour, or a fill behind it, as
