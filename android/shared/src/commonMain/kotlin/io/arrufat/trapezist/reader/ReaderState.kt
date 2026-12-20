@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import io.arrufat.trapezist.LocalPlatform
 import io.arrufat.trapezist.Opened
+import io.arrufat.trapezist.PickedFile
 import io.arrufat.trapezist.Place
 import io.arrufat.trapezist.Platform
 import io.arrufat.trapezist.core.Annot
@@ -238,6 +239,12 @@ internal class ReaderState(
     /** Asks for a picture to put on the page in view (or replace a selected stamp) */
     var pickPicture: () -> Unit = {}
 
+    /** File picked to pin as a page-level FileAttachment annotation on next tap */
+    var pendingAttachment by mutableStateOf<PickedFile?>(null)
+
+    /** Launches the file picker to attach a file onto a PDF page */
+    var pickAttachment: () -> Unit = {}
+
     /** Saves raw bytes with a suggested filename and MIME type */
     var saveBytes: (name: String, mimeType: String, bytes: ByteArray) -> Unit = { _, _, _ -> }
 
@@ -412,12 +419,13 @@ internal class ReaderState(
 
     /** Something's open that going back closes */
     val canDismiss: Boolean
-        get() = areaSelection != null || imageHit != null || selection != null || polygonDraft != null ||
+        get() = pendingAttachment != null || areaSelection != null || imageHit != null || selection != null || polygonDraft != null ||
             placing != null || selectedField != null || picked != null || search.active || annotating
 
     /** The innermost of what's open closes, as going back would; false if nothing was */
     fun dismiss(): Boolean {
         when {
+            pendingAttachment != null -> pendingAttachment = null
             areaSelection != null -> areaSelection = null
             imageHit != null -> imageHit = null
             selection != null -> selection = null
@@ -762,7 +770,25 @@ internal class ReaderState(
             editPage(done.page) {
                 val (x0, y0, x1, y1) = done.box
                 if (done.id == 0) {
-                    document.addSignature(done.page, done.signature!!, x0, y0, x1 - x0, y1 - y0)
+                    val original = done.signature!!
+                    val tintColor = settings.signatureInk.color
+                    val signatures = platform.signatures
+                    if (tintColor != null && signatures != null) {
+                        val source = signatures.picture(original)
+                        val tinted = source?.let { tintSignatureBitmap(it, tintColor) }
+                        val temp = tinted?.let { signatures.save(it) }
+                        if (temp != null) {
+                            try {
+                                document.addSignature(done.page, temp, x0, y0, x1 - x0, y1 - y0)
+                            } finally {
+                                if (temp.key != original.key) signatures.delete(temp)
+                            }
+                        } else {
+                            document.addSignature(done.page, original, x0, y0, x1 - x0, y1 - y0)
+                        }
+                    } else {
+                        document.addSignature(done.page, original, x0, y0, x1 - x0, y1 - y0)
+                    }
                 } else {
                     document.reframe(done.page, done.id, done.from, done.box)
                 }
@@ -796,6 +822,7 @@ internal class ReaderState(
         finishPolygon()
         addSketch()
         endPlacing(true)
+        pendingAttachment = null
         areaSelection = null
         imageHit = null
     }
@@ -1133,8 +1160,19 @@ internal class ReaderState(
         if (!platform.openUri(uri)) scope.launch { platform.notify(getString(Res.string.no_app_for_link)) }
     }
 
-    /** A tap on the pages: handles polygon placement, form fields, edit text, annotations, and chrome */
+    /** A tap on the pages: handles pending attachments, polygon placement, form fields, edit text, annotations, and chrome */
     fun tap(at: Offset) {
+        val pendingFile = pendingAttachment
+        if (pendingFile != null) {
+            scope.launch {
+                val point = pagePointAt(rows, list, zoom, at) ?: return@launch
+                pendingAttachment = null
+                editPage(point.page) {
+                    document.addAttachmentIcon(point.page, point.x, point.y, pendingFile.name, pendingFile.bytes)
+                }
+            }
+            return
+        }
         // Polygon tool accepts taps while corners are being placed
         if (annotating && tool == Tool.Shape && settings.shapeKind == Shape.Polygon) {
             scope.launch { handlePolygonTap(at) }
@@ -1567,6 +1605,7 @@ internal class ReaderState(
     /** Whether a pointer of [stylus] or not draws with the tool chosen */
     fun draws(stylus: Boolean): Boolean {
         if (stylus) stylusSeen = true
+        if (pendingAttachment != null) return false
         if (tool == Tool.Shape && settings.shapeKind == Shape.Polygon) return false
         return tool.drags != null && (tool.drags != Drag.Stroke || stylus || !stylusSeen)
     }

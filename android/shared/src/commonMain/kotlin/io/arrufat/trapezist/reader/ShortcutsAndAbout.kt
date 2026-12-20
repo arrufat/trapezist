@@ -60,6 +60,7 @@ private val ShortcutGroups = listOf(
             Res.string.shortcut_actual_size to "Ctrl+0 / 0",
             Res.string.shortcut_rotate to "R / Shift+R",
             Res.string.shortcut_links to "Shift+L",
+            Res.string.sidebar to "Ctrl+B",
             Res.string.shortcut_chrome to "Ctrl+H",
             Res.string.shortcut_fullscreen to "F11",
         ),

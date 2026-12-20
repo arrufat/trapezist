@@ -174,7 +174,7 @@ private object WebDocuments : Documents {
     /** Of the module's 4 GB at most */
     override val maxStore: Long = 256L * 1024 * 1024
 
-    private var cachedVersion: String = ""
+    private var cachedVersion: String = "0.5.0"
 
     override val appVersion: String get() = cachedVersion
 

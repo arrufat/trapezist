@@ -105,29 +105,40 @@ class FullText(
         }
     }
 
+    private sealed interface SearchOutcome {
+        class Matches(val pages: Map<Int, Int>) : SearchOutcome
+        data object Failed : SearchOutcome
+        data object InvalidRegex : SearchOutcome
+    }
+
     /** [recent] searched for [key]'s query, or found again from before */
     private suspend fun searchRecent(recent: Recent, key: Pair<String, SearchOptions>) {
+        if (invalidRegex) return
         val entry = entries.getOrPut(recent.uri) { Entry(recent.place) }
-        val pages = entry.past[key] ?: searchIn(entry, key.first, key.second)
-        if (pages == null) {
-            failed++
-        } else {
-            // Most recent last, the oldest dropped
-            entry.past.remove(key)
-            entry.past[key] = pages
-            if (entry.past.size > PastMax) entry.past.remove(entry.past.keys.first())
-            if (pages.isNotEmpty()) found[recent.uri] = Found(pages.values.sum(), pages.keys.min())
+        val outcome = entry.past[key]?.let(SearchOutcome::Matches) ?: searchIn(entry, key.first, key.second)
+        when (outcome) {
+            SearchOutcome.InvalidRegex -> invalidRegex = true
+            SearchOutcome.Failed -> failed++
+            is SearchOutcome.Matches -> {
+                // Most recent last, the oldest dropped
+                entry.past.remove(key)
+                entry.past[key] = outcome.pages
+                if (entry.past.size > PastMax) entry.past.remove(entry.past.keys.first())
+                if (outcome.pages.isNotEmpty()) {
+                    found[recent.uri] = Found(outcome.pages.values.sum(), outcome.pages.keys.min())
+                }
+            }
         }
         searched++
     }
 
-    /** Matches by page; null if it couldn't be opened */
-    private suspend fun searchIn(entry: Entry, query: String, options: SearchOptions): Map<Int, Int>? {
-        if (entry.failed) return null
+    /** Matches by page, [SearchOutcome.Failed] if it couldn't be opened, or [SearchOutcome.InvalidRegex] */
+    private suspend fun searchIn(entry: Entry, query: String, options: SearchOptions): SearchOutcome {
+        if (entry.failed) return SearchOutcome.Failed
         val shorter = entry.past.entries.lastOrNull { (k, _) -> narrows(k.first, k.second, query, options) }?.value
         // Not opened to search no pages
-        if (shorter?.isEmpty() == true) return emptyMap()
-        val (document, kept) = documentOf(entry) ?: return null
+        if (shorter?.isEmpty() == true) return SearchOutcome.Matches(emptyMap())
+        val (document, kept) = documentOf(entry) ?: return SearchOutcome.Failed
         try {
             return matchesIn(document, shorter, query, options)
         } finally {
@@ -135,7 +146,7 @@ class FullText(
         }
     }
 
-    private suspend fun matchesIn(document: Document, shorter: Map<Int, Int>?, query: String, options: SearchOptions): Map<Int, Int> {
+    private suspend fun matchesIn(document: Document, shorter: Map<Int, Int>?, query: String, options: SearchOptions): SearchOutcome {
         val pages = shorter?.keys?.sorted()?.toIntArray() ?: IntArray(document.pageCount) { it }
         val matches = mutableMapOf<Int, Int>()
         // A batch a call, the search stopping between them as the query changes
@@ -145,14 +156,13 @@ class FullText(
             val counts = try {
                 document.countMatches(batch, query, options)
             } catch (_: IllegalArgumentException) {
-                invalidRegex = true
-                return emptyMap()
+                return SearchOutcome.InvalidRegex
             } catch (_: IOException) {
                 continue
             }
             for (i in batch.indices) if (counts[i] > 0) matches[batch[i]] = counts[i]
         }
-        return matches
+        return SearchOutcome.Matches(matches)
     }
 
     /**

@@ -17,6 +17,9 @@ abstract class Document : AutoCloseable {
     /** The copy it was opened from, which saves go to */
     abstract val copy: Copy
 
+    /** Password used to open this document, if any */
+    internal open val openPassword: String? = null
+
     val name: String get() = copy.name
 
     /** As of the last page edit, or its undo or redo */

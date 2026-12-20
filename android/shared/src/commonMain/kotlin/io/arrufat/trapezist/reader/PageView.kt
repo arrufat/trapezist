@@ -239,7 +239,7 @@ private fun BoxScope.PageOverlays(state: ReaderState, clearTop: Dp) {
                 clearTop = clearTop,
                 isPdf = document.isPdf,
                 onCopyText = { state.copyAreaText(area) },
-                onCopyImage = { state.copyAreaImage(area) },
+                onCopyImage = if (platform.copiesImages) ({ state.copyAreaImage(area) }) else null,
                 onSaveImage = { state.saveAreaImage(area) },
                 onRedact = { state.redactArea(area) },
                 onCopyTable = if (area.hasTable) {
@@ -269,7 +269,7 @@ private fun BoxScope.PageOverlays(state: ReaderState, clearTop: Dp) {
                 hit = hit,
                 placement = placement,
                 clearTop = clearTop,
-                onCopyImage = { state.copyEmbeddedImage(hit) },
+                onCopyImage = if (platform.copiesImages) ({ state.copyEmbeddedImage(hit) }) else null,
                 onSaveImage = { state.saveEmbeddedImage(hit) },
                 onDismiss = { state.imageHit = null },
             )

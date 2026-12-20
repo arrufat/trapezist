@@ -369,6 +369,12 @@ fun Reader(
                 state.platform.notify(cantReadPicture)
             }
         }
+        val pickAttachment = rememberPickFile(listOf("*/*")) { picked ->
+            if (picked != null) {
+                state.settle()
+                state.pendingAttachment = picked
+            }
+        }
         val savedMessage = stringResource(Res.string.saved)
         val saveBytes = rememberSaveBytes { ok ->
             if (ok) state.platform.notify(savedMessage)
@@ -377,6 +383,7 @@ fun Reader(
             state.canRunTools = toolsHost != null
             state.share = onShare
             state.pickPicture = pickPicture
+            state.pickAttachment = pickAttachment
             state.saveBytes = saveBytes
             state.onRemoveLatestSignature = onRemoveLatestSignature
             state.launchExtractPage = extractPageSaver
@@ -823,6 +830,9 @@ private fun BoxScope.PhoneChrome(
                         onUndo = { state.undoOrRedo(false) },
                         onRedo = { state.undoOrRedo(true) },
                         onPaste = state::pasteAnnot,
+                        onAttachFile = state.pickAttachment,
+                        pendingAttachmentName = state.pendingAttachment?.name,
+                        onCancelAttachment = { state.pendingAttachment = null },
                         onSave = onSave,
                     )
                     ChromeMode.Reading -> ReaderTopBar(document.name, state.chapter.value, opened.edits, onBack, onSave)
@@ -968,6 +978,9 @@ private fun TabletBar(
                 onUndo = { state.undoOrRedo(false) },
                 onRedo = { state.undoOrRedo(true) },
                 onPaste = state::pasteAnnot,
+                onAttachFile = state.pickAttachment,
+                pendingAttachmentName = state.pendingAttachment?.name,
+                onCancelAttachment = { state.pendingAttachment = null },
                 onSave = onSave,
             )
             ChromeMode.Reading -> {

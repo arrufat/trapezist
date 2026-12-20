@@ -25,6 +25,8 @@ internal class JniDocument private constructor(
 
     override val isPdf: Boolean = Native.isPdf(handle)
 
+    override val openPassword: String? get() = password
+
     init {
         pageSizes = sizesNow()
     }

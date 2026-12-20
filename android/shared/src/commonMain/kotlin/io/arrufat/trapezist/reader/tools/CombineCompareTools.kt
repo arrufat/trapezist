@@ -452,6 +452,8 @@ internal fun CompareFilesToolView(
                 } catch (e: IOException) {
                     if (e.message?.contains("password", ignoreCase = true) == true) showPasswords = true
                     analysisError = e.message ?: "Comparison failed"
+                } catch (e: IllegalArgumentException) {
+                    analysisError = e.message ?: "Comparison failed"
                 } finally {
                     analyzing = false
                 }
@@ -504,7 +506,7 @@ private fun CompareResultSection(
 
         FilledTonalButton(
             onClick = onSaveReport,
-            enabled = !running,
+            enabled = !running && !summary.identical,
             shapes = ButtonDefaults.shapes(),
             modifier = Modifier.fillMaxWidth(),
         ) {

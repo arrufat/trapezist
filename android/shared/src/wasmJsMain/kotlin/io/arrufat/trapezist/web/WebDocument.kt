@@ -60,6 +60,8 @@ internal class WebDocument private constructor(
 
     override val isPdf: Boolean = js.isPdf
 
+    override val openPassword: String? get() = password
+
     init {
         pageSizes = sizesOf(js.pageSizes)
     }

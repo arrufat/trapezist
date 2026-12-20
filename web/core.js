@@ -1286,6 +1286,10 @@ export class Core {
         const v = this.#view();
         const ptr = v.getUint32(this.#scratch, true);
         const len = v.getUint32(this.#scratch + 4, true);
+        if (!ptr || !len) {
+            if (ptr) this.#x.tpz_free(ptr);
+            return new Uint8Array(0);
+        }
         try {
             return this.#bytes().slice(ptr, ptr + len);
         } finally {

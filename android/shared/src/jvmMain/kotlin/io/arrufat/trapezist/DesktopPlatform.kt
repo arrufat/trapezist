@@ -120,6 +120,8 @@ class DesktopPlatform(
         }
     }
 
+    override val copiesImages: Boolean = true
+
     override fun copyImageToClipboard(pngBytes: ByteArray): Boolean = runCatching {
         val image = ImageIO.read(ByteArrayInputStream(pngBytes)) ?: return false
         val selection = object : Transferable {

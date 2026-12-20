@@ -74,7 +74,7 @@ internal fun BoxScope.AreaSelectionOverlay(
     clearTop: Dp,
     isPdf: Boolean,
     onCopyText: () -> Unit,
-    onCopyImage: () -> Unit,
+    onCopyImage: (() -> Unit)?,
     onSaveImage: () -> Unit,
     onRedact: () -> Unit,
     onCopyTable: (() -> Unit)?,
@@ -106,7 +106,7 @@ internal fun BoxScope.AreaSelectionOverlay(
         rowModifier = Modifier.horizontalScroll(rememberScrollState()),
     ) {
         FloatingAction(Res.string.copy_text, Res.drawable.ic_content_copy, onCopyText)
-        FloatingAction(Res.string.copy_image, Res.drawable.ic_add_photo_alternate, onCopyImage)
+        if (onCopyImage != null) FloatingAction(Res.string.copy_image, Res.drawable.ic_add_photo_alternate, onCopyImage)
         FloatingAction(Res.string.save_image, Res.drawable.ic_download, onSaveImage)
         if (isPdf) FloatingAction(Res.string.redact_area, Res.drawable.ic_redact, onRedact)
         if (onCopyTable != null) FloatingAction(Res.string.copy_table, Res.drawable.ic_table, onCopyTable)
@@ -256,7 +256,7 @@ internal fun BoxScope.ImageActionOverlay(
     hit: EmbeddedImageHit,
     placement: Placement,
     clearTop: Dp,
-    onCopyImage: () -> Unit,
+    onCopyImage: (() -> Unit)?,
     onSaveImage: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -273,7 +273,7 @@ internal fun BoxScope.ImageActionOverlay(
         shape = FloatingToolbarDefaults.ContainerShape,
         padding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
     ) {
-        FloatingAction(Res.string.copy_image, Res.drawable.ic_content_copy, onCopyImage)
+        if (onCopyImage != null) FloatingAction(Res.string.copy_image, Res.drawable.ic_content_copy, onCopyImage)
         FloatingAction(Res.string.save_image, Res.drawable.ic_download, onSaveImage)
         IconButton(onClick = onDismiss, shapes = IconButtonDefaults.shapes()) {
             Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.close))

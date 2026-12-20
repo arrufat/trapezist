@@ -298,8 +298,7 @@ pub export fn tpz_save_memory(doc: *Document, incremental: bool, out: *?[*]u8, l
     out.* = null;
     len.* = 0;
     const bytes = doc.saveToMemory(incremental) catch |e| return failed(e, .save_failed);
-    out.* = bytes.ptr;
-    len.* = bytes.len;
+    setBytesOut(bytes, out, len);
     return .ok;
 }
 
@@ -1089,8 +1088,7 @@ pub export fn tpz_extract_pages_memory(doc: *Document, pages: ?[*]const i32, cou
     const list = pageList(doc, pages, count) catch |e| return status(e);
     defer allocator.free(list);
     const bytes = doc.extractPagesToMemory(list) catch |e| return failed(e, .save_failed);
-    out.* = bytes.ptr;
-    len.* = bytes.len;
+    setBytesOut(bytes, out, len);
     return .ok;
 }
 
@@ -1190,8 +1188,7 @@ pub export fn tpz_rewrite_memory(
     defer ctx.deinit();
     const pw: ?[:0]const u8 = if (password) |p| std.mem.span(p) else null;
     const bytes = Document.Files.rewriteMemory(ctx, d[0..len], pw, opts) catch |e| return rewriteFailed(ctx, e, buf);
-    out.* = bytes.ptr;
-    out_len.* = bytes.len;
+    setBytesOut(bytes, out, out_len);
     return .ok;
 }
 
@@ -1301,6 +1298,18 @@ fn pageIndex(doc: *const Document, page: i32) ?usize {
 }
 
 // ---- Extended Annotations, Forms, Editing, Inspection & Tools ----
+
+/// Hands a malloc-backed byte slice to C callers, ensuring empty slices produce NULL so
+/// calling `tpz_free(*out)` never frees a Zig empty-slice sentinel pointer.
+fn setBytesOut(bytes: []u8, out: *?[*]u8, len: *usize) void {
+    if (bytes.len == 0) {
+        out.* = null;
+        len.* = 0;
+    } else {
+        out.* = bytes.ptr;
+        len.* = bytes.len;
+    }
+}
 
 fn dupeBytes(bytes: []const u8) ?[*]u8 {
     if (bytes.len == 0) return null;
@@ -1682,8 +1691,7 @@ pub export fn tpz_render_area_png(doc: *Document, page: i32, x0: f32, y0: f32, x
     const area: Document.SelectionRect = .{ .x0 = @min(x0, x1), .y0 = @min(y0, y1), .x1 = @max(x0, x1), .y1 = @max(y0, y1) };
     if (!(area.x1 > area.x0 and area.y1 > area.y0)) return .invalid_argument;
     const png = doc.renderAreaPng(i, area, scale) catch |e| return failed(e, .render_failed);
-    out.* = png.ptr;
-    len.* = png.len;
+    setBytesOut(png, out, len);
     return .ok;
 }
 
@@ -2036,8 +2044,7 @@ pub export fn tpz_remove_latest_signature_memory(data: ?[*]const u8, len: usize,
     if (len == 0) return .invalid_argument;
     const pw: ?[:0]const u8 = if (password) |p| std.mem.span(p) else null;
     const bytes = Document.removeLatestSignatureMemory(allocator, io(), d[0..len], pw) catch |e| return removeSigErr(e, buf);
-    out.* = bytes.ptr;
-    out_len.* = bytes.len;
+    setBytesOut(bytes, out, out_len);
     return .ok;
 }
 
@@ -2324,8 +2331,7 @@ pub export fn tpz_rewrite_ex_memory(
     defer ctx.deinit();
     const pw: ?[:0]const u8 = if (password) |p| std.mem.span(p) else null;
     const bytes = Document.Files.rewriteMemory(ctx, d[0..len], pw, opts) catch |e| return rewriteFailed(ctx, e, buf);
-    out.* = bytes.ptr;
-    out_len.* = bytes.len;
+    setBytesOut(bytes, out, out_len);
     return .ok;
 }
 
@@ -2379,8 +2385,7 @@ pub export fn tpz_merge_memory(
         if (buf.len > 0) Document.copyZ(buf, mupdf.caughtMessage(ctx));
         return .save_failed;
     };
-    out.* = bytes.ptr;
-    out_len.* = bytes.len;
+    setBytesOut(bytes, out, out_len);
     return .ok;
 }
 
@@ -2438,8 +2443,7 @@ pub export fn tpz_split_pages_memory(
         if (buf.len > 0) Document.copyZ(buf, mupdf.caughtMessage(ctx));
         return .save_failed;
     };
-    out.* = bytes.ptr;
-    out_len.* = bytes.len;
+    setBytesOut(bytes, out, out_len);
     return .ok;
 }
 
@@ -2509,8 +2513,7 @@ pub export fn tpz_export_memory(doc: *Document, format: i32, pages: ?[*]const i3
     if (fmt.perPage() and list.len != 1) return .invalid_argument;
     const res: u16 = if (dpi > 0) @intCast(std.math.clamp(dpi, 36, 1200)) else 150;
     const bytes = doc.exportToMemory(list, .{ .format = fmt, .dpi = res }) catch |e| return failed(e, .save_failed);
-    out.* = bytes.ptr;
-    out_len.* = bytes.len;
+    setBytesOut(bytes, out, out_len);
     return .ok;
 }
 
@@ -2719,8 +2722,7 @@ pub export fn tpz_compare_report_memory(
         if (buf.len > 0) Document.copyZ(buf, "The documents have identical text");
         return .invalid_argument;
     };
-    out.* = bytes.ptr;
-    out_len.* = bytes.len;
+    setBytesOut(bytes, out, out_len);
     return .ok;
 }
 
@@ -3845,6 +3847,15 @@ test "C API capabilities, metadata dates, blank page, numbering, polygon, caret,
     defer tpz_free(area_png);
     try std.testing.expect(area_len > 8);
     try std.testing.expectEqualSlices(u8, "\x89PNG\r\n\x1a\n", area_png.?[0..8]);
+
+    // Exporting plain text of a blank page produces empty output with a NULL pointer (safe for tpz_free)
+    const blank_p = [_]i32{2};
+    var empty_txt: ?[*]u8 = null;
+    var empty_len: usize = 99;
+    try std.testing.expectEqual(Status.ok, tpz_export_memory(d, 4, &blank_p, 1, 72, &empty_txt, &empty_len));
+    try std.testing.expectEqual(@as(usize, 0), empty_len);
+    try std.testing.expect(empty_txt == null);
+    tpz_free(empty_txt);
 }
 
 test "C API form fields, choice options, form data FDF/XFDF, fonts, attachments, signatures, OCR removal" {

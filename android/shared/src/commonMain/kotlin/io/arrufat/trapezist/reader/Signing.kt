@@ -179,6 +179,7 @@ private fun picture(strokes: List<List<Offset>>, line: Float, inkColor: Color): 
 
 /** Re-tints an existing signature bitmap with [tintColor] while preserving alpha */
 internal fun tintSignatureBitmap(source: ImageBitmap, tintColor: Int): ImageBitmap {
+    if (source.width <= 0 || source.height <= 0) return source
     val tinted = ImageBitmap(source.width, source.height)
     val canvas = androidx.compose.ui.graphics.Canvas(tinted)
     val paint = Paint().apply {

@@ -60,7 +60,12 @@ internal suspend fun <T : JsAny?> call(signal: JsAny? = null, promise: () -> Pro
     val thrown = (e as? JsException)?.thrownValue
     val status = thrown?.let(::errorStatus)
     val message = thrown?.let(::errorMessage) ?: e.message
-    throw if (status == "needs_password") PasswordException(message ?: "Password needed") else IOException(message ?: status ?: "Failed")
+    throw when (status) {
+        "needs_password" -> PasswordException(message ?: "Password needed")
+        "invalid_argument" -> IllegalArgumentException(message ?: "Invalid argument")
+        "out_of_range" -> IndexOutOfBoundsException(message ?: "Out of range")
+        else -> IOException(message ?: status ?: "Failed")
+    }
 }
 
 /** A document's call by name; [abortable] for one a scroll can make unneeded, as a render */

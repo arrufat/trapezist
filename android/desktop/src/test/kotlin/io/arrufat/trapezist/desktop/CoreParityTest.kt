@@ -13,6 +13,7 @@ import io.arrufat.trapezist.core.FormDataFormat
 import io.arrufat.trapezist.core.MarkPlacement
 import io.arrufat.trapezist.core.NUpOptions
 import io.arrufat.trapezist.core.NumberStyle
+import io.arrufat.trapezist.core.PasswordChange
 import io.arrufat.trapezist.core.PosterOptions
 import io.arrufat.trapezist.core.Rewrite
 import io.arrufat.trapezist.core.SearchOptions
@@ -522,6 +523,71 @@ class CoreParityTest {
             assertEquals(epoch, doc.metadataDate("info:CreationDate"))
             doc.setMetadataDate("info:CreationDate", null)
             assertNull(doc.metadataDate("info:CreationDate"))
+        }
+    }
+
+    @Test
+    fun openPasswordSupportsProtectedPdfMergeSplitAndCompare() = withSandbox { root, platform ->
+        val plain = File(root, "plain.pdf").apply { writeBytes(textPdf(listOf("Secret Page 1", "Secret Page 2"))) }
+        val other = File(root, "other.pdf").apply { writeBytes(textPdf(listOf("Public Page 1", "Public Page 2"))) }
+        val password = "trapezist-secret-pw"
+
+        val protectedFile = File(root, "protected.pdf")
+        platform.documents.open(platform.documents.fetch(Place(plain.absolutePath)), null, Document.Options()).use { doc ->
+            doc.rewrite(Rewrite(password = PasswordChange.Set, userPassword = password)).use { enc ->
+                platform.documents.write(enc, Place(protectedFile.absolutePath))
+            }
+        }
+
+        platform.documents.open(platform.documents.fetch(Place(protectedFile.absolutePath)), password, Document.Options()).use { doc ->
+            val openPw = doc::class.java.methods
+                .first { it.name.startsWith("getOpenPassword") && it.parameterCount == 0 }
+                .invoke(doc) as String?
+            assertEquals(password, openPw, "JniDocument must retain openPassword for downstream tools")
+
+            // Merge protected doc + plain doc using doc's openPassword
+            val otherCopy = platform.documents.fetch(Place(other.absolutePath))
+            try {
+                platform.documents.mergePdfs(listOf(doc.copy, otherCopy), listOf(openPw, null)).let { merged ->
+                    platform.documents.open(merged, null, Document.Options()).use { out ->
+                        assertEquals(4, out.pageCount)
+                    }
+                }
+
+                // Split protected doc using doc's openPassword
+                val splitOut = platform.documents.splitPdf(doc.copy, openPw, SplitMode.EachPage)
+                assertEquals(2, splitOut.size)
+                for ((_, part) in splitOut) {
+                    platform.documents.open(part, null, Document.Options()).use { out ->
+                        assertEquals(1, out.pageCount)
+                    }
+                }
+
+                // Compare protected doc against plain doc using doc's openPassword
+                val diff = platform.documents.compareAnalyze(otherCopy, null, doc.copy, openPw)
+                assertFalse(diff.summary.identical)
+                assertTrue(diff.summary.totalChanges > 0)
+            } finally {
+                otherCopy.close()
+            }
+        }
+    }
+
+    @Test
+    fun compareReportOnIdenticalPdfsThrowsIllegalArgumentException() = withSandbox { root, platform ->
+        val pdf1 = File(root, "same1.pdf").apply { writeBytes(textPdf(listOf("Identical text content"))) }
+        val pdf2 = File(root, "same2.pdf").apply { writeBytes(textPdf(listOf("Identical text content"))) }
+        val c1 = platform.documents.fetch(Place(pdf1.absolutePath))
+        val c2 = platform.documents.fetch(Place(pdf2.absolutePath))
+        try {
+            val result = platform.documents.compareAnalyze(c1, null, c2, null)
+            assertTrue(result.summary.identical)
+            assertFailsWith<IllegalArgumentException> {
+                platform.documents.compareReport(c1, null, c2, null)
+            }
+        } finally {
+            c1.close()
+            c2.close()
         }
     }
 

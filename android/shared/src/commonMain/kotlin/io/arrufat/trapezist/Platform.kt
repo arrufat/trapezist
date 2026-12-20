@@ -162,6 +162,9 @@ interface Platform {
 
     fun copyText(label: String, text: String)
 
+    /** Whether [copyImageToClipboard] is supported on this platform */
+    val copiesImages: Boolean get() = false
+
     /** Copies PNG image bytes to the system clipboard; false where unsupported */
     fun copyImageToClipboard(pngBytes: ByteArray): Boolean = false
 

@@ -348,7 +348,7 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
                     val copy = opened.document.rewrite(run.rewrite, run.password)
                     try {
                         documents.writeAsCopy(copy, to)
-                    } catch (e: IOException) {
+                    } catch (e: Exception) {
                         copy.close()
                         throw e
                     }
@@ -361,6 +361,9 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
                     open(to, copy = written)
                 }
             } catch (e: IOException) {
+                withContext(NonCancellable) { documents.discard(to) }
+                toolProgress = ToolProgress.Failed(e.message)
+            } catch (e: IllegalArgumentException) {
                 withContext(NonCancellable) { documents.discard(to) }
                 toolProgress = ToolProgress.Failed(e.message)
             }
@@ -395,6 +398,9 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
             } catch (e: IOException) {
                 withContext(NonCancellable) { documents.discard(to) }
                 toolProgress = ToolProgress.Failed(e.message)
+            } catch (e: IllegalArgumentException) {
+                withContext(NonCancellable) { documents.discard(to) }
+                toolProgress = ToolProgress.Failed(e.message)
             }
         }
     }
@@ -419,11 +425,16 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
                                 is MergeSource.External -> documents.fetch(source.place).also { fetched += it }
                             }
                         }
-                        val passwords = List<String?>(copies.size) { null }
+                        val passwords = request.sources.map { source ->
+                            when (source) {
+                                is MergeSource.OpenDocument -> opened.document.openPassword
+                                is MergeSource.External -> null
+                            }
+                        }
                         val merged = documents.mergePdfs(copies, passwords)
                         try {
                             documents.writeAsCopy(merged, to)
-                        } catch (e: IOException) {
+                        } catch (e: Exception) {
                             merged.close()
                             throw e
                         }
@@ -439,6 +450,9 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
                     open(to, copy = written)
                 }
             } catch (e: IOException) {
+                withContext(NonCancellable) { documents.discard(to) }
+                toolProgress = ToolProgress.Failed(e.message)
+            } catch (e: IllegalArgumentException) {
                 withContext(NonCancellable) { documents.discard(to) }
                 toolProgress = ToolProgress.Failed(e.message)
             }
@@ -457,12 +471,12 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         viewModelScope.launch {
             try {
                 val written = withContext(NonCancellable) {
-                    val parts = documents.splitPdf(opened.document.copy, null, request.mode)
+                    val parts = documents.splitPdf(opened.document.copy, opened.document.openPassword, request.mode)
                     val first = parts.firstOrNull()?.second ?: throw IOException("No pages to split")
                     parts.drop(1).forEach { it.second.close() }
                     try {
                         documents.writeAsCopy(first, to)
-                    } catch (e: IOException) {
+                    } catch (e: Exception) {
                         first.close()
                         throw e
                     }
@@ -475,6 +489,9 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
                     open(to, copy = written)
                 }
             } catch (e: IOException) {
+                withContext(NonCancellable) { documents.discard(to) }
+                toolProgress = ToolProgress.Failed(e.message)
+            } catch (e: IllegalArgumentException) {
                 withContext(NonCancellable) { documents.discard(to) }
                 toolProgress = ToolProgress.Failed(e.message)
             }
@@ -493,7 +510,7 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         viewModelScope.launch {
             try {
                 val parts = withContext(NonCancellable) {
-                    documents.splitPdf(opened.document.copy, null, request.mode)
+                    documents.splitPdf(opened.document.copy, opened.document.openPassword, request.mode)
                 }
                 if (parts.isEmpty()) {
                     toolProgress = ToolProgress.Failed(null)
@@ -501,6 +518,8 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
                     onReady(parts)
                 }
             } catch (e: IOException) {
+                toolProgress = ToolProgress.Failed(e.message)
+            } catch (e: IllegalArgumentException) {
                 toolProgress = ToolProgress.Failed(e.message)
             }
         }
@@ -519,6 +538,10 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
                 }
                 onDone(true)
             } catch (e: IOException) {
+                withContext(NonCancellable) { documents.discard(to) }
+                toolProgress = ToolProgress.Failed(e.message)
+                onDone(false)
+            } catch (e: IllegalArgumentException) {
                 withContext(NonCancellable) { documents.discard(to) }
                 toolProgress = ToolProgress.Failed(e.message)
                 onDone(false)
@@ -551,7 +574,15 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
                     is CompareSide.OpenDocument -> opened.document.copy
                     is CompareSide.External -> documents.fetch(side.place).also { fetched += it }
                 }
-                documents.compareAnalyze(oldCopy, request.oldPassword, newCopy, request.newPassword)
+                val oldPassword = when (request.old) {
+                    is CompareSide.OpenDocument -> opened.document.openPassword
+                    is CompareSide.External -> request.oldPassword
+                }
+                val newPassword = when (request.new) {
+                    is CompareSide.OpenDocument -> opened.document.openPassword
+                    is CompareSide.External -> request.newPassword
+                }
+                documents.compareAnalyze(oldCopy, oldPassword, newCopy, newPassword)
             } finally {
                 fetched.forEach { it.close() }
             }
@@ -580,10 +611,18 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
                             is CompareSide.OpenDocument -> opened.document.copy
                             is CompareSide.External -> documents.fetch(side.place).also { fetched += it }
                         }
-                        val report = documents.compareReport(oldCopy, request.oldPassword, newCopy, request.newPassword)
+                        val oldPassword = when (request.old) {
+                            is CompareSide.OpenDocument -> opened.document.openPassword
+                            is CompareSide.External -> request.oldPassword
+                        }
+                        val newPassword = when (request.new) {
+                            is CompareSide.OpenDocument -> opened.document.openPassword
+                            is CompareSide.External -> request.newPassword
+                        }
+                        val report = documents.compareReport(oldCopy, oldPassword, newCopy, newPassword)
                         try {
                             documents.writeAsCopy(report, to)
-                        } catch (e: IOException) {
+                        } catch (e: Exception) {
                             report.close()
                             throw e
                         }
@@ -599,6 +638,9 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
                     open(to, copy = written)
                 }
             } catch (e: IOException) {
+                withContext(NonCancellable) { documents.discard(to) }
+                toolProgress = ToolProgress.Failed(e.message)
+            } catch (e: IllegalArgumentException) {
                 withContext(NonCancellable) { documents.discard(to) }
                 toolProgress = ToolProgress.Failed(e.message)
             }
@@ -619,7 +661,7 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
                 val written = withContext(NonCancellable) {
                     val signed = documents.signPdf(
                         opened.document.copy,
-                        null,
+                        opened.document.openPassword,
                         request.certBytes,
                         request.certPassword,
                         request.reason,
@@ -627,7 +669,7 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
                     )
                     try {
                         documents.writeAsCopy(signed, to)
-                    } catch (e: IOException) {
+                    } catch (e: Exception) {
                         signed.close()
                         throw e
                     }
@@ -642,31 +684,35 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
             } catch (e: IOException) {
                 withContext(NonCancellable) { documents.discard(to) }
                 toolProgress = ToolProgress.Failed(e.message)
+            } catch (e: IllegalArgumentException) {
+                withContext(NonCancellable) { documents.discard(to) }
+                toolProgress = ToolProgress.Failed(e.message)
             }
         }
     }
 
+    private var removingSignature = false
+
     /** Removes the latest removable certificate signature into [to] and opens the resulting copy */
     fun removeLatestSignature(to: Place, name: String) {
         val opened = (viewing as? Viewing.Open)?.opened ?: return
-        if (opened.edits.saving || toolProgress == ToolProgress.Running) return
+        if (opened.edits.saving || removingSignature) return
         if (opened.edits.unsaved) {
             save(then = { removeLatestSignature(to, name) })
             return
         }
-        toolProgress = ToolProgress.Running
+        removingSignature = true
         viewModelScope.launch {
             try {
                 val written = withContext(NonCancellable) {
-                    val unsigned = documents.removeLatestSignature(opened.document.copy, null)
+                    val unsigned = documents.removeLatestSignature(opened.document.copy, opened.document.openPassword)
                     try {
                         documents.writeAsCopy(unsigned, to)
-                    } catch (e: IOException) {
+                    } catch (e: Exception) {
                         unsigned.close()
                         throw e
                     }
                 }
-                toolProgress = null
                 if (platform.savesByDownload) {
                     written.close()
                     platform.notify(getString(Res.string.tool_wrote, name))
@@ -675,7 +721,12 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
                 }
             } catch (e: IOException) {
                 withContext(NonCancellable) { documents.discard(to) }
-                toolProgress = ToolProgress.Failed(e.message)
+                platform.notify(e.message ?: getString(Res.string.tool_failed))
+            } catch (e: IllegalArgumentException) {
+                withContext(NonCancellable) { documents.discard(to) }
+                platform.notify(e.message ?: getString(Res.string.tool_failed))
+            } finally {
+                removingSignature = false
             }
         }
     }
@@ -691,6 +742,8 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
                 val mime = if (format == FormDataFormat.Fdf) "application/vnd.fdf" else "application/vnd.adobe.xfdf"
                 onReady("${opened.document.name}.$ext", mime, bytes)
             } catch (e: IOException) {
+                platform.notify(e.message ?: getString(Res.string.cant_edit))
+            } catch (e: IllegalArgumentException) {
                 platform.notify(e.message ?: getString(Res.string.cant_edit))
             }
         }
@@ -710,6 +763,8 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
                     platform.notify(getString(Res.string.form_data_none_imported))
                 }
             } catch (e: IOException) {
+                platform.notify(e.message ?: getString(Res.string.cant_edit))
+            } catch (e: IllegalArgumentException) {
                 platform.notify(e.message ?: getString(Res.string.cant_edit))
             }
         }

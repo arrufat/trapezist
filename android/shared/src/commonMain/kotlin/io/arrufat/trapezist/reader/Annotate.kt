@@ -254,7 +254,7 @@ internal fun Tool.label(settings: Settings): StringResource = when (this) {
     Tool.Redact -> Res.string.redact
 }
 
-/** Top app bar while annotating: active tool icon + name, undo/redo, paste, and save when modified */
+/** Top app bar while annotating: active tool icon + name, undo/redo, attach file, paste, and save when modified */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun AnnotateTopBar(
@@ -267,11 +267,15 @@ internal fun AnnotateTopBar(
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onPaste: () -> Unit,
+    onAttachFile: () -> Unit = {},
+    pendingAttachmentName: String? = null,
+    onCancelAttachment: () -> Unit = {},
     onSave: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val label = stringResource(tool.label(settings))
-    val active = tool != Tool.Select
+    val placingAttachment = pendingAttachmentName != null
+    val label = pendingAttachmentName ?: stringResource(tool.label(settings))
+    val active = placingAttachment || tool != Tool.Select
     TopAppBar(
         modifier = modifier,
         windowInsets = WindowInsets.statusBarsAlways,
@@ -279,7 +283,7 @@ internal fun AnnotateTopBar(
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(
-                    painterResource(tool.icon(settings)),
+                    painterResource(if (placingAttachment) Res.drawable.ic_attach_file else tool.icon(settings)),
                     contentDescription = null,
                     tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp),
@@ -294,6 +298,15 @@ internal fun AnnotateTopBar(
             }
         },
         actions = {
+            if (placingAttachment) {
+                IconButton(onClick = onCancelAttachment, shapes = IconButtonDefaults.shapes()) {
+                    Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.cancel))
+                }
+            } else {
+                IconButton(onClick = onAttachFile, shapes = IconButtonDefaults.shapes()) {
+                    Icon(painterResource(Res.drawable.ic_attach_file), contentDescription = stringResource(Res.string.attach_file))
+                }
+            }
             IconButton(onClick = onUndo, enabled = canUndo, shapes = IconButtonDefaults.shapes()) {
                 Icon(painterResource(Res.drawable.ic_undo), contentDescription = stringResource(Res.string.undo))
             }

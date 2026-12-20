@@ -39,8 +39,9 @@ internal fun ReaderState.onKey(
             } else {
                 return false
             }
-            Key.C -> if (annotating && picked != null) copySelectedAnnot() else return false
-            Key.X -> if (annotating && picked != null) cutSelectedAnnot() else return false
+            Key.B -> panel = !panel
+            Key.C -> if (annotating && (picked != null || selectedField != null)) copySelectedAnnot() else return false
+            Key.X -> if (annotating && (picked != null || selectedField != null)) cutSelectedAnnot() else return false
             Key.V -> if (annotating && annotClip != null) pasteAnnot() else return false
             Key.F -> search.active = true
             Key.G -> if (search.active) stepMatch(if (shift) -1 else 1) else return false

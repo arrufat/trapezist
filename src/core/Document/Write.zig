@@ -968,10 +968,18 @@ fn writeWith(fz: *Context, pdf: *Pdf, prefix: ?*mc.fz_buffer, opts: *const mc.pd
     if (prefix) |p| try mupdf.call(fz, .fz_write_buffer, .{ output, p });
     try mupdf.call(fz, .pdf_write_document, .{ pdf, output, opts });
     try mupdf.call(fz, .fz_close_output, .{output});
-    // The buffer's storage, from MuPDF's allocator, which is malloc
+    out.* = extractBuffer(fz, buf);
+}
+
+/// Extract `buf`'s malloc-backed storage; returns empty slice without leaking if empty
+fn extractBuffer(fz: *Context, buf: *mc.fz_buffer) []u8 {
     var data: [*c]u8 = null;
     const len = mc.fz_buffer_extract(fz, buf, &data);
-    out.* = if (data) |d| d[0..len] else &.{};
+    if (len == 0) {
+        if (data) |d| mc.fz_free(fz, d);
+        return &.{};
+    }
+    return if (data) |d| d[0..len] else &.{};
 }
 
 /// Some programs set a field's value without updating its appearance, which then shows
@@ -1075,9 +1083,7 @@ pub fn exportDocToMemory(fz: *Context, doc: *mc.fz_document, pages: []const usiz
         mc.fz_set_pixmap_resolution(fz, pix, dpi_i, dpi_i);
         const buf = try mupdf.call(fz, .fz_new_buffer_from_pixmap_as_png, .{ pix, mc.fz_default_color_params }) orelse return mupdf.fail(fz, "Out of memory");
         defer mc.fz_drop_buffer(fz, buf);
-        var data: [*c]u8 = null;
-        const len = mc.fz_buffer_extract(fz, buf, &data);
-        out.* = if (data) |d| d[0..len] else &.{};
+        out.* = extractBuffer(fz, buf);
         return;
     }
 
@@ -1103,7 +1109,5 @@ pub fn exportDocToMemory(fz: *Context, doc: *mc.fz_document, pages: []const usiz
         try mupdf.call(fz, .fz_end_page, .{writer});
     }
     try mupdf.call(fz, .fz_close_document_writer, .{writer});
-    var data: [*c]u8 = null;
-    const len = mc.fz_buffer_extract(fz, buf, &data);
-    out.* = if (data) |d| d[0..len] else &.{};
+    out.* = extractBuffer(fz, buf);
 }

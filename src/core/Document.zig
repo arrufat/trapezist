@@ -4212,6 +4212,10 @@ pub fn renderAreaPng(self: *Document, page_index: usize, area: SelectionRect, sc
     defer mc.fz_drop_buffer(fz, buf);
     var data: [*c]u8 = null;
     const len = mc.fz_buffer_extract(fz, buf, &data);
+    if (len == 0) {
+        if (data) |d| mc.fz_free(fz, d);
+        return error.RenderFailed;
+    }
     return if (data) |d| d[0..len] else error.RenderFailed;
 }
 
