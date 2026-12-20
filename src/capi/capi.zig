@@ -4388,8 +4388,7 @@ test "C API lists the document's fonts by family, and sets words in one" {
     try std.testing.expectEqualStrings("Helvetica", std.mem.span(b.runs[0].family_name.?));
 
     // "Hello" in the document's Times
-    var run = std.mem.zeroes(StyleRun);
-    run = .{ .start = 0, .len = 5, .family = -1, .family_name = null, .size = 0, .rgb = .{ 0, 0, 0 }, .highlight = .{ 0, 0, 0 }, .bold = -1, .italic = -1, .underline = -1, .strikethrough = -1, .has_rgb = false, .has_highlight = -1, .document_font = 6 };
+    const run: StyleRun = .{ .start = 0, .len = 5, .family = -1, .family_name = null, .size = 0, .rgb = .{ 0, 0, 0 }, .highlight = .{ 0, 0, 0 }, .bold = -1, .italic = -1, .underline = -1, .strikethrough = -1, .has_rgb = false, .has_highlight = -1, .document_font = 6 };
     try std.testing.expectEqual(Status.ok, tpz_replace_text(d, 0, &b.band, "Hello", b.origin_x, b.origin_y, null, -1, 0, @ptrCast(&run), 1, b.recognized, null));
     var again: ?*TextBlock = null;
     try std.testing.expectEqual(Status.ok, tpz_text_block_at(d, 0, 80, 88, &again));
@@ -4431,8 +4430,7 @@ test "C API text block reports its family and colour, kept when retyped" {
     try std.testing.expectEqual(@as(i8, 0), b.runs[0].bold);
 
     // No font, size or colour given: still Times, still red; "Times" bold
-    var bold_run = std.mem.zeroes(StyleRun);
-    bold_run = .{ .start = 9, .len = 5, .family = -1, .family_name = null, .size = 0, .rgb = .{ 0, 0, 0 }, .highlight = .{ 0, 0, 0 }, .bold = 1, .italic = -1, .underline = -1, .strikethrough = -1, .has_rgb = false, .has_highlight = -1, .document_font = 0 };
+    var bold_run: StyleRun = .{ .start = 9, .len = 5, .family = -1, .family_name = null, .size = 0, .rgb = .{ 0, 0, 0 }, .highlight = .{ 0, 0, 0 }, .bold = 1, .italic = -1, .underline = -1, .strikethrough = -1, .has_rgb = false, .has_highlight = -1, .document_font = 0 };
     try std.testing.expectEqual(Status.ok, tpz_replace_text(d, 0, &b.band, "Still in Times Roman", b.origin_x, b.origin_y, null, -1, 0, @ptrCast(&bold_run), 1, b.recognized, null));
     var kept: ?*TextBlock = null;
     try std.testing.expectEqual(Status.ok, tpz_text_block_at(d, 0, 100, 88, &kept));
@@ -4448,7 +4446,7 @@ test "C API text block reports its family and colour, kept when retyped" {
     try std.testing.expectApproxEqAbs(b.rgb[0], kept.?.rgb[0], 0.01);
 
     // A family chosen for all of it replaces it
-    var sans_run: StyleRun = .{ .start = 0, .len = 16, .family = @backingInt(Document.FreeTextFont.sans), .family_name = null, .size = 0, .rgb = .{ 0, 0, 0 }, .highlight = .{ 0, 0, 0 }, .bold = -1, .italic = -1, .underline = -1, .strikethrough = -1, .has_rgb = false, .has_highlight = -1, .document_font = 0 };
+    const sans_run: StyleRun = .{ .start = 0, .len = 16, .family = @backingInt(Document.FreeTextFont.sans), .family_name = null, .size = 0, .rgb = .{ 0, 0, 0 }, .highlight = .{ 0, 0, 0 }, .bold = -1, .italic = -1, .underline = -1, .strikethrough = -1, .has_rgb = false, .has_highlight = -1, .document_font = 0 };
     try std.testing.expectEqual(Status.ok, tpz_replace_text(d, 0, &kept.?.band, "Now in Helvetica", kept.?.origin_x, kept.?.origin_y, null, -1, 0, @ptrCast(&sans_run), 1, false, null));
     var sans: ?*TextBlock = null;
     try std.testing.expectEqual(Status.ok, tpz_text_block_at(d, 0, 100, 88, &sans));

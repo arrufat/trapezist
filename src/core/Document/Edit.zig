@@ -2549,6 +2549,8 @@ pub fn replaceText(self: Edit, page_index: usize, remove: Rect, line: RetypedLin
     var was_size: f32 = 0;
     for (was) |ch| was_size = @max(was_size, ch.size);
     var new_size: f32 = 0;
+    // The font the character before was asked for, and the one it was set in
+    var last: ?struct { own: *mc.fz_font, family: ?Document.FontFamily, bold: ?bool, italic: ?bool, variant: LineWriter.Variant } = null;
     for (chars.items, kept, glyphs, 0..) |char, k, *g, n| {
         if (k) |i| {
             // Kept characters stay raised or lowered from their line as they were, and
@@ -2560,7 +2562,6 @@ pub fn replaceText(self: Edit, page_index: usize, remove: Rect, line: RetypedLin
         const s: ?LineChar = if (style) |i| was[i] else null;
         const asked: Document.CharStyle = if (looks.items.len > 0) looks.items[n] else .{};
         const own_font = if (s) |c| c.font else line.font;
-        const own_style: mupdf.Base14.Style = .of(self.fz, own_font, null);
         const size = asked.size orelse if (s) |c| c.size else line.size;
         const rgb = asked.color orelse if (s) |c| c.rgb else .{ 0, 0, 0 };
         if (char == '\n') {
@@ -2569,7 +2570,19 @@ pub fn replaceText(self: Edit, page_index: usize, remove: Rect, line: RetypedLin
             continue;
         }
         new_size = @max(new_size, size);
-        const font = try text.variant(own_font, asked.family, asked.bold orelse own_style.bold, asked.italic orelse own_style.italic);
+        // Most characters in the font of the one before
+        const same_look = if (last) |l| l.own == own_font and std.meta.eql(l.family, asked.family) and l.bold == asked.bold and l.italic == asked.italic else false;
+        if (!same_look) {
+            const own_style: mupdf.Base14.Style = .of(self.fz, own_font, null);
+            last = .{
+                .own = own_font,
+                .family = asked.family,
+                .bold = asked.bold,
+                .italic = asked.italic,
+                .variant = try text.variant(own_font, asked.family, asked.bold orelse own_style.bold, asked.italic orelse own_style.italic),
+            };
+        }
+        const font = last.?.variant;
         // Kept characters in their own glyphs and places, a ligature's only if all of it
         // is kept; new ones in the same variant as the one before
         var want: LineWriter.Want = .{};
@@ -2970,6 +2983,17 @@ const LineWriter = struct {
         drawn: bool = false,
     };
 
+    /// Where a style's font comes from
+    const Origin = union(enum) {
+        /// The page's text, or the document
+        page,
+        /// The standard font of this name, which `variant` loaded and drops
+        standard: [*:0]const u8,
+        /// The installed font of this file, which `variant` loaded and drops, drawn as its
+        /// subset
+        file: [*:0]const u8,
+    };
+
     const Style = struct {
         font: *mc.fz_font,
         map: ?FontMap,
@@ -2978,11 +3002,7 @@ const LineWriter = struct {
         looked: bool = false,
         /// The standard font of its style, once needed
         standard: ?*mc.fz_font = null,
-        /// The standard font of this name, or the installed font of this file, which
-        /// `variant` loaded and drops
-        owned: ?[*:0]const u8 = null,
-        /// An installed font, drawn as its subset
-        from_file: bool = false,
+        origin: Origin = .page,
         /// The document's font it is, set in by id: its other objects of the same face
         /// draw what it lacks
         face: ?*const DocFonts.Face = null,
@@ -3043,7 +3063,7 @@ const LineWriter = struct {
             if (s.map) |*m| m.deinit(fz, w.edit.allocator);
             if (s.installed) |*i| i.deinit(fz, w.edit.allocator);
             mc.fz_drop_font(fz, s.standard);
-            if (s.owned != null) mc.fz_drop_font(fz, s.font);
+            if (s.origin != .page) mc.fz_drop_font(fz, s.font);
         }
         w.styles.deinit(w.edit.allocator);
         for (w.fonts.items) |f| if (f.obj) |o| mc.pdf_drop_obj(fz, o);
@@ -3084,23 +3104,25 @@ const LineWriter = struct {
         const has: mupdf.Base14.Style = .of(fz, font, null);
         // By name: of the font's own family, or another
         const own_name = std.mem.span(mc.tpz_font_family(font));
-        const named: ?[]const u8 = if (family) |f| switch (f) {
-            .named => |n| n,
-            .standard, .document => null,
-        } else if (own_name.len > 0) own_name else null;
-        const standard: usize = if (family) |f| switch (f) {
-            .standard => |s| @backingInt(s),
-            .named, .document => @backingInt(has.family),
-        } else @backingInt(has.family);
-        const same_family = if (family) |f| switch (f) {
-            .standard => |s| @backingInt(s) == @backingInt(has.family),
-            .named => |n| std.ascii.eqlIgnoreCase(n, own_name),
-            .document => true,
-        } else true;
+        var named: ?[]const u8 = if (own_name.len > 0) own_name else null;
+        var standard: usize = @backingInt(has.family);
+        var same_family = true;
+        if (family) |f| switch (f) {
+            .standard => |s| {
+                named = null;
+                standard = @backingInt(s);
+                same_family = standard == @backingInt(has.family);
+            },
+            .named => |n| {
+                named = n;
+                same_family = std.ascii.eqlIgnoreCase(n, own_name);
+            },
+            .document => unreachable,
+        };
         if (same_family and bold == has.bold and italic == has.italic) return .{ .font = font };
         // The line's own, of the family's name
         for (w.styles.items) |s| {
-            if (s.from_file) continue;
+            if (s.origin == .file) continue;
             const style_of: mupdf.Base14.Style = .of(fz, s.font, null);
             if (style_of.bold != bold or style_of.italic != italic) continue;
             const alike = if (named) |n|
@@ -3115,7 +3137,7 @@ const LineWriter = struct {
             return .{ .font = try w.loadFace(match.face.path), .fake = .{ .bold = match.fake_bold, .italic = match.fake_italic } };
         };
         const name14 = mupdf.Base14.styled(standard, bold, italic);
-        for (w.styles.items) |s| if (s.owned == name14) return .{ .font = s.font };
+        for (w.styles.items) |s| if (s.origin == .standard and s.origin.standard == name14) return .{ .font = s.font };
         const loaded = try edit.call(.fz_new_base14_font, .{name14}) orelse return edit.fail("No font");
         // MuPDF keeps the standard fonts it loads: the text's own may be this one
         for (w.styles.items) |s| if (s.font == loaded) {
@@ -3126,7 +3148,7 @@ const LineWriter = struct {
             mc.fz_drop_font(fz, loaded);
             return e;
         };
-        w.styles.items[w.styles.items.len - 1].owned = name14;
+        w.styles.items[w.styles.items.len - 1].origin = .{ .standard = name14 };
         return .{ .font = loaded };
     }
 
@@ -3141,7 +3163,7 @@ const LineWriter = struct {
         if (own) |o| if (std.ascii.eqlIgnoreCase(o.family_name, want.family_name) and o.bold == bold and o.italic == italic) return .{ .font = font };
         var near_buf: [64]*mc.fz_font = undefined;
         var n_near: usize = 0;
-        for (w.styles.items) |s| if (!s.from_file and s.owned == null and n_near < near_buf.len) {
+        for (w.styles.items) |s| if (s.origin == .page and n_near < near_buf.len) {
             near_buf[n_near] = s.font;
             n_near += 1;
         };
@@ -3180,7 +3202,7 @@ const LineWriter = struct {
 
     /// The installed font of file `path`, loaded once
     fn loadFace(w: *LineWriter, path: [:0]const u8) Error!*mc.fz_font {
-        for (w.styles.items) |s| if (s.from_file and s.owned == path.ptr) return s.font;
+        for (w.styles.items) |s| if (s.origin == .file and s.origin.file == path.ptr) return s.font;
         const edit = w.edit;
         try w.styles.ensureUnusedCapacity(edit.allocator, 1);
         const face = try Installed.open(edit, path.ptr, null) orelse return edit.fail("No font");
@@ -3189,8 +3211,7 @@ const LineWriter = struct {
             .map = null,
             .installed = face,
             .looked = true,
-            .owned = path.ptr,
-            .from_file = true,
+            .origin = .{ .file = path.ptr },
         });
         return face.font;
     }
@@ -3298,7 +3319,7 @@ const LineWriter = struct {
         // fallbacks from it
         var found: ?*mc.fz_font = font;
         // An installed font's, from its subset
-        var gid = if (s.from_file) 0 else try edit.call(.fz_encode_character, .{ font, @as(c_int, char) });
+        var gid = if (s.origin == .file) 0 else try edit.call(.fz_encode_character, .{ font, @as(c_int, char) });
         if (gid > 0 and !FontMap.isSpace(char) and !try mupdf.hasOutline(fz, font, gid)) gid = 0;
         // Spaces subsets left without a width too
         if (gid > 0 and FontMap.isSpace(char) and try edit.call(.fz_advance_glyph, .{ font, gid, @as(c_int, 0) }) < 0.1) gid = 0;

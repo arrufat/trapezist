@@ -3824,23 +3824,6 @@ fn ligatureHead(ucs: c_int) c_int {
 /// With `marks`, the lines and fills drawing their underlines, strikethroughs and
 /// highlights too.
 fn lineChars(self: *Document, page_index: usize, origin: geometry.PointPt, paragraph: bool, out: *std.ArrayList(Edit.LineChar), marks: ?*std.ArrayList(mc.fz_rect)) !void {
-    const from = out.items.len;
-    try self.lineCharsOf(page_index, origin, paragraph, out, marks);
-    settleSpaces(out.items[from..]);
-}
-
-/// A space a line under or through a word reaches into is decorated only within a run
-fn settleSpaces(chars: []Edit.LineChar) void {
-    for (chars, 0..) |*ch, i| if (FontMap.isSpace(ch.char)) {
-        const next: ?Edit.LineChar = if (i + 1 < chars.len and chars[i + 1].line == ch.line) chars[i + 1] else null;
-        const prev: ?Edit.LineChar = if (i > 0 and chars[i - 1].line == ch.line) chars[i - 1] else null;
-        if (next == null or prev == null or !next.?.underline or !prev.?.underline) ch.underline = false;
-        if (next == null or prev == null or !next.?.strikethrough or !prev.?.strikethrough) ch.strikethrough = false;
-        if (next == null or prev == null or next.?.highlight == null or prev.?.highlight == null) ch.highlight = null;
-    };
-}
-
-fn lineCharsOf(self: *Document, page_index: usize, origin: geometry.PointPt, paragraph: bool, out: *std.ArrayList(Edit.LineChar), marks: ?*std.ArrayList(mc.fz_rect)) !void {
     const stext = self.stextFor(page_index) orelse return;
     // Just above the baseline, inside the first character
     const hit = mupdf.textAt(stext, .{ .x = origin.x + 0.5, .y = origin.y - 1 }) orelse return;
@@ -3848,7 +3831,27 @@ fn lineCharsOf(self: *Document, page_index: usize, origin: geometry.PointPt, par
     defer lines.deinit(self.allocator);
     var line: ?*const mupdf.StextLine = if (paragraph) hit.block.u.t.first_line else hit.line;
     while (line) |l| : (line = if (paragraph) l.next else null) try lines.append(self.allocator, l);
+    const from = out.items.len;
     try self.charsOfLines(page_index, lines.items, out, marks);
+    settleSpaces(out.items[from..]);
+}
+
+/// A space a line under or through a word reaches into is decorated only within a run
+fn settleSpaces(chars: []Edit.LineChar) void {
+    for (chars, 0..) |*ch, i| if (FontMap.isSpace(ch.char)) {
+        // Between two characters of its line, else not decorated
+        if (i == 0 or i + 1 == chars.len or chars[i - 1].line != ch.line or chars[i + 1].line != ch.line) {
+            ch.underline = false;
+            ch.strikethrough = false;
+            ch.highlight = null;
+            continue;
+        }
+        const prev = chars[i - 1];
+        const next = chars[i + 1];
+        ch.underline = ch.underline and prev.underline and next.underline;
+        ch.strikethrough = ch.strikethrough and prev.strikethrough and next.strikethrough;
+        if (prev.highlight == null or next.highlight == null) ch.highlight = null;
+    };
 }
 
 /// The characters of `lines` of the page's text, their fonts kept, as `lineChars` gives them
@@ -3930,8 +3933,7 @@ fn settleDecorations(allocator: Allocator, rects: []const Decorations.Mark, char
         var reach = mc.fz_empty_rect;
         var size: f32 = 0;
         for (chars, boxes) |ch, box| {
-            if (!decoratedBy(ch, m.flags)) continue;
-            if (box.x0 > r.x1 or box.x1 < r.x0 or box.y0 - ch.size * 0.5 > r.y1 or box.y1 + ch.size * 0.5 < r.y0) continue;
+            if (!decoratedBy(ch, m.flags) or !touches(r, box, ch.size)) continue;
             reach = mc.fz_union_rect(reach, box);
             size = @max(size, ch.size);
         }
@@ -3942,12 +3944,18 @@ fn settleDecorations(allocator: Allocator, rects: []const Decorations.Mark, char
             continue;
         }
         for (chars, boxes) |*ch, box| {
-            if (box.x0 > r.x1 or box.x1 < r.x0 or box.y0 - ch.size * 0.5 > r.y1 or box.y1 + ch.size * 0.5 < r.y0) continue;
+            if (!touches(r, box, ch.size)) continue;
             if (m.flags & mc.FZ_STEXT_VECTOR_IS_UNDERLINE != 0) ch.underline = false;
             if (m.flags & mc.FZ_STEXT_VECTOR_IS_STRIKEOUT != 0) ch.strikethrough = false;
             if (m.flags & mc.FZ_STEXT_VECTOR_IS_HIGHLIGHT != 0) ch.highlight = null;
         }
     }
+}
+
+/// Whether `r` reaches `box`, a character of `size` points's, or within half its size
+/// above or below
+fn touches(r: mc.fz_rect, box: mc.fz_rect, size: f32) bool {
+    return box.x0 <= r.x1 and box.x1 >= r.x0 and box.y0 - size * 0.5 <= r.y1 and box.y1 + size * 0.5 >= r.y0;
 }
 
 fn decoratedBy(ch: Edit.LineChar, flags: u32) bool {
