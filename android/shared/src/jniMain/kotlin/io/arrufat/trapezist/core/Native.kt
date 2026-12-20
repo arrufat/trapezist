@@ -186,4 +186,163 @@ internal object Native {
 
     /** The page fitted into [width] by [height] pixels, not kept for drawing again */
     @JvmStatic external fun renderThumbnail(doc: Long, ctx: Long, page: Int, width: Int, height: Int, dark: Boolean): NativeBitmap
+
+    // ---- Capabilities & Extended APIs ----
+
+    @JvmStatic external fun version(): String
+
+    @JvmStatic external fun ocrAvailable(): Boolean
+
+    @JvmStatic external fun signingAvailable(): Boolean
+
+    @JvmStatic external fun recolorAvailable(): Boolean
+
+    @JvmStatic external fun ocrLanguages(): Array<String>
+
+    @JvmStatic external fun setMetadataDate(doc: Long, key: String, clear: Boolean, seconds: Long)
+
+    @JvmStatic external fun addPolygon(doc: Long, page: Int, points: FloatArray, rgb: FloatArray, width: Float): Int
+
+    @JvmStatic external fun addCaret(doc: Long, page: Int, x0: Float, y0: Float, x1: Float, y1: Float, rgb: FloatArray, text: String): Int
+
+    @JvmStatic external fun setStampImage(doc: Long, page: Int, id: Int, image: ByteArray)
+
+    @JvmStatic external fun addRedactionEx(doc: Long, page: Int, rects: FloatArray, rgb: FloatArray?, text: String, repeat: Boolean): Int
+
+    @JvmStatic external fun setOverlayText(doc: Long, page: Int, id: Int, text: String)
+
+    @JvmStatic external fun overlayText(doc: Long, page: Int, id: Int): String?
+
+    @JvmStatic external fun setOverlayRepeat(doc: Long, page: Int, id: Int, repeat: Boolean)
+
+    @JvmStatic external fun overlayRepeats(doc: Long, page: Int, id: Int): Boolean
+
+    @JvmStatic external fun copyAnnot(doc: Long, page: Int, id: Int): ByteArray
+
+    @JvmStatic external fun pasteAnnot(doc: Long, page: Int, data: ByteArray, hasPos: Boolean, x: Float, y: Float): Int
+
+    @JvmStatic external fun addLinks(doc: Long, page: Int, rects: FloatArray, uri: String)
+
+    @JvmStatic external fun addField(doc: Long, page: Int, kind: Int, x0: Float, y0: Float, x1: Float, y1: Float, join: Int): Int
+
+    @JvmStatic external fun fieldProps(doc: Long, page: Int, id: Int): FieldProps
+
+    @JvmStatic external fun setFieldProps(
+        doc: Long,
+        page: Int,
+        id: Int,
+        name: String,
+        tooltip: String,
+        value: String,
+        readOnly: Boolean,
+        required: Boolean,
+        multiline: Boolean,
+        optionLabels: Array<String>?,
+        optionValues: Array<String>?,
+    )
+
+    @JvmStatic external fun setChoiceValue(doc: Long, page: Int, id: Int, value: String)
+
+    @JvmStatic external fun hasFormFields(doc: Long): Boolean
+
+    @JvmStatic external fun exportFormData(doc: Long, format: Int, pdfName: String): ByteArray
+
+    @JvmStatic external fun importFormData(doc: Long, data: ByteArray): Int
+
+    @JvmStatic external fun textBlockAt(doc: Long, page: Int, x: Float, y: Float): TextBlock?
+
+    @JvmStatic external fun replaceText(
+        doc: Long,
+        page: Int,
+        remove: FloatArray,
+        text: String,
+        originX: Float,
+        originY: Float,
+        font: Int,
+        size: Float,
+        rgb: FloatArray?,
+        recognized: Boolean,
+    )
+
+    @JvmStatic external fun tableAt(doc: Long, page: Int, x: Float, y: Float, csv: Boolean): String?
+
+    @JvmStatic external fun imageAt(doc: Long, page: Int, x: Float, y: Float): Boolean
+
+    @JvmStatic external fun extractImage(doc: Long, page: Int, x: Float, y: Float): ExtractedImage?
+
+    @JvmStatic external fun renderAreaPng(doc: Long, page: Int, x0: Float, y0: Float, x1: Float, y1: Float, scale: Float): ByteArray
+
+    @JvmStatic external fun pageNumbering(doc: Long, page: Int): PageNumbering?
+
+    @JvmStatic external fun setPageNumbering(doc: Long, page: Int, style: Int, prefix: String, start: Int)
+
+    @JvmStatic external fun removePageNumbering(doc: Long, page: Int)
+
+    @JvmStatic external fun insertBlankPage(doc: Long, at: Int, width: Float, height: Float)
+
+    @JvmStatic external fun fonts(doc: Long): Array<FontInfo>
+
+    @JvmStatic external fun attachments(doc: Long): Array<AttachmentInfo>
+
+    @JvmStatic external fun attachmentData(doc: Long, page: Int, indexOrObjNum: Int): ByteArray
+
+    @JvmStatic external fun addAttachment(doc: Long, name: String, data: ByteArray)
+
+    @JvmStatic external fun addAttachmentIcon(doc: Long, page: Int, x: Float, y: Float, name: String, data: ByteArray): Int
+
+    @JvmStatic external fun removeAttachment(doc: Long, page: Int, indexOrObjNum: Int)
+
+    @JvmStatic external fun signatures(doc: Long): Array<SignatureInfo>
+
+    @JvmStatic external fun hasRecognizedText(doc: Long): Boolean
+
+    @JvmStatic external fun recognizePages(doc: Long, pages: IntArray?, language: String, skipText: Boolean): Int
+
+    @JvmStatic external fun removeRecognizedText(doc: Long, pages: IntArray?): Int
+
+    @JvmStatic external fun needsRepair(doc: Long): Boolean
+
+    @JvmStatic external fun isUnrestricted(path: String, password: String?): Boolean
+
+    @JvmStatic external fun rewriteEx(
+        src: String,
+        password: String?,
+        dst: String,
+        compress: Int,
+        flags: Int,
+        mode: Int,
+        user: String?,
+        owner: String?,
+        intParams: IntArray,
+        floatParams: FloatArray,
+        boolFlags: Int,
+        batesStart: Long,
+        markText: String?,
+    )
+
+    @JvmStatic external fun merge(paths: Array<String>, passwords: Array<String?>, dst: String)
+
+    @JvmStatic external fun splitPages(src: String, password: String?, pages: IntArray, dst: String)
+
+    @JvmStatic external fun filePageCount(src: String, password: String?): Int
+
+    @JvmStatic external fun exportFile(doc: Long, format: Int, pages: IntArray?, dpi: Int, dst: String)
+
+    @JvmStatic external fun exportMemory(doc: Long, format: Int, pages: IntArray?, dpi: Int): ByteArray
+
+    @JvmStatic external fun compareAnalyze(oldPath: String, oldPassword: String?, newPath: String, newPassword: String?): CompareResult
+
+    @JvmStatic external fun compareReport(oldPath: String, oldPassword: String?, newPath: String, newPassword: String?, dst: String)
+
+    @JvmStatic external fun signDocument(
+        src: String,
+        password: String?,
+        certBytes: ByteArray,
+        certPassword: String,
+        reason: String?,
+        location: String?,
+        dst: String,
+    )
+
+    @JvmStatic external fun removeLatestSignature(src: String, password: String?, dst: String)
 }

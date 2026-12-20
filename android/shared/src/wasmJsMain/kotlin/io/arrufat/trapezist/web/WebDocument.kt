@@ -5,19 +5,31 @@ package io.arrufat.trapezist.web
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.IntRect
 import io.arrufat.trapezist.core.Annot
+import io.arrufat.trapezist.core.AttachmentInfo
 import io.arrufat.trapezist.core.BookmarkEdit
-import io.arrufat.trapezist.core.Rewrite
-import io.arrufat.trapezist.core.Layer
-import io.arrufat.trapezist.core.Picture
+import io.arrufat.trapezist.core.ChoiceOption
 import io.arrufat.trapezist.core.Copy
 import io.arrufat.trapezist.core.Document
+import io.arrufat.trapezist.core.ExportFormat
+import io.arrufat.trapezist.core.ExtractedImage
+import io.arrufat.trapezist.core.FieldProps
+import io.arrufat.trapezist.core.FontInfo
+import io.arrufat.trapezist.core.FormDataFormat
+import io.arrufat.trapezist.core.Layer
 import io.arrufat.trapezist.core.Link
 import io.arrufat.trapezist.core.OutlineItem
+import io.arrufat.trapezist.core.PageNumbering
+import io.arrufat.trapezist.core.Picture
 import io.arrufat.trapezist.core.Renderer
+import io.arrufat.trapezist.core.Rewrite
 import io.arrufat.trapezist.core.SearchMatch
 import io.arrufat.trapezist.core.SearchOptions
 import io.arrufat.trapezist.core.Signature
+import io.arrufat.trapezist.core.SignatureInfo
 import io.arrufat.trapezist.core.Size
+import io.arrufat.trapezist.core.TextBlock
+import io.arrufat.trapezist.core.Zip
+import io.arrufat.trapezist.core.channels
 import kotlinx.io.IOException
 import org.khronos.webgl.Float32Array
 import org.khronos.webgl.Int32Array
@@ -89,6 +101,27 @@ internal class WebDocument private constructor(
         js.invoke("setMetadata", key.toJsString(), value.toJsString())
     }
 
+    override suspend fun setMetadataDate(key: String, epochSeconds: Long?) {
+        js.invoke("setMetadataDate", key.toJsString(), epochSeconds?.toDouble()?.toJsNumber())
+    }
+
+    override suspend fun addBlankPage(at: Int, width: Float, height: Float) {
+        js.invoke("insertBlankPage", at.toJsNumber(), width.js, height.js)
+    }
+
+    override suspend fun pageNumbering(page: Int): PageNumbering? =
+        (js.invoke("pageNumbering", page.toJsNumber()) as JsPageNumbering?)?.let {
+            PageNumbering(it.firstPage, it.style, it.prefix, it.start)
+        }
+
+    override suspend fun applyPageNumbering(page: Int, style: Int, prefix: String, start: Int) {
+        js.invoke("setPageNumbering", page.toJsNumber(), style.toJsNumber(), prefix.toJsString(), start.toJsNumber())
+    }
+
+    override suspend fun clearPageNumbering(page: Int) {
+        js.invoke("removePageNumbering", page.toJsNumber())
+    }
+
     override suspend fun turnPages(pages: IntArray, degrees: Int) {
         js.invoke("rotatePages", ints(pages), degrees.toJsNumber())
     }
@@ -98,12 +131,49 @@ internal class WebDocument private constructor(
 
     /** In the worker, from the bytes last saved */
     override suspend fun rewrite(rewrite: Rewrite, password: String?): Copy {
-        val options = rewriteOptions(
-            rewrite.compression.ordinal, rewrite.flattenAnnots, rewrite.flattenFields, rewrite.redrawFields,
-            rewrite.password.ordinal, rewrite.userPassword, rewrite.ownerPassword, rewrite.denyPrint, rewrite.denyCopy, rewrite.denyEdit,
-        )
         val bridge = Bridge.get()
-        val bytes = call { bridge.call("rewriteMemory", jsArrayOf(copy.bytes, (password ?: this.password)?.toJsString(), options)) }
+        val pw = (password ?: this.password)?.toJsString()
+        val bytes = if (!rewrite.isExtended) {
+            val options = rewriteOptions(
+                rewrite.compression.ordinal, rewrite.flattenAnnots, rewrite.flattenFields, rewrite.redrawFields,
+                rewrite.password.ordinal, rewrite.userPassword, rewrite.ownerPassword, rewrite.denyPrint, rewrite.denyCopy, rewrite.denyEdit,
+            )
+            call { bridge.call("rewriteMemory", jsArrayOf(copy.bytes, pw, options)) }
+        } else {
+            val cc = rewrite.customCompress
+            val mk = rewrite.marks
+            val nup = rewrite.nUp
+            val cut = rewrite.cut
+            val pst = rewrite.poster
+            val markRgb = mk?.let { channels(it.color) } ?: floatArrayOf(0.5f, 0.5f, 0.5f)
+            val options = rewriteOptions(
+                rewrite.compression.ordinal, rewrite.flattenAnnots, rewrite.flattenFields, rewrite.redrawFields,
+                rewrite.password.ordinal, rewrite.userPassword, rewrite.ownerPassword, rewrite.denyPrint, rewrite.denyCopy, rewrite.denyEdit,
+            )
+            if (cc != null) {
+                setCustomCompress(options, cc.garbage, cc.objectStreams, cc.maxEffort, cc.cleanContent, cc.sanitize, cc.subsetFonts, cc.imageDpi, cc.jpegQuality, cc.grayscale)
+            }
+            if (mk != null) {
+                setMarkOptions(
+                    options, mk.text, mk.size.toDouble(), markRgb[0].toDouble(), markRgb[1].toDouble(), markRgb[2].toDouble(),
+                    mk.opacity.toDouble(), mk.placement.ordinal, mk.margin.toDouble(), mk.atX.toDouble(), mk.atY.toDouble(),
+                    mk.batesStart != null, (mk.batesStart ?: 1L).toDouble(), mk.batesDigits,
+                )
+            }
+            if (nup != null) {
+                setNUpOptions(options, nup.perSheet, nup.sheetWidth.toDouble(), nup.sheetHeight.toDouble(), nup.margin.toDouble(), nup.borders)
+            }
+            if (cut != null) {
+                setCutOptions(options, cut.cols, cut.rows, cut.overlap.toDouble(), cut.rtl)
+            }
+            if (pst != null) {
+                setPosterOptions(
+                    options, pst.sheetWidth.toDouble(), pst.sheetHeight.toDouble(), pst.scale.toDouble(),
+                    pst.fitAxis, pst.fitCount, pst.margin.toDouble(), pst.overlap.toDouble(), pst.marks,
+                )
+            }
+            call { bridge.call("rewriteExMemory", jsArrayOf(copy.bytes, pw, options)) }
+        }
         return MemoryCopy(checkNotNull(bytes), copy.fileName, "rewritten")
     }
 
@@ -229,8 +299,168 @@ internal class WebDocument private constructor(
     override suspend fun addShape(page: Int, shape: Int, ax: Float, ay: Float, bx: Float, by: Float, rgb: FloatArray, width: Float): Int =
         int(js.invoke("addShape", page.toJsNumber(), shape.toJsNumber(), ax.js, ay.js, bx.js, by.js, floats(rgb), width.js))
 
-    override suspend fun addRedaction(page: Int, rects: FloatArray, rgb: FloatArray?, text: String): Int =
-        int(js.invoke("addRedaction", page.toJsNumber(), floats(rects), rgb?.let(::floats), text.toJsString()))
+    override suspend fun addPolygon(page: Int, points: FloatArray, rgb: FloatArray, width: Float): Int =
+        int(js.invoke("addPolygon", page.toJsNumber(), floats(points), floats(rgb), width.js))
+
+    override suspend fun addCaret(page: Int, x0: Float, y0: Float, x1: Float, y1: Float, rgb: FloatArray, text: String): Int =
+        int(js.invoke("addCaret", page.toJsNumber(), x0.js, y0.js, x1.js, y1.js, floats(rgb), text.toJsString()))
+
+    override suspend fun setStampImage(page: Int, id: Int, image: Picture) {
+        js.invoke("setStampImage", page.toJsNumber(), id.toJsNumber(), (image as JsPicture).bytes)
+    }
+
+    override suspend fun addRedaction(page: Int, rects: FloatArray, rgb: FloatArray?, text: String, repeat: Boolean): Int =
+        int(js.invoke("addRedactionEx", page.toJsNumber(), floats(rects), rgb?.let(::floats), text.toJsString(), repeat.toJsBoolean()))
+
+    override suspend fun setOverlayText(page: Int, id: Int, text: String) {
+        js.invoke("setOverlayText", page.toJsNumber(), id.toJsNumber(), text.toJsString())
+    }
+
+    override suspend fun overlayText(page: Int, id: Int): String? =
+        (js.invoke("overlayText", page.toJsNumber(), id.toJsNumber()) as JsString?)?.toString()
+
+    override suspend fun setOverlayRepeat(page: Int, id: Int, repeat: Boolean) {
+        js.invoke("setOverlayRepeat", page.toJsNumber(), id.toJsNumber(), repeat.toJsBoolean())
+    }
+
+    override suspend fun overlayRepeats(page: Int, id: Int): Boolean =
+        (js.invoke("overlayRepeats", page.toJsNumber(), id.toJsNumber()) as JsBoolean).toBoolean()
+
+    override suspend fun copyAnnot(page: Int, id: Int): ByteArray =
+        byteArrayOf(js.invoke("copyAnnot", page.toJsNumber(), id.toJsNumber()) as Uint8Array)
+
+    override suspend fun pasteAnnot(page: Int, data: ByteArray, x: Float?, y: Float?): Int =
+        int(js.invoke("pasteAnnot", page.toJsNumber(), bytes(data), x?.js, y?.js))
+
+    override suspend fun insertLinks(page: Int, rects: FloatArray, uri: String) {
+        js.invoke("addLinks", page.toJsNumber(), floats(rects), uri.toJsString())
+    }
+
+    override suspend fun addField(page: Int, kind: Int, x0: Float, y0: Float, x1: Float, y1: Float, join: Int): Int =
+        int(js.invoke("addField", page.toJsNumber(), kind.toJsNumber(), x0.js, y0.js, x1.js, y1.js, join.toJsNumber()))
+
+    override suspend fun fieldProps(page: Int, id: Int): FieldProps {
+        val p = js.invoke("fieldProps", page.toJsNumber(), id.toJsNumber()) as JsFieldProps
+        val opts = list(p.options) {
+            val o = it as JsChoiceOption
+            ChoiceOption(o.label, o.exportValue)
+        }
+        return FieldProps(p.name, p.tooltip, p.readOnly, p.required, p.multiline, p.value, opts)
+    }
+
+    override suspend fun setFieldProps(page: Int, id: Int, props: FieldProps) {
+        val opts = JsArray<JsAny?>()
+        props.options.forEachIndexed { idx, o -> opts[idx] = choiceOptionObj(o.label, o.exportValue) }
+        val jsProps = fieldPropsObj(props.name, props.tooltip, props.value, props.readOnly, props.required, props.multiline, opts)
+        js.invoke("setFieldProps", page.toJsNumber(), id.toJsNumber(), jsProps)
+    }
+
+    override suspend fun setChoiceValue(page: Int, id: Int, value: String) {
+        js.invoke("setChoiceValue", page.toJsNumber(), id.toJsNumber(), value.toJsString())
+    }
+
+    override suspend fun textBlockAt(page: Int, x: Float, y: Float): TextBlock? =
+        (js.invoke("textBlockAt", page.toJsNumber(), x.js, y.js) as JsTextBlock?)?.let {
+            TextBlock(it.x0.toFloat(), it.y0.toFloat(), it.x1.toFloat(), it.y1.toFloat(), it.originX.toFloat(), it.originY.toFloat(), it.text, it.fontSize.toFloat(), it.recognized)
+        }
+
+    override suspend fun replaceText(
+        page: Int,
+        remove: FloatArray,
+        text: String,
+        originX: Float,
+        originY: Float,
+        font: Int,
+        size: Float,
+        rgb: FloatArray?,
+        recognized: Boolean,
+    ) {
+        js.invoke(
+            "replaceText", page.toJsNumber(), floats(remove), text.toJsString(),
+            originX.js, originY.js, font.toJsNumber(), size.js, rgb?.let(::floats), recognized.toJsBoolean(),
+        )
+    }
+
+    override suspend fun tableAt(page: Int, x: Float, y: Float, csv: Boolean): String? =
+        (js.invoke("tableAt", page.toJsNumber(), x.js, y.js, csv.toJsBoolean()) as JsString?)?.toString()
+
+    override suspend fun imageAt(page: Int, x: Float, y: Float): Boolean =
+        (js.invoke("imageAt", page.toJsNumber(), x.js, y.js) as JsBoolean).toBoolean()
+
+    override suspend fun extractImage(page: Int, x: Float, y: Float): ExtractedImage? =
+        (js.invoke("extractImage", page.toJsNumber(), x.js, y.js) as JsExtractedImage?)?.let {
+            ExtractedImage(byteArrayOf(it.bytes), it.isJpeg)
+        }
+
+    override suspend fun renderAreaPng(page: Int, x0: Float, y0: Float, x1: Float, y1: Float, scale: Float): ByteArray =
+        byteArrayOf(js.invoke("renderAreaPng", page.toJsNumber(), x0.js, y0.js, x1.js, y1.js, scale.js) as Uint8Array)
+
+    override suspend fun hasFormFields(): Boolean = (js.invoke("hasFormFields") as JsBoolean).toBoolean()
+
+    override suspend fun exportFormData(format: FormDataFormat): ByteArray =
+        byteArrayOf(js.invoke("exportFormData", format.ordinal.toJsNumber(), "$name.pdf".toJsString()) as Uint8Array)
+
+    override suspend fun importFormData(bytes: ByteArray): Int =
+        int(js.invoke("importFormData", bytes(bytes)))
+
+    override suspend fun fonts(): List<FontInfo> = list(js.invoke("fonts")) {
+        val f = it as JsFontInfo
+        FontInfo(f.name, f.type, f.embedded, f.subset)
+    }
+
+    override suspend fun attachments(): List<AttachmentInfo> = list(js.invoke("attachments")) {
+        val a = it as JsAttachment
+        AttachmentInfo(a.name, a.description, a.size.toLong(), a.page, a.indexOrObjNum)
+    }
+
+    override suspend fun attachmentData(attachment: AttachmentInfo): ByteArray =
+        byteArrayOf(js.invoke("attachmentData", attachment.page.toJsNumber(), attachment.indexOrObjNum.toJsNumber()) as Uint8Array)
+
+    override suspend fun addAttachment(name: String, data: ByteArray) {
+        js.invoke("addAttachment", name.toJsString(), bytes(data))
+    }
+
+    override suspend fun addAttachmentIcon(page: Int, x: Float, y: Float, name: String, data: ByteArray): Int =
+        int(js.invoke("addAttachmentIcon", page.toJsNumber(), x.js, y.js, name.toJsString(), bytes(data)))
+
+    override suspend fun removeAttachment(attachment: AttachmentInfo) {
+        js.invoke("removeAttachment", attachment.page.toJsNumber(), attachment.indexOrObjNum.toJsNumber())
+    }
+
+    override suspend fun signatures(): List<SignatureInfo> = list(js.invoke("signatures")) {
+        val s = it as JsSignature
+        SignatureInfo(s.signer, s.date.toLong(), s.reason, s.location, s.page, s.objNum, s.status, s.detail, s.removable)
+    }
+
+    override suspend fun hasRecognizedText(): Boolean = (js.invoke("hasRecognizedText") as JsBoolean).toBoolean()
+
+    override suspend fun recognizePages(pages: IntArray, language: String, skipText: Boolean): Int =
+        int(js.invoke("recognizePages", pages.takeIf { it.isNotEmpty() }?.let(::ints), language.toJsString(), skipText.toJsBoolean()))
+
+    override suspend fun removeRecognizedText(pages: IntArray): Int =
+        int(js.invoke("removeRecognizedText", pages.takeIf { it.isNotEmpty() }?.let(::ints)))
+
+    override suspend fun needsRepair(): Boolean = (js.invoke("needsRepair") as JsBoolean).toBoolean()
+
+    override suspend fun isUnrestricted(password: String?): Boolean {
+        val bridge = Bridge.get()
+        return (call { bridge.call("isUnrestrictedMemory", jsArrayOf(copy.bytes, (password ?: this.password)?.toJsString())) } as JsBoolean).toBoolean()
+    }
+
+    override suspend fun export(format: ExportFormat, pages: IntArray?, dpi: Int): Copy {
+        val chosen = pages?.takeIf { it.isNotEmpty() } ?: IntArray(pageCount) { it }
+        if (format.perPage && chosen.size > 1) {
+            val digits = maxOf(1, pageCount.toString().length)
+            val entries = chosen.map { p ->
+                val label = (p + 1).toString().padStart(digits, '0')
+                val data = byteArrayOf(js.invoke("exportMemory", format.ordinal.toJsNumber(), ints(intArrayOf(p)), dpi.toJsNumber()) as Uint8Array)
+                "$name-$label.${format.extension}" to data
+            }
+            return MemoryCopy(bytes(Zip.write(entries)), "$name.zip", name)
+        }
+        val out = checkNotNull(js.invoke("exportMemory", format.ordinal.toJsNumber(), ints(chosen), dpi.toJsNumber()))
+        return MemoryCopy(out, "$name.${format.extension}", name)
+    }
 
     override suspend fun hasRedactions(): Boolean = (js.invoke("hasRedactions") as JsBoolean).toBoolean()
 
@@ -384,6 +614,68 @@ private external interface JsRendered : JsAny {
     val pixels: JsAny
 }
 
+private external interface JsChoiceOption : JsAny {
+    val label: String
+    val exportValue: String
+}
+
+private external interface JsFieldProps : JsAny {
+    val name: String
+    val tooltip: String
+    val value: String
+    val options: JsArray<JsChoiceOption>
+    val readOnly: Boolean
+    val required: Boolean
+    val multiline: Boolean
+}
+
+private external interface JsTextBlock : JsRect {
+    val originX: Double
+    val originY: Double
+    val text: String
+    val fontSize: Double
+    val recognized: Boolean
+}
+
+private external interface JsExtractedImage : JsAny {
+    val bytes: Uint8Array
+    val isJpeg: Boolean
+}
+
+private external interface JsPageNumbering : JsAny {
+    val firstPage: Int
+    val style: Int
+    val prefix: String
+    val start: Int
+}
+
+private external interface JsFontInfo : JsAny {
+    val name: String
+    val type: String
+    val embedded: Boolean
+    val subset: Boolean
+}
+
+private external interface JsAttachment : JsAny {
+    val size: Double
+    val name: String
+    val description: String
+    val page: Int
+    val indexOrObjNum: Int
+}
+
+private external interface JsSignature : JsAny {
+    val date: Double
+    val signer: String
+    val reason: String
+    val location: String
+    val detail: String
+    val page: Int
+    val objNum: Int
+    val status: Int
+    val removable: Boolean
+}
+
 private val Float.js: JsNumber get() = toDouble().toJsNumber()
 
 private fun int(value: JsAny?): Int = (value as JsNumber).toInt()
@@ -413,9 +705,11 @@ private fun floatsOf(array: JsArray<*>): FloatArray = FloatArray(array.length) {
 
 private fun floats(values: FloatArray): Float32Array = Float32Array(values.size).also { for (i in values.indices) it[i] = values[i] }
 
-private fun ints(values: IntArray): Int32Array = Int32Array(values.size).also { for (i in values.indices) it[i] = values[i] }
+internal fun ints(values: IntArray): Int32Array = Int32Array(values.size).also { for (i in values.indices) it[i] = values[i] }
 
-private fun bytes(values: ByteArray): Uint8Array = Uint8Array(values.size).also { for (i in values.indices) it[i] = values[i] }
+internal fun bytes(values: ByteArray): Uint8Array = Uint8Array(values.size).also { for (i in values.indices) it[i] = values[i] }
+
+internal fun byteArrayOf(array: Uint8Array): ByteArray = ByteArray(array.length) { array[it] }
 
 private fun changed(value: JsAny?): IntArray {
     val changed = value as JsChanged
@@ -442,6 +736,74 @@ private fun rewriteOptions(
     denyCopy: Boolean,
     denyEdit: Boolean,
 ): JsAny = js("({ compress, flattenAnnots, flattenFields, redrawFields, password, userPassword, ownerPassword, denyPrint, denyCopy, denyEdit })")
+
+private fun setCustomCompress(
+    opts: JsAny,
+    garbage: Int,
+    objectStreams: Boolean,
+    maxEffort: Boolean,
+    cleanContent: Boolean,
+    sanitize: Boolean,
+    subsetFonts: Boolean,
+    imageDpi: Int,
+    jpegQuality: Int,
+    grayscale: Boolean,
+) {
+    js("Object.assign(opts, { hasCustomCompress: true, garbage, objectStreams, maxEffort, cleanContent, sanitize, subsetFonts, imageDpi, jpegQuality, grayscale })")
+}
+
+private fun setMarkOptions(
+    opts: JsAny,
+    markText: String,
+    markSize: Double,
+    markR: Double,
+    markG: Double,
+    markB: Double,
+    markOpacity: Double,
+    markPlacement: Int,
+    markMargin: Double,
+    markAtX: Double,
+    markAtY: Double,
+    isBates: Boolean,
+    batesStart: Double,
+    batesDigits: Int,
+) {
+    js("Object.assign(opts, { hasMark: true, markText, markSize, markR, markG, markB, markOpacity, markPlacement, markMargin, markAtX, markAtY, isBates, batesStart, batesDigits })")
+}
+
+private fun setNUpOptions(opts: JsAny, nUpPerSheet: Int, nUpSheetW: Double, nUpSheetH: Double, nUpMargin: Double, nUpBorders: Boolean) {
+    js("Object.assign(opts, { hasNUp: true, nUpPerSheet, nUpSheetW, nUpSheetH, nUpMargin, nUpBorders })")
+}
+
+private fun setCutOptions(opts: JsAny, cutCols: Int, cutRows: Int, cutOverlap: Double, cutRtl: Boolean) {
+    js("Object.assign(opts, { hasCut: true, cutCols, cutRows, cutOverlap, cutRtl })")
+}
+
+private fun setPosterOptions(
+    opts: JsAny,
+    posterSheetW: Double,
+    posterSheetH: Double,
+    posterScale: Double,
+    posterFitAxis: Int,
+    posterFitCount: Int,
+    posterMargin: Double,
+    posterOverlap: Double,
+    posterMarks: Boolean,
+) {
+    js("Object.assign(opts, { hasPoster: true, posterSheetW, posterSheetH, posterScale, posterFitAxis, posterFitCount, posterMargin, posterOverlap, posterMarks })")
+}
+
+private fun choiceOptionObj(label: String, exportValue: String): JsAny = js("({ label, exportValue })")
+
+private fun fieldPropsObj(
+    name: String,
+    tooltip: String,
+    value: String,
+    readOnly: Boolean,
+    required: Boolean,
+    multiline: Boolean,
+    options: JsArray<JsAny?>,
+): JsAny = js("({ name, tooltip, value, readOnly, required, multiline, options })")
 
 private fun renderOptions(scale: Double, rotation: Int, dark: Boolean): JsAny = js("({ scale, rotation, dark })")
 

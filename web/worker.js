@@ -65,5 +65,14 @@ function transferables(result) {
     if (result instanceof Uint8Array) return [result.buffer];
     if (result?.pixels) return [result.pixels.buffer];
     if (result?.pageSizes) return [result.pageSizes.buffer];
+    if (result?.bytes instanceof Uint8Array) return [result.bytes.buffer];
+    if (Array.isArray(result)) {
+        const list = [];
+        for (const item of result) {
+            if (item instanceof Uint8Array) list.push(item.buffer);
+            else if (item?.bytes instanceof Uint8Array) list.push(item.bytes.buffer);
+        }
+        return list;
+    }
     return [];
 }

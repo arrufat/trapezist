@@ -172,7 +172,10 @@ extern "C" {
     GET(int64_t, fz_tell, (fz_context *fz, fz_stream *stm), (fz, stm)) \
     GET(int, fz_count_pages, (fz_context *fz, fz_document *doc), (fz, doc)) \
     GET(fz_pixmap *, fz_new_pixmap_from_page, (fz_context *fz, fz_page *page, fz_matrix ctm, fz_colorspace *cs, int alpha), (fz, page, ctm, cs, alpha)) \
+    GET(fz_buffer *, fz_new_buffer_from_pixmap_as_png, (fz_context *fz, fz_pixmap *pixmap, fz_color_params color_params), (fz, pixmap, color_params)) \
     GET(fz_document_writer *, fz_new_document_writer, (fz_context *fz, const char *path, const char *format, const char *options), (fz, path, format, options)) \
+    GET(fz_document_writer *, fz_new_document_writer_with_output, (fz_context *fz, fz_output *output, const char *format, const char *options), (fz, output, format, options)) \
+    GET(fz_document_writer *, fz_new_svg_writer_with_output, (fz_context *fz, fz_output *output, const char *options), (fz, output, options)) \
     GET(fz_device *, fz_begin_page, (fz_context *fz, fz_document_writer *wri, fz_rect mediabox), (fz, wri, mediabox)) \
     DO(pdf_layer_config_ui_info, (fz_context *fz, pdf_document *doc, int ui, pdf_layer_config_ui *info), (fz, doc, ui, info)) \
     DO(pdf_toggle_layer_config_ui, (fz_context *fz, pdf_document *doc, int ui), (fz, doc, ui)) \

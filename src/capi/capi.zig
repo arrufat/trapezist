@@ -5,8 +5,11 @@
 //! but rendering, and each rendering thread has a render context of its own.
 
 const std = @import("std");
-const mupdf = @import("core").mupdf;
-pub const Document = @import("core").Document;
+const core = @import("core");
+const mupdf = core.mupdf;
+const ocr = core.ocr;
+const signing = core.signing;
+pub const Document = core.Document;
 
 const allocator = std.heap.c_allocator;
 
@@ -54,6 +57,28 @@ const version_z = @import("build_options").version ++ "";
 
 pub export fn tpz_version() [*:0]const u8 {
     return version_z;
+}
+
+/// Cached result of `ocr.engineAvailable()`: -1 unprobed, 0 unavailable, 1 available
+var ocr_engine_state: std.atomic.Value(i8) = .init(-1);
+
+pub export fn tpz_ocr_available() bool {
+    if (comptime !ocr.built_in or @import("builtin").os.tag == .wasi) return false;
+    var state = ocr_engine_state.load(.acquire);
+    if (state < 0) {
+        state = if (ocr.engineAvailable()) 1 else 0;
+        ocr_engine_state.store(state, .release);
+    }
+    if (state == 0) return false;
+    return ocr.dataDir(io()) != null;
+}
+
+pub export fn tpz_signing_available() bool {
+    return signing.available;
+}
+
+pub export fn tpz_recolor_available() bool {
+    return mupdf.can_recolor;
 }
 
 /// Mirrors `tpz_open_options`
@@ -660,8 +685,10 @@ pub export fn tpz_page_annots(doc: *Document, page: i32, out: *?[*]Annot, count:
                 .text => 1,
                 .checkbox => 2,
                 .radiobutton => 3,
-                // Not yet chosen from on Android
-                .choice, .signature, .signed, .other => 4,
+                .other => 4,
+                .choice => 5,
+                .signature => 6,
+                .signed => 7,
             },
             .readonly = a.is_readonly,
             .has_color = a.has_color,
@@ -1025,6 +1052,17 @@ pub export fn tpz_set_metadata(doc: *Document, key: [*:0]const u8, value: [*:0]c
     return .ok;
 }
 
+pub export fn tpz_set_metadata_date(doc: *Document, key: [*:0]const u8, clear: bool, seconds: i64) Status {
+    if (!doc.isPdf()) return .not_pdf;
+    if (!std.mem.startsWith(u8, std.mem.span(key), "info:")) return .invalid_argument;
+    if (clear) {
+        doc.setMetadata(key, "") catch |e| return editFailed(e);
+    } else {
+        doc.setDate(key, seconds) catch |e| return editFailed(e);
+    }
+    return .ok;
+}
+
 /// Every page of the PDF at `path` before page `at`, which may be the page count
 pub export fn tpz_insert_file(doc: *Document, at: i32, path: [*:0]const u8, inserted: *i32) Status {
     inserted.* = 0;
@@ -1260,6 +1298,1430 @@ fn editFailed(e: anyerror) Status {
 fn pageIndex(doc: *const Document, page: i32) ?usize {
     if (page < 0 or page >= doc.pageCount()) return null;
     return @intCast(page);
+}
+
+// ---- Extended Annotations, Forms, Editing, Inspection & Tools ----
+
+fn dupeBytes(bytes: []const u8) ?[*]u8 {
+    if (bytes.len == 0) return null;
+    const raw: [*]u8 = @ptrCast(std.c.malloc(bytes.len) orelse return null);
+    @memcpy(raw[0..bytes.len], bytes);
+    return raw;
+}
+
+pub export fn tpz_add_polygon(doc: *Document, page: i32, points: ?[*]const f32, point_count: i32, rgb: *const [3]f32, width: f32, id: *i32) Status {
+    id.* = 0;
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    if (point_count < 3 or !(width > 0)) return .invalid_argument;
+    const xy: [*]const Point = @ptrCast(points orelse return .invalid_argument);
+    id.* = doc.addPolygon(i, xy[0..@intCast(point_count)], rgb.*, width) catch |e| return editFailed(e);
+    return .ok;
+}
+
+pub export fn tpz_add_caret(doc: *Document, page: i32, x0: f32, y0: f32, x1: f32, y1: f32, rgb: *const [3]f32, text: ?[*:0]const u8, id: *i32) Status {
+    id.* = 0;
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    const r: Document.SelectionRect = .{ .x0 = @min(x0, x1), .y0 = @min(y0, y1), .x1 = @max(x0, x1), .y1 = @max(y0, y1) };
+    const t: ?[:0]const u8 = if (text) |s| std.mem.span(s) else null;
+    id.* = doc.addCaretWithText(i, r, rgb.*, t) catch |e| return editFailed(e);
+    return .ok;
+}
+
+pub export fn tpz_set_stamp_image_memory(doc: *Document, page: i32, id: i32, data: ?[*]const u8, len: usize) Status {
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    const d = data orelse return .invalid_argument;
+    if (len == 0) return .invalid_argument;
+    doc.setStampImageData(i, id, d[0..len]) catch |e| return editFailed(e);
+    return .ok;
+}
+
+pub export fn tpz_add_redaction_ex(doc: *Document, page: i32, rects: ?[*]const Rect, count: i32, rgb: ?*const [3]f32, text: ?[*:0]const u8, repeat: bool, id: *i32) Status {
+    id.* = 0;
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    const many = rectList(rects, count) orelse return .invalid_argument;
+    var opts = redaction(rgb, text);
+    opts.repeat = repeat;
+    id.* = doc.addRedaction(i, many, opts) catch |e| return editFailed(e);
+    return .ok;
+}
+
+pub export fn tpz_set_overlay_text(doc: *Document, page: i32, id: i32, text: ?[*:0]const u8) Status {
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    const t: [:0]const u8 = if (text) |s| std.mem.span(s) else "";
+    doc.setOverlayText(i, id, t, false) catch |e| return editFailed(e);
+    return .ok;
+}
+
+pub export fn tpz_overlay_text(doc: *Document, page: i32, id: i32, out: *?[*:0]u8) Status {
+    out.* = null;
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    var buf: [1024]u8 = undefined;
+    const text = doc.overlayText(i, id, &buf) orelse return .ok;
+    out.* = dupeCString(text) orelse return .out_of_memory;
+    return .ok;
+}
+
+pub export fn tpz_set_overlay_repeat(doc: *Document, page: i32, id: i32, repeat: bool) Status {
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    doc.setOverlayRepeat(i, id, repeat, false) catch |e| return editFailed(e);
+    return .ok;
+}
+
+pub export fn tpz_overlay_repeats(doc: *Document, page: i32, id: i32) bool {
+    const i = pageIndex(doc, page) orelse return false;
+    return doc.overlayRepeats(i, id);
+}
+
+pub export fn tpz_copy_annot(doc: *Document, page: i32, id: i32, out: *?[*]u8, len: *usize) Status {
+    out.* = null;
+    len.* = 0;
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    const clip = doc.copyAnnot(allocator, i, id) catch |e| return failed(e, .read_failed);
+    if (clip.len == 0) {
+        allocator.free(clip);
+        return .ok;
+    }
+    out.* = clip.ptr;
+    len.* = clip.len;
+    return .ok;
+}
+
+pub export fn tpz_paste_annot(doc: *Document, page: i32, data: ?[*]const u8, len: usize, has_pos: bool, x: f32, y: f32, id: *i32) Status {
+    id.* = 0;
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    const d = data orelse return .invalid_argument;
+    if (len == 0) return .invalid_argument;
+    const at: ?Point = if (has_pos) .{ .x = x, .y = y } else null;
+    id.* = doc.pasteAnnot(i, d[0..len], at) catch |e| return editFailed(e);
+    return .ok;
+}
+
+pub export fn tpz_add_links(doc: *Document, page: i32, rects: ?[*]const Rect, count: i32, uri: ?[*:0]const u8) Status {
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    const many = rectList(rects, count) orelse return .invalid_argument;
+    const u = std.mem.span(uri orelse return .invalid_argument);
+    if (u.len == 0) return .invalid_argument;
+    const copy = allocator.dupeSentinel(u8, u, 0) catch return .out_of_memory;
+    defer allocator.free(copy);
+    doc.addLinks(i, many, .{ .external = copy }) catch |e| return editFailed(e);
+    return .ok;
+}
+
+pub const ChoiceOption = extern struct {
+    label: [*:0]const u8,
+    export_value: [*:0]const u8,
+};
+
+pub const FieldProps = extern struct {
+    name: [*:0]const u8,
+    tooltip: [*:0]const u8,
+    value: [*:0]const u8,
+    options: ?[*]const ChoiceOption,
+    option_count: i32,
+    read_only: bool,
+    required: bool,
+    multiline: bool,
+};
+
+pub export fn tpz_add_field(doc: *Document, page: i32, kind: i32, x0: f32, y0: f32, x1: f32, y1: f32, join: i32, id: *i32) Status {
+    id.* = 0;
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    const k = std.enums.fromInt(Document.FieldKind, kind) orelse return .invalid_argument;
+    const r: Document.SelectionRect = .{ .x0 = @min(x0, x1), .y0 = @min(y0, y1), .x1 = @max(x0, x1), .y1 = @max(y0, y1) };
+    if (!(r.x1 > r.x0 and r.y1 > r.y0)) return .invalid_argument;
+    id.* = doc.addField(i, k, r, if (join > 0) join else null) catch |e| return editFailed(e);
+    return .ok;
+}
+
+pub export fn tpz_choice_options(doc: *Document, page: i32, id: i32, out: *?[*]ChoiceOption, count: *i32) Status {
+    out.* = null;
+    count.* = 0;
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    const opts = doc.choiceOptions(allocator, i, id) catch |e| return failed(e, .read_failed);
+    defer Document.freeChoiceOptions(allocator, opts);
+    if (opts.len == 0) return .ok;
+    var strings: usize = 0;
+    for (opts) |o| strings += o.label.len + 1 + o.value.len + 1;
+    var block = Block(ChoiceOption).alloc(opts.len, strings) orelse return .out_of_memory;
+    for (opts, block.items) |o, *dst| dst.* = .{
+        .label = block.string(o.label),
+        .export_value = block.string(o.value),
+    };
+    out.* = block.items.ptr;
+    count.* = @intCast(opts.len);
+    return .ok;
+}
+
+pub export fn tpz_field_props(doc: *Document, page: i32, id: i32, out: *?*FieldProps) Status {
+    out.* = null;
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    const p = doc.fieldProps(allocator, i, id) catch |e| return failed(e, .read_failed);
+    defer Document.freeFieldProps(allocator, p);
+    const opts: []Document.ChoiceOption = doc.choiceOptions(allocator, i, id) catch &.{};
+    defer if (opts.len > 0) Document.freeChoiceOptions(allocator, opts);
+
+    var strings: usize = p.name.len + 1 + p.tooltip.len + 1 + p.value.len + 1;
+    for (opts) |o| strings += o.label.len + 1 + o.value.len + 1;
+    var block = Block(FieldProps).alloc(1, opts.len * @sizeOf(ChoiceOption) + strings) orelse return .out_of_memory;
+    const opt_slice: []ChoiceOption = if (opts.len > 0) block.take(ChoiceOption, opts.len) else &.{};
+    for (opts, opt_slice) |o, *dst| dst.* = .{
+        .label = block.string(o.label),
+        .export_value = block.string(o.value),
+    };
+    block.items[0] = .{
+        .name = block.string(p.name),
+        .tooltip = block.string(p.tooltip),
+        .value = block.string(p.value),
+        .options = if (opt_slice.len > 0) opt_slice.ptr else null,
+        .option_count = @intCast(opts.len),
+        .read_only = p.read_only,
+        .required = p.required,
+        .multiline = p.multiline,
+    };
+    out.* = &block.items[0];
+    return .ok;
+}
+
+pub export fn tpz_set_field_props(doc: *Document, page: i32, id: i32, props: ?*const FieldProps, has_options: bool) Status {
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    const p = props orelse return .invalid_argument;
+    const fp: Document.FieldProps = .{
+        .name = std.mem.span(p.name),
+        .tooltip = std.mem.span(p.tooltip),
+        .value = std.mem.span(p.value),
+        .read_only = p.read_only,
+        .required = p.required,
+        .multiline = p.multiline,
+    };
+    var opt_list: ?[]Document.ChoiceOption = null;
+    defer if (opt_list) |ol| allocator.free(ol);
+    if (has_options) {
+        if (p.option_count < 0) return .invalid_argument;
+        const n: usize = @intCast(p.option_count);
+        const list = allocator.alloc(Document.ChoiceOption, n) catch return .out_of_memory;
+        if (n > 0) {
+            const src = (p.options orelse {
+                allocator.free(list);
+                return .invalid_argument;
+            })[0..n];
+            for (src, list) |s, *d| d.* = .{
+                .label = std.mem.span(s.label),
+                .value = std.mem.span(s.export_value),
+            };
+        }
+        opt_list = list;
+    }
+    doc.setFieldProps(i, id, fp, opt_list) catch |e| return editFailed(e);
+    return .ok;
+}
+
+pub export fn tpz_set_choice_value(doc: *Document, page: i32, id: i32, value: ?[*:0]const u8) Status {
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    const v = std.mem.span(value orelse return .invalid_argument);
+    doc.setTextWidgetValue(i, id, v) catch |e| return editFailed(e);
+    return .ok;
+}
+
+pub export fn tpz_has_form_fields(doc: *Document) bool {
+    return doc.isPdf() and doc.hasFormFields();
+}
+
+pub export fn tpz_export_form_data(doc: *Document, format: i32, pdf_name: ?[*:0]const u8, out: *?[*]u8, len: *usize) Status {
+    out.* = null;
+    len.* = 0;
+    if (!doc.isPdf()) return .not_pdf;
+    const fmt: Document.FormData.Format = switch (format) {
+        0 => .fdf,
+        1 => .xfdf,
+        else => return .invalid_argument,
+    };
+    const name: []const u8 = if (pdf_name) |n| std.mem.span(n) else "document.pdf";
+    const bytes = doc.exportFormData(allocator, fmt, name) catch |e| return failed(e, .read_failed);
+    if (bytes.len == 0) {
+        allocator.free(bytes);
+        return .ok;
+    }
+    out.* = bytes.ptr;
+    len.* = bytes.len;
+    return .ok;
+}
+
+pub export fn tpz_import_form_data(doc: *Document, data: ?[*]const u8, len: usize, filled: *i32) Status {
+    filled.* = 0;
+    if (!doc.isPdf()) return .not_pdf;
+    const d = data orelse return .invalid_argument;
+    if (len == 0) return .invalid_argument;
+    const res = doc.importFormData(d[0..len]) catch |e| return editFailed(e);
+    filled.* = @intCast(res.filled);
+    return .ok;
+}
+
+pub const TextBlock = extern struct {
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    origin_x: f32,
+    origin_y: f32,
+    text: [*:0]const u8,
+    font_size: f32,
+    recognized: bool,
+};
+
+pub export fn tpz_text_block_at(doc: *Document, page: i32, x: f32, y: f32, out: *?*TextBlock) Status {
+    out.* = null;
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    const line = doc.paragraphAt(allocator, i, x, y) orelse return .ok;
+    defer line.deinit(allocator);
+    var block = Block(TextBlock).alloc(1, line.text.len + 1) orelse return .out_of_memory;
+    block.items[0] = .{
+        .x0 = line.rect.x0,
+        .y0 = line.rect.y0,
+        .x1 = line.rect.x1,
+        .y1 = line.rect.y1,
+        .origin_x = line.origin.x,
+        .origin_y = line.origin.y,
+        .text = block.string(line.text),
+        .font_size = line.size,
+        .recognized = line.recognized,
+    };
+    out.* = &block.items[0];
+    return .ok;
+}
+
+pub export fn tpz_replace_text(
+    doc: *Document,
+    page: i32,
+    remove: ?*const Rect,
+    text: ?[*:0]const u8,
+    origin_x: f32,
+    origin_y: f32,
+    font: i32,
+    size: f32,
+    rgb: ?*const [3]f32,
+    recognized: bool,
+) Status {
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    const rem = remove orelse return .invalid_argument;
+    const t = std.mem.span(text orelse return .invalid_argument);
+    const family: ?Document.FreeTextFont = if (font < 0) null else (freeTextFont(font) orelse return .invalid_argument);
+    if (size < 0 or size > 300) return .invalid_argument;
+
+    var remove_rect: Document.SelectionRect = .{ .x0 = rem.x0, .y0 = rem.y0, .x1 = rem.x1, .y1 = rem.y1 };
+    var wrap: ?Document.Wrap = null;
+    if (!recognized) {
+        if (doc.paragraphAt(allocator, i, origin_x + 0.5, origin_y - 1.0)) |found| {
+            defer found.deinit(allocator);
+            if (@abs(found.rect.x0 - remove_rect.x0) <= 0.5 and
+                @abs(found.rect.y0 - remove_rect.y0) <= 0.5 and
+                @abs(found.rect.x1 - remove_rect.x1) <= 0.5 and
+                @abs(found.rect.y1 - remove_rect.y1) <= 0.5)
+            {
+                remove_rect = found.band();
+                wrap = found.wrap;
+            }
+        }
+    }
+
+    doc.replaceText(i, remove_rect, .{
+        .text = t,
+        .origin = .{ .x = origin_x, .y = origin_y },
+        .size = if (size > 0) size else null,
+        .rgb = if (rgb) |c| c.* else null,
+        .family = family,
+        .wrap = wrap,
+        .recognized = recognized,
+    }) catch |e| return editFailed(e);
+    return .ok;
+}
+
+pub export fn tpz_table_at(doc: *Document, page: i32, x: f32, y: f32, csv: bool, out: *?[*:0]u8) Status {
+    out.* = null;
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    const tables = doc.tablesOn(allocator, i) catch return .out_of_memory;
+    defer Document.Table.freeAll(allocator, tables);
+    for (tables) |t| {
+        if (t.tight or !t.contains(x, y)) continue;
+        const formatted = (if (csv) t.csv(allocator) else t.tsv(allocator)) catch return .out_of_memory;
+        defer allocator.free(formatted);
+        out.* = dupeCString(formatted) orelse return .out_of_memory;
+        return .ok;
+    }
+    return .ok;
+}
+
+pub export fn tpz_image_at(doc: *Document, page: i32, x: f32, y: f32) bool {
+    const i = pageIndex(doc, page) orelse return false;
+    return doc.imageAt(i, x, y);
+}
+
+pub export fn tpz_extract_image(doc: *Document, page: i32, x: f32, y: f32, out: *?[*]u8, len: *usize, is_jpeg: *bool) Status {
+    out.* = null;
+    len.* = 0;
+    is_jpeg.* = false;
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    const img = doc.extractImage(allocator, i, x, y) catch |e| switch (e) {
+        error.NoImage => return .ok,
+        error.OutOfMemory => return .out_of_memory,
+    };
+    is_jpeg.* = img.format == .jpeg;
+    if (img.bytes.len == 0) {
+        allocator.free(img.bytes);
+        return .ok;
+    }
+    out.* = img.bytes.ptr;
+    len.* = img.bytes.len;
+    return .ok;
+}
+
+pub export fn tpz_render_area_png(doc: *Document, page: i32, x0: f32, y0: f32, x1: f32, y1: f32, scale: f32, out: *?[*]u8, len: *usize) Status {
+    out.* = null;
+    len.* = 0;
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    if (!(scale > 0)) return .invalid_argument;
+    const area: Document.SelectionRect = .{ .x0 = @min(x0, x1), .y0 = @min(y0, y1), .x1 = @max(x0, x1), .y1 = @max(y0, y1) };
+    if (!(area.x1 > area.x0 and area.y1 > area.y0)) return .invalid_argument;
+    const png = doc.renderAreaPng(i, area, scale) catch |e| return failed(e, .render_failed);
+    out.* = png.ptr;
+    len.* = png.len;
+    return .ok;
+}
+
+pub const PageNumbering = extern struct {
+    first_page: i32,
+    style: i32,
+    prefix: [*:0]const u8,
+    start: i32,
+};
+
+fn numberStyleFromInt(style: i32) ?Document.NumberStyle {
+    return switch (style) {
+        0 => .decimal,
+        1 => .roman_upper,
+        2 => .roman_lower,
+        3 => .letters_upper,
+        4 => .letters_lower,
+        5 => .none,
+        else => null,
+    };
+}
+
+fn numberStyleToInt(style: Document.NumberStyle) i32 {
+    return switch (style) {
+        .decimal => 0,
+        .roman_upper => 1,
+        .roman_lower => 2,
+        .letters_upper => 3,
+        .letters_lower => 4,
+        .none => 5,
+    };
+}
+
+pub export fn tpz_page_numbering(doc: *Document, page: i32, out: *?*PageNumbering) Status {
+    out.* = null;
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    const n = doc.pageNumbering(allocator, i) orelse return .ok;
+    defer n.deinit(allocator);
+    var block = Block(PageNumbering).alloc(1, n.prefix.len + 1) orelse return .out_of_memory;
+    block.items[0] = .{
+        .first_page = @intCast(n.first_page),
+        .style = numberStyleToInt(n.style),
+        .prefix = block.string(n.prefix),
+        .start = @intCast(n.start),
+    };
+    out.* = &block.items[0];
+    return .ok;
+}
+
+pub export fn tpz_set_page_numbering(doc: *Document, page: i32, style: i32, prefix: ?[*:0]const u8, start: i32) Status {
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    const s = numberStyleFromInt(style) orelse return .invalid_argument;
+    if (start < 1) return .invalid_argument;
+    const p: [:0]const u8 = if (prefix) |t| std.mem.span(t) else "";
+    doc.setPageNumbering(i, s, p, @intCast(start)) catch |e| return editFailed(e);
+    return .ok;
+}
+
+pub export fn tpz_remove_page_numbering(doc: *Document, page: i32) Status {
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    doc.removePageNumbering(i) catch |e| return editFailed(e);
+    return .ok;
+}
+
+pub export fn tpz_insert_blank_page(doc: *Document, at: i32, width: f32, height: f32) Status {
+    if (at < 0 or at > doc.pageCount()) return .out_of_range;
+    if (!(width > 0 and height > 0)) return .invalid_argument;
+    doc.insertBlankPage(@intCast(at), .{ .width = width, .height = height }) catch |e| return editFailed(e);
+    return .ok;
+}
+
+pub const FontInfo = extern struct {
+    name: [*:0]const u8,
+    type: [*:0]const u8,
+    embedded: bool,
+    subset: bool,
+};
+
+pub export fn tpz_fonts(doc: *Document, out: *?[*]FontInfo, count: *i32) Status {
+    out.* = null;
+    count.* = 0;
+    if (!doc.isPdf()) return .ok;
+    const list = doc.fonts(allocator) catch |e| return failed(e, .read_failed);
+    defer allocator.free(list);
+    if (list.len == 0) return .ok;
+    var strings: usize = 0;
+    for (list) |f| strings += std.mem.sliceTo(&f.name, 0).len + 1 + std.mem.sliceTo(&f.type, 0).len + 1;
+    var block = Block(FontInfo).alloc(list.len, strings) orelse return .out_of_memory;
+    for (list, block.items) |f, *dst| dst.* = .{
+        .name = block.string(std.mem.sliceTo(&f.name, 0)),
+        .type = block.string(std.mem.sliceTo(&f.type, 0)),
+        .embedded = f.embedded != 0,
+        .subset = f.subset != 0,
+    };
+    out.* = block.items.ptr;
+    count.* = @intCast(list.len);
+    return .ok;
+}
+
+pub const Attachment = extern struct {
+    size: i64,
+    name: [*:0]const u8,
+    description: [*:0]const u8,
+    page: i32,
+    index_or_obj_num: i32,
+};
+
+pub export fn tpz_attachments(doc: *Document, out: *?[*]Attachment, count: *i32) Status {
+    out.* = null;
+    count.* = 0;
+    if (!doc.isPdf()) return .ok;
+    const list = doc.attachments(allocator) catch |e| return failed(e, .read_failed);
+    defer Document.freeAttachments(allocator, list);
+    if (list.len == 0) return .ok;
+    var strings: usize = 0;
+    for (list) |a| strings += a.name.len + 1 + 1;
+    var block = Block(Attachment).alloc(list.len, strings) orelse return .out_of_memory;
+    for (list, block.items) |a, *dst| {
+        const page: i32, const idx_or_obj: i32 = switch (a.place) {
+            .document => |idx| .{ -1, @intCast(idx) },
+            .annot => |ref| .{ @intCast(ref.page_index), ref.obj_num },
+        };
+        dst.* = .{
+            .size = if (a.size) |sz| @intCast(sz) else -1,
+            .name = block.string(a.name),
+            .description = block.string(""),
+            .page = page,
+            .index_or_obj_num = idx_or_obj,
+        };
+    }
+    out.* = block.items.ptr;
+    count.* = @intCast(list.len);
+    return .ok;
+}
+
+fn attachmentPlace(doc: *const Document, page: i32, index_or_obj_num: i32) ?Document.Attachment.Place {
+    if (page == -1) {
+        if (index_or_obj_num < 0) return null;
+        return .{ .document = @intCast(index_or_obj_num) };
+    }
+    const p = pageIndex(doc, page) orelse return null;
+    if (index_or_obj_num <= 0) return null;
+    return .{ .annot = .{ .page_index = p, .obj_num = index_or_obj_num } };
+}
+
+pub export fn tpz_attachment_data(doc: *Document, page: i32, index_or_obj_num: i32, out: *?[*]u8, len: *usize) Status {
+    out.* = null;
+    len.* = 0;
+    const place = attachmentPlace(doc, page, index_or_obj_num) orelse return .invalid_argument;
+    const data = doc.attachmentData(allocator, place) catch |e| return failed(e, .read_failed);
+    if (data.len == 0) {
+        allocator.free(data);
+        return .ok;
+    }
+    out.* = data.ptr;
+    len.* = data.len;
+    return .ok;
+}
+
+pub export fn tpz_add_attachment(doc: *Document, name: ?[*:0]const u8, data: ?[*]const u8, len: usize) Status {
+    const n = std.mem.span(name orelse return .invalid_argument);
+    if (n.len == 0) return .invalid_argument;
+    const slice: []const u8 = if (len == 0) &.{} else (data orelse return .invalid_argument)[0..len];
+    doc.addAttachment(n, null, slice) catch |e| return editFailed(e);
+    return .ok;
+}
+
+pub export fn tpz_add_attachment_icon(doc: *Document, page: i32, x: f32, y: f32, name: ?[*:0]const u8, data: ?[*]const u8, len: usize, id: *i32) Status {
+    id.* = 0;
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    const n = std.mem.span(name orelse return .invalid_argument);
+    if (n.len == 0) return .invalid_argument;
+    const slice: []const u8 = if (len == 0) &.{} else (data orelse return .invalid_argument)[0..len];
+    id.* = doc.addAttachmentIcon(i, x, y, n, null, slice) catch |e| return editFailed(e);
+    return .ok;
+}
+
+pub export fn tpz_remove_attachment(doc: *Document, page: i32, index_or_obj_num: i32) Status {
+    const place = attachmentPlace(doc, page, index_or_obj_num) orelse return .invalid_argument;
+    doc.removeAttachment(place) catch |e| return editFailed(e);
+    return .ok;
+}
+
+pub const Signature = extern struct {
+    date: i64,
+    signer: [*:0]const u8,
+    reason: [*:0]const u8,
+    location: [*:0]const u8,
+    detail: [*:0]const u8,
+    page: i32,
+    obj_num: i32,
+    status: i32,
+    removable: bool,
+};
+
+fn signatureStatus(sig: Document.Signature) struct { code: i32, detail: []const u8 } {
+    const check = sig.check orelse return .{ .code = 0, .detail = if (signing.available) "Not verified" else "Verification unavailable" };
+    if (!check.intact) return .{ .code = 3, .detail = "Document modified or signature invalid" };
+    if (check.revoked()) return .{ .code = 3, .detail = "Certificate was revoked" };
+    return switch (check.trust) {
+        .trusted => if (sig.changed == true)
+            .{ .code = 1, .detail = "Valid (changes made after signing)" }
+        else
+            .{ .code = 1, .detail = "Valid and trusted" },
+        .self_signed => .{ .code = 2, .detail = "Valid signature, self-signed certificate" },
+        .untrusted => .{ .code = 2, .detail = "Valid signature, certificate not trusted" },
+        .expired => .{ .code = 2, .detail = "Certificate has expired" },
+        .not_yet_valid => .{ .code = 2, .detail = "Certificate is not yet valid" },
+        .invalid => .{ .code = 3, .detail = "Invalid certificate chain" },
+    };
+}
+
+fn signatureSignerName(sig: Document.Signature) []const u8 {
+    if (sig.check) |check| if (check.signer) |s| {
+        if (s.display_name.len > 0) return s.display_name;
+        if (s.name.len > 0) return s.name;
+    };
+    if (sig.signer) |s| if (s.len > 0) return s;
+    if (sig.field) |f| if (f.len > 0) return f;
+    return "";
+}
+
+pub export fn tpz_signatures(doc: *Document, out: *?[*]Signature, count: *i32) Status {
+    out.* = null;
+    count.* = 0;
+    if (!doc.isPdf()) return .ok;
+    const list = doc.signatures(allocator) catch |e| return failed(e, .read_failed);
+    defer Document.freeSignatures(allocator, list);
+    if (list.len == 0) return .ok;
+    var strings: usize = 0;
+    for (list) |s| {
+        const st = signatureStatus(s);
+        strings += signatureSignerName(s).len + 1;
+        strings += (if (s.reason) |r| r.len else 0) + 1;
+        strings += (if (s.location) |l| l.len else 0) + 1;
+        strings += st.detail.len + 1;
+    }
+    var block = Block(Signature).alloc(list.len, strings) orelse return .out_of_memory;
+    for (list, block.items) |s, *dst| {
+        const st = signatureStatus(s);
+        dst.* = .{
+            .date = s.date orelse 0,
+            .signer = block.string(signatureSignerName(s)),
+            .reason = block.string(s.reason orelse ""),
+            .location = block.string(s.location orelse ""),
+            .detail = block.string(st.detail),
+            .page = if (s.page) |p| @intCast(p) else -1,
+            .obj_num = s.widget orelse 0,
+            .status = st.code,
+            .removable = s.removable,
+        };
+    }
+    out.* = block.items.ptr;
+    count.* = @intCast(list.len);
+    return .ok;
+}
+
+pub export fn tpz_sign_document(
+    src: ?[*:0]const u8,
+    password: ?[*:0]const u8,
+    cert_bytes: ?[*]const u8,
+    cert_len: usize,
+    cert_password: ?[*:0]const u8,
+    reason: ?[*:0]const u8,
+    location: ?[*:0]const u8,
+    dst: ?[*:0]const u8,
+    err: ?[*]u8,
+    err_len: usize,
+) Status {
+    const buf = errBuf(err, err_len);
+    if (comptime !signing.available) {
+        if (buf.len > 0) Document.copyZ(buf, "Signing is not available in this build");
+        return .edit_failed;
+    }
+    const s = std.mem.span(src orelse return .invalid_argument);
+    const d = std.mem.span(dst orelse return .invalid_argument);
+    const cb = (cert_bytes orelse return .invalid_argument)[0..cert_len];
+    if (cert_len == 0) return .invalid_argument;
+    const cpw: [:0]const u8 = if (cert_password) |p| std.mem.span(p) else "";
+    const cert = signing.Certificate.open(cb, cpw) catch |e| {
+        const msg: []const u8 = switch (e) {
+            error.WrongPassword => "Incorrect certificate password",
+            error.NotPkcs12 => "Not a PKCS#12 certificate file",
+            error.NoKey => "Certificate file has no private key",
+            error.NoCertificate => "Certificate file has no certificate",
+            error.OutOfMemory => return .out_of_memory,
+            else => "Could not open certificate file",
+        };
+        if (buf.len > 0) Document.copyZ(buf, msg);
+        return .edit_failed;
+    };
+    defer cert.deinit();
+    const signer = cert.signer(.{}) catch |e| {
+        if (e == error.OutOfMemory) return .out_of_memory;
+        if (buf.len > 0) Document.copyZ(buf, "Could not prepare signer");
+        return .edit_failed;
+    };
+    defer signing.releaseSigner(signer);
+    const pw: ?[:0]const u8 = if (password) |p| std.mem.span(p) else null;
+    const opts: Document.SignOptions = .{
+        .reason = if (reason) |r| (if (r[0] != 0) std.mem.span(r) else null) else null,
+        .location = if (location) |l| (if (l[0] != 0) std.mem.span(l) else null) else null,
+    };
+    _ = Document.signFile(allocator, io(), s, d, pw, cert, signer, opts) catch |e| {
+        const msg: []const u8 = switch (e) {
+            error.NeedsPassword => {
+                if (buf.len > 0) Document.copyZ(buf, "Document requires a password");
+                return .needs_password;
+            },
+            error.OutOfMemory => return .out_of_memory,
+            error.WouldBreakSignatures => "Saving would break existing signatures",
+            else => "Could not sign the PDF",
+        };
+        if (buf.len > 0) Document.copyZ(buf, msg);
+        return .save_failed;
+    };
+    return .ok;
+}
+
+fn removeSigErr(e: Document.RemoveSignatureError, buf: []u8) Status {
+    const msg: []const u8 = switch (e) {
+        error.NotRemovable => "The latest signature cannot be removed",
+        error.NoVersionBefore => "Could not locate the version before the signature",
+        error.NeedsPassword => {
+            if (buf.len > 0) Document.copyZ(buf, "Document requires a password");
+            return .needs_password;
+        },
+        error.OutOfMemory => return .out_of_memory,
+        error.NotPdf => return .not_pdf,
+        else => "Could not remove signature",
+    };
+    if (buf.len > 0) Document.copyZ(buf, msg);
+    return .save_failed;
+}
+
+pub export fn tpz_remove_latest_signature(src: ?[*:0]const u8, password: ?[*:0]const u8, dst: ?[*:0]const u8, err: ?[*]u8, err_len: usize) Status {
+    const buf = errBuf(err, err_len);
+    const s = std.mem.span(src orelse return .invalid_argument);
+    const d = std.mem.span(dst orelse return .invalid_argument);
+    const pw: ?[:0]const u8 = if (password) |p| std.mem.span(p) else null;
+    Document.removeLatestSignatureFile(allocator, io(), s, d, pw) catch |e| return removeSigErr(e, buf);
+    return .ok;
+}
+
+pub export fn tpz_remove_latest_signature_memory(data: ?[*]const u8, len: usize, password: ?[*:0]const u8, out: *?[*]u8, out_len: *usize, err: ?[*]u8, err_len: usize) Status {
+    out.* = null;
+    out_len.* = 0;
+    const buf = errBuf(err, err_len);
+    const d = data orelse return .invalid_argument;
+    if (len == 0) return .invalid_argument;
+    const pw: ?[:0]const u8 = if (password) |p| std.mem.span(p) else null;
+    const bytes = Document.removeLatestSignatureMemory(allocator, io(), d[0..len], pw) catch |e| return removeSigErr(e, buf);
+    out.* = bytes.ptr;
+    out_len.* = bytes.len;
+    return .ok;
+}
+
+pub export fn tpz_ocr_languages(out: *?[*][*:0]const u8, count: *i32) Status {
+    out.* = null;
+    count.* = 0;
+    if (!tpz_ocr_available()) return .ok;
+    const dir = ocr.dataDir(io()) orelse return .ok;
+    const langs = ocr.languages(allocator, io(), dir) catch return .out_of_memory;
+    defer {
+        for (langs) |l| allocator.free(l);
+        allocator.free(langs);
+    }
+    if (langs.len == 0) return .ok;
+    var strings: usize = 0;
+    for (langs) |l| strings += l.len + 1;
+    var block = Block([*:0]const u8).alloc(langs.len, strings) orelse return .out_of_memory;
+    for (langs, block.items) |l, *dst| dst.* = block.string(l);
+    out.* = block.items.ptr;
+    count.* = @intCast(langs.len);
+    return .ok;
+}
+
+pub export fn tpz_has_recognized_text(doc: *Document) bool {
+    return doc.hasAnyTextLayer() catch false;
+}
+
+fn allOrGivenPages(doc: *Document, pages: ?[*]const i32, count: i32) StatusError![]usize {
+    if (pages == null and count == 0) {
+        const list = try allocator.alloc(usize, doc.pageCount());
+        for (list, 0..) |*p, idx| p.* = idx;
+        return list;
+    }
+    return pageList(doc, pages, count);
+}
+
+pub export fn tpz_recognize_pages(doc: *Document, pages: ?[*]const i32, count: i32, language: ?[*:0]const u8, skip_text: bool, recognized: *i32) Status {
+    recognized.* = 0;
+    if (!doc.isPdf()) return .not_pdf;
+    if (!tpz_ocr_available()) return .edit_failed;
+    const data_dir = ocr.dataDir(io()) orelse return .edit_failed;
+    const list = allOrGivenPages(doc, pages, count) catch |e| return status(e);
+    defer allocator.free(list);
+    if (list.len == 0) return .ok;
+    const lang: [:0]const u8 = if (language) |l| (if (l[0] != 0) std.mem.span(l) else "eng") else "eng";
+    const opts: ocr.Options = .{ .language = lang, .data_dir = data_dir };
+
+    var read_pages: std.ArrayList(ocr.Page) = .empty;
+    defer {
+        for (read_pages.items) |*p| p.deinit();
+        read_pages.deinit(allocator);
+    }
+    var layers: std.ArrayList(Document.TextLayer) = .empty;
+    defer layers.deinit(allocator);
+    for (list) |p| {
+        if (skip_text and doc.pageHasText(doc.root_ctx, p)) continue;
+        read_pages.ensureUnusedCapacity(allocator, 1) catch return .out_of_memory;
+        const page = doc.recognizePage(allocator, doc.root_ctx, p, opts) catch |e| return editFailed(e);
+        read_pages.appendAssumeCapacity(page);
+        if (page.lines.len > 0) {
+            layers.append(allocator, .{ .page_index = p, .lines = page.lines }) catch return .out_of_memory;
+        }
+    }
+    if (layers.items.len > 0) {
+        doc.addTextLayers(layers.items) catch |e| return editFailed(e);
+    }
+    recognized.* = @intCast(layers.items.len);
+    return .ok;
+}
+
+pub export fn tpz_remove_recognized_text(doc: *Document, pages: ?[*]const i32, count: i32, removed: *i32) Status {
+    removed.* = 0;
+    if (!doc.isPdf()) return .not_pdf;
+    const list = allOrGivenPages(doc, pages, count) catch |e| return status(e);
+    defer allocator.free(list);
+    if (list.len == 0) return .ok;
+    const n = doc.removeTextLayers(list) catch |e| return editFailed(e);
+    removed.* = @intCast(n);
+    return .ok;
+}
+
+pub export fn tpz_needs_repair(doc: *Document) bool {
+    return doc.needsRepairOpen();
+}
+
+pub export fn tpz_needs_repair_memory(data: ?[*]const u8, len: usize, password: ?[*:0]const u8, out: *bool) Status {
+    out.* = false;
+    const d = data orelse return .invalid_argument;
+    if (len == 0) return .invalid_argument;
+    const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
+    defer ctx.deinit();
+    const pw: ?[:0]const u8 = if (password) |p| std.mem.span(p) else null;
+    out.* = Document.needsRepairMemory(ctx, d[0..len], pw) catch return .open_failed;
+    return .ok;
+}
+
+pub export fn tpz_is_unrestricted(path: ?[*:0]const u8, password: ?[*:0]const u8, out: *bool) Status {
+    out.* = false;
+    const p = std.mem.span(path orelse return .invalid_argument);
+    const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
+    defer ctx.deinit();
+    const pw: ?[:0]const u8 = if (password) |s| std.mem.span(s) else null;
+    out.* = Document.isUnrestrictedFile(ctx, p, pw) catch return .open_failed;
+    return .ok;
+}
+
+pub export fn tpz_is_unrestricted_memory(data: ?[*]const u8, len: usize, password: ?[*:0]const u8, out: *bool) Status {
+    out.* = false;
+    const d = data orelse return .invalid_argument;
+    if (len == 0) return .invalid_argument;
+    const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
+    defer ctx.deinit();
+    const pw: ?[:0]const u8 = if (password) |s| std.mem.span(s) else null;
+    out.* = Document.isUnrestrictedMemory(ctx, d[0..len], pw) catch return .open_failed;
+    return .ok;
+}
+
+pub const RewriteExOptions = extern struct {
+    base: RewriteOptions = .{},
+    bates_start: i64 = 1,
+    mark_text: ?[*:0]const u8 = null,
+    garbage: i32 = 3,
+    image_dpi: i32 = 0,
+    jpeg_quality: i32 = 0,
+    mark_size: f32 = 72,
+    mark_rgb: [3]f32 = .{ 0.5, 0.5, 0.5 },
+    mark_opacity: f32 = 0.3,
+    mark_placement: i32 = 0,
+    mark_margin: f32 = 36,
+    mark_at_x: f32 = 0.5,
+    mark_at_y: f32 = 0.5,
+    bates_digits: i32 = 6,
+    n_up_per_sheet: i32 = 2,
+    n_up_sheet_w: f32 = 0,
+    n_up_sheet_h: f32 = 0,
+    n_up_margin: f32 = 0,
+    cut_cols: i32 = 0,
+    cut_rows: i32 = 0,
+    cut_overlap: f32 = 0,
+    poster_sheet_w: f32 = 595.28,
+    poster_sheet_h: f32 = 841.89,
+    poster_scale: f32 = 2,
+    poster_fit_axis: i32 = 0,
+    poster_fit_count: i32 = 0,
+    poster_margin: f32 = 28.35,
+    poster_overlap: f32 = 28.35,
+    has_custom_compress: bool = false,
+    object_streams: bool = true,
+    max_effort: bool = false,
+    clean_content: bool = false,
+    sanitize: bool = false,
+    subset_fonts: bool = false,
+    grayscale: bool = false,
+    has_mark: bool = false,
+    is_bates: bool = false,
+    has_n_up: bool = false,
+    n_up_borders: bool = false,
+    has_cut: bool = false,
+    cut_rtl: bool = false,
+    has_poster: bool = false,
+    poster_marks: bool = true,
+};
+
+comptime {
+    if (@sizeOf(usize) == 4) {
+        std.debug.assert(@offsetOf(RewriteExOptions, "bates_start") == 24);
+        std.debug.assert(@offsetOf(RewriteExOptions, "mark_text") == 32);
+        std.debug.assert(@offsetOf(RewriteExOptions, "has_custom_compress") == 144);
+        std.debug.assert(@offsetOf(RewriteExOptions, "poster_marks") == 158);
+        std.debug.assert(@sizeOf(RewriteExOptions) == 160);
+    }
+}
+
+fn rewriteExOptions(o: RewriteExOptions) ?Document.Files.RewriteOptions {
+    var opts = rewriteOptions(o.base) orelse return null;
+    if (o.has_custom_compress) {
+        if (o.garbage < 0 or o.garbage > 4) return null;
+        if (o.image_dpi < 0 or o.jpeg_quality < 0 or o.jpeg_quality > 100) return null;
+        opts.compress = .{
+            .garbage = @intCast(o.garbage),
+            .object_streams = o.object_streams,
+            .max_effort = o.max_effort,
+            .clean_content = o.clean_content,
+            .sanitize = o.sanitize,
+            .subset_fonts = o.subset_fonts,
+            .image_dpi = if (o.image_dpi > 0) @intCast(@min(o.image_dpi, 65535)) else null,
+            .jpeg_quality = if (o.jpeg_quality > 0) @intCast(o.jpeg_quality) else null,
+            .grayscale = o.grayscale,
+        };
+    }
+    if (o.has_mark) {
+        const placement: Document.Placement = switch (o.mark_placement) {
+            0 => .diagonal,
+            1 => .center,
+            2 => .top_left,
+            3 => .top_center,
+            4 => .top_right,
+            5 => .bottom_left,
+            6 => .bottom_center,
+            7 => .bottom_right,
+            8 => .custom,
+            else => return null,
+        };
+        if (!(o.mark_size > 0) or !(o.mark_opacity > 0 and o.mark_opacity <= 1.0)) return null;
+        var marks: Document.Files.Marks = .{
+            .mark = .{
+                .size = o.mark_size,
+                .rgb = o.mark_rgb,
+                .opacity = o.mark_opacity,
+                .place = placement,
+                .margin = @max(0, o.mark_margin),
+                .at = .{ o.mark_at_x, o.mark_at_y },
+            },
+            .bates = if (o.is_bates) .{
+                .start = if (o.bates_start >= 0) @intCast(o.bates_start) else 0,
+                .digits = @intCast(std.math.clamp(o.bates_digits, 1, 12)),
+            } else null,
+        };
+        marks.setText(if (o.mark_text) |t| std.mem.span(t) else "");
+        opts.marks = marks;
+    }
+    if (o.has_cut) {
+        if (o.cut_cols < 0 or o.cut_rows < 0 or o.cut_overlap < 0) return null;
+        const grid: ?[2]u8 = if (o.cut_cols > 0 and o.cut_rows > 0)
+            .{ @intCast(@min(o.cut_cols, 16)), @intCast(@min(o.cut_rows, 16)) }
+        else
+            null;
+        opts.cut = .{ .grid = grid, .overlap = o.cut_overlap, .rtl = o.cut_rtl };
+    }
+    if (o.has_n_up and o.has_poster) return null;
+    if (o.has_n_up) {
+        const n = o.n_up_per_sheet;
+        if (n != 2 and n != 4 and n != 6 and n != 9 and n != 16) return null;
+        if (o.n_up_margin < 0) return null;
+        const sheet: ?[2]f32 = if (o.n_up_sheet_w > 0 and o.n_up_sheet_h > 0) .{ o.n_up_sheet_w, o.n_up_sheet_h } else null;
+        opts.impose = .{ .n_up = .{ .per_sheet = @intCast(n), .sheet = sheet, .margin = o.n_up_margin, .borders = o.n_up_borders } };
+    } else if (o.has_poster) {
+        if (!(o.poster_sheet_w > 0 and o.poster_sheet_h > 0)) return null;
+        const fit: ?Document.Files.Poster.Fit = switch (o.poster_fit_axis) {
+            0 => null,
+            1 => .{ .across = @intCast(std.math.clamp(o.poster_fit_count, 1, 20)) },
+            2 => .{ .down = @intCast(std.math.clamp(o.poster_fit_count, 1, 20)) },
+            else => return null,
+        };
+        if (fit == null and !(o.poster_scale > 0)) return null;
+        opts.impose = .{ .poster = .{
+            .sheet = .{ o.poster_sheet_w, o.poster_sheet_h },
+            .scale = if (o.poster_scale > 0) o.poster_scale else 2,
+            .fit = fit,
+            .margin = @max(0, o.poster_margin),
+            .overlap = @max(0, o.poster_overlap),
+            .marks = o.poster_marks,
+        } };
+    }
+    return opts;
+}
+
+pub export fn tpz_rewrite_ex(src: [*:0]const u8, password: ?[*:0]const u8, dst: [*:0]const u8, options: ?*const RewriteExOptions, err: ?[*]u8, err_len: usize) Status {
+    const buf = errBuf(err, err_len);
+    const opts = rewriteExOptions(if (options) |o| o.* else .{}) orelse return .invalid_argument;
+    const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
+    defer ctx.deinit();
+    const pw: ?[:0]const u8 = if (password) |p| std.mem.span(p) else null;
+    Document.Files.rewrite(io(), ctx, std.mem.span(src), std.mem.span(dst), pw, opts) catch |e| return rewriteFailed(ctx, e, buf);
+    return .ok;
+}
+
+pub export fn tpz_rewrite_ex_memory(
+    data: ?[*]const u8,
+    len: usize,
+    password: ?[*:0]const u8,
+    options: ?*const RewriteExOptions,
+    out: *?[*]u8,
+    out_len: *usize,
+    err: ?[*]u8,
+    err_len: usize,
+) Status {
+    out.* = null;
+    out_len.* = 0;
+    const buf = errBuf(err, err_len);
+    const d = data orelse return .invalid_argument;
+    const opts = rewriteExOptions(if (options) |o| o.* else .{}) orelse return .invalid_argument;
+    const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
+    defer ctx.deinit();
+    const pw: ?[:0]const u8 = if (password) |p| std.mem.span(p) else null;
+    const bytes = Document.Files.rewriteMemory(ctx, d[0..len], pw, opts) catch |e| return rewriteFailed(ctx, e, buf);
+    out.* = bytes.ptr;
+    out_len.* = bytes.len;
+    return .ok;
+}
+
+pub export fn tpz_merge(paths: ?[*]const [*:0]const u8, passwords: ?[*]const ?[*:0]const u8, count: i32, dst: ?[*:0]const u8, err: ?[*]u8, err_len: usize) Status {
+    const buf = errBuf(err, err_len);
+    if (count <= 0) return .invalid_argument;
+    const n: usize = @intCast(count);
+    const ps = (paths orelse return .invalid_argument)[0..n];
+    const d = std.mem.span(dst orelse return .invalid_argument);
+    const sources = allocator.alloc(Document.Files.Source, n) catch return .out_of_memory;
+    defer allocator.free(sources);
+    for (ps, sources, 0..) |path, *src, idx| {
+        const pw: ?[:0]const u8 = if (passwords) |pws| (if (pws[idx]) |pwz| std.mem.span(pwz) else null) else null;
+        src.* = .{ .path = std.mem.span(path), .password = pw };
+    }
+    const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
+    defer ctx.deinit();
+    Document.Files.merge(io(), ctx, sources, d) catch {
+        if (buf.len > 0) Document.copyZ(buf, mupdf.caughtMessage(ctx));
+        return .save_failed;
+    };
+    return .ok;
+}
+
+pub export fn tpz_merge_memory(
+    datas: ?[*]const [*]const u8,
+    lens: ?[*]const usize,
+    passwords: ?[*]const ?[*:0]const u8,
+    count: i32,
+    out: *?[*]u8,
+    out_len: *usize,
+    err: ?[*]u8,
+    err_len: usize,
+) Status {
+    out.* = null;
+    out_len.* = 0;
+    const buf = errBuf(err, err_len);
+    if (count <= 0) return .invalid_argument;
+    const n: usize = @intCast(count);
+    const ds = (datas orelse return .invalid_argument)[0..n];
+    const ls = (lens orelse return .invalid_argument)[0..n];
+    const sources = allocator.alloc(Document.Files.MemorySource, n) catch return .out_of_memory;
+    defer allocator.free(sources);
+    for (ds, ls, sources, 0..) |ptr, length, *src, idx| {
+        const pw: ?[:0]const u8 = if (passwords) |pws| (if (pws[idx]) |pwz| std.mem.span(pwz) else null) else null;
+        src.* = .{ .bytes = ptr[0..length], .password = pw };
+    }
+    const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
+    defer ctx.deinit();
+    const bytes = Document.Files.mergeMemory(ctx, sources) catch {
+        if (buf.len > 0) Document.copyZ(buf, mupdf.caughtMessage(ctx));
+        return .save_failed;
+    };
+    out.* = bytes.ptr;
+    out_len.* = bytes.len;
+    return .ok;
+}
+
+pub export fn tpz_split_pages(src: ?[*:0]const u8, password: ?[*:0]const u8, pages: ?[*]const i32, count: i32, dst: ?[*:0]const u8, err: ?[*]u8, err_len: usize) Status {
+    const buf = errBuf(err, err_len);
+    const s = std.mem.span(src orelse return .invalid_argument);
+    const d = std.mem.span(dst orelse return .invalid_argument);
+    if (count <= 0) return .invalid_argument;
+    const n: usize = @intCast(count);
+    const given = (pages orelse return .invalid_argument)[0..n];
+    const idx = allocator.alloc(usize, n) catch return .out_of_memory;
+    defer allocator.free(idx);
+    for (given, idx) |p, *to| {
+        if (p < 0) return .out_of_range;
+        to.* = @intCast(p);
+    }
+    const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
+    defer ctx.deinit();
+    const pw: ?[:0]const u8 = if (password) |p| std.mem.span(p) else null;
+    Document.Files.extractPages(allocator, io(), ctx, s, pw, idx, d) catch {
+        if (buf.len > 0) Document.copyZ(buf, mupdf.caughtMessage(ctx));
+        return .save_failed;
+    };
+    return .ok;
+}
+
+pub export fn tpz_split_pages_memory(
+    data: ?[*]const u8,
+    len: usize,
+    password: ?[*:0]const u8,
+    pages: ?[*]const i32,
+    count: i32,
+    out: *?[*]u8,
+    out_len: *usize,
+    err: ?[*]u8,
+    err_len: usize,
+) Status {
+    out.* = null;
+    out_len.* = 0;
+    const buf = errBuf(err, err_len);
+    const d = data orelse return .invalid_argument;
+    if (len == 0 or count <= 0) return .invalid_argument;
+    const n: usize = @intCast(count);
+    const given = (pages orelse return .invalid_argument)[0..n];
+    const idx = allocator.alloc(usize, n) catch return .out_of_memory;
+    defer allocator.free(idx);
+    for (given, idx) |p, *to| {
+        if (p < 0) return .out_of_range;
+        to.* = @intCast(p);
+    }
+    const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
+    defer ctx.deinit();
+    const pw: ?[:0]const u8 = if (password) |p| std.mem.span(p) else null;
+    const bytes = Document.Files.extractPagesMemory(allocator, ctx, d[0..len], pw, idx) catch {
+        if (buf.len > 0) Document.copyZ(buf, mupdf.caughtMessage(ctx));
+        return .save_failed;
+    };
+    out.* = bytes.ptr;
+    out_len.* = bytes.len;
+    return .ok;
+}
+
+pub export fn tpz_file_page_count(src: ?[*:0]const u8, password: ?[*:0]const u8, count: *i32, err: ?[*]u8, err_len: usize) Status {
+    count.* = 0;
+    const buf = errBuf(err, err_len);
+    const s = std.mem.span(src orelse return .invalid_argument);
+    const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
+    defer ctx.deinit();
+    const pw: ?[:0]const u8 = if (password) |p| std.mem.span(p) else null;
+    const n = Document.Files.pageCount(ctx, s, pw) catch {
+        if (buf.len > 0) Document.copyZ(buf, mupdf.caughtMessage(ctx));
+        return .open_failed;
+    };
+    count.* = @intCast(n);
+    return .ok;
+}
+
+pub export fn tpz_memory_page_count(data: ?[*]const u8, len: usize, password: ?[*:0]const u8, count: *i32, err: ?[*]u8, err_len: usize) Status {
+    count.* = 0;
+    const buf = errBuf(err, err_len);
+    const d = data orelse return .invalid_argument;
+    if (len == 0) return .invalid_argument;
+    const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
+    defer ctx.deinit();
+    const pw: ?[:0]const u8 = if (password) |p| std.mem.span(p) else null;
+    const n = Document.Files.pageCountMemory(ctx, d[0..len], pw) catch {
+        if (buf.len > 0) Document.copyZ(buf, mupdf.caughtMessage(ctx));
+        return .open_failed;
+    };
+    count.* = @intCast(n);
+    return .ok;
+}
+
+fn exportFormat(format: i32) ?Document.Files.Format {
+    return switch (format) {
+        0 => .pdf,
+        1 => .png,
+        2 => .svg,
+        3 => .cbz,
+        4 => .text,
+        5 => .html,
+        6 => .docx,
+        7 => .odt,
+        else => null,
+    };
+}
+
+pub export fn tpz_export(doc: *Document, format: i32, pages: ?[*]const i32, count: i32, dpi: i32, dst: ?[*:0]const u8) Status {
+    const fmt = exportFormat(format) orelse return .invalid_argument;
+    const d = std.mem.span(dst orelse return .invalid_argument);
+    const list = allOrGivenPages(doc, pages, count) catch |e| return status(e);
+    defer allocator.free(list);
+    if (list.len == 0) return .invalid_argument;
+    const res: u16 = if (dpi > 0) @intCast(std.math.clamp(dpi, 36, 1200)) else 150;
+    doc.exportToFile(list, d, .{ .format = fmt, .dpi = res }) catch |e| return failed(e, .save_failed);
+    return .ok;
+}
+
+pub export fn tpz_export_memory(doc: *Document, format: i32, pages: ?[*]const i32, count: i32, dpi: i32, out: *?[*]u8, out_len: *usize) Status {
+    out.* = null;
+    out_len.* = 0;
+    const fmt = exportFormat(format) orelse return .invalid_argument;
+    const list = allOrGivenPages(doc, pages, count) catch |e| return status(e);
+    defer allocator.free(list);
+    if (list.len == 0) return .invalid_argument;
+    if (fmt.perPage() and list.len != 1) return .invalid_argument;
+    const res: u16 = if (dpi > 0) @intCast(std.math.clamp(dpi, 36, 1200)) else 150;
+    const bytes = doc.exportToMemory(list, .{ .format = fmt, .dpi = res }) catch |e| return failed(e, .save_failed);
+    out.* = bytes.ptr;
+    out_len.* = bytes.len;
+    return .ok;
+}
+
+pub const CompareChange = extern struct {
+    kind: i32,
+    old_page: i32,
+    new_page: i32,
+    label: [*:0]const u8,
+    y: f32,
+};
+
+pub const CompareResult = extern struct {
+    inserted: i32,
+    deleted: i32,
+    replaced: i32,
+    pages_added: i32,
+    pages_removed: i32,
+    changes: ?[*]const CompareChange,
+    change_count: i32,
+};
+
+fn compareErr(e: Document.Files.CompareError, ctx: *mupdf.Ctx, buf: []u8) Status {
+    const msg: []const u8 = switch (e) {
+        error.NoText => "One of the PDFs has no text to compare",
+        error.TooDifferent => "The PDFs are too different to compare",
+        error.Canceled => "Comparison was canceled",
+        error.OutOfMemory => return .out_of_memory,
+        error.OpenFailed => blk: {
+            const m = mupdf.caughtMessage(ctx);
+            break :blk if (m.len > 0) m else "Could not open PDF for comparison";
+        },
+        else => blk: {
+            const m = mupdf.caughtMessage(ctx);
+            break :blk if (m.len > 0) m else "Comparison failed";
+        },
+    };
+    if (buf.len > 0) Document.copyZ(buf, msg);
+    return if (e == error.OpenFailed) .open_failed else .read_failed;
+}
+
+fn packComparison(comparison: *const Document.Files.Comparison, out: *?*CompareResult) Status {
+    const n = comparison.count();
+    const labels = allocator.alloc([:0]u8, n) catch return .out_of_memory;
+    var made: usize = 0;
+    defer {
+        for (labels[0..made]) |l| allocator.free(l);
+        allocator.free(labels);
+    }
+    var strings: usize = 0;
+    for (0..n) |i| {
+        labels[i] = comparison.label(allocator, .{}, i) catch return .out_of_memory;
+        made += 1;
+        strings += labels[i].len + 1;
+    }
+    var block = Block(CompareResult).alloc(1, n * @sizeOf(CompareChange) + strings) orelse return .out_of_memory;
+    const change_slice: []CompareChange = if (n > 0) block.take(CompareChange, n) else &.{};
+    for (0..n) |i| {
+        const old_spot = comparison.spot(.old, i);
+        const new_spot = comparison.spot(.new, i);
+        change_slice[i] = .{
+            .kind = switch (comparison.kind(i)) {
+                .insert => 0,
+                .delete => 1,
+                .replace => 2,
+            },
+            .old_page = if (old_spot) |s| @intCast(s.page) else -1,
+            .new_page = if (new_spot) |s| @intCast(s.page) else -1,
+            .label = block.string(labels[i]),
+            .y = if (new_spot) |s| s.y else if (old_spot) |s| s.y else 0,
+        };
+    }
+    const sum = comparison.summary();
+    block.items[0] = .{
+        .inserted = @intCast(sum.inserted),
+        .deleted = @intCast(sum.deleted),
+        .replaced = @intCast(sum.replaced),
+        .pages_added = @intCast(sum.pages_added),
+        .pages_removed = @intCast(sum.pages_removed),
+        .changes = if (change_slice.len > 0) change_slice.ptr else null,
+        .change_count = @intCast(n),
+    };
+    out.* = &block.items[0];
+    return .ok;
+}
+
+pub export fn tpz_compare_analyze(
+    old_path: ?[*:0]const u8,
+    old_password: ?[*:0]const u8,
+    new_path: ?[*:0]const u8,
+    new_password: ?[*:0]const u8,
+    out: *?*CompareResult,
+    err: ?[*]u8,
+    err_len: usize,
+) Status {
+    out.* = null;
+    const buf = errBuf(err, err_len);
+    const old_s: Document.Files.Source = .{
+        .path = std.mem.span(old_path orelse return .invalid_argument),
+        .password = if (old_password) |p| std.mem.span(p) else null,
+    };
+    const new_s: Document.Files.Source = .{
+        .path = std.mem.span(new_path orelse return .invalid_argument),
+        .password = if (new_password) |p| std.mem.span(p) else null,
+    };
+    const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
+    defer ctx.deinit();
+    var comparison = Document.Files.analyze(allocator, io(), ctx, old_s, new_s, null) catch |e| return compareErr(e, ctx, buf);
+    defer comparison.deinit();
+    return packComparison(&comparison, out);
+}
+
+pub export fn tpz_compare_analyze_memory(
+    old_data: ?[*]const u8,
+    old_len: usize,
+    old_password: ?[*:0]const u8,
+    new_data: ?[*]const u8,
+    new_len: usize,
+    new_password: ?[*:0]const u8,
+    out: *?*CompareResult,
+    err: ?[*]u8,
+    err_len: usize,
+) Status {
+    out.* = null;
+    const buf = errBuf(err, err_len);
+    const od = old_data orelse return .invalid_argument;
+    const nd = new_data orelse return .invalid_argument;
+    if (old_len == 0 or new_len == 0) return .invalid_argument;
+    const old_s: Document.Files.MemorySource = .{
+        .bytes = od[0..old_len],
+        .password = if (old_password) |p| std.mem.span(p) else null,
+    };
+    const new_s: Document.Files.MemorySource = .{
+        .bytes = nd[0..new_len],
+        .password = if (new_password) |p| std.mem.span(p) else null,
+    };
+    const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
+    defer ctx.deinit();
+    var comparison = Document.Files.analyzeMemory(allocator, io(), ctx, old_s, new_s, null) catch |e| return compareErr(e, ctx, buf);
+    defer comparison.deinit();
+    return packComparison(&comparison, out);
+}
+
+pub export fn tpz_compare_report(
+    old_path: ?[*:0]const u8,
+    old_password: ?[*:0]const u8,
+    new_path: ?[*:0]const u8,
+    new_password: ?[*:0]const u8,
+    dst: ?[*:0]const u8,
+    err: ?[*]u8,
+    err_len: usize,
+) Status {
+    const buf = errBuf(err, err_len);
+    const old_s: Document.Files.Source = .{
+        .path = std.mem.span(old_path orelse return .invalid_argument),
+        .password = if (old_password) |p| std.mem.span(p) else null,
+    };
+    const new_s: Document.Files.Source = .{
+        .path = std.mem.span(new_path orelse return .invalid_argument),
+        .password = if (new_password) |p| std.mem.span(p) else null,
+    };
+    const d = std.mem.span(dst orelse return .invalid_argument);
+    const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
+    defer ctx.deinit();
+    const summary = Document.Files.compare(io(), ctx, old_s, new_s, d, .{}, null) catch |e| return compareErr(e, ctx, buf);
+    if (summary.identical()) {
+        if (buf.len > 0) Document.copyZ(buf, "The documents have identical text");
+        return .invalid_argument;
+    }
+    return .ok;
+}
+
+pub export fn tpz_compare_report_memory(
+    old_data: ?[*]const u8,
+    old_len: usize,
+    old_password: ?[*:0]const u8,
+    old_name: ?[*:0]const u8,
+    new_data: ?[*]const u8,
+    new_len: usize,
+    new_password: ?[*:0]const u8,
+    new_name: ?[*:0]const u8,
+    out: *?[*]u8,
+    out_len: *usize,
+    err: ?[*]u8,
+    err_len: usize,
+) Status {
+    out.* = null;
+    out_len.* = 0;
+    const buf = errBuf(err, err_len);
+    const od = old_data orelse return .invalid_argument;
+    const nd = new_data orelse return .invalid_argument;
+    if (old_len == 0 or new_len == 0) return .invalid_argument;
+    const old_s: Document.Files.MemorySource = .{
+        .bytes = od[0..old_len],
+        .password = if (old_password) |p| std.mem.span(p) else null,
+    };
+    const new_s: Document.Files.MemorySource = .{
+        .bytes = nd[0..new_len],
+        .password = if (new_password) |p| std.mem.span(p) else null,
+    };
+    const oname: []const u8 = if (old_name) |n| std.mem.span(n) else "old.pdf";
+    const nname: []const u8 = if (new_name) |n| std.mem.span(n) else "new.pdf";
+    const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
+    defer ctx.deinit();
+    const rep = Document.Files.compareMemory(io(), ctx, old_s, oname, new_s, nname, .{}, null) catch |e| return compareErr(e, ctx, buf);
+    const bytes = rep.bytes orelse {
+        if (buf.len > 0) Document.copyZ(buf, "The documents have identical text");
+        return .invalid_argument;
+    };
+    out.* = bytes.ptr;
+    out_len.* = bytes.len;
+    return .ok;
 }
 
 test "C API opens, measures, renders and saves a PDF" {
@@ -2266,4 +3728,393 @@ test "C API crops pages in from the edges and back, writes metadata, and lists n
     var n: i32 = -1;
     try std.testing.expectEqual(Status.ok, tpz_layers(d, &layers, &n));
     try std.testing.expectEqual(@as(i32, 0), n);
+}
+
+test "C API capabilities, metadata dates, blank page, numbering, polygon, caret, overlay, copy/paste, links" {
+    const tests = @import("core").testing;
+    const path = tests.tmpPath("trapezist_capi_m1_annots.pdf");
+    try tests.writeBlankPdf(std.testing.io, path, 2);
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, path) catch {};
+
+    try std.testing.expect(std.mem.span(tpz_version()).len > 0);
+    _ = tpz_ocr_available();
+    _ = tpz_signing_available();
+    _ = tpz_recolor_available();
+    var langs: ?[*][*:0]const u8 = null;
+    var lang_count: i32 = -1;
+    try std.testing.expectEqual(Status.ok, tpz_ocr_languages(&langs, &lang_count));
+    tpz_free(@ptrCast(langs));
+
+    var doc: ?*Document = null;
+    try std.testing.expectEqual(Status.ok, tpz_open(path.ptr, null, &doc, null, 0));
+    defer tpz_close(doc);
+    const d = doc.?;
+
+    try std.testing.expect(!tpz_needs_repair(d));
+    var unres: bool = false;
+    try std.testing.expectEqual(Status.ok, tpz_is_unrestricted(path.ptr, null, &unres));
+    try std.testing.expect(unres);
+
+    // Metadata date set and clear
+    try std.testing.expectEqual(Status.ok, tpz_set_metadata_date(d, "info:CreationDate", false, 1704164645));
+    var secs: i64 = 0;
+    try std.testing.expect(tpz_metadata_date(d, "info:CreationDate", &secs));
+    try std.testing.expectEqual(@as(i64, 1704164645), secs);
+    try std.testing.expectEqual(Status.ok, tpz_set_metadata_date(d, "info:CreationDate", true, 0));
+    try std.testing.expect(!tpz_metadata_date(d, "info:CreationDate", &secs));
+
+    // Insert blank page
+    try std.testing.expectEqual(Status.ok, tpz_insert_blank_page(d, 1, 595, 842));
+    try std.testing.expectEqual(@as(i32, 3), tpz_page_count(d));
+
+    // Page numbering + remove range
+    try std.testing.expectEqual(Status.ok, tpz_set_page_numbering(d, 0, 2, "P-", 1)); // roman_lower
+    try std.testing.expectEqual(Status.ok, tpz_set_page_numbering(d, 1, 0, "", 1)); // decimal from page 1
+    var num: ?*PageNumbering = null;
+    try std.testing.expectEqual(Status.ok, tpz_page_numbering(d, 1, &num));
+    try std.testing.expect(num != null);
+    try std.testing.expectEqual(@as(i32, 1), num.?.first_page);
+    try std.testing.expectEqual(@as(i32, 0), num.?.style);
+    tpz_free(num);
+    try std.testing.expectEqual(Status.ok, tpz_remove_page_numbering(d, 1));
+    try std.testing.expectEqual(Status.ok, tpz_page_numbering(d, 1, &num));
+    try std.testing.expect(num != null);
+    try std.testing.expectEqual(@as(i32, 0), num.?.first_page);
+    try std.testing.expectEqual(@as(i32, 2), num.?.style);
+    try std.testing.expectEqualStrings("P-", std.mem.span(num.?.prefix));
+    tpz_free(num);
+
+    // Polygon & Caret
+    const blue = [3]f32{ 0, 0, 1 };
+    const pts = [_]f32{ 10, 10, 100, 10, 55, 90 };
+    var poly_id: i32 = 0;
+    try std.testing.expectEqual(Status.ok, tpz_add_polygon(d, 0, &pts, 3, &blue, 2.0, &poly_id));
+    try std.testing.expect(poly_id > 0);
+    var caret_id: i32 = 0;
+    try std.testing.expectEqual(Status.ok, tpz_add_caret(d, 0, 50, 50, 62, 62, &blue, "insert here", &caret_id));
+    try std.testing.expect(caret_id > 0);
+
+    // Stamp & replace stamp image
+    const png = [_]u8{
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+        0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0,
+        0x1F, 0x00, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99, 0x3D, 0x1D, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+        0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    };
+    var stamp_id: i32 = 0;
+    try std.testing.expectEqual(Status.ok, tpz_add_image_stamp_memory(d, 0, &png, png.len, 20, 200, 60, 60, &stamp_id));
+    try std.testing.expectEqual(Status.ok, tpz_set_stamp_image_memory(d, 0, stamp_id, &png, png.len));
+
+    // Redaction ex + overlay text & repeat
+    const rbox = [_]Rect{.{ .x0 = 10, .y0 = 100, .x1 = 120, .y1 = 140 }};
+    var red_id: i32 = 0;
+    try std.testing.expectEqual(Status.ok, tpz_add_redaction_ex(d, 0, &rbox, 1, null, "SECRET", true, &red_id));
+    try std.testing.expect(tpz_overlay_repeats(d, 0, red_id));
+    var ov: ?[*:0]u8 = null;
+    try std.testing.expectEqual(Status.ok, tpz_overlay_text(d, 0, red_id, &ov));
+    try std.testing.expectEqualStrings("SECRET", std.mem.span(ov.?));
+    tpz_free(ov);
+    try std.testing.expectEqual(Status.ok, tpz_set_overlay_text(d, 0, red_id, "TOP"));
+    try std.testing.expectEqual(Status.ok, tpz_set_overlay_repeat(d, 0, red_id, false));
+    try std.testing.expect(!tpz_overlay_repeats(d, 0, red_id));
+
+    // Copy & paste annotation
+    var clip: ?[*]u8 = null;
+    var clip_len: usize = 0;
+    try std.testing.expectEqual(Status.ok, tpz_copy_annot(d, 0, caret_id, &clip, &clip_len));
+    defer tpz_free(clip);
+    try std.testing.expect(clip_len > 0);
+    var pasted_id: i32 = 0;
+    try std.testing.expectEqual(Status.ok, tpz_paste_annot(d, 1, clip, clip_len, true, 100, 100, &pasted_id));
+    try std.testing.expect(pasted_id > 0);
+
+    // Add link
+    try std.testing.expectEqual(Status.ok, tpz_add_links(d, 0, &rbox, 1, "https://trapezist.app"));
+    var links: ?[*]Link = null;
+    var link_n: i32 = 0;
+    try std.testing.expectEqual(Status.ok, tpz_page_links(d, 0, &links, &link_n));
+    defer tpz_free(links);
+    try std.testing.expectEqual(@as(i32, 1), link_n);
+    try std.testing.expectEqualStrings("https://trapezist.app", std.mem.span(links.?[0].uri.?));
+
+    // Render area PNG
+    var area_png: ?[*]u8 = null;
+    var area_len: usize = 0;
+    try std.testing.expectEqual(Status.ok, tpz_render_area_png(d, 0, 0, 0, 100, 100, 1.0, &area_png, &area_len));
+    defer tpz_free(area_png);
+    try std.testing.expect(area_len > 8);
+    try std.testing.expectEqualSlices(u8, "\x89PNG\r\n\x1a\n", area_png.?[0..8]);
+}
+
+test "C API form fields, choice options, form data FDF/XFDF, fonts, attachments, signatures, OCR removal" {
+    const tests = @import("core").testing;
+    const path = tests.tmpPath("trapezist_capi_m1_forms.pdf");
+    try tests.writeBlankPdf(std.testing.io, path, 1);
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, path) catch {};
+
+    var doc: ?*Document = null;
+    try std.testing.expectEqual(Status.ok, tpz_open(path.ptr, null, &doc, null, 0));
+    defer tpz_close(doc);
+    const d = doc.?;
+
+    try std.testing.expect(!tpz_has_form_fields(d));
+    var text_id: i32 = 0;
+    var drop_id: i32 = 0;
+    var sig_id: i32 = 0;
+    try std.testing.expectEqual(Status.ok, tpz_add_field(d, 0, 0, 50, 50, 200, 75, 0, &text_id));
+    try std.testing.expectEqual(Status.ok, tpz_add_field(d, 0, 3, 50, 100, 200, 125, 0, &drop_id));
+    try std.testing.expectEqual(Status.ok, tpz_add_field(d, 0, 4, 50, 150, 200, 200, 0, &sig_id));
+    try std.testing.expect(tpz_has_form_fields(d));
+
+    // Verify widget type enum mapping (5 = CHOICE, 6 = SIGNATURE)
+    var annots: ?[*]Annot = null;
+    var annot_n: i32 = 0;
+    try std.testing.expectEqual(Status.ok, tpz_page_annots(d, 0, &annots, &annot_n));
+    defer tpz_free(annots);
+    var saw_choice = false;
+    var saw_sig = false;
+    for (annots.?[0..@intCast(annot_n)]) |a| {
+        if (a.id == drop_id) saw_choice = (a.widget == 5);
+        if (a.id == sig_id) saw_sig = (a.widget == 6);
+    }
+    try std.testing.expect(saw_choice);
+    try std.testing.expect(saw_sig);
+
+    // Edit field props + choice options
+    const opts = [_]ChoiceOption{
+        .{ .label = "One", .export_value = "1" },
+        .{ .label = "Two", .export_value = "2" },
+    };
+    const new_props: FieldProps = .{
+        .name = "Pick",
+        .tooltip = "Choose one",
+        .value = "",
+        .options = &opts,
+        .option_count = 2,
+        .read_only = false,
+        .required = true,
+        .multiline = false,
+    };
+    try std.testing.expectEqual(Status.ok, tpz_set_field_props(d, 0, drop_id, &new_props, true));
+    var read_props: ?*FieldProps = null;
+    try std.testing.expectEqual(Status.ok, tpz_field_props(d, 0, drop_id, &read_props));
+    defer tpz_free(read_props);
+    try std.testing.expectEqualStrings("Pick", std.mem.span(read_props.?.name));
+    try std.testing.expect(read_props.?.required);
+    try std.testing.expectEqual(@as(i32, 2), read_props.?.option_count);
+    try std.testing.expectEqual(Status.ok, tpz_set_choice_value(d, 0, drop_id, "2"));
+    try std.testing.expectEqual(Status.ok, tpz_set_text_widget_value(d, 0, text_id, "Alice"));
+
+    // Form data FDF & XFDF export and import
+    var xfdf: ?[*]u8 = null;
+    var xfdf_len: usize = 0;
+    try std.testing.expectEqual(Status.ok, tpz_export_form_data(d, 1, "test.pdf", &xfdf, &xfdf_len));
+    defer tpz_free(xfdf);
+    try std.testing.expect(std.mem.find(u8, xfdf.?[0..xfdf_len], "Alice") != null);
+
+    var fdf: ?[*]u8 = null;
+    var fdf_len: usize = 0;
+    try std.testing.expectEqual(Status.ok, tpz_export_form_data(d, 0, "test.pdf", &fdf, &fdf_len));
+    defer tpz_free(fdf);
+    try std.testing.expect(std.mem.startsWith(u8, fdf.?[0..fdf_len], "%FDF-"));
+
+    try std.testing.expectEqual(Status.ok, tpz_set_text_widget_value(d, 0, text_id, "Bob"));
+    var filled: i32 = 0;
+    try std.testing.expectEqual(Status.ok, tpz_import_form_data(d, xfdf, xfdf_len, &filled));
+    try std.testing.expect(filled >= 1);
+
+    // Attachments (document-level & page-level icon)
+    const payload = "hello attachment";
+    try std.testing.expectEqual(Status.ok, tpz_add_attachment(d, "readme.txt", payload.ptr, payload.len));
+    var icon_id: i32 = 0;
+    try std.testing.expectEqual(Status.ok, tpz_add_attachment_icon(d, 0, 300, 300, "pin.txt", payload.ptr, payload.len, &icon_id));
+    try std.testing.expect(icon_id > 0);
+    var atts: ?[*]Attachment = null;
+    var att_n: i32 = 0;
+    try std.testing.expectEqual(Status.ok, tpz_attachments(d, &atts, &att_n));
+    defer tpz_free(atts);
+    try std.testing.expectEqual(@as(i32, 2), att_n);
+    var att_bytes: ?[*]u8 = null;
+    var att_len: usize = 0;
+    try std.testing.expectEqual(Status.ok, tpz_attachment_data(d, -1, 0, &att_bytes, &att_len));
+    defer tpz_free(att_bytes);
+    try std.testing.expectEqualStrings(payload, att_bytes.?[0..att_len]);
+    try std.testing.expectEqual(Status.ok, tpz_remove_attachment(d, -1, 0));
+
+    // Fonts & signatures & OCR text removal
+    var fonts: ?[*]FontInfo = null;
+    var font_n: i32 = 0;
+    try std.testing.expectEqual(Status.ok, tpz_fonts(d, &fonts, &font_n));
+    tpz_free(fonts);
+    var sigs: ?[*]Signature = null;
+    var sig_n: i32 = -1;
+    try std.testing.expectEqual(Status.ok, tpz_signatures(d, &sigs, &sig_n));
+    try std.testing.expectEqual(@as(i32, 0), sig_n);
+    tpz_free(sigs);
+    try std.testing.expect(!tpz_has_recognized_text(d));
+    var removed: i32 = -1;
+    try std.testing.expectEqual(Status.ok, tpz_remove_recognized_text(d, null, 0, &removed));
+    try std.testing.expectEqual(@as(i32, 0), removed);
+}
+
+test "C API rewrite_ex, merge, split, export, compare, text edit" {
+    const tests = @import("core").testing;
+    const p1 = tests.tmpPath("trapezist_capi_m1_v1.pdf");
+    const p2 = tests.tmpPath("trapezist_capi_m1_v2.pdf");
+    const merged_path = tests.tmpPath("trapezist_capi_m1_merged.pdf");
+    const split_path = tests.tmpPath("trapezist_capi_m1_split.pdf");
+    const report_path = tests.tmpPath("trapezist_capi_m1_report.pdf");
+    const rw_path = tests.tmpPath("trapezist_capi_m1_rw.pdf");
+    const txt_path = tests.tmpPath("trapezist_capi_m1_export.txt");
+    defer for ([_][:0]const u8{ p1, p2, merged_path, split_path, report_path, rw_path, txt_path }) |p| {
+        std.Io.Dir.deleteFileAbsolute(std.testing.io, p) catch {};
+    };
+
+    const t1 = "BT /F1 14 Tf 72 700 Td (Hello original world) Tj ET";
+    const t2 = "BT /F1 14 Tf 72 700 Td (Hello revised world) Tj ET";
+    inline for (.{ .{ p1, t1 }, .{ p2, t2 } }) |pair| {
+        try tests.writePdf(std.testing.io, pair[0], &.{
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [ 3 0 R 4 0 R ] /Count 2 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 6 0 R >> >> /Contents 5 0 R >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 6 0 R >> >> /Contents 5 0 R >>",
+            std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ pair[1].len, pair[1] }),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        });
+    }
+
+    const b1 = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, p1, std.testing.allocator, .unlimited);
+    defer std.testing.allocator.free(b1);
+    const b2 = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, p2, std.testing.allocator, .unlimited);
+    defer std.testing.allocator.free(b2);
+
+    // Merge (file + memory)
+    var err: [256]u8 = undefined;
+    const paths = [_][*:0]const u8{ p1.ptr, p2.ptr };
+    try std.testing.expectEqual(Status.ok, tpz_merge(&paths, null, 2, merged_path.ptr, &err, err.len));
+    var pc: i32 = 0;
+    try std.testing.expectEqual(Status.ok, tpz_file_page_count(merged_path.ptr, null, &pc, &err, err.len));
+    try std.testing.expectEqual(@as(i32, 4), pc);
+
+    const datas = [_][*]const u8{ b1.ptr, b2.ptr };
+    const lens = [_]usize{ b1.len, b2.len };
+    var merged_mem: ?[*]u8 = null;
+    var merged_len: usize = 0;
+    try std.testing.expectEqual(Status.ok, tpz_merge_memory(&datas, &lens, null, 2, &merged_mem, &merged_len, &err, err.len));
+    defer tpz_free(merged_mem);
+    try std.testing.expectEqual(Status.ok, tpz_memory_page_count(merged_mem, merged_len, null, &pc, &err, err.len));
+    try std.testing.expectEqual(@as(i32, 4), pc);
+
+    // Split (file + memory)
+    const split_idx = [_]i32{ 0, 2 };
+    try std.testing.expectEqual(Status.ok, tpz_split_pages(merged_path.ptr, null, &split_idx, 2, split_path.ptr, &err, err.len));
+    try std.testing.expectEqual(Status.ok, tpz_file_page_count(split_path.ptr, null, &pc, &err, err.len));
+    try std.testing.expectEqual(@as(i32, 2), pc);
+    var split_mem: ?[*]u8 = null;
+    var split_len: usize = 0;
+    try std.testing.expectEqual(Status.ok, tpz_split_pages_memory(merged_mem, merged_len, null, &split_idx, 2, &split_mem, &split_len, &err, err.len));
+    defer tpz_free(split_mem);
+    try std.testing.expectEqual(Status.ok, tpz_memory_page_count(split_mem, split_len, null, &pc, &err, err.len));
+    try std.testing.expectEqual(@as(i32, 2), pc);
+
+    // RewriteEx: N-up (2-up turns 2 pages into 1), Cut (half turns 2 pages into 4), Poster, Watermark, Bates, Custom compress
+    var nup_out: ?[*]u8 = null;
+    var nup_len: usize = 0;
+    const nup_opts: RewriteExOptions = .{ .has_n_up = true, .n_up_per_sheet = 2, .n_up_borders = true };
+    try std.testing.expectEqual(Status.ok, tpz_rewrite_ex_memory(b1.ptr, b1.len, null, &nup_opts, &nup_out, &nup_len, &err, err.len));
+    defer tpz_free(nup_out);
+    try std.testing.expectEqual(Status.ok, tpz_memory_page_count(nup_out, nup_len, null, &pc, &err, err.len));
+    try std.testing.expectEqual(@as(i32, 1), pc);
+
+    const cut_opts: RewriteExOptions = .{ .has_cut = true, .cut_cols = 2, .cut_rows = 2 };
+    try std.testing.expectEqual(Status.ok, tpz_rewrite_ex(p1.ptr, null, rw_path.ptr, &cut_opts, &err, err.len));
+    try std.testing.expectEqual(Status.ok, tpz_file_page_count(rw_path.ptr, null, &pc, &err, err.len));
+    try std.testing.expectEqual(@as(i32, 8), pc);
+
+    var poster_out: ?[*]u8 = null;
+    var poster_len: usize = 0;
+    const poster_opts: RewriteExOptions = .{ .has_poster = true, .poster_scale = 2.0, .poster_marks = true };
+    try std.testing.expectEqual(Status.ok, tpz_rewrite_ex_memory(b1.ptr, b1.len, null, &poster_opts, &poster_out, &poster_len, &err, err.len));
+    defer tpz_free(poster_out);
+    try std.testing.expectEqual(Status.ok, tpz_memory_page_count(poster_out, poster_len, null, &pc, &err, err.len));
+    try std.testing.expect(pc >= 4);
+
+    var mark_out: ?[*]u8 = null;
+    var mark_len: usize = 0;
+    const bates_opts: RewriteExOptions = .{
+        .has_mark = true,
+        .mark_text = "EX-",
+        .is_bates = true,
+        .bates_start = 1,
+        .bates_digits = 4,
+        .mark_placement = 7,
+        .mark_size = 12,
+        .mark_opacity = 0.8,
+        .has_custom_compress = true,
+        .garbage = 3,
+    };
+    try std.testing.expectEqual(Status.ok, tpz_rewrite_ex_memory(b1.ptr, b1.len, null, &bates_opts, &mark_out, &mark_len, &err, err.len));
+    defer tpz_free(mark_out);
+    try std.testing.expect(mark_len > 0);
+
+    // Compare analyze & report (file + memory)
+    var cmp: ?*CompareResult = null;
+    try std.testing.expectEqual(Status.ok, tpz_compare_analyze(p1.ptr, null, p2.ptr, null, &cmp, &err, err.len));
+    defer tpz_free(cmp);
+    try std.testing.expect(cmp.?.replaced >= 1);
+    try std.testing.expect(cmp.?.change_count >= 1);
+    try std.testing.expectEqual(Status.ok, tpz_compare_report(p1.ptr, null, p2.ptr, null, report_path.ptr, &err, err.len));
+
+    var cmp_mem: ?*CompareResult = null;
+    try std.testing.expectEqual(Status.ok, tpz_compare_analyze_memory(b1.ptr, b1.len, null, b2.ptr, b2.len, null, &cmp_mem, &err, err.len));
+    defer tpz_free(cmp_mem);
+    try std.testing.expectEqual(cmp.?.replaced, cmp_mem.?.replaced);
+
+    var rep_mem: ?[*]u8 = null;
+    var rep_len: usize = 0;
+    try std.testing.expectEqual(Status.ok, tpz_compare_report_memory(b1.ptr, b1.len, null, "v1.pdf", b2.ptr, b2.len, null, "v2.pdf", &rep_mem, &rep_len, &err, err.len));
+    defer tpz_free(rep_mem);
+    try std.testing.expect(rep_len > 0);
+
+    // Open doc: Export (text, html, png, svg) + Text block edit
+    var doc: ?*Document = null;
+    try std.testing.expectEqual(Status.ok, tpz_open(p1.ptr, null, &doc, null, 0));
+    defer tpz_close(doc);
+    const d = doc.?;
+
+    try std.testing.expectEqual(Status.ok, tpz_export(d, 4, null, 0, 150, txt_path.ptr));
+    var exp_txt: ?[*]u8 = null;
+    var exp_txt_len: usize = 0;
+    try std.testing.expectEqual(Status.ok, tpz_export_memory(d, 4, null, 0, 150, &exp_txt, &exp_txt_len));
+    defer tpz_free(exp_txt);
+    try std.testing.expect(std.mem.find(u8, exp_txt.?[0..exp_txt_len], "original") != null);
+
+    const p0 = [_]i32{0};
+    var exp_png: ?[*]u8 = null;
+    var exp_png_len: usize = 0;
+    try std.testing.expectEqual(Status.ok, tpz_export_memory(d, 1, &p0, 1, 72, &exp_png, &exp_png_len));
+    defer tpz_free(exp_png);
+    try std.testing.expectEqualSlices(u8, "\x89PNG\r\n\x1a\n", exp_png.?[0..8]);
+
+    var exp_svg: ?[*]u8 = null;
+    var exp_svg_len: usize = 0;
+    try std.testing.expectEqual(Status.ok, tpz_export_memory(d, 2, &p0, 1, 72, &exp_svg, &exp_svg_len));
+    defer tpz_free(exp_svg);
+    try std.testing.expect(std.mem.find(u8, exp_svg.?[0..exp_svg_len], "<svg") != null);
+
+    // Text block at & replace text
+    var tb: ?*TextBlock = null;
+    try std.testing.expectEqual(Status.ok, tpz_text_block_at(d, 0, 90, 88, &tb));
+    try std.testing.expect(tb != null);
+    try std.testing.expect(std.mem.find(u8, std.mem.span(tb.?.text), "original") != null);
+    const rem: Rect = .{ .x0 = tb.?.x0, .y0 = tb.?.y0, .x1 = tb.?.x1, .y1 = tb.?.y1 };
+    try std.testing.expectEqual(Status.ok, tpz_replace_text(d, 0, &rem, "Hello edited world", tb.?.origin_x, tb.?.origin_y, -1, 0, null, tb.?.recognized));
+    tpz_free(tb);
+
+    var matches: ?[*]SearchMatch = null;
+    var match_n: i32 = 0;
+    try std.testing.expectEqual(Status.ok, tpz_search_page(d, 0, "edited", 0, &matches, &match_n));
+    defer tpz_free(matches);
+    try std.testing.expectEqual(@as(i32, 1), match_n);
 }

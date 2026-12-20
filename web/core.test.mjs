@@ -324,3 +324,107 @@ test('fails with a status and MuPDF\'s message', () => {
     }
     assert.ok(core.memorySize - before < 4 << 20, `memory grew from ${before} to ${core.memorySize}`);
 });
+
+test('extended M1 APIs: capabilities, numbering, polygon, caret, forms, attachments, rewriteEx, merge, split, export, compare', () => {
+    assert.equal(typeof core.ocrAvailable(), 'boolean');
+    assert.equal(typeof core.signingAvailable(), 'boolean');
+    assert.equal(typeof core.recolorAvailable(), 'boolean');
+    assert.ok(Array.isArray(core.ocrLanguages()));
+
+    const doc = core.open(samplePdf(), 'sample.pdf');
+    try {
+        assert.equal(core.needsRepair(doc.handle), false);
+        core.setMetadataDate(doc.handle, 'info:CreationDate', 1704164645);
+        assert.equal(core.metadataDate(doc.handle, 'info:CreationDate'), 1704164645);
+        core.setMetadataDate(doc.handle, 'info:CreationDate', null);
+        assert.equal(core.metadataDate(doc.handle, 'info:CreationDate'), null);
+
+        core.insertBlankPage(doc.handle, 1, 595, 842);
+        assert.equal(core.pageSizes(doc.handle).length, 6);
+
+        core.setPageNumbering(doc.handle, 0, 2, 'P-', 1);
+        assert.equal(core.pageNumbering(doc.handle, 0).prefix, 'P-');
+
+        const polyId = core.addPolygon(doc.handle, 0, [10, 10, 80, 10, 45, 70], [0, 0, 1], 2);
+        assert.ok(polyId > 0);
+        const caretId = core.addCaret(doc.handle, 0, 20, 20, 32, 32, [0, 1, 0], 'note');
+        assert.ok(caretId > 0);
+
+        const redId = core.addRedactionEx(doc.handle, 0, [10, 100, 100, 130], null, 'CONFIDENTIAL', true);
+        assert.equal(core.overlayRepeats(doc.handle, 0, redId), true);
+        assert.equal(core.overlayText(doc.handle, 0, redId), 'CONFIDENTIAL');
+        core.setOverlayText(doc.handle, 0, redId, 'HIDDEN');
+        core.setOverlayRepeat(doc.handle, 0, redId, false);
+        assert.equal(core.overlayRepeats(doc.handle, 0, redId), false);
+
+        const clip = core.copyAnnot(doc.handle, 0, caretId);
+        assert.ok(clip.length > 0);
+        assert.ok(core.pasteAnnot(doc.handle, 1, clip, 50, 50) > 0);
+
+        core.addLinks(doc.handle, 1, [10, 10, 100, 30], 'https://example.org');
+        assert.equal(core.pageLinks(doc.handle, 1).length, 1);
+
+        const fieldId = core.addField(doc.handle, 1, 3, 20, 50, 150, 75, 0);
+        assert.equal(core.hasFormFields(doc.handle), true);
+        core.setFieldProps(doc.handle, 1, fieldId, {
+            name: 'Color',
+            tooltip: 'Pick a color',
+            value: '',
+            readOnly: false,
+            required: true,
+            multiline: false,
+            options: [{ label: 'Red', exportValue: 'R' }, { label: 'Blue', exportValue: 'B' }],
+        });
+        const props = core.fieldProps(doc.handle, 1, fieldId);
+        assert.equal(props.name, 'Color');
+        assert.equal(props.options.length, 2);
+        core.setChoiceValue(doc.handle, 1, fieldId, 'B');
+        const xfdf = core.exportFormData(doc.handle, 1, 'sample.pdf');
+        assert.ok(new TextDecoder().decode(xfdf).includes('Color'));
+        assert.ok(core.importFormData(doc.handle, xfdf) >= 1);
+
+        const payload = new TextEncoder().encode('attached bytes');
+        core.addAttachment(doc.handle, 'a.txt', payload);
+        assert.ok(core.addAttachmentIcon(doc.handle, 1, 200, 200, 'b.txt', payload) > 0);
+        const atts = core.attachments(doc.handle);
+        assert.equal(atts.length, 2);
+        assert.deepEqual(core.attachmentData(doc.handle, -1, 0), payload);
+        core.removeAttachment(doc.handle, -1, 0);
+
+        assert.ok(Array.isArray(core.fonts(doc.handle)));
+        assert.deepEqual(core.signatures(doc.handle), []);
+        assert.equal(core.hasRecognizedText(doc.handle), false);
+        assert.equal(core.removeRecognizedText(doc.handle, null), 0);
+
+        const areaPng = core.renderAreaPng(doc.handle, 0, 0, 0, 100, 100, 1);
+        assert.deepEqual(Array.from(areaPng.subarray(0, 4)), [0x89, 0x50, 0x4E, 0x47]);
+
+        const txt = new TextDecoder().decode(core.exportMemory(doc.handle, 4, [0], 72));
+        assert.ok(txt.includes('trapezist'));
+        const png = core.exportMemory(doc.handle, 1, [0], 72);
+        assert.deepEqual(Array.from(png.subarray(0, 4)), [0x89, 0x50, 0x4E, 0x47]);
+        const svg = new TextDecoder().decode(core.exportMemory(doc.handle, 2, [0], 72));
+        assert.ok(svg.includes('<svg'));
+
+        const tb = core.textBlockAt(doc.handle, 0, 100, 84);
+        assert.ok(tb && tb.text.includes('Hello'));
+        core.replaceText(doc.handle, 0, [tb.x0, tb.y0, tb.x1, tb.y1], 'Updated text', tb.originX, tb.originY, -1, 0, null, tb.recognized);
+        assert.equal(core.search(doc.handle, 0, 'Updated').length, 1);
+    } finally {
+        core.close(doc.handle);
+    }
+
+    const v1 = samplePdf();
+    const v2 = new TextEncoder().encode(new TextDecoder().decode(v1).replace('Hello trapezist world', 'Hello updated   world'));
+    const merged = core.mergeMemory([v1, v1]);
+    assert.equal(core.memoryPageCount(merged), 4);
+    const split = core.splitPagesMemory(merged, null, [0, 3]);
+    assert.equal(core.memoryPageCount(split), 2);
+    const nup = core.rewriteExMemory(v1, null, { hasNUp: true, nUpPerSheet: 2, nUpBorders: true });
+    assert.equal(core.memoryPageCount(nup), 1);
+    assert.equal(core.isUnrestrictedMemory(v1), true);
+    const cmp = core.compareAnalyzeMemory(v1, null, v2, null);
+    assert.ok(cmp.replaced >= 1 && cmp.changes.length >= 1);
+    const report = core.compareReportMemory(v1, null, 'v1.pdf', v2, null, 'v2.pdf');
+    assert.ok(report.length > 0);
+});

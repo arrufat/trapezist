@@ -81,6 +81,13 @@ pub fn extractPagesFromFile(fz: *Context, src: [*:0]const u8, password: ?[*:0]co
     try extractPages(fz, doc, pages, dest);
 }
 
+/// As `extractPagesFromFile`, from and to bytes in memory (out for `std.c.free`)
+pub fn extractPagesFromMemory(fz: *Context, src: []const u8, password: ?[*:0]const u8, pages: []const c_int, out: *[]u8) mupdf.Error!void {
+    const doc = try openSourceUnlocked(fz, .{ .bytes = src }, password);
+    defer mc.pdf_drop_document(fz, doc);
+    try extractPagesToMemory(fz, doc, pages, out);
+}
+
 /// Merge all pages of `sources`, in order, into a new PDF at `dest`, opening any protected
 /// ones with `password`
 pub fn mergeFiles(fz: *Context, sources: []const Files.Source, dest: [*:0]const u8) mupdf.Error!void {
@@ -100,9 +107,33 @@ pub fn mergeFiles(fz: *Context, sources: []const Files.Source, dest: [*:0]const 
     try mupdf.call(fz, .pdf_save_document, .{ dst, dest, &opts });
 }
 
+/// As `mergeFiles`, from memory buffers to bytes from malloc
+pub fn mergeMemory(fz: *Context, sources: []const Files.MemorySource, out: *[]u8) mupdf.Error!void {
+    const dst = try mupdf.call(fz, .pdf_create_document, .{}) orelse return mupdf.fail(fz, "Out of memory");
+    defer mc.pdf_drop_document(fz, dst);
+    for (sources) |source| {
+        const src = try openSourceUnlocked(fz, .{ .bytes = source.bytes }, Files.cPassword(source.password));
+        defer mc.pdf_drop_document(fz, src);
+        const map = try mupdf.call(fz, .pdf_new_graft_map, .{dst});
+        defer mc.pdf_drop_graft_map(fz, map);
+        const count = try mupdf.call(fz, .pdf_count_pages, .{src});
+        for (0..@intCast(count)) |p| {
+            try mupdf.call(fz, .pdf_graft_mapped_page, .{ map, @as(c_int, -1), src, @as(c_int, @intCast(p)) });
+        }
+    }
+    try writeToMemory(fz, dst, null, out);
+}
+
 /// Page count of the PDF at `src`
 pub fn pageCountOfFile(fz: *Context, src: [*:0]const u8, password: ?[*:0]const u8) mupdf.Error!usize {
     const doc = try openUnlocked(fz, src, password);
+    defer mc.pdf_drop_document(fz, doc);
+    return @intCast(try mupdf.call(fz, .pdf_count_pages, .{doc}));
+}
+
+/// Page count of the PDF in `src` bytes
+pub fn pageCountOfMemory(fz: *Context, src: []const u8, password: ?[*:0]const u8) mupdf.Error!usize {
+    const doc = try openSourceUnlocked(fz, .{ .bytes = src }, password);
     defer mc.pdf_drop_document(fz, doc);
     return @intCast(try mupdf.call(fz, .pdf_count_pages, .{doc}));
 }
@@ -125,7 +156,7 @@ pub fn openUnlocked(fz: *Context, path: [*:0]const u8, password: ?[*:0]const u8)
 }
 
 /// Caller drops the result
-fn openSourceUnlocked(fz: *Context, src: Source, password: ?[*:0]const u8) mupdf.Error!*Pdf {
+pub fn openSourceUnlocked(fz: *Context, src: Source, password: ?[*:0]const u8) mupdf.Error!*Pdf {
     const doc = switch (src) {
         .path => |path| try mupdf.call(fz, .pdf_open_document, .{path}),
         .bytes => |bytes| doc: {
@@ -160,7 +191,12 @@ fn unrestricted(fz: *Context, doc: *Pdf) bool {
 
 /// Whether the PDF at `path` has full access with `password`
 pub fn isUnrestricted(fz: *Context, path: [*:0]const u8, password: ?[*:0]const u8) mupdf.Error!bool {
-    const doc = try openUnlocked(fz, path, password);
+    return isUnrestrictedSource(fz, .{ .path = path }, password);
+}
+
+/// Whether the PDF in `src` has full access with `password`
+pub fn isUnrestrictedSource(fz: *Context, src: Source, password: ?[*:0]const u8) mupdf.Error!bool {
+    const doc = try openSourceUnlocked(fz, src, password);
     defer mc.pdf_drop_document(fz, doc);
     return unrestricted(fz, doc);
 }
@@ -168,8 +204,18 @@ pub fn isUnrestricted(fz: *Context, path: [*:0]const u8, password: ?[*:0]const u
 /// Whether MuPDF had to repair the PDF at `path`. Repair can happen lazily on a missing
 /// object, so every page is loaded.
 pub fn needsRepair(fz: *Context, path: [*:0]const u8, password: ?[*:0]const u8) mupdf.Error!bool {
-    const doc = try openUnlocked(fz, path, password);
+    return needsRepairSource(fz, .{ .path = path }, password);
+}
+
+/// Whether MuPDF had to repair the PDF in `src`
+pub fn needsRepairSource(fz: *Context, src: Source, password: ?[*:0]const u8) mupdf.Error!bool {
+    const doc = try openSourceUnlocked(fz, src, password);
     defer mc.pdf_drop_document(fz, doc);
+    return needsRepairDoc(fz, doc);
+}
+
+/// Whether MuPDF had to repair an already-open PDF
+pub fn needsRepairDoc(fz: *Context, doc: *Pdf) mupdf.Error!bool {
     const pages = try mupdf.call(fz, .pdf_count_pages, .{doc});
     for (0..@intCast(pages)) |i| _ = try mupdf.call(fz, .pdf_lookup_page_obj, .{ doc, @as(c_int, @intCast(i)) });
     return mc.pdf_was_repaired(fz, doc) != 0;
@@ -1005,3 +1051,59 @@ pub const Export = struct {
         allocator.destroy(ex);
     }
 };
+
+/// Export `pages` of `doc` to bytes from malloc (`out` for `std.c.free`). For per-page
+/// formats (PNG, SVG), `pages` must hold one page.
+pub fn exportDocToMemory(fz: *Context, doc: *mc.fz_document, pages: []const usize, to: Files.Conversion, out: *[]u8) mupdf.Error!void {
+    if (pages.len == 0) return mupdf.fail(fz, "No pages to export");
+    if (to.format == .pdf) if (mc.pdf_specifics(fz, doc)) |pdf| {
+        const idx = std.heap.c_allocator.alloc(c_int, pages.len) catch return mupdf.fail(fz, "Out of memory");
+        defer std.heap.c_allocator.free(idx);
+        for (pages, idx) |p, *dst| dst.* = @intCast(p);
+        return extractPagesToMemory(fz, pdf, idx, out);
+    };
+
+    if (to.format == .png) {
+        if (pages.len != 1) return mupdf.fail(fz, "PNG memory export takes one page");
+        const p = try mupdf.call(fz, .fz_load_page, .{ doc, @as(c_int, @intCast(pages[0])) }) orelse return mupdf.fail(fz, "No such page");
+        defer mc.fz_drop_page(fz, p);
+        const dpi_f: f32 = if (to.dpi > 0) @floatFromInt(to.dpi) else 150;
+        const s = dpi_f / 72.0;
+        const pix = try mupdf.call(fz, .fz_new_pixmap_from_page, .{ p, mc.fz_scale(s, s), mc.fz_device_rgb(fz), @as(c_int, 0) }) orelse return mupdf.fail(fz, "Out of memory");
+        defer mc.fz_drop_pixmap(fz, pix);
+        const dpi_i: c_int = @intFromFloat(dpi_f);
+        mc.fz_set_pixmap_resolution(fz, pix, dpi_i, dpi_i);
+        const buf = try mupdf.call(fz, .fz_new_buffer_from_pixmap_as_png, .{ pix, mc.fz_default_color_params }) orelse return mupdf.fail(fz, "Out of memory");
+        defer mc.fz_drop_buffer(fz, buf);
+        var data: [*c]u8 = null;
+        const len = mc.fz_buffer_extract(fz, buf, &data);
+        out.* = if (data) |d| d[0..len] else &.{};
+        return;
+    }
+
+    const buf = try mupdf.call(fz, .fz_new_buffer, .{@as(usize, 64 * 1024)}) orelse return mupdf.fail(fz, "Out of memory");
+    defer mc.fz_drop_buffer(fz, buf);
+    const output = try mupdf.call(fz, .fz_new_output_with_buffer, .{buf}) orelse return mupdf.fail(fz, "Out of memory");
+    // Ownership of `output` transfers to the writer immediately upon calling *_with_output
+    var options_buf: [32]u8 = undefined;
+    const writer = if (to.format == .svg) blk: {
+        if (pages.len != 1) {
+            mc.fz_drop_output(fz, output);
+            return mupdf.fail(fz, "SVG memory export takes one page");
+        }
+        break :blk try mupdf.call(fz, .fz_new_svg_writer_with_output, .{ output, "" });
+    } else try mupdf.call(fz, .fz_new_document_writer_with_output, .{ output, to.writer(), to.options(&options_buf).ptr });
+    defer mc.fz_drop_document_writer(fz, writer);
+
+    for (pages) |index| {
+        const p = try mupdf.call(fz, .fz_load_page, .{ doc, @as(c_int, @intCast(index)) }) orelse return mupdf.fail(fz, "No such page");
+        defer mc.fz_drop_page(fz, p);
+        const dev = try mupdf.call(fz, .fz_begin_page, .{ writer, try mupdf.call(fz, .fz_bound_page, .{p}) });
+        try mupdf.call(fz, .fz_run_page, .{ p, dev, mc.fz_identity, null });
+        try mupdf.call(fz, .fz_end_page, .{writer});
+    }
+    try mupdf.call(fz, .fz_close_document_writer, .{writer});
+    var data: [*c]u8 = null;
+    const len = mc.fz_buffer_extract(fz, buf, &data);
+    out.* = if (data) |d| d[0..len] else &.{};
+}

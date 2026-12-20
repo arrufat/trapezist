@@ -9,8 +9,12 @@ import io.arrufat.trapezist.Place
 import io.arrufat.trapezist.Platform
 import io.arrufat.trapezist.Signatures
 import io.arrufat.trapezist.Stamp
+import io.arrufat.trapezist.core.CompareChange
+import io.arrufat.trapezist.core.CompareResult
+import io.arrufat.trapezist.core.CompareSummary
 import io.arrufat.trapezist.core.Copy
 import io.arrufat.trapezist.core.Document
+import io.arrufat.trapezist.core.SplitMode
 import io.arrufat.trapezist.data.JsonStore
 import io.arrufat.trapezist.data.StoreJson
 import io.arrufat.trapezist.data.RecentList
@@ -153,8 +157,11 @@ private object WebDocuments : Documents {
     /** A download starts only once written */
     override suspend fun discard(place: Place) {}
 
-    override suspend fun open(copy: Copy, password: String?, options: Document.Options): Document =
-        WebDocument.open(copy as MemoryCopy, password, options)
+    override suspend fun open(copy: Copy, password: String?, options: Document.Options): Document {
+        val bridge = Bridge.get()
+        cachedVersion = bridge.version
+        return WebDocument.open(copy as MemoryCopy, password, options)
+    }
 
     override suspend fun copyOf(key: String, name: String): Copy? = null
 
@@ -162,6 +169,126 @@ private object WebDocuments : Documents {
 
     /** Of the module's 4 GB at most */
     override val maxStore: Long = 256L * 1024 * 1024
+
+    private var cachedVersion: String = ""
+
+    override val appVersion: String get() = cachedVersion
+
+    /** Wasm32-WASI builds without Tesseract OCR or OpenSSL signing */
+    override val ocrAvailable: Boolean = false
+
+    override suspend fun ocrLanguages(): List<String> = emptyList()
+
+    override val signingAvailable: Boolean = false
+
+    override val recolorAvailable: Boolean = true
+
+    override suspend fun mergePdfs(copies: List<Copy>, passwords: List<String?>): Copy {
+        val bridge = Bridge.get()
+        val arr = JsArray<JsAny?>()
+        val pws = JsArray<JsAny?>()
+        copies.forEachIndexed { idx, c ->
+            arr[idx] = (c as MemoryCopy).bytes
+            pws[idx] = passwords.getOrNull(idx)?.toJsString()
+        }
+        val out = checkNotNull(call { bridge.call("mergeMemory", jsArrayOf(arr, pws)) })
+        return MemoryCopy(out, "merged.pdf", "merged")
+    }
+
+    override suspend fun splitPdf(copy: Copy, password: String?, mode: SplitMode): List<Pair<String, Copy>> {
+        val bridge = Bridge.get()
+        val src = (copy as MemoryCopy).bytes
+        val stem = copy.name.ifBlank { "document" }
+        val pw = password?.toJsString()
+        return when (mode) {
+            is SplitMode.Range -> {
+                val out = checkNotNull(call { bridge.call("splitPagesMemory", jsArrayOf(src, pw, ints(mode.pages))) })
+                listOf("$stem-extracted.pdf" to MemoryCopy(out, "$stem-extracted.pdf", "$stem-extracted"))
+            }
+            is SplitMode.EveryN, SplitMode.EachPage -> {
+                val total = (call { bridge.call("memoryPageCount", jsArrayOf(src, pw)) } as JsNumber).toInt()
+                val step = if (mode is SplitMode.EveryN) maxOf(1, mode.count) else 1
+                val label = if (mode is SplitMode.EveryN) "part" else "page"
+                val parts = (total + step - 1) / step
+                val digits = maxOf(1, parts.toString().length)
+                List(parts) { part ->
+                    val start = part * step
+                    val end = minOf(start + step, total)
+                    val pages = IntArray(end - start) { start + it }
+                    val num = (part + 1).toString().padStart(digits, '0')
+                    val name = "$stem-$label-$num"
+                    val out = checkNotNull(call { bridge.call("splitPagesMemory", jsArrayOf(src, pw, ints(pages))) })
+                    "$name.pdf" to MemoryCopy(out, "$name.pdf", name)
+                }
+            }
+        }
+    }
+
+    override suspend fun compareAnalyze(oldCopy: Copy, oldPassword: String?, newCopy: Copy, newPassword: String?): CompareResult {
+        val bridge = Bridge.get()
+        val res = call {
+            bridge.call(
+                "compareAnalyzeMemory",
+                jsArrayOf((oldCopy as MemoryCopy).bytes, oldPassword?.toJsString(), (newCopy as MemoryCopy).bytes, newPassword?.toJsString()),
+            )
+        } as JsCompareResult
+        val changes = List(res.changes.length) { i ->
+            val c = res.changes[i] as JsCompareChange
+            CompareChange(c.kind, c.oldPage, c.newPage, c.label, c.y.toFloat())
+        }
+        return CompareResult(CompareSummary(res.inserted, res.deleted, res.replaced, res.pagesAdded, res.pagesRemoved), changes)
+    }
+
+    override suspend fun compareReport(oldCopy: Copy, oldPassword: String?, newCopy: Copy, newPassword: String?): Copy {
+        val bridge = Bridge.get()
+        val oldM = oldCopy as MemoryCopy
+        val newM = newCopy as MemoryCopy
+        val out = checkNotNull(
+            call {
+                bridge.call(
+                    "compareReportMemory",
+                    jsArrayOf(
+                        oldM.bytes, oldPassword?.toJsString(), oldM.fileName.toJsString(),
+                        newM.bytes, newPassword?.toJsString(), newM.fileName.toJsString(),
+                    ),
+                )
+            },
+        )
+        return MemoryCopy(out, "comparison.pdf", "comparison")
+    }
+
+    override suspend fun signPdf(
+        copy: Copy,
+        password: String?,
+        certBytes: ByteArray,
+        certPassword: String,
+        reason: String?,
+        location: String?,
+    ): Copy = throw IOException("Certificate signing is not available in the browser")
+
+    override suspend fun removeLatestSignature(copy: Copy, password: String?): Copy {
+        val bridge = Bridge.get()
+        val m = copy as MemoryCopy
+        val out = checkNotNull(call { bridge.call("removeLatestSignatureMemory", jsArrayOf(m.bytes, password?.toJsString())) })
+        return MemoryCopy(out, m.fileName, m.name)
+    }
+}
+
+private external interface JsCompareChange : JsAny {
+    val kind: Int
+    val oldPage: Int
+    val newPage: Int
+    val label: String
+    val y: Double
+}
+
+private external interface JsCompareResult : JsAny {
+    val inserted: Int
+    val deleted: Int
+    val replaced: Int
+    val pagesAdded: Int
+    val pagesRemoved: Int
+    val changes: JsArray<JsCompareChange>
 }
 
 /** Kept for the page's life */

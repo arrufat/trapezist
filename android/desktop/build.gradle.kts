@@ -35,12 +35,15 @@ val zigLib = tasks.register<Exec>("zigLib") {
     workingDir = trapezistRoot
     executable = "zig"
     argumentProviders.add {
+        val hasLibCrypto = runCatching {
+            ProcessBuilder("pkg-config", "--exists", "libcrypto").start().waitFor() == 0
+        }.getOrDefault(false)
         listOf(
             "build",
             "lib",
             "-Doptimize=ReleaseSafe",
             "-Djni-jdk=${jdkHome.get()}",
-            "-Dsigning=false",
+            "-Dsigning=$hasLibCrypto",
             "--prefix",
             out.get().asFile.absolutePath,
         )

@@ -79,6 +79,31 @@ pub fn compare(
     return summary;
 }
 
+pub const MemoryReport = struct {
+    summary: Summary,
+    /// Malloc'd PDF bytes for `std.c.free`, or null when identical
+    bytes: ?[]u8 = null,
+};
+
+/// Compare memory PDFs `old` with `new` into a report PDF in memory, unless identical
+pub fn compareMemory(
+    io: Io,
+    ctx: *mupdf.Ctx,
+    old: Files.MemorySource,
+    old_name: []const u8,
+    new: Files.MemorySource,
+    new_name: []const u8,
+    labels: Labels,
+    cancel: diff.Cancel,
+) Error!MemoryReport {
+    var comparison = try analyzeMemory(std.heap.c_allocator, io, ctx, old, new, cancel);
+    defer comparison.deinit();
+    const summary = comparison.summary();
+    if (summary.identical()) return .{ .summary = summary, .bytes = null };
+    const bytes = try comparison.writeReportToMemory(ctx, old, old_name, new, new_name, labels, cancel);
+    return .{ .summary = summary, .bytes = bytes };
+}
+
 pub const Version = enum { old, new };
 
 pub const Kind = enum { insert, delete, replace };
@@ -226,10 +251,47 @@ pub const Comparison = struct {
 
     /// A report of the comparison at `dest_path_z`, written beside it first
     pub fn writeReport(self: *const Comparison, io: Io, ctx: *mupdf.Ctx, old: Files.Source, new: Files.Source, dest_path_z: [:0]const u8, labels: Labels, cancel: diff.Cancel) Error!void {
-        const allocator = self.allocator;
-        const fz = mupdf.context(ctx);
         var beside: Files.Beside = try .init(io, dest_path_z);
         errdefer beside.abandon(io);
+        try self.writeReportTo(
+            ctx,
+            .{ .{ .src = .{ .path = old.path.ptr }, .pw = Files.cPassword(old.password) }, .{ .src = .{ .path = new.path.ptr }, .pw = Files.cPassword(new.password) } },
+            Io.Dir.path.basename(old.path),
+            Io.Dir.path.basename(new.path),
+            .{ .path = beside.path().ptr },
+            labels,
+            cancel,
+        );
+        beside.commit(io, dest_path_z) catch return error.CompareFailed;
+    }
+
+    /// A report of the comparison as PDF bytes from malloc (for `std.c.free`)
+    pub fn writeReportToMemory(self: *const Comparison, ctx: *mupdf.Ctx, old: Files.MemorySource, old_name: []const u8, new: Files.MemorySource, new_name: []const u8, labels: Labels, cancel: diff.Cancel) Error![]u8 {
+        var out: []u8 = &.{};
+        try self.writeReportTo(
+            ctx,
+            .{ .{ .src = .{ .bytes = old.bytes }, .pw = Files.cPassword(old.password) }, .{ .src = .{ .bytes = new.bytes }, .pw = Files.cPassword(new.password) } },
+            old_name,
+            new_name,
+            .{ .bytes = &out },
+            labels,
+            cancel,
+        );
+        return out;
+    }
+
+    fn writeReportTo(
+        self: *const Comparison,
+        ctx: *mupdf.Ctx,
+        sources: [2]InputSource,
+        old_name: []const u8,
+        new_name: []const u8,
+        dest: Write.Dest,
+        labels: Labels,
+        cancel: diff.Cancel,
+    ) Error!void {
+        const allocator = self.allocator;
+        const fz = mupdf.context(ctx);
         var sides: [2]ReportSide = undefined;
         var opened: usize = 0;
         defer for (sides[0..opened]) |s| {
@@ -237,8 +299,8 @@ pub const Comparison = struct {
             allocator.free(s.sheet);
             allocator.free(s.place);
         };
-        for (&sides, [2]Files.Source{ old, new }, &self.words, 0..) |*s, file, *list, i| {
-            const doc = Write.openUnlocked(fz, file.path.ptr, Files.cPassword(file.password)) catch return error.OpenFailed;
+        for (&sides, sources, &self.words, 0..) |*s, source, *list, i| {
+            const doc = Write.openSourceUnlocked(fz, source.src, source.pw) catch return error.OpenFailed;
             s.* = .{
                 .doc = doc,
                 .words = list,
@@ -249,14 +311,18 @@ pub const Comparison = struct {
             s.sheet = try allocator.alloc(usize, list.page_count);
             s.place = try allocator.alloc(Write.Placement, list.page_count);
         }
-        const title = try formatTemplate(allocator, labels.title, &.{ .{ .str = Io.Dir.path.basename(old.path) }, .{ .str = Io.Dir.path.basename(new.path) } });
+        const title = try formatTemplate(allocator, labels.title, &.{ .{ .str = old_name }, .{ .str = new_name } });
         defer allocator.free(title);
-        writeSheets(allocator, fz, &sides, self.changes, self.sheets, labels, title, beside.path(), cancel) catch |e| return switch (e) {
+        writeSheets(allocator, fz, &sides, self.changes, self.sheets, labels, title, dest, cancel) catch |e| return switch (e) {
             error.MuPdf => error.CompareFailed,
             error.Canceled, error.OutOfMemory => |other| other,
         };
-        beside.commit(io, dest_path_z) catch return error.CompareFailed;
     }
+};
+
+const InputSource = struct {
+    src: Write.Source,
+    pw: ?[*:0]const u8,
 };
 
 fn fzRect(r: geometry.RectPt) mc.fz_rect {
@@ -269,6 +335,29 @@ fn rectPt(r: mc.fz_rect) geometry.RectPt {
 
 /// Compare the words of `old` and `new`. On any thread, with its own `ctx`.
 pub fn analyze(allocator: Allocator, io: Io, ctx: *mupdf.Ctx, old: Files.Source, new: Files.Source, cancel: diff.Cancel) Error!Comparison {
+    return analyzeSources(
+        allocator,
+        io,
+        ctx,
+        .{ .src = .{ .path = old.path.ptr }, .pw = Files.cPassword(old.password) },
+        .{ .src = .{ .path = new.path.ptr }, .pw = Files.cPassword(new.password) },
+        cancel,
+    );
+}
+
+/// Compare the words of memory PDFs `old` and `new`. On any thread, with its own `ctx`.
+pub fn analyzeMemory(allocator: Allocator, io: Io, ctx: *mupdf.Ctx, old: Files.MemorySource, new: Files.MemorySource, cancel: diff.Cancel) Error!Comparison {
+    return analyzeSources(
+        allocator,
+        io,
+        ctx,
+        .{ .src = .{ .bytes = old.bytes }, .pw = Files.cPassword(old.password) },
+        .{ .src = .{ .bytes = new.bytes }, .pw = Files.cPassword(new.password) },
+        cancel,
+    );
+}
+
+fn analyzeSources(allocator: Allocator, io: Io, ctx: *mupdf.Ctx, old: InputSource, new: InputSource, cancel: diff.Cancel) Error!Comparison {
     if (diff.isCanceled(cancel)) return error.Canceled;
 
     // The new version is read concurrently meanwhile
@@ -474,10 +563,10 @@ fn plainPunct(cp: u21) ?u8 {
     };
 }
 
-/// The words of `file` into `out`, from the pages' contents: annotations and fields
+/// The words of `source` into `out`, from the pages' contents: annotations and fields
 /// added in review aren't changes
-fn readWords(allocator: Allocator, fz: *Context, file: Files.Source, out: *WordList, cancel: diff.Cancel) Error!void {
-    const doc = Write.openUnlocked(fz, file.path.ptr, Files.cPassword(file.password)) catch return error.OpenFailed;
+fn readWords(allocator: Allocator, fz: *Context, source: InputSource, out: *WordList, cancel: diff.Cancel) Error!void {
+    const doc = Write.openSourceUnlocked(fz, source.src, source.pw) catch return error.OpenFailed;
     defer mc.pdf_drop_document(fz, doc);
     out.page_count = @intCast(mupdf.call(fz, .pdf_count_pages, .{doc}) catch return error.OpenFailed);
     var opts: mc.fz_stext_options = .{ .flags = mc.FZ_STEXT_DEHYPHENATE };
@@ -636,7 +725,7 @@ fn writeSheets(
     sheets: []const diff.Sheet,
     labels: Labels,
     title: [:0]const u8,
-    dest_path: [:0]const u8,
+    dest: Write.Dest,
     cancel: diff.Cancel,
 ) (Edit.Error || error{Canceled})!void {
     // Annotations and fields show as drawn
@@ -713,7 +802,10 @@ fn writeSheets(
     if (outline.items.len > 0) try edit.setOutline(outline.items);
 
     mupdf.call(fz, .fz_set_metadata, .{ @as(*mc.fz_document, @ptrCast(dst)), "info:Title", title.ptr }) catch {};
-    try Write.save(fz, dst, dest_path.ptr, false);
+    switch (dest) {
+        .path => |p| try Write.save(fz, dst, p, false),
+        .bytes => |out| try Write.saveToMemory(fz, dst, null, out),
+    }
 }
 
 // ---- Labels ----

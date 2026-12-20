@@ -63,9 +63,18 @@ class Selection(val page: Int, val ax: Float, val ay: Float, val bx: Float, val 
 }
 
 /** How a search matches; accents are ignored by default, being a chore to type on a phone */
-data class SearchOptions(val matchCase: Boolean = false, val wholeWords: Boolean = false, val ignoreAccents: Boolean = true) {
+data class SearchOptions(
+    val matchCase: Boolean = false,
+    val wholeWords: Boolean = false,
+    val ignoreAccents: Boolean = true,
+    val regex: Boolean = false,
+) {
     /** As `TPZ_SEARCH_*` */
-    val flags: Int get() = (if (matchCase) 1 else 0) or (if (wholeWords) 2 else 0) or (if (ignoreAccents) 4 else 0)
+    val flags: Int
+        get() = (if (matchCase) 1 else 0) or
+            (if (wholeWords) 2 else 0) or
+            (if (ignoreAccents) 4 else 0) or
+            (if (regex) 8 else 0)
 }
 
 /** The document needs a password, or the one given was wrong. Thrown from JNI, or the worker. */
@@ -128,13 +137,19 @@ class Annot(
         const val STRIKE_OUT = 11
         const val REDACT = 12
         const val STAMP = 13
+        const val CARET = 14
         const val INK = 15
         const val POPUP = 16
+        const val FILE_ATTACHMENT = 17
         const val WIDGET = 21
 
         const val WIDGET_TEXT = 1
         const val WIDGET_CHECKBOX = 2
         const val WIDGET_RADIO = 3
+        const val WIDGET_OTHER = 4
+        const val WIDGET_CHOICE = 5
+        const val WIDGET_SIGNATURE = 6
+        const val WIDGET_SIGNED = 7
     }
 }
 
@@ -197,10 +212,18 @@ class Rewrite(
     val denyPrint: Boolean = false,
     val denyCopy: Boolean = false,
     val denyEdit: Boolean = false,
+    val customCompress: CustomCompress? = null,
+    val marks: TextMark? = null,
+    val nUp: NUpOptions? = null,
+    val cut: CutOptions? = null,
+    val poster: PosterOptions? = null,
 ) {
     /** As the JNI call takes them */
     val flags: Int get() = listOf(flattenAnnots, flattenFields, redrawFields, denyPrint, denyCopy, denyEdit)
         .foldIndexed(0) { i, all, on -> if (on) all or (1 shl i) else all }
+
+    /** True if any extended option beyond the original RewriteOptions is set */
+    val isExtended: Boolean get() = customCompress != null || marks != null || nUp != null || cut != null || poster != null
 }
 
 /** Bookmark edits, in the C API's order */
@@ -208,3 +231,227 @@ enum class BookmarkEdit { MoveUp, MoveDown, Indent, Outdent, Remove, Rename }
 
 /** Free text's fonts, in the C API's order */
 enum class TextFont { Sans, Serif, Mono }
+
+/** Form field kinds that can be created, in Document.FieldKind order */
+enum class FieldKind { Text, Checkbox, Radio, Dropdown, Signature }
+
+/** An entry of a drop-down or list-box form field */
+@Keep
+data class ChoiceOption(val label: String, val exportValue: String)
+
+/** Editable properties of a PDF form field */
+@Keep
+data class FieldProps(
+    val name: String,
+    val tooltip: String,
+    val readOnly: Boolean,
+    val required: Boolean,
+    val multiline: Boolean,
+    val value: String,
+    val options: List<ChoiceOption> = emptyList(),
+) {
+    constructor(
+        name: String,
+        tooltip: String,
+        readOnly: Boolean,
+        required: Boolean,
+        multiline: Boolean,
+        value: String,
+        options: Array<ChoiceOption>,
+    ) : this(name, tooltip, readOnly, required, multiline, value, options.asList())
+}
+
+/** Page label numbering styles, in TPZ_NUMBER_* order */
+enum class NumberStyle { Decimal, RomanUpper, RomanLower, LettersUpper, LettersLower, None }
+
+/** A PDF page label range starting at [firstPage] */
+@Keep
+data class PageNumbering(val firstPage: Int, val style: NumberStyle, val prefix: String, val start: Int) {
+    constructor(firstPage: Int, style: Int, prefix: String, start: Int) :
+        this(firstPage, NumberStyle.entries.getOrElse(style) { NumberStyle.None }, prefix, start)
+}
+
+/** Watermark / Bates mark placement, in Edit.Placement / TPZ_PLACEMENT_* order */
+enum class MarkPlacement { Diagonal, Center, TopLeft, TopCenter, TopRight, BottomLeft, BottomCenter, BottomRight, Custom }
+
+/** Watermark or Bates numbering options for [Rewrite] */
+data class TextMark(
+    val text: String,
+    val size: Float = 72f,
+    val color: Int = 0xFF808080.toInt(),
+    val opacity: Float = 0.3f,
+    val placement: MarkPlacement = MarkPlacement.Diagonal,
+    val margin: Float = 36f,
+    val atX: Float = 0.5f,
+    val atY: Float = 0.5f,
+    val batesStart: Long? = null,
+    val batesDigits: Int = 6,
+)
+
+/** Pages per sheet (N-up) options for [Rewrite] */
+data class NUpOptions(
+    val perSheet: Int = 2,
+    val sheetWidth: Float = 0f,
+    val sheetHeight: Float = 0f,
+    val margin: Float = 0f,
+    val borders: Boolean = false,
+)
+
+/** Cut pages options for [Rewrite]; [cols] == 0 cuts in half across the longer side */
+data class CutOptions(
+    val cols: Int = 0,
+    val rows: Int = 0,
+    val overlap: Float = 0f,
+    val rtl: Boolean = false,
+)
+
+/** Poster tiling options for [Rewrite]; [fitAxis] 0 = scale, 1 = across, 2 = down */
+data class PosterOptions(
+    val sheetWidth: Float = 595.28f,
+    val sheetHeight: Float = 841.89f,
+    val scale: Float = 2f,
+    val fitAxis: Int = 0,
+    val fitCount: Int = 0,
+    val margin: Float = 28.35f,
+    val overlap: Float = 28.35f,
+    val marks: Boolean = true,
+)
+
+/** Custom compression options for [Rewrite] */
+data class CustomCompress(
+    val garbage: Int = 3,
+    val objectStreams: Boolean = true,
+    val maxEffort: Boolean = false,
+    val cleanContent: Boolean = false,
+    val sanitize: Boolean = false,
+    val subsetFonts: Boolean = false,
+    val imageDpi: Int = 0,
+    val jpegQuality: Int = 0,
+    val grayscale: Boolean = false,
+)
+
+/** Document export formats, in Files.Format / TPZ_EXPORT_* order */
+enum class ExportFormat(val extension: String, val mimeType: String, val drawn: Boolean, val perPage: Boolean) {
+    Pdf("pdf", "application/pdf", false, false),
+    Png("png", "image/png", true, true),
+    Svg("svg", "image/svg+xml", false, true),
+    Cbz("cbz", "application/vnd.comicbook+zip", true, false),
+    Text("txt", "text/plain", false, false),
+    Html("html", "text/html", false, false),
+    Docx("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", false, false),
+    Odt("odt", "application/vnd.oasis.opendocument.text", false, false),
+}
+
+/** How to split a PDF into output files */
+sealed interface SplitMode {
+    class Range(val pages: IntArray) : SplitMode
+    data class EveryN(val count: Int) : SplitMode
+    data object EachPage : SplitMode
+}
+
+/** Summary of textual differences between two PDF versions */
+@Keep
+data class CompareSummary(
+    val inserted: Int,
+    val deleted: Int,
+    val replaced: Int,
+    val pagesAdded: Int,
+    val pagesRemoved: Int,
+) {
+    val totalChanges: Int get() = inserted + deleted + replaced
+    val identical: Boolean get() = totalChanges == 0 && pagesAdded == 0 && pagesRemoved == 0
+}
+
+/** One textual difference found by comparing two PDFs */
+@Keep
+data class CompareChange(
+    /** 0 = insert, 1 = delete, 2 = replace */
+    val kind: Int,
+    val oldPage: Int,
+    val newPage: Int,
+    val label: String,
+    val y: Float,
+) {
+    companion object {
+        const val KIND_INSERT = 0
+        const val KIND_DELETE = 1
+        const val KIND_REPLACE = 2
+    }
+}
+
+/** Complete comparison analysis of two PDFs */
+@Keep
+data class CompareResult(val summary: CompareSummary, val changes: List<CompareChange>) {
+    constructor(
+        inserted: Int,
+        deleted: Int,
+        replaced: Int,
+        pagesAdded: Int,
+        pagesRemoved: Int,
+        changes: Array<CompareChange>,
+    ) : this(CompareSummary(inserted, deleted, replaced, pagesAdded, pagesRemoved), changes.asList())
+}
+
+/** An editable line or paragraph of text on a PDF page */
+@Keep
+data class TextBlock(
+    val x0: Float,
+    val y0: Float,
+    val x1: Float,
+    val y1: Float,
+    val originX: Float,
+    val originY: Float,
+    val text: String,
+    val fontSize: Float,
+    val recognized: Boolean,
+)
+
+/** A font used in a PDF document */
+@Keep
+data class FontInfo(
+    val name: String,
+    val type: String,
+    val embedded: Boolean,
+    val subset: Boolean,
+)
+
+/**
+ * A file attached to the document ([page] == -1, [indexOrObjNum] is 0-based index) or to a page
+ * ([page] >= 0, [indexOrObjNum] is annotation object number)
+ */
+@Keep
+data class AttachmentInfo(
+    val name: String,
+    val description: String,
+    val size: Long,
+    val page: Int,
+    val indexOrObjNum: Int,
+)
+
+/** An embedded image extracted from a PDF page */
+@Keep
+class ExtractedImage(val bytes: ByteArray, val isJpeg: Boolean)
+
+/** A certificate signature in a PDF document */
+@Keep
+data class SignatureInfo(
+    val signer: String,
+    val date: Long,
+    val reason: String,
+    val location: String,
+    val page: Int,
+    val objNum: Int,
+    val status: Int,
+    val detail: String,
+    val removable: Boolean,
+) {
+    companion object {
+        const val STATUS_UNCHECKED = 0
+        const val STATUS_VALID = 1
+        const val STATUS_UNTRUSTED = 2
+        const val STATUS_INVALID = 3
+    }
+}
+
+/** Form data exchange formats, in TPZ_FORM_DATA_* order */
+enum class FormDataFormat { Fdf, Xfdf }

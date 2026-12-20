@@ -6,9 +6,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.window.DialogProperties
+import io.arrufat.trapezist.core.CompareResult
 import io.arrufat.trapezist.core.Copy
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.Signature
+import io.arrufat.trapezist.core.SplitMode
 import io.arrufat.trapezist.data.JsonStore
 import io.arrufat.trapezist.data.RecentList
 import io.arrufat.trapezist.data.Recovery
@@ -71,6 +73,45 @@ interface Documents {
 
     /** The author new annotations get, as other readers show them; null for none */
     suspend fun setAnnotAuthor(name: String?)
+
+    /** Trapezist native core version string */
+    val appVersion: String
+
+    /** Whether OCR text recognition (Tesseract + tessdata) is available in this build */
+    val ocrAvailable: Boolean
+
+    /** Installed Tesseract language codes; empty when OCR is unavailable */
+    suspend fun ocrLanguages(): List<String>
+
+    /** Whether certificate signing (OpenSSL libcrypto) is available in this build */
+    val signingAvailable: Boolean
+
+    /** Whether MuPDF grayscale recoloring is available in this build */
+    val recolorAvailable: Boolean
+
+    /** Merges all pages of [copies] in order into a new PDF copy */
+    @Throws(IOException::class)
+    suspend fun mergePdfs(copies: List<Copy>, passwords: List<String?>): Copy
+
+    /** Splits [copy] according to [mode] into `(fileName, Copy)` outputs */
+    @Throws(IOException::class)
+    suspend fun splitPdf(copy: Copy, password: String?, mode: SplitMode): List<Pair<String, Copy>>
+
+    /** Analyzes textual differences between [oldCopy] and [newCopy] */
+    @Throws(IOException::class)
+    suspend fun compareAnalyze(oldCopy: Copy, oldPassword: String?, newCopy: Copy, newPassword: String?): CompareResult
+
+    /** Generates a side-by-side comparison report PDF between [oldCopy] and [newCopy] */
+    @Throws(IOException::class)
+    suspend fun compareReport(oldCopy: Copy, oldPassword: String?, newCopy: Copy, newPassword: String?): Copy
+
+    /** Signs [copy] with a PKCS#12 certificate into a new signed PDF copy */
+    @Throws(IOException::class)
+    suspend fun signPdf(copy: Copy, password: String?, certBytes: ByteArray, certPassword: String, reason: String?, location: String?): Copy
+
+    /** Removes the latest removable certificate signature from [copy] into a new PDF copy */
+    @Throws(IOException::class)
+    suspend fun removeLatestSignature(copy: Copy, password: String?): Copy
 }
 
 /** Pictures of signatures, kept to sign with again */

@@ -1240,16 +1240,9 @@ fn authPdf(fz: *mc.fz_context, pdf: *mc.pdf_document, password_z: ?[:0]const u8)
     return .{ .fz = fz, .doc = &pdf.super, .pdf = pdf };
 }
 
-/// The PDF `src_path_z` without its latest signature, as `Signature.removable` says,
-/// written to `dest_path_z`, which may be the same: the file as it was before it was
-/// signed, byte for byte, so the other signatures hold as they did. Paths are absolute.
-pub fn removeLatestSignatureFile(allocator: Allocator, io: Io, src_path_z: [:0]const u8, dest_path_z: [:0]const u8, password_z: ?[:0]const u8) RemoveSignatureError!void {
-    const bytes = Io.Dir.cwd().readFileAlloc(io, src_path_z, allocator, .unlimited) catch |e| return switch (e) {
-        error.OutOfMemory => error.OutOfMemory,
-        else => error.OpenFailed,
-    };
-    defer allocator.free(bytes);
-
+/// The PDF `bytes` without its latest signature, as `Signature.removable` says,
+/// returned as a new slice owned by `allocator`.
+pub fn removeLatestSignatureMemory(allocator: Allocator, io: Io, bytes: []const u8, password_z: ?[:0]const u8) RemoveSignatureError![]u8 {
     const ctx = mupdf.Ctx.init(io, 0) orelse return error.ContextInitFailed;
     defer ctx.deinit();
     const fz = mupdf.context(ctx);
@@ -1264,10 +1257,25 @@ pub fn removeLatestSignatureFile(allocator: Allocator, io: Io, src_path_z: [:0]c
     };
 
     const end = versionBefore(fz, bytes[0..@min(latest.start, bytes.len)], password_z, latest.prior) orelse return error.NoVersionBefore;
+    return allocator.dupe(u8, bytes[0..end]);
+}
+
+/// The PDF `src_path_z` without its latest signature, as `Signature.removable` says,
+/// written to `dest_path_z`, which may be the same: the file as it was before it was
+/// signed, byte for byte, so the other signatures hold as they did. Paths are absolute.
+pub fn removeLatestSignatureFile(allocator: Allocator, io: Io, src_path_z: [:0]const u8, dest_path_z: [:0]const u8, password_z: ?[:0]const u8) RemoveSignatureError!void {
+    const bytes = Io.Dir.cwd().readFileAlloc(io, src_path_z, allocator, .unlimited) catch |e| return switch (e) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => error.OpenFailed,
+    };
+    defer allocator.free(bytes);
+
+    const trimmed = try removeLatestSignatureMemory(allocator, io, bytes, password_z);
+    defer allocator.free(trimmed);
 
     const work = Files.Beside.init(io, dest_path_z) catch return error.SaveFailed;
     errdefer work.abandon(io);
-    Io.Dir.cwd().writeFile(io, .{ .sub_path = work.path(), .data = bytes[0..end] }) catch return error.SaveFailed;
+    Io.Dir.cwd().writeFile(io, .{ .sub_path = work.path(), .data = trimmed }) catch return error.SaveFailed;
     work.commit(io, dest_path_z) catch return error.SaveFailed;
 }
 
@@ -1443,6 +1451,7 @@ pub const Signature = struct {
 /// Free with `freeSignatures`. Checking reads all the file each covers: `listSignatures`,
 /// then `checkedSignaturesOf` on another thread, keep that off a UI's.
 pub fn signatures(self: *Document, allocator: Allocator) ![]Signature {
+    if (comptime !signing.available and @sizeOf(usize) < 8) return &.{};
     return self.readSignatures(allocator, .{});
 }
 
@@ -3036,6 +3045,60 @@ pub fn setStampImage(self: *Document, page_index: usize, obj_num: i32, path: [:0
     try self.editAnnot(page_index, obj_num, "Change Image", false, .{ .image = true }, .{ .image_path = path.ptr });
 }
 
+/// As `setStampImage`, from image file bytes in memory (PNG or JPEG)
+pub fn setStampImageData(self: *Document, page_index: usize, obj_num: i32, data: []const u8) !void {
+    if (data.len == 0) return error.AnnotFailed;
+    try self.editStep("Change Image", false, error.AnnotFailed, setStampImageFromData, .{ page_index, obj_num, data });
+    self.edited(page_index);
+}
+
+fn setStampImageFromData(ed: Edit, page_index: usize, obj_num: i32, data: []const u8) Edit.Error!void {
+    const fz = ed.fz;
+    const page = try mupdf.call(fz, .pdf_load_page, .{ ed.pdf, @as(c_int, @intCast(page_index)) }) orelse return mupdf.fail(fz, "No such page");
+    defer mc.pdf_drop_page(fz, page);
+    const annot = mupdf.findAnnot(fz, page, obj_num) orelse return mupdf.fail(fz, "Annotation not found");
+    if (try mupdf.call(fz, .pdf_annot_type, .{annot}) != mc.PDF_ANNOT_STAMP) return mupdf.fail(fz, "Not an image");
+    const buffer = try mupdf.call(fz, .fz_new_buffer_from_copied_data, .{ data.ptr, data.len });
+    defer mc.fz_drop_buffer(fz, buffer);
+    const image = (try mupdf.call(fz, .fz_new_image_from_buffer, .{buffer})) orelse return mupdf.fail(fz, "Bad image");
+    defer mc.fz_drop_image(fz, image);
+    const size = mupdf.imageSize(image);
+    const r = try mupdf.call(fz, .pdf_annot_rect, .{annot});
+    if (size.x > 0 and size.y > 0)
+        try mupdf.call(fz, .pdf_set_annot_rect, .{ annot, mc.fz_rect{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y0 + (r.x1 - r.x0) * size.y / size.x } });
+    try mupdf.call(fz, .pdf_set_annot_stamp_image, .{ annot, image });
+    try mupdf.call(fz, .pdf_update_annot, .{annot});
+    // Preserve rotation if the stamp had /Rotate set
+    const obj = mc.pdf_annot_obj(fz, annot);
+    const deg = try mupdf.call(fz, .pdf_dict_get_real, .{ obj, mupdf.pdfName("Rotate") });
+    if (deg != 0) {
+        if (try mupdf.call(fz, .pdf_annot_stamp_image_obj, .{annot})) |img_obj| {
+            const iw = try mupdf.call(fz, .pdf_dict_get_real, .{ img_obj, mupdf.pdfName("Width") });
+            const ih = try mupdf.call(fz, .pdf_dict_get_real, .{ img_obj, mupdf.pdfName("Height") });
+            const aspect = if (iw > 0 and ih > 0) iw / ih else 1;
+            const cur = try mupdf.call(fz, .pdf_dict_get_rect, .{ obj, mupdf.pdfName("Rect") });
+            const rad = std.math.degreesToRadians(deg);
+            const h = (cur.x1 - cur.x0) / (aspect * @abs(@cos(rad)) + @abs(@sin(rad)));
+            const w = aspect * h;
+            const rot = mc.fz_transform_rect(.{ .x0 = 0, .y0 = 0, .x1 = w, .y1 = h }, mc.fz_rotate(deg));
+            const bw = rot.x1 - rot.x0;
+            const bh = rot.y1 - rot.y0;
+            const cx = (cur.x0 + cur.x1) / 2;
+            const cy = (cur.y0 + cur.y1) / 2;
+            try mupdf.call(fz, .pdf_dict_put_rect, .{ obj, mupdf.pdfName("Rect"), mc.fz_rect{ .x0 = cx - bw / 2, .y0 = cy - bh / 2, .x1 = cx + bw / 2, .y1 = cy + bh / 2 } });
+            const res = (try mupdf.call(fz, .pdf_new_dict, .{ ed.pdf, @as(c_int, 1) })).?;
+            defer mc.pdf_drop_obj(fz, res);
+            const xobjects = try mupdf.call(fz, .pdf_dict_put_dict, .{ res, mupdf.pdfName("XObject"), @as(c_int, 1) });
+            try mupdf.call(fz, .pdf_dict_put, .{ xobjects, mupdf.pdfName("I"), img_obj });
+            var text: [96]u8 = undefined;
+            const content = std.fmt.bufPrint(&text, "q {d} 0 0 {d} 0 0 cm /I Do Q\n", .{ w, h }) catch unreachable;
+            const cbuf = try mupdf.call(fz, .fz_new_buffer_from_copied_data, .{ content.ptr, content.len });
+            defer mc.fz_drop_buffer(fz, cbuf);
+            try mupdf.call(fz, .pdf_set_annot_appearance, .{ annot, "N", null, mc.fz_rotate(deg), mc.fz_rect{ .x0 = 0, .y0 = 0, .x1 = w, .y1 = h }, res, cbuf });
+        }
+    }
+}
+
 /// Icon top-left at the point, kept on the page
 pub fn addNote(self: *Document, page_index: usize, x_pt: f32, y_pt: f32, rgb: [3]f32, text: [:0]const u8) !i32 {
     if (page_index >= self.pageCount()) return error.AnnotFailed;
@@ -3094,7 +3157,16 @@ pub fn addPolygon(self: *Document, page_index: usize, points: []const geometry.P
 }
 
 pub fn addCaret(self: *Document, page_index: usize, rect: SelectionRect, rgb: [3]f32) !i32 {
-    return self.addAnnot(page_index, "Mark Insertion", false, .{ .type = mc.PDF_ANNOT_CARET, .rect = as(mc.fz_rect, rect), .rgb = rgb });
+    return self.addCaretWithText(page_index, rect, rgb, null);
+}
+
+pub fn addCaretWithText(self: *Document, page_index: usize, rect: SelectionRect, rgb: [3]f32, text: ?[:0]const u8) !i32 {
+    return self.addAnnot(page_index, "Mark Insertion", false, .{
+        .type = mc.PDF_ANNOT_CARET,
+        .rect = as(mc.fz_rect, rect),
+        .rgb = rgb,
+        .contents = if (text) |t| (if (t.len > 0) t.ptr else null) else null,
+    });
 }
 
 pub fn setAnnotContents(self: *Document, page_index: usize, obj_num: i32, text: [:0]const u8, merge: bool) !void {
@@ -4019,10 +4091,56 @@ pub fn exportAbandon(self: *Document, ex: Export) void {
     ex.abandon(self.allocator, mupdf.context(self.root_ctx));
 }
 
+/// Export `pages` of this open document to bytes from malloc (for `std.c.free`). For
+/// per-page formats (PNG, SVG), `pages` must hold one page.
+pub fn exportToMemory(self: *Document, pages: []const usize, to: Files.Conversion) ![]u8 {
+    self.doc.lock(self.io);
+    defer self.doc.unlock(self.io);
+    var out: []u8 = &.{};
+    Write.exportDocToMemory(mupdf.context(self.root_ctx), self.doc.fz, pages, to, &out) catch return self.fail(error.ExportFailed);
+    return out;
+}
+
+/// Export `pages` of this open document to `dest_path_z` (written beside it then committed
+/// for single-file formats)
+pub fn exportToFile(self: *Document, pages: []const usize, dest_path_z: [:0]const u8, to: Files.Conversion) !void {
+    if (to.format == .pdf and self.isPdf()) {
+        return self.extractPages(pages, dest_path_z);
+    }
+    if (to.format.perPage() and std.mem.findScalar(u8, dest_path_z, '%') != null) {
+        const ex = try self.exportBegin(dest_path_z, to);
+        errdefer self.exportAbandon(ex);
+        for (pages) |p| try self.exportPage(ex, p);
+        try self.exportEnd(ex);
+        return;
+    }
+    var beside: Files.Beside = try .init(self.io, dest_path_z);
+    errdefer beside.abandon(self.io);
+    const ex = try self.exportBegin(beside.path(), to);
+    errdefer self.exportAbandon(ex);
+    for (pages) |p| try self.exportPage(ex, p);
+    try self.exportEnd(ex);
+    beside.commit(self.io, dest_path_z) catch return error.ExportFailed;
+}
+
+/// Whether MuPDF had to repair this open PDF
+pub fn needsRepairOpen(self: *Document) bool {
+    if (!self.isPdf()) return false;
+    self.doc.lock(self.io);
+    defer self.doc.unlock(self.io);
+    const pdf = self.doc.pdf(self.root_ctx.fz) orelse return false;
+    return Write.needsRepairDoc(mupdf.context(self.root_ctx), pdf) catch false;
+}
+
 /// Whether MuPDF had to repair the file; `rewrite` then writes a fixed one
 pub fn needsRepair(self: *Document, path_z: [:0]const u8, password_z: ?[:0]const u8) !bool {
     const pw = Files.cPassword(password_z);
     return Write.needsRepair(mupdf.context(self.root_ctx), path_z.ptr, pw) catch self.fail(error.OpenFailed);
+}
+
+/// Whether MuPDF had to repair the PDF in `bytes`
+pub fn needsRepairMemory(ctx: *mupdf.Ctx, bytes: []const u8, password_z: ?[:0]const u8) !bool {
+    return Write.needsRepairSource(mupdf.context(ctx), .{ .bytes = bytes }, Files.cPassword(password_z)) catch return error.OpenFailed;
 }
 
 /// No restrictions, or the owner password given; required for `rewrite` to change the
@@ -4030,6 +4148,16 @@ pub fn needsRepair(self: *Document, path_z: [:0]const u8, password_z: ?[:0]const
 pub fn isUnrestricted(self: *Document, path_z: [:0]const u8, password_z: ?[:0]const u8) !bool {
     const pw = Files.cPassword(password_z);
     return Write.isUnrestricted(mupdf.context(self.root_ctx), path_z.ptr, pw) catch self.fail(error.OpenFailed);
+}
+
+/// As `isUnrestricted`, using a standalone context on a path
+pub fn isUnrestrictedFile(ctx: *mupdf.Ctx, path_z: [:0]const u8, password_z: ?[:0]const u8) !bool {
+    return Write.isUnrestricted(mupdf.context(ctx), path_z.ptr, Files.cPassword(password_z)) catch return error.OpenFailed;
+}
+
+/// As `isUnrestricted`, using a standalone context on memory bytes
+pub fn isUnrestrictedMemory(ctx: *mupdf.Ctx, bytes: []const u8, password_z: ?[:0]const u8) !bool {
+    return Write.isUnrestrictedSource(mupdf.context(ctx), .{ .bytes = bytes }, Files.cPassword(password_z)) catch return error.OpenFailed;
 }
 
 /// Per-thread context sharing the document's resource store
@@ -4070,6 +4198,21 @@ pub fn renderPageForPrint(self: *Document, page_index: usize, scale: f32, rotati
     defer mupdf.dropDisplayList(self.root_ctx, dl);
     const at = placePage(self.root_ctx, dl, scale, rotation_deg, null) orelse return null;
     return .draw(self.root_ctx, dl, at.ctm, at.bbox, .{ .bgr = true });
+}
+
+/// PNG bytes (for `std.c.free`) of `area` of the page as shown, at `scale` pixels a point
+pub fn renderAreaPng(self: *Document, page_index: usize, area: SelectionRect, scale: f32) ![]u8 {
+    const pix = self.renderArea(page_index, area, scale) orelse return error.RenderFailed;
+    defer pix.deinit();
+    const fz = mupdf.context(self.root_ctx);
+    const bbox: mupdf.IRect = .{ .x0 = 0, .y0 = 0, .x1 = pix.width, .y1 = pix.height };
+    const fz_pix = (mupdf.call(fz, .fz_new_pixmap_with_bbox_and_data, .{ mc.fz_device_rgb(fz), bbox, null, @as(c_int, 1), pix.samples }) catch return self.fail(error.RenderFailed)) orelse return error.RenderFailed;
+    defer mc.fz_drop_pixmap(fz, fz_pix);
+    const buf = (mupdf.call(fz, .fz_new_buffer_from_pixmap_as_png, .{ fz_pix, mc.fz_default_color_params }) catch return self.fail(error.RenderFailed)) orelse return error.RenderFailed;
+    defer mc.fz_drop_buffer(fz, buf);
+    var data: [*c]u8 = null;
+    const len = mc.fz_buffer_extract(fz, buf, &data);
+    return if (data) |d| d[0..len] else error.RenderFailed;
 }
 
 /// RGBA over white of `area` of the page as shown, at `scale` pixels a point, annotations

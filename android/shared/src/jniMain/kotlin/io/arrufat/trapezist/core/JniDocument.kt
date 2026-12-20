@@ -53,17 +53,89 @@ internal class JniDocument private constructor(
 
     override suspend fun setMetadata(key: String, value: String) = onThread { Native.setMetadata(handle, key, value) }
 
+    override suspend fun setMetadataDate(key: String, epochSeconds: Long?) =
+        onThread { Native.setMetadataDate(handle, key, epochSeconds == null, epochSeconds ?: 0L) }
+
+    override suspend fun addBlankPage(at: Int, width: Float, height: Float) =
+        onThread { Native.insertBlankPage(handle, at, width, height) }
+
+    override suspend fun pageNumbering(page: Int): PageNumbering? = onThread { Native.pageNumbering(handle, page) }
+
+    override suspend fun applyPageNumbering(page: Int, style: Int, prefix: String, start: Int) =
+        onThread { Native.setPageNumbering(handle, page, style, prefix, start) }
+
+    override suspend fun clearPageNumbering(page: Int) = onThread { Native.removePageNumbering(handle, page) }
+
     override suspend fun insertCopy(at: Int, copy: Copy) = onThread { Native.insertFile(handle, at, (copy as FileCopy).file.path) }
 
-    /** Beside the copy, in the app's files, until written where the user chose */
     /** On its own thread, beside the document's */
     override suspend fun rewrite(rewrite: Rewrite, password: String?): Copy = withContext(Dispatchers.IO) {
         val file = File.createTempFile("rewritten", ".pdf", copy.file.parentFile)
+        val pw = password ?: this@JniDocument.password
         try {
-            Native.rewrite(
-                copy.file.path, password ?: this@JniDocument.password, file.path,
-                rewrite.compression.ordinal, rewrite.flags, rewrite.password.ordinal, rewrite.userPassword, rewrite.ownerPassword,
-            )
+            if (!rewrite.isExtended) {
+                Native.rewrite(
+                    copy.file.path, pw, file.path,
+                    rewrite.compression.ordinal, rewrite.flags, rewrite.password.ordinal, rewrite.userPassword, rewrite.ownerPassword,
+                )
+            } else {
+                val cc = rewrite.customCompress
+                val mk = rewrite.marks
+                val nup = rewrite.nUp
+                val cut = rewrite.cut
+                val pst = rewrite.poster
+                val markRgb = mk?.let { channels(it.color) } ?: floatArrayOf(0.5f, 0.5f, 0.5f)
+                val intParams = intArrayOf(
+                    cc?.garbage ?: 3,
+                    cc?.imageDpi ?: 0,
+                    cc?.jpegQuality ?: 0,
+                    mk?.placement?.ordinal ?: 0,
+                    mk?.batesDigits ?: 6,
+                    nup?.perSheet ?: 2,
+                    cut?.cols ?: 0,
+                    cut?.rows ?: 0,
+                    pst?.fitAxis ?: 0,
+                    pst?.fitCount ?: 0,
+                )
+                val floatParams = floatArrayOf(
+                    mk?.size ?: 72f,
+                    markRgb[0], markRgb[1], markRgb[2],
+                    mk?.opacity ?: 0.3f,
+                    mk?.margin ?: 36f,
+                    mk?.atX ?: 0.5f,
+                    mk?.atY ?: 0.5f,
+                    nup?.sheetWidth ?: 0f,
+                    nup?.sheetHeight ?: 0f,
+                    nup?.margin ?: 0f,
+                    cut?.overlap ?: 0f,
+                    pst?.sheetWidth ?: 595.28f,
+                    pst?.sheetHeight ?: 841.89f,
+                    pst?.scale ?: 2f,
+                    pst?.margin ?: 28.35f,
+                    pst?.overlap ?: 28.35f,
+                )
+                var boolFlags = 0
+                if (cc != null) boolFlags = boolFlags or (1 shl 0)
+                if (cc?.objectStreams ?: true) boolFlags = boolFlags or (1 shl 1)
+                if (cc?.maxEffort == true) boolFlags = boolFlags or (1 shl 2)
+                if (cc?.cleanContent == true) boolFlags = boolFlags or (1 shl 3)
+                if (cc?.sanitize == true) boolFlags = boolFlags or (1 shl 4)
+                if (cc?.subsetFonts == true) boolFlags = boolFlags or (1 shl 5)
+                if (cc?.grayscale == true) boolFlags = boolFlags or (1 shl 6)
+                if (mk != null) boolFlags = boolFlags or (1 shl 7)
+                if (mk?.batesStart != null) boolFlags = boolFlags or (1 shl 8)
+                if (nup != null) boolFlags = boolFlags or (1 shl 9)
+                if (nup?.borders == true) boolFlags = boolFlags or (1 shl 10)
+                if (cut != null) boolFlags = boolFlags or (1 shl 11)
+                if (cut?.rtl == true) boolFlags = boolFlags or (1 shl 12)
+                if (pst != null) boolFlags = boolFlags or (1 shl 13)
+                if (pst?.marks ?: true) boolFlags = boolFlags or (1 shl 14)
+                Native.rewriteEx(
+                    copy.file.path, pw, file.path,
+                    rewrite.compression.ordinal, rewrite.flags, rewrite.password.ordinal, rewrite.userPassword, rewrite.ownerPassword,
+                    intParams, floatParams, boolFlags, mk?.batesStart ?: 1L, mk?.text,
+                )
+            }
         } catch (e: Exception) {
             file.delete()
             throw e
@@ -166,8 +238,164 @@ internal class JniDocument private constructor(
     override suspend fun addShape(page: Int, shape: Int, ax: Float, ay: Float, bx: Float, by: Float, rgb: FloatArray, width: Float) =
         onThread { Native.addShape(handle, page, shape, ax, ay, bx, by, rgb, width) }
 
-    override suspend fun addRedaction(page: Int, rects: FloatArray, rgb: FloatArray?, text: String) =
-        onThread { Native.addRedaction(handle, page, rects, rgb, text) }
+    override suspend fun addPolygon(page: Int, points: FloatArray, rgb: FloatArray, width: Float) =
+        onThread { Native.addPolygon(handle, page, points, rgb, width) }
+
+    override suspend fun addCaret(page: Int, x0: Float, y0: Float, x1: Float, y1: Float, rgb: FloatArray, text: String) =
+        onThread { Native.addCaret(handle, page, x0, y0, x1, y1, rgb, text) }
+
+    override suspend fun setStampImage(page: Int, id: Int, image: Picture) =
+        onThread { Native.setStampImage(handle, page, id, (image as BytePicture).bytes) }
+
+    override suspend fun addRedaction(page: Int, rects: FloatArray, rgb: FloatArray?, text: String, repeat: Boolean) =
+        onThread { Native.addRedactionEx(handle, page, rects, rgb, text, repeat) }
+
+    override suspend fun setOverlayText(page: Int, id: Int, text: String) =
+        onThread { Native.setOverlayText(handle, page, id, text) }
+
+    override suspend fun overlayText(page: Int, id: Int): String? =
+        onThread { Native.overlayText(handle, page, id) }
+
+    override suspend fun setOverlayRepeat(page: Int, id: Int, repeat: Boolean) =
+        onThread { Native.setOverlayRepeat(handle, page, id, repeat) }
+
+    override suspend fun overlayRepeats(page: Int, id: Int): Boolean =
+        onThread { Native.overlayRepeats(handle, page, id) }
+
+    override suspend fun copyAnnot(page: Int, id: Int): ByteArray =
+        onThread { Native.copyAnnot(handle, page, id) }
+
+    override suspend fun pasteAnnot(page: Int, data: ByteArray, x: Float?, y: Float?): Int =
+        onThread { Native.pasteAnnot(handle, page, data, x != null && y != null, x ?: 0f, y ?: 0f) }
+
+    override suspend fun insertLinks(page: Int, rects: FloatArray, uri: String) =
+        onThread { Native.addLinks(handle, page, rects, uri) }
+
+    override suspend fun addField(page: Int, kind: Int, x0: Float, y0: Float, x1: Float, y1: Float, join: Int): Int =
+        onThread { Native.addField(handle, page, kind, x0, y0, x1, y1, join) }
+
+    override suspend fun fieldProps(page: Int, id: Int): FieldProps =
+        onThread { Native.fieldProps(handle, page, id) }
+
+    override suspend fun setFieldProps(page: Int, id: Int, props: FieldProps) = onThread {
+        val labels = props.options.takeIf { it.isNotEmpty() }?.map { it.label }?.toTypedArray()
+        val values = props.options.takeIf { it.isNotEmpty() }?.map { it.exportValue }?.toTypedArray()
+        Native.setFieldProps(
+            handle, page, id, props.name, props.tooltip, props.value,
+            props.readOnly, props.required, props.multiline, labels, values,
+        )
+    }
+
+    override suspend fun setChoiceValue(page: Int, id: Int, value: String) =
+        onThread { Native.setChoiceValue(handle, page, id, value) }
+
+    override suspend fun textBlockAt(page: Int, x: Float, y: Float): TextBlock? =
+        onThread { Native.textBlockAt(handle, page, x, y) }
+
+    override suspend fun replaceText(
+        page: Int,
+        remove: FloatArray,
+        text: String,
+        originX: Float,
+        originY: Float,
+        font: Int,
+        size: Float,
+        rgb: FloatArray?,
+        recognized: Boolean,
+    ) = onThread { Native.replaceText(handle, page, remove, text, originX, originY, font, size, rgb, recognized) }
+
+    override suspend fun tableAt(page: Int, x: Float, y: Float, csv: Boolean): String? =
+        onThread { Native.tableAt(handle, page, x, y, csv) }
+
+    override suspend fun imageAt(page: Int, x: Float, y: Float): Boolean =
+        onThread { Native.imageAt(handle, page, x, y) }
+
+    override suspend fun extractImage(page: Int, x: Float, y: Float): ExtractedImage? =
+        onThread { Native.extractImage(handle, page, x, y) }
+
+    override suspend fun renderAreaPng(page: Int, x0: Float, y0: Float, x1: Float, y1: Float, scale: Float): ByteArray =
+        onThread { Native.renderAreaPng(handle, page, x0, y0, x1, y1, scale) }
+
+    override suspend fun hasFormFields(): Boolean = onThread { Native.hasFormFields(handle) }
+
+    override suspend fun exportFormData(format: FormDataFormat): ByteArray =
+        onThread { Native.exportFormData(handle, format.ordinal, "$name.pdf") }
+
+    override suspend fun importFormData(bytes: ByteArray): Int =
+        onThread { Native.importFormData(handle, bytes) }
+
+    override suspend fun fonts(): List<FontInfo> = onThread { Native.fonts(handle).asList() }
+
+    override suspend fun attachments(): List<AttachmentInfo> = onThread { Native.attachments(handle).asList() }
+
+    override suspend fun attachmentData(attachment: AttachmentInfo): ByteArray =
+        onThread { Native.attachmentData(handle, attachment.page, attachment.indexOrObjNum) }
+
+    override suspend fun addAttachment(name: String, data: ByteArray) =
+        onThread { Native.addAttachment(handle, name, data) }
+
+    override suspend fun addAttachmentIcon(page: Int, x: Float, y: Float, name: String, data: ByteArray): Int =
+        onThread { Native.addAttachmentIcon(handle, page, x, y, name, data) }
+
+    override suspend fun removeAttachment(attachment: AttachmentInfo) =
+        onThread { Native.removeAttachment(handle, attachment.page, attachment.indexOrObjNum) }
+
+    override suspend fun signatures(): List<SignatureInfo> = onThread { Native.signatures(handle).asList() }
+
+    override suspend fun hasRecognizedText(): Boolean = onThread { Native.hasRecognizedText(handle) }
+
+    override suspend fun recognizePages(pages: IntArray, language: String, skipText: Boolean): Int =
+        onThread { Native.recognizePages(handle, pages.takeIf { it.isNotEmpty() }, language, skipText) }
+
+    override suspend fun removeRecognizedText(pages: IntArray): Int =
+        onThread { Native.removeRecognizedText(handle, pages.takeIf { it.isNotEmpty() }) }
+
+    override suspend fun needsRepair(): Boolean = onThread { Native.needsRepair(handle) }
+
+    override suspend fun isUnrestricted(password: String?): Boolean = withContext(Dispatchers.IO) {
+        Native.isUnrestricted(copy.file.path, password ?: this@JniDocument.password)
+    }
+
+    override suspend fun export(format: ExportFormat, pages: IntArray?, dpi: Int): Copy = onThread {
+        val chosen = pages?.takeIf { it.isNotEmpty() } ?: IntArray(pageCount) { it }
+        if (format.perPage) {
+            if (chosen.size == 1) {
+                val bytes = Native.exportMemory(handle, format.ordinal, chosen, dpi)
+                val file = File.createTempFile("export", ".${format.extension}", copy.file.parentFile)
+                try {
+                    file.writeBytes(bytes)
+                } catch (e: Exception) {
+                    file.delete()
+                    throw e
+                }
+                FileCopy(file, name)
+            } else {
+                val digits = maxOf(1, pageCount.toString().length)
+                val entries = chosen.map { p ->
+                    val label = (p + 1).toString().padStart(digits, '0')
+                    "$name-$label.${format.extension}" to Native.exportMemory(handle, format.ordinal, intArrayOf(p), dpi)
+                }
+                val zipBytes = Zip.write(entries)
+                val file = File.createTempFile("export", ".zip", copy.file.parentFile)
+                try {
+                    file.writeBytes(zipBytes)
+                } catch (e: Exception) {
+                    file.delete()
+                    throw e
+                }
+                FileCopy(file, name)
+            }
+        } else {
+            val file = File.createTempFile("export", ".${format.extension}", copy.file.parentFile)
+            try {
+                Native.exportFile(handle, format.ordinal, pages?.takeIf { it.isNotEmpty() }, dpi, file.path)
+            } catch (e: Exception) {
+                file.delete()
+                throw e
+            }
+            FileCopy(file, name)
+        }
+    }
 
 
     override suspend fun hasRedactions() = onThread { Native.hasRedactions(handle) }
@@ -259,5 +487,118 @@ internal class FileCopy(val file: File, name: String) : Copy(name) {
 
     override fun close() {
         if (!kept) file.delete()
+    }
+}
+
+/** Shared file-backed Documents operations for Android and Desktop JVM */
+internal object JniDocuments {
+    val appVersion: String by lazy { Native.version() }
+    val ocrAvailable: Boolean by lazy { Native.ocrAvailable() }
+    val signingAvailable: Boolean by lazy { Native.signingAvailable() }
+    val recolorAvailable: Boolean by lazy { Native.recolorAvailable() }
+
+    suspend fun ocrLanguages(): List<String> = withContext(Dispatchers.IO) {
+        Native.ocrLanguages().asList()
+    }
+
+    suspend fun mergePdfs(copiesDir: File, copies: List<Copy>, passwords: List<String?>): Copy = withContext(Dispatchers.IO) {
+        copiesDir.mkdirs()
+        val paths = copies.map { (it as FileCopy).file.path }.toTypedArray()
+        val pws = Array(copies.size) { passwords.getOrNull(it) }
+        val out = File.createTempFile("merged", ".pdf", copiesDir)
+        try {
+            Native.merge(paths, pws, out.path)
+        } catch (e: Exception) {
+            out.delete()
+            throw e
+        }
+        FileCopy(out, "merged")
+    }
+
+    suspend fun splitPdf(copiesDir: File, copy: Copy, password: String?, mode: SplitMode): List<Pair<String, Copy>> = withContext(Dispatchers.IO) {
+        copiesDir.mkdirs()
+        val src = (copy as FileCopy).file.path
+        val stem = copy.name.ifBlank { "document" }
+        val results = mutableListOf<Pair<String, Copy>>()
+        try {
+            when (mode) {
+                is SplitMode.Range -> {
+                    val out = File.createTempFile("split", ".pdf", copiesDir)
+                    Native.splitPages(src, password, mode.pages, out.path)
+                    results += "$stem-extracted.pdf" to FileCopy(out, "$stem-extracted")
+                }
+                is SplitMode.EveryN, SplitMode.EachPage -> {
+                    val total = Native.filePageCount(src, password)
+                    val step = if (mode is SplitMode.EveryN) maxOf(1, mode.count) else 1
+                    val label = if (mode is SplitMode.EveryN) "part" else "page"
+                    val parts = (total + step - 1) / step
+                    val digits = maxOf(1, parts.toString().length)
+                    for (part in 0 until parts) {
+                        val start = part * step
+                        val end = minOf(start + step, total)
+                        val pages = IntArray(end - start) { start + it }
+                        val num = (part + 1).toString().padStart(digits, '0')
+                        val name = "$stem-$label-$num"
+                        val out = File.createTempFile("split", ".pdf", copiesDir)
+                        Native.splitPages(src, password, pages, out.path)
+                        results += "$name.pdf" to FileCopy(out, name)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            results.forEach { it.second.close() }
+            throw e
+        }
+        results
+    }
+
+    suspend fun compareAnalyze(oldCopy: Copy, oldPassword: String?, newCopy: Copy, newPassword: String?): CompareResult =
+        withContext(Dispatchers.IO) {
+            Native.compareAnalyze((oldCopy as FileCopy).file.path, oldPassword, (newCopy as FileCopy).file.path, newPassword)
+        }
+
+    suspend fun compareReport(copiesDir: File, oldCopy: Copy, oldPassword: String?, newCopy: Copy, newPassword: String?): Copy =
+        withContext(Dispatchers.IO) {
+            copiesDir.mkdirs()
+            val out = File.createTempFile("compare", ".pdf", copiesDir)
+            try {
+                Native.compareReport((oldCopy as FileCopy).file.path, oldPassword, (newCopy as FileCopy).file.path, newPassword, out.path)
+            } catch (e: Exception) {
+                out.delete()
+                throw e
+            }
+            FileCopy(out, "comparison")
+        }
+
+    suspend fun signPdf(
+        copiesDir: File,
+        copy: Copy,
+        password: String?,
+        certBytes: ByteArray,
+        certPassword: String,
+        reason: String?,
+        location: String?,
+    ): Copy = withContext(Dispatchers.IO) {
+        copiesDir.mkdirs()
+        val out = File.createTempFile("signed", ".pdf", copiesDir)
+        try {
+            Native.signDocument((copy as FileCopy).file.path, password, certBytes, certPassword, reason, location, out.path)
+        } catch (e: Exception) {
+            out.delete()
+            throw e
+        }
+        FileCopy(out, "${copy.name}-signed")
+    }
+
+    suspend fun removeLatestSignature(copiesDir: File, copy: Copy, password: String?): Copy = withContext(Dispatchers.IO) {
+        copiesDir.mkdirs()
+        val out = File.createTempFile("unsigned", ".pdf", copiesDir)
+        try {
+            Native.removeLatestSignature((copy as FileCopy).file.path, password, out.path)
+        } catch (e: Exception) {
+            out.delete()
+            throw e
+        }
+        FileCopy(out, copy.name)
     }
 }

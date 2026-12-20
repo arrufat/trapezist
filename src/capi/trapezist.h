@@ -58,6 +58,9 @@ typedef struct {
 } tpz_clip;
 
 const char *tpz_version(void);
+bool tpz_ocr_available(void);
+bool tpz_signing_available(void);
+bool tpz_recolor_available(void);
 void tpz_free(void *p);
 
 /* password may be NULL. err_buf, if not NULL, receives MuPDF's message on failure.
@@ -113,6 +116,8 @@ bool tpz_metadata_date(tpz_document *doc, const char *key, int64_t *seconds);
  * "info:Producer", or a date such as "info:CreationDate" as a PDF date, "D:20261209120000Z";
  * empty removes it. Not an undo step; saving writes it. */
 tpz_status tpz_set_metadata(tpz_document *doc, const char *key, const char *value);
+/* Sets a date metadata entry from Unix seconds, or clears it when clear is true */
+tpz_status tpz_set_metadata_date(tpz_document *doc, const char *key, bool clear, int64_t seconds);
 
 /* ---- Layers ----
  * A PDF's optional content as its layer list shows it, to show or hide; only rendering
@@ -292,6 +297,9 @@ enum {
     TPZ_WIDGET_CHECKBOX = 2,
     TPZ_WIDGET_RADIO = 3,
     TPZ_WIDGET_OTHER = 4,
+    TPZ_WIDGET_CHOICE = 5,
+    TPZ_WIDGET_SIGNATURE = 6,
+    TPZ_WIDGET_SIGNED = 7,
 };
 
 /* Free text's fonts, as tpz_annot.font gives them and tpz_add_free_text takes them */
@@ -514,6 +522,335 @@ tpz_status tpz_save(tpz_document *doc, const char *path, bool incremental);
  * needs a document from tpz_open_memory, and gives the bytes it was opened from followed
  * by the changes. Open the result to save again. */
 tpz_status tpz_save_memory(tpz_document *doc, bool incremental, uint8_t **out, size_t *len);
+
+/* ---- Extended Annotations, Forms, Editing, Inspection & Tools ---- */
+
+/* Closed polygon of point_count (x, y) pairs (>= 3 points) */
+tpz_status tpz_add_polygon(tpz_document *doc, int32_t page, const float *points, int32_t point_count,
+                           const float rgb[3], float width, int32_t *id);
+/* Insertion mark (Caret) in [x0, y0, x1, y1]; text may be NULL or empty */
+tpz_status tpz_add_caret(tpz_document *doc, int32_t page, float x0, float y0, float x1, float y1,
+                         const float rgb[3], const char *text, int32_t *id);
+/* Replace the picture of stamp annotation id from PNG/JPEG bytes, keeping width */
+tpz_status tpz_set_stamp_image_memory(tpz_document *doc, int32_t page, int32_t id,
+                                      const uint8_t *data, size_t len);
+/* Redaction mark with repeat option */
+tpz_status tpz_add_redaction_ex(tpz_document *doc, int32_t page, const tpz_rect *rects, int32_t count,
+                                const float rgb[3], const char *text, bool repeat, int32_t *id);
+tpz_status tpz_set_overlay_text(tpz_document *doc, int32_t page, int32_t id, const char *text);
+tpz_status tpz_overlay_text(tpz_document *doc, int32_t page, int32_t id, char **out);
+tpz_status tpz_set_overlay_repeat(tpz_document *doc, int32_t page, int32_t id, bool repeat);
+bool tpz_overlay_repeats(tpz_document *doc, int32_t page, int32_t id);
+/* Serialize annotation id to a single-page PDF clipboard buffer (*out for tpz_free) */
+tpz_status tpz_copy_annot(tpz_document *doc, int32_t page, int32_t id, uint8_t **out, size_t *len);
+/* Paste serialized annotation onto page; if has_pos is true, top-left at (x, y) */
+tpz_status tpz_paste_annot(tpz_document *doc, int32_t page, const uint8_t *data, size_t len,
+                           bool has_pos, float x, float y, int32_t *id);
+/* Add external URI links over each rectangle on page */
+tpz_status tpz_add_links(tpz_document *doc, int32_t page, const tpz_rect *rects, int32_t count,
+                         const char *uri);
+
+/* Form field kinds, in Document.FieldKind order */
+enum {
+    TPZ_FIELD_TEXT = 0,
+    TPZ_FIELD_CHECKBOX = 1,
+    TPZ_FIELD_RADIO = 2,
+    TPZ_FIELD_DROPDOWN = 3,
+    TPZ_FIELD_SIGNATURE = 4,
+};
+
+typedef struct {
+    const char *label;
+    const char *export_value;
+} tpz_choice_option;
+
+typedef struct {
+    const char *name;
+    const char *tooltip;
+    const char *value;
+    const tpz_choice_option *options;
+    int32_t option_count;
+    bool read_only;
+    bool required;
+    bool multiline;
+} tpz_field_props;
+
+/* join > 0 adds a radio button to the group of radio button join on the page */
+tpz_status tpz_add_field(tpz_document *doc, int32_t page, int32_t kind, float x0, float y0,
+                         float x1, float y1, int32_t join, int32_t *id);
+/* *out is one block for tpz_free */
+tpz_status tpz_field_props(tpz_document *doc, int32_t page, int32_t id, tpz_field_props **out);
+tpz_status tpz_choice_options(tpz_document *doc, int32_t page, int32_t id,
+                              tpz_choice_option **out, int32_t *count);
+tpz_status tpz_set_field_props(tpz_document *doc, int32_t page, int32_t id,
+                               const tpz_field_props *props, bool has_options);
+tpz_status tpz_set_choice_value(tpz_document *doc, int32_t page, int32_t id, const char *value);
+
+enum {
+    TPZ_FORM_DATA_FDF = 0,
+    TPZ_FORM_DATA_XFDF = 1,
+};
+
+bool tpz_has_form_fields(tpz_document *doc);
+tpz_status tpz_export_form_data(tpz_document *doc, int32_t format, const char *pdf_name,
+                                uint8_t **out, size_t *len);
+tpz_status tpz_import_form_data(tpz_document *doc, const uint8_t *data, size_t len, int32_t *filled);
+
+/* Editable text block on a page */
+typedef struct {
+    float x0, y0, x1, y1;
+    float origin_x, origin_y;
+    const char *text;
+    float font_size;
+    bool recognized;
+} tpz_text_block;
+
+/* *out is one block for tpz_free, NULL if no editable text at (x, y) */
+tpz_status tpz_text_block_at(tpz_document *doc, int32_t page, float x, float y, tpz_text_block **out);
+/* font < 0 keeps original font, size <= 0 keeps original size, rgb NULL keeps original color */
+tpz_status tpz_replace_text(tpz_document *doc, int32_t page, const tpz_rect *remove,
+                            const char *text, float origin_x, float origin_y,
+                            int32_t font, float size, const float rgb[3], bool recognized);
+
+/* Extract structured table at (x, y) as TSV or CSV (*out for tpz_free, NULL if none) */
+tpz_status tpz_table_at(tpz_document *doc, int32_t page, float x, float y, bool csv, char **out);
+/* Embedded image detection and extraction (*out for tpz_free, NULL if none) */
+bool tpz_image_at(tpz_document *doc, int32_t page, float x, float y);
+tpz_status tpz_extract_image(tpz_document *doc, int32_t page, float x, float y,
+                             uint8_t **out, size_t *len, bool *is_jpeg);
+/* Render rectangular area to PNG bytes (*out for tpz_free) */
+tpz_status tpz_render_area_png(tpz_document *doc, int32_t page, float x0, float y0,
+                               float x1, float y1, float scale, uint8_t **out, size_t *len);
+
+/* Page numbering styles */
+enum {
+    TPZ_NUMBER_DECIMAL = 0,
+    TPZ_NUMBER_ROMAN_UPPER = 1,
+    TPZ_NUMBER_ROMAN_LOWER = 2,
+    TPZ_NUMBER_LETTERS_UPPER = 3,
+    TPZ_NUMBER_LETTERS_LOWER = 4,
+    TPZ_NUMBER_NONE = 5,
+};
+
+typedef struct {
+    int32_t first_page;
+    int32_t style;
+    const char *prefix;
+    int32_t start;
+} tpz_page_numbering;
+
+tpz_status tpz_page_numbering(tpz_document *doc, int32_t page, tpz_page_numbering **out);
+tpz_status tpz_set_page_numbering(tpz_document *doc, int32_t page, int32_t style,
+                                  const char *prefix, int32_t start);
+tpz_status tpz_remove_page_numbering(tpz_document *doc, int32_t page);
+tpz_status tpz_insert_blank_page(tpz_document *doc, int32_t at, float width, float height);
+
+/* Document fonts */
+typedef struct {
+    const char *name;
+    const char *type;
+    bool embedded;
+    bool subset;
+} tpz_font_info;
+
+tpz_status tpz_fonts(tpz_document *doc, tpz_font_info **out, int32_t *count);
+
+/* Document and page-level attachments (page == -1 for document-level) */
+typedef struct {
+    int64_t size; /* -1 if unknown */
+    const char *name;
+    const char *description;
+    int32_t page;
+    int32_t index_or_obj_num;
+} tpz_attachment;
+
+tpz_status tpz_attachments(tpz_document *doc, tpz_attachment **out, int32_t *count);
+tpz_status tpz_attachment_data(tpz_document *doc, int32_t page, int32_t index_or_obj_num,
+                               uint8_t **out, size_t *len);
+tpz_status tpz_add_attachment(tpz_document *doc, const char *name, const uint8_t *data, size_t len);
+tpz_status tpz_add_attachment_icon(tpz_document *doc, int32_t page, float x, float y,
+                                   const char *name, const uint8_t *data, size_t len, int32_t *id);
+tpz_status tpz_remove_attachment(tpz_document *doc, int32_t page, int32_t index_or_obj_num);
+
+/* Certificate signatures */
+enum {
+    TPZ_SIG_UNCHECKED = 0,
+    TPZ_SIG_VALID = 1,
+    TPZ_SIG_UNTRUSTED = 2,
+    TPZ_SIG_INVALID = 3,
+};
+
+typedef struct {
+    int64_t date; /* Unix seconds; 0 if unknown */
+    const char *signer;
+    const char *reason;
+    const char *location;
+    const char *detail;
+    int32_t page; /* -1 if invisible */
+    int32_t obj_num;
+    int32_t status; /* TPZ_SIG_* */
+    bool removable;
+} tpz_signature;
+
+tpz_status tpz_signatures(tpz_document *doc, tpz_signature **out, int32_t *count);
+tpz_status tpz_sign_document(const char *src, const char *password, const uint8_t *cert_bytes,
+                             size_t cert_len, const char *cert_password, const char *reason,
+                             const char *location, const char *dst, char *err, size_t err_len);
+tpz_status tpz_remove_latest_signature(const char *src, const char *password, const char *dst,
+                                       char *err, size_t err_len);
+tpz_status tpz_remove_latest_signature_memory(const uint8_t *data, size_t len, const char *password,
+                                              uint8_t **out, size_t *out_len, char *err, size_t err_len);
+
+/* OCR / Text recognition */
+tpz_status tpz_ocr_languages(const char ***out, int32_t *count);
+bool tpz_has_recognized_text(tpz_document *doc);
+tpz_status tpz_recognize_pages(tpz_document *doc, const int32_t *pages, int32_t count,
+                               const char *language, bool skip_text, int32_t *recognized);
+tpz_status tpz_remove_recognized_text(tpz_document *doc, const int32_t *pages, int32_t count,
+                                      int32_t *removed);
+
+/* Repair and permission queries */
+bool tpz_needs_repair(tpz_document *doc);
+tpz_status tpz_needs_repair_memory(const uint8_t *data, size_t len, const char *password, bool *out);
+tpz_status tpz_is_unrestricted(const char *path, const char *password, bool *out);
+tpz_status tpz_is_unrestricted_memory(const uint8_t *data, size_t len, const char *password, bool *out);
+
+/* Extended rewrite: custom compression, watermarks/Bates, N-up, Cut, Poster */
+enum {
+    TPZ_PLACEMENT_DIAGONAL = 0,
+    TPZ_PLACEMENT_CENTER = 1,
+    TPZ_PLACEMENT_TOP_LEFT = 2,
+    TPZ_PLACEMENT_TOP_CENTER = 3,
+    TPZ_PLACEMENT_TOP_RIGHT = 4,
+    TPZ_PLACEMENT_BOTTOM_LEFT = 5,
+    TPZ_PLACEMENT_BOTTOM_CENTER = 6,
+    TPZ_PLACEMENT_BOTTOM_RIGHT = 7,
+    TPZ_PLACEMENT_CUSTOM = 8,
+};
+
+typedef struct {
+    tpz_rewrite_options base;
+    int64_t bates_start;
+    const char *mark_text;
+    int32_t garbage;
+    int32_t image_dpi;
+    int32_t jpeg_quality;
+    float mark_size;
+    float mark_rgb[3];
+    float mark_opacity;
+    int32_t mark_placement;
+    float mark_margin;
+    float mark_at_x;
+    float mark_at_y;
+    int32_t bates_digits;
+    int32_t n_up_per_sheet;
+    float n_up_sheet_w;
+    float n_up_sheet_h;
+    float n_up_margin;
+    int32_t cut_cols;
+    int32_t cut_rows;
+    float cut_overlap;
+    float poster_sheet_w;
+    float poster_sheet_h;
+    float poster_scale;
+    int32_t poster_fit_axis; /* 0 = scale, 1 = across, 2 = down */
+    int32_t poster_fit_count;
+    float poster_margin;
+    float poster_overlap;
+    bool has_custom_compress;
+    bool object_streams;
+    bool max_effort;
+    bool clean_content;
+    bool sanitize;
+    bool subset_fonts;
+    bool grayscale;
+    bool has_mark;
+    bool is_bates;
+    bool has_n_up;
+    bool n_up_borders;
+    bool has_cut;
+    bool cut_rtl;
+    bool has_poster;
+    bool poster_marks;
+} tpz_rewrite_ex_options;
+
+tpz_status tpz_rewrite_ex(const char *src, const char *password, const char *dst,
+                          const tpz_rewrite_ex_options *opts, char *err, size_t err_len);
+tpz_status tpz_rewrite_ex_memory(const uint8_t *data, size_t len, const char *password,
+                                 const tpz_rewrite_ex_options *opts, uint8_t **out, size_t *out_len,
+                                 char *err, size_t err_len);
+
+/* Merge & Split */
+tpz_status tpz_merge(const char *const *paths, const char *const *passwords, int32_t count,
+                     const char *dst, char *err, size_t err_len);
+tpz_status tpz_merge_memory(const uint8_t *const *datas, const size_t *lens,
+                            const char *const *passwords, int32_t count,
+                            uint8_t **out, size_t *out_len, char *err, size_t err_len);
+tpz_status tpz_split_pages(const char *src, const char *password, const int32_t *pages,
+                           int32_t count, const char *dst, char *err, size_t err_len);
+tpz_status tpz_split_pages_memory(const uint8_t *data, size_t len, const char *password,
+                                  const int32_t *pages, int32_t count,
+                                  uint8_t **out, size_t *out_len, char *err, size_t err_len);
+tpz_status tpz_file_page_count(const char *src, const char *password, int32_t *count,
+                               char *err, size_t err_len);
+tpz_status tpz_memory_page_count(const uint8_t *data, size_t len, const char *password,
+                                 int32_t *count, char *err, size_t err_len);
+
+/* Export formats (matching Files.Format) */
+enum {
+    TPZ_EXPORT_PDF = 0,
+    TPZ_EXPORT_PNG = 1,
+    TPZ_EXPORT_SVG = 2,
+    TPZ_EXPORT_CBZ = 3,
+    TPZ_EXPORT_TEXT = 4,
+    TPZ_EXPORT_HTML = 5,
+    TPZ_EXPORT_DOCX = 6,
+    TPZ_EXPORT_ODT = 7,
+};
+
+tpz_status tpz_export(tpz_document *doc, int32_t format, const int32_t *pages, int32_t count,
+                      int32_t dpi, const char *dst);
+tpz_status tpz_export_memory(tpz_document *doc, int32_t format, const int32_t *pages, int32_t count,
+                             int32_t dpi, uint8_t **out, size_t *out_len);
+
+/* Compare */
+enum {
+    TPZ_COMPARE_INSERT = 0,
+    TPZ_COMPARE_DELETE = 1,
+    TPZ_COMPARE_REPLACE = 2,
+};
+
+typedef struct {
+    int32_t kind;
+    int32_t old_page;
+    int32_t new_page;
+    const char *label;
+    float y;
+} tpz_compare_change;
+
+typedef struct {
+    int32_t inserted;
+    int32_t deleted;
+    int32_t replaced;
+    int32_t pages_added;
+    int32_t pages_removed;
+    const tpz_compare_change *changes;
+    int32_t change_count;
+} tpz_compare_result;
+
+tpz_status tpz_compare_analyze(const char *old_path, const char *old_password,
+                               const char *new_path, const char *new_password,
+                               tpz_compare_result **out, char *err, size_t err_len);
+tpz_status tpz_compare_analyze_memory(const uint8_t *old_data, size_t old_len, const char *old_password,
+                                      const uint8_t *new_data, size_t new_len, const char *new_password,
+                                      tpz_compare_result **out, char *err, size_t err_len);
+tpz_status tpz_compare_report(const char *old_path, const char *old_password,
+                              const char *new_path, const char *new_password,
+                              const char *dst, char *err, size_t err_len);
+tpz_status tpz_compare_report_memory(const uint8_t *old_data, size_t old_len, const char *old_password,
+                                     const char *old_name, const uint8_t *new_data, size_t new_len,
+                                     const char *new_password, const char *new_name,
+                                     uint8_t **out, size_t *out_len, char *err, size_t err_len);
 
 #ifdef __cplusplus
 }

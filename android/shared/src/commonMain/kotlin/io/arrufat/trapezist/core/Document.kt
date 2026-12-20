@@ -112,6 +112,38 @@ abstract class Document : AutoCloseable {
     /** A PDF's "info:Title" and the like; empty removes it. Not undone; saving writes it. */
     abstract suspend fun setMetadata(key: String, value: String)
 
+    /** Sets a PDF date metadata entry from Unix seconds, or clears it when [epochSeconds] is null */
+    abstract suspend fun setMetadataDate(key: String, epochSeconds: Long?)
+
+    /** Inserts a blank page of [width] by [height] points before page [at]; one undo step */
+    suspend fun insertBlankPage(at: Int, width: Float, height: Float): Changed = pageEdit {
+        addBlankPage(at, width, height)
+        Changed(null, pages = true)
+    }
+
+    /** The page label range [page] falls in; null if none */
+    abstract suspend fun pageNumbering(page: Int): PageNumbering?
+
+    /** Numbers pages from [page] onward as [prefix] + counter in [style] starting at [start] */
+    suspend fun setPageNumbering(page: Int, style: NumberStyle, prefix: String, start: Int) {
+        try {
+            applyPageNumbering(page, style.ordinal, prefix, start)
+        } finally {
+            labelsRead = null
+            labelsDone = false
+        }
+    }
+
+    /** Removes the page label range starting at [page] */
+    suspend fun removePageNumbering(page: Int) {
+        try {
+            clearPageNumbering(page)
+        } finally {
+            labelsRead = null
+            labelsDone = false
+        }
+    }
+
     /** Every page of the PDF in [copy], which stays open, before page [at]; how many went in */
     @Throws(IOException::class)
     suspend fun insertPages(at: Int, copy: Copy): Int = pageEdit { insertCopy(at, copy) }
@@ -211,12 +243,113 @@ abstract class Document : AutoCloseable {
     suspend fun addShape(page: Int, shape: Shape, ax: Float, ay: Float, bx: Float, by: Float, color: Int, width: Float): Int =
         addShape(page, shape.ordinal, ax, ay, bx, by, channels(color), width)
 
+    /** Closed polygon of (x, y) corner pairs ([points].size >= 6); its id */
+    suspend fun addPolygon(page: Int, points: FloatArray, color: Int, width: Float): Int =
+        addPolygon(page, points, channels(color), width)
+
+    /** Insertion mark (Caret) in [x0, y0, x1, y1] with optional remark [text]; its id */
+    suspend fun addCaret(page: Int, x0: Float, y0: Float, x1: Float, y1: Float, color: Int, text: String): Int =
+        addCaret(page, x0, y0, x1, y1, channels(color), text)
+
+    /** Replaces the picture of stamp annotation [id], keeping its width */
+    abstract suspend fun setStampImage(page: Int, id: Int, image: Picture)
+
     /**
      * Marks [rects], x0, y0, x1, y1 each, for redaction once applied; its id. [fill] covers
-     * the area, null for black; [text] is drawn on it, empty for none
+     * the area, null for black; [text] is drawn on it, empty for none; [repeat] tiles [text]
      */
-    suspend fun addRedaction(page: Int, rects: FloatArray, fill: Int? = null, text: String = ""): Int =
-        addRedaction(page, rects, fill?.let(::channels), text)
+    suspend fun addRedaction(page: Int, rects: FloatArray, fill: Int? = null, text: String = "", repeat: Boolean = false): Int =
+        addRedaction(page, rects, fill?.let(::channels), text, repeat)
+
+    abstract suspend fun setOverlayText(page: Int, id: Int, text: String)
+
+    abstract suspend fun overlayText(page: Int, id: Int): String?
+
+    abstract suspend fun setOverlayRepeat(page: Int, id: Int, repeat: Boolean)
+
+    abstract suspend fun overlayRepeats(page: Int, id: Int): Boolean
+
+    abstract suspend fun copyAnnot(page: Int, id: Int): ByteArray
+
+    abstract suspend fun pasteAnnot(page: Int, data: ByteArray, x: Float?, y: Float?): Int
+
+    /** Adds external URI links over each rectangle on [page] */
+    suspend fun addLinks(page: Int, rects: FloatArray, uri: String) {
+        try {
+            insertLinks(page, rects, uri)
+        } finally {
+            linksRead.remove(page)
+        }
+    }
+
+    /** Adds a new form field of [kind] in [x0, y0, x1, y1]; [join] joins an existing radio group */
+    suspend fun addField(page: Int, kind: FieldKind, x0: Float, y0: Float, x1: Float, y1: Float, join: Int = 0): Int =
+        addField(page, kind.ordinal, x0, y0, x1, y1, join)
+
+    abstract suspend fun fieldProps(page: Int, id: Int): FieldProps
+
+    abstract suspend fun setFieldProps(page: Int, id: Int, props: FieldProps)
+
+    abstract suspend fun setChoiceValue(page: Int, id: Int, value: String)
+
+    abstract suspend fun textBlockAt(page: Int, x: Float, y: Float): TextBlock?
+
+    suspend fun replaceText(
+        page: Int,
+        remove: FloatArray,
+        text: String,
+        originX: Float,
+        originY: Float,
+        font: TextFont?,
+        size: Float?,
+        color: Int?,
+        recognized: Boolean,
+    ) = replaceText(page, remove, text, originX, originY, font?.ordinal ?: -1, size ?: 0f, color?.let(::channels), recognized)
+
+    abstract suspend fun tableAt(page: Int, x: Float, y: Float, csv: Boolean): String?
+
+    abstract suspend fun imageAt(page: Int, x: Float, y: Float): Boolean
+
+    abstract suspend fun extractImage(page: Int, x: Float, y: Float): ExtractedImage?
+
+    abstract suspend fun renderAreaPng(page: Int, x0: Float, y0: Float, x1: Float, y1: Float, scale: Float): ByteArray
+
+    abstract suspend fun hasFormFields(): Boolean
+
+    abstract suspend fun exportFormData(format: FormDataFormat): ByteArray
+
+    abstract suspend fun importFormData(bytes: ByteArray): Int
+
+    abstract suspend fun fonts(): List<FontInfo>
+
+    abstract suspend fun attachments(): List<AttachmentInfo>
+
+    abstract suspend fun attachmentData(attachment: AttachmentInfo): ByteArray
+
+    abstract suspend fun addAttachment(name: String, data: ByteArray)
+
+    abstract suspend fun addAttachmentIcon(page: Int, x: Float, y: Float, name: String, data: ByteArray): Int
+
+    abstract suspend fun removeAttachment(attachment: AttachmentInfo)
+
+    abstract suspend fun signatures(): List<SignatureInfo>
+
+    abstract suspend fun hasRecognizedText(): Boolean
+
+    abstract suspend fun recognizePages(pages: IntArray, language: String, skipText: Boolean): Int
+
+    abstract suspend fun removeRecognizedText(pages: IntArray): Int
+
+    abstract suspend fun needsRepair(): Boolean
+
+    abstract suspend fun isUnrestricted(password: String? = null): Boolean
+
+    /**
+     * Exports [pages] (or all pages when null) to [format]. Multi-page PNG/SVG exports are
+     * packaged into a single `.zip` archive via [Zip].
+     */
+    @Throws(IOException::class)
+    abstract suspend fun export(format: ExportFormat, pages: IntArray?, dpi: Int): Copy
 
     abstract suspend fun hasRedactions(): Boolean
 
@@ -359,11 +492,37 @@ abstract class Document : AutoCloseable {
 
     protected abstract suspend fun addShape(page: Int, shape: Int, ax: Float, ay: Float, bx: Float, by: Float, rgb: FloatArray, width: Float): Int
 
+    protected abstract suspend fun addPolygon(page: Int, points: FloatArray, rgb: FloatArray, width: Float): Int
+
+    protected abstract suspend fun addCaret(page: Int, x0: Float, y0: Float, x1: Float, y1: Float, rgb: FloatArray, text: String): Int
+
     protected abstract suspend fun transformAnnot(page: Int, id: Int, matrix: FloatArray, borderScale: Float)
 
     protected abstract suspend fun setAnnotStyle(page: Int, id: Int, rgb: FloatArray?, width: Float)
 
-    protected abstract suspend fun addRedaction(page: Int, rects: FloatArray, rgb: FloatArray?, text: String): Int
+    protected abstract suspend fun addRedaction(page: Int, rects: FloatArray, rgb: FloatArray?, text: String, repeat: Boolean): Int
+
+    protected abstract suspend fun insertLinks(page: Int, rects: FloatArray, uri: String)
+
+    protected abstract suspend fun addField(page: Int, kind: Int, x0: Float, y0: Float, x1: Float, y1: Float, join: Int): Int
+
+    protected abstract suspend fun replaceText(
+        page: Int,
+        remove: FloatArray,
+        text: String,
+        originX: Float,
+        originY: Float,
+        font: Int,
+        size: Float,
+        rgb: FloatArray?,
+        recognized: Boolean,
+    )
+
+    protected abstract suspend fun addBlankPage(at: Int, width: Float, height: Float)
+
+    protected abstract suspend fun applyPageNumbering(page: Int, style: Int, prefix: String, start: Int)
+
+    protected abstract suspend fun clearPageNumbering(page: Int)
 
     /** `[kind, page]` of what changed, kind as `TPZ_CHANGED_*` */
     protected abstract suspend fun undoEdit(): IntArray

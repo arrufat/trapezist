@@ -73,6 +73,26 @@ var J: struct {
     annot_new: c.jmethodID,
     layer: Class,
     layer_new: c.jmethodID,
+    choice_option: Class,
+    choice_option_new: c.jmethodID,
+    field_props: Class,
+    field_props_new: c.jmethodID,
+    page_numbering: Class,
+    page_numbering_new: c.jmethodID,
+    compare_change: Class,
+    compare_change_new: c.jmethodID,
+    compare_result: Class,
+    compare_result_new: c.jmethodID,
+    text_block: Class,
+    text_block_new: c.jmethodID,
+    font_info: Class,
+    font_info_new: c.jmethodID,
+    attachment_info: Class,
+    attachment_info_new: c.jmethodID,
+    extracted_image: Class,
+    extracted_image_new: c.jmethodID,
+    signature_info: Class,
+    signature_info_new: c.jmethodID,
     argb_8888: Object,
 } = undefined;
 
@@ -111,11 +131,31 @@ fn load(env: Env) !void {
     J.search_match = try globalClass(env, core ++ "SearchMatch");
     J.annot = try globalClass(env, core ++ "Annot");
     J.layer = try globalClass(env, core ++ "Layer");
+    J.choice_option = try globalClass(env, core ++ "ChoiceOption");
+    J.field_props = try globalClass(env, core ++ "FieldProps");
+    J.page_numbering = try globalClass(env, core ++ "PageNumbering");
+    J.compare_change = try globalClass(env, core ++ "CompareChange");
+    J.compare_result = try globalClass(env, core ++ "CompareResult");
+    J.text_block = try globalClass(env, core ++ "TextBlock");
+    J.font_info = try globalClass(env, core ++ "FontInfo");
+    J.attachment_info = try globalClass(env, core ++ "AttachmentInfo");
+    J.extracted_image = try globalClass(env, core ++ "ExtractedImage");
+    J.signature_info = try globalClass(env, core ++ "SignatureInfo");
     J.link_new = try method(env, J.link, "<init>", "(FFFFIFLjava/lang/String;)V");
     J.search_match_new = try method(env, J.search_match, "<init>", "(I[FLjava/lang/String;II)V");
     J.outline_item_new = try method(env, J.outline_item, "<init>", "(Ljava/lang/String;IFI)V");
     J.annot_new = try method(env, J.annot, "<init>", "(IIIZZFFFFFFFFFLjava/lang/String;Ljava/lang/String;JII)V");
     J.layer_new = try method(env, J.layer, "<init>", "(Ljava/lang/String;IIZZ)V");
+    J.choice_option_new = try method(env, J.choice_option, "<init>", "(Ljava/lang/String;Ljava/lang/String;)V");
+    J.field_props_new = try method(env, J.field_props, "<init>", "(Ljava/lang/String;Ljava/lang/String;ZZZLjava/lang/String;[Lio/arrufat/trapezist/core/ChoiceOption;)V");
+    J.page_numbering_new = try method(env, J.page_numbering, "<init>", "(IILjava/lang/String;I)V");
+    J.compare_change_new = try method(env, J.compare_change, "<init>", "(IIILjava/lang/String;F)V");
+    J.compare_result_new = try method(env, J.compare_result, "<init>", "(IIIII[Lio/arrufat/trapezist/core/CompareChange;)V");
+    J.text_block_new = try method(env, J.text_block, "<init>", "(FFFFFFLjava/lang/String;FZ)V");
+    J.font_info_new = try method(env, J.font_info, "<init>", "(Ljava/lang/String;Ljava/lang/String;ZZ)V");
+    J.attachment_info_new = try method(env, J.attachment_info, "<init>", "(Ljava/lang/String;Ljava/lang/String;JII)V");
+    J.extracted_image_new = try method(env, J.extracted_image, "<init>", "([BZ)V");
+    J.signature_info_new = try method(env, J.signature_info, "<init>", "(Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;IIILjava/lang/String;Z)V");
     if (is_android) {
         J.bitmap = try globalClass(env, "android/graphics/Bitmap");
         J.bitmap_create = jni(env, "GetStaticMethodID", .{ J.bitmap, "createBitmap", "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;" }) orelse
@@ -990,6 +1030,747 @@ const Native = struct {
         const p = utf8(env, path) orelse return;
         defer free(p);
         _ = edited(env, capi.tpz_save(handle(Document, doc), p.ptr, incremental != 0), doc, "Can't save the PDF");
+    }
+
+    // ---- Capabilities & Extended APIs ----
+
+    pub fn version(env: Env, _: Class) callconv(.c) String {
+        return cString(env, capi.tpz_version());
+    }
+
+    pub fn ocrAvailable(_: Env, _: Class) callconv(.c) c.jboolean {
+        return jbool(capi.tpz_ocr_available());
+    }
+
+    pub fn signingAvailable(_: Env, _: Class) callconv(.c) c.jboolean {
+        return jbool(capi.tpz_signing_available());
+    }
+
+    pub fn recolorAvailable(_: Env, _: Class) callconv(.c) c.jboolean {
+        return jbool(capi.tpz_recolor_available());
+    }
+
+    pub fn ocrLanguages(env: Env, _: Class) callconv(.c) c.jobjectArray {
+        var langs: ?[*][*:0]const u8 = null;
+        var n: i32 = 0;
+        if (!read(env, capi.tpz_ocr_languages(&langs, &n), "Can't list OCR languages")) return null;
+        defer release(langs);
+        return objects(env, J.string, cSlice(langs, n), struct {
+            fn make(e: Env, s: [*:0]const u8) !Object {
+                return stringOrFail(e, s);
+            }
+        }.make);
+    }
+
+    pub fn setMetadataDate(env: Env, _: Class, doc: c.jlong, key: String, clear: c.jboolean, seconds: c.jlong) callconv(.c) void {
+        const k = utf8(env, key) orelse return;
+        defer free(k);
+        _ = edited(env, capi.tpz_set_metadata_date(handle(Document, doc), k.ptr, clear != 0, seconds), doc, "Can't change the date");
+    }
+
+    pub fn addPolygon(env: Env, _: Class, doc: c.jlong, page: c.jint, points: c.jfloatArray, color: c.jfloatArray, width: c.jfloat) callconv(.c) c.jint {
+        const col = rgb(env, color) orelse return 0;
+        const xy = Elements(c.jfloat).get(env, points) orelse return 0;
+        defer xy.release(env);
+        if (xy.items.len % 2 != 0) {
+            throwMessage(env, J.argument_exception, "Points are x, y pairs");
+            return 0;
+        }
+        var id: i32 = 0;
+        _ = edited(env, capi.tpz_add_polygon(handle(Document, doc), page, xy.ptr(), @divExact(xy.len(), 2), &col, width, &id), doc, "Can't draw the polygon");
+        return id;
+    }
+
+    pub fn addCaret(env: Env, _: Class, doc: c.jlong, page: c.jint, x0: c.jfloat, y0: c.jfloat, x1: c.jfloat, y1: c.jfloat, color: c.jfloatArray, text: String) callconv(.c) c.jint {
+        const col = rgb(env, color) orelse return 0;
+        const t = optUtf8(env, text) catch return 0;
+        defer free(t);
+        var id: i32 = 0;
+        _ = edited(env, capi.tpz_add_caret(handle(Document, doc), page, x0, y0, x1, y1, &col, ptr(t), &id), doc, "Can't add insertion mark");
+        return id;
+    }
+
+    pub fn setStampImage(env: Env, _: Class, doc: c.jlong, page: c.jint, id: c.jint, image: c.jbyteArray) callconv(.c) void {
+        const bytes = Elements(c.jbyte).get(env, image) orelse return;
+        defer bytes.release(env);
+        const st: Status = if (bytes.items.len == 0) .invalid_argument else capi.tpz_set_stamp_image_memory(handle(Document, doc), page, id, @ptrCast(bytes.items.ptr), bytes.items.len);
+        _ = edited(env, st, doc, "Can't change the image");
+    }
+
+    pub fn addRedactionEx(env: Env, _: Class, doc: c.jlong, page: c.jint, quads: c.jfloatArray, color: c.jfloatArray, text: String, repeat: c.jboolean) callconv(.c) c.jint {
+        const col = optRgb(env, color) catch return 0;
+        const t = optUtf8(env, text) catch return 0;
+        defer free(t);
+        const r = rectElements(env, quads) orelse return 0;
+        defer r.release(env);
+        var id: i32 = 0;
+        const st = capi.tpz_add_redaction_ex(handle(Document, doc), page, rects(r), @divExact(r.len(), 4), if (col) |*k| k else null, ptr(t), repeat != 0, &id);
+        _ = edited(env, st, doc, "Can't mark for redaction");
+        return id;
+    }
+
+    pub fn setOverlayText(env: Env, _: Class, doc: c.jlong, page: c.jint, id: c.jint, text: String) callconv(.c) void {
+        const t = utf8(env, text) orelse return;
+        defer free(t);
+        _ = edited(env, capi.tpz_set_overlay_text(handle(Document, doc), page, id, t.ptr), doc, "Can't change overlay text");
+    }
+
+    pub fn overlayText(env: Env, _: Class, doc: c.jlong, page: c.jint, id: c.jint) callconv(.c) String {
+        var text: ?[*:0]u8 = null;
+        if (!read(env, capi.tpz_overlay_text(handle(Document, doc), page, id, &text), "Can't read overlay text")) return null;
+        defer release(text);
+        return cString(env, text);
+    }
+
+    pub fn setOverlayRepeat(env: Env, _: Class, doc: c.jlong, page: c.jint, id: c.jint, repeat: c.jboolean) callconv(.c) void {
+        _ = edited(env, capi.tpz_set_overlay_repeat(handle(Document, doc), page, id, repeat != 0), doc, "Can't change overlay repeat");
+    }
+
+    pub fn overlayRepeats(_: Env, _: Class, doc: c.jlong, page: c.jint, id: c.jint) callconv(.c) c.jboolean {
+        return jbool(capi.tpz_overlay_repeats(handle(Document, doc), page, id));
+    }
+
+    pub fn copyAnnot(env: Env, _: Class, doc: c.jlong, page: c.jint, id: c.jint) callconv(.c) c.jbyteArray {
+        var data: ?[*]u8 = null;
+        var len: usize = 0;
+        if (!edited(env, capi.tpz_copy_annot(handle(Document, doc), page, id, &data, &len), doc, "Can't copy annotation")) return null;
+        defer release(data);
+        const bytes: []const c.jbyte = if (data) |d| @as([*]const c.jbyte, @ptrCast(d))[0..len] else &.{};
+        return primitiveArray(env, c.jbyte, bytes);
+    }
+
+    pub fn pasteAnnot(env: Env, _: Class, doc: c.jlong, page: c.jint, data: c.jbyteArray, has_pos: c.jboolean, x: c.jfloat, y: c.jfloat) callconv(.c) c.jint {
+        const bytes = Elements(c.jbyte).get(env, data) orelse return 0;
+        defer bytes.release(env);
+        var id: i32 = 0;
+        const st: Status = if (bytes.items.len == 0) .invalid_argument else capi.tpz_paste_annot(handle(Document, doc), page, @ptrCast(bytes.items.ptr), bytes.items.len, has_pos != 0, x, y, &id);
+        _ = edited(env, st, doc, "Can't paste annotation");
+        return id;
+    }
+
+    pub fn addLinks(env: Env, _: Class, doc: c.jlong, page: c.jint, quads: c.jfloatArray, uri: String) callconv(.c) void {
+        const u = utf8(env, uri) orelse return;
+        defer free(u);
+        const r = rectElements(env, quads) orelse return;
+        defer r.release(env);
+        _ = edited(env, capi.tpz_add_links(handle(Document, doc), page, rects(r), @divExact(r.len(), 4), u.ptr), doc, "Can't add link");
+    }
+
+    pub fn addField(env: Env, _: Class, doc: c.jlong, page: c.jint, kind: c.jint, x0: c.jfloat, y0: c.jfloat, x1: c.jfloat, y1: c.jfloat, join: c.jint) callconv(.c) c.jint {
+        var id: i32 = 0;
+        _ = edited(env, capi.tpz_add_field(handle(Document, doc), page, kind, x0, y0, x1, y1, join, &id), doc, "Can't add form field");
+        return id;
+    }
+
+    pub fn fieldProps(env: Env, _: Class, doc: c.jlong, page: c.jint, id: c.jint) callconv(.c) Object {
+        var props: ?*capi.FieldProps = null;
+        if (!edited(env, capi.tpz_field_props(handle(Document, doc), page, id, &props), doc, "Can't read field properties")) return null;
+        defer release(props);
+        const p = props orelse return null;
+        const opts = objects(env, J.choice_option, cSlice(p.options, p.option_count), struct {
+            fn make(e: Env, o: capi.ChoiceOption) !Object {
+                const lbl = try stringOrFail(e, o.label);
+                defer dropLocal(e, lbl);
+                const val = try stringOrFail(e, o.export_value);
+                defer dropLocal(e, val);
+                return new(e, J.choice_option, J.choice_option_new, .{ lbl, val }) orelse error.Failed;
+            }
+        }.make) orelse return null;
+        defer dropLocal(env, opts);
+        const name = cString(env, p.name) orelse return null;
+        defer dropLocal(env, name);
+        const tooltip = cString(env, p.tooltip) orelse return null;
+        defer dropLocal(env, tooltip);
+        const value = cString(env, p.value) orelse return null;
+        defer dropLocal(env, value);
+        return new(env, J.field_props, J.field_props_new, .{ name, tooltip, jbool(p.read_only), jbool(p.required), jbool(p.multiline), value, opts });
+    }
+
+    pub fn setFieldProps(
+        env: Env,
+        _: Class,
+        doc: c.jlong,
+        page: c.jint,
+        id: c.jint,
+        name: String,
+        tooltip: String,
+        value: String,
+        read_only: c.jboolean,
+        required: c.jboolean,
+        multiline: c.jboolean,
+        option_labels: c.jobjectArray,
+        option_values: c.jobjectArray,
+    ) callconv(.c) void {
+        const n = utf8(env, name) orelse return;
+        defer free(n);
+        const tt = utf8(env, tooltip) orelse return;
+        defer free(tt);
+        const v = utf8(env, value) orelse return;
+        defer free(v);
+        const has_opts = option_labels != null and option_values != null;
+        var opt_labels: [][]u8 = &.{};
+        var opt_vals: [][]u8 = &.{};
+        var c_opts: []capi.ChoiceOption = &.{};
+        var made: usize = 0;
+        defer {
+            for (0..made) |idx| {
+                allocator.free(@as([:0]u8, @ptrCast(opt_labels[idx])));
+                allocator.free(@as([:0]u8, @ptrCast(opt_vals[idx])));
+            }
+            if (opt_labels.len > 0) allocator.free(opt_labels);
+            if (opt_vals.len > 0) allocator.free(opt_vals);
+            if (c_opts.len > 0) allocator.free(c_opts);
+        }
+        if (has_opts) {
+            const count: usize = @intCast(jni(env, "GetArrayLength", .{option_labels}));
+            if (count != @as(usize, @intCast(jni(env, "GetArrayLength", .{option_values})))) {
+                throwMessage(env, J.argument_exception, "Option labels and values must have the same length");
+                return;
+            }
+            if (count > 0) {
+                opt_labels = allocOrThrow(env, []u8, count) orelse return;
+                opt_vals = allocOrThrow(env, []u8, count) orelse return;
+                c_opts = allocOrThrow(env, capi.ChoiceOption, count) orelse return;
+                for (0..count) |idx| {
+                    const jl = jni(env, "GetObjectArrayElement", .{ option_labels, @as(c.jsize, @intCast(idx)) });
+                    defer dropLocal(env, jl);
+                    const jv = jni(env, "GetObjectArrayElement", .{ option_values, @as(c.jsize, @intCast(idx)) });
+                    defer dropLocal(env, jv);
+                    const sl = utf8(env, @ptrCast(jl)) orelse return;
+                    const sv = utf8(env, @ptrCast(jv)) orelse {
+                        free(sl);
+                        return;
+                    };
+                    opt_labels[idx] = sl;
+                    opt_vals[idx] = sv;
+                    c_opts[idx] = .{ .label = sl.ptr, .export_value = sv.ptr };
+                    made += 1;
+                }
+            }
+        }
+        const fp: capi.FieldProps = .{
+            .name = n.ptr,
+            .tooltip = tt.ptr,
+            .value = v.ptr,
+            .options = if (c_opts.len > 0) c_opts.ptr else null,
+            .option_count = @intCast(c_opts.len),
+            .read_only = read_only != 0,
+            .required = required != 0,
+            .multiline = multiline != 0,
+        };
+        _ = edited(env, capi.tpz_set_field_props(handle(Document, doc), page, id, &fp, has_opts), doc, "Can't update field properties");
+    }
+
+    pub fn setChoiceValue(env: Env, _: Class, doc: c.jlong, page: c.jint, id: c.jint, value: String) callconv(.c) void {
+        const v = utf8(env, value) orelse return;
+        defer free(v);
+        _ = edited(env, capi.tpz_set_choice_value(handle(Document, doc), page, id, v.ptr), doc, "Can't choose option");
+    }
+
+    pub fn hasFormFields(_: Env, _: Class, doc: c.jlong) callconv(.c) c.jboolean {
+        return jbool(capi.tpz_has_form_fields(handle(Document, doc)));
+    }
+
+    pub fn exportFormData(env: Env, _: Class, doc: c.jlong, format: c.jint, pdf_name: String) callconv(.c) c.jbyteArray {
+        const n = utf8(env, pdf_name) orelse return null;
+        defer free(n);
+        var data: ?[*]u8 = null;
+        var len: usize = 0;
+        if (!edited(env, capi.tpz_export_form_data(handle(Document, doc), format, n.ptr, &data, &len), doc, "Can't export form data")) return null;
+        defer release(data);
+        const bytes: []const c.jbyte = if (data) |d| @as([*]const c.jbyte, @ptrCast(d))[0..len] else &.{};
+        return primitiveArray(env, c.jbyte, bytes);
+    }
+
+    pub fn importFormData(env: Env, _: Class, doc: c.jlong, data: c.jbyteArray) callconv(.c) c.jint {
+        const bytes = Elements(c.jbyte).get(env, data) orelse return 0;
+        defer bytes.release(env);
+        var filled: i32 = 0;
+        const st: Status = if (bytes.items.len == 0) .invalid_argument else capi.tpz_import_form_data(handle(Document, doc), @ptrCast(bytes.items.ptr), bytes.items.len, &filled);
+        _ = edited(env, st, doc, "Can't import form data");
+        return filled;
+    }
+
+    pub fn textBlockAt(env: Env, _: Class, doc: c.jlong, page: c.jint, x: c.jfloat, y: c.jfloat) callconv(.c) Object {
+        var tb: ?*capi.TextBlock = null;
+        if (!read(env, capi.tpz_text_block_at(handle(Document, doc), page, x, y, &tb), "Can't read text block")) return null;
+        defer release(tb);
+        const b = tb orelse return null;
+        const text = cString(env, b.text) orelse return null;
+        defer dropLocal(env, text);
+        return new(env, J.text_block, J.text_block_new, .{ b.x0, b.y0, b.x1, b.y1, b.origin_x, b.origin_y, text, b.font_size, jbool(b.recognized) });
+    }
+
+    pub fn replaceText(
+        env: Env,
+        _: Class,
+        doc: c.jlong,
+        page: c.jint,
+        remove: c.jfloatArray,
+        text: String,
+        origin_x: c.jfloat,
+        origin_y: c.jfloat,
+        font: c.jint,
+        size: c.jfloat,
+        color: c.jfloatArray,
+        recognized: c.jboolean,
+    ) callconv(.c) void {
+        const r = floats(env, remove, 4, "Four coordinates, please") orelse return;
+        const t = utf8(env, text) orelse return;
+        defer free(t);
+        const col = optRgb(env, color) catch return;
+        const rem: capi.Rect = .{ .x0 = r[0], .y0 = r[1], .x1 = r[2], .y1 = r[3] };
+        const st = capi.tpz_replace_text(handle(Document, doc), page, &rem, t.ptr, origin_x, origin_y, font, size, if (col) |*k| k else null, recognized != 0);
+        _ = edited(env, st, doc, "Can't edit text on page");
+    }
+
+    pub fn tableAt(env: Env, _: Class, doc: c.jlong, page: c.jint, x: c.jfloat, y: c.jfloat, csv: c.jboolean) callconv(.c) String {
+        var text: ?[*:0]u8 = null;
+        if (!read(env, capi.tpz_table_at(handle(Document, doc), page, x, y, csv != 0, &text), "Can't extract table")) return null;
+        defer release(text);
+        return cString(env, text);
+    }
+
+    pub fn imageAt(_: Env, _: Class, doc: c.jlong, page: c.jint, x: c.jfloat, y: c.jfloat) callconv(.c) c.jboolean {
+        return jbool(capi.tpz_image_at(handle(Document, doc), page, x, y));
+    }
+
+    pub fn extractImage(env: Env, _: Class, doc: c.jlong, page: c.jint, x: c.jfloat, y: c.jfloat) callconv(.c) Object {
+        var data: ?[*]u8 = null;
+        var len: usize = 0;
+        var is_jpeg: bool = false;
+        if (!read(env, capi.tpz_extract_image(handle(Document, doc), page, x, y, &data, &len, &is_jpeg), "Can't extract image")) return null;
+        defer release(data);
+        const d = data orelse return null;
+        const arr = primitiveArray(env, c.jbyte, @as([*]const c.jbyte, @ptrCast(d))[0..len]) orelse return null;
+        defer dropLocal(env, arr);
+        return new(env, J.extracted_image, J.extracted_image_new, .{ arr, jbool(is_jpeg) });
+    }
+
+    pub fn renderAreaPng(env: Env, _: Class, doc: c.jlong, page: c.jint, x0: c.jfloat, y0: c.jfloat, x1: c.jfloat, y1: c.jfloat, scale: c.jfloat) callconv(.c) c.jbyteArray {
+        var data: ?[*]u8 = null;
+        var len: usize = 0;
+        if (!edited(env, capi.tpz_render_area_png(handle(Document, doc), page, x0, y0, x1, y1, scale, &data, &len), doc, "Can't render area")) return null;
+        defer release(data);
+        const bytes: []const c.jbyte = if (data) |d| @as([*]const c.jbyte, @ptrCast(d))[0..len] else &.{};
+        return primitiveArray(env, c.jbyte, bytes);
+    }
+
+    pub fn pageNumbering(env: Env, _: Class, doc: c.jlong, page: c.jint) callconv(.c) Object {
+        var num: ?*capi.PageNumbering = null;
+        if (!read(env, capi.tpz_page_numbering(handle(Document, doc), page, &num), "Can't read page numbering")) return null;
+        defer release(num);
+        const n = num orelse return null;
+        const prefix = cString(env, n.prefix) orelse return null;
+        defer dropLocal(env, prefix);
+        return new(env, J.page_numbering, J.page_numbering_new, .{ n.first_page, n.style, prefix, n.start });
+    }
+
+    pub fn setPageNumbering(env: Env, _: Class, doc: c.jlong, page: c.jint, style: c.jint, prefix: String, start: c.jint) callconv(.c) void {
+        const p = utf8(env, prefix) orelse return;
+        defer free(p);
+        _ = edited(env, capi.tpz_set_page_numbering(handle(Document, doc), page, style, p.ptr, start), doc, "Can't number pages");
+    }
+
+    pub fn removePageNumbering(env: Env, _: Class, doc: c.jlong, page: c.jint) callconv(.c) void {
+        _ = edited(env, capi.tpz_remove_page_numbering(handle(Document, doc), page), doc, "Can't remove page numbering");
+    }
+
+    pub fn insertBlankPage(env: Env, _: Class, doc: c.jlong, at: c.jint, width: c.jfloat, height: c.jfloat) callconv(.c) void {
+        _ = edited(env, capi.tpz_insert_blank_page(handle(Document, doc), at, width, height), doc, "Can't insert blank page");
+    }
+
+    pub fn fonts(env: Env, _: Class, doc: c.jlong) callconv(.c) c.jobjectArray {
+        var items: ?[*]capi.FontInfo = null;
+        var n: i32 = 0;
+        if (!edited(env, capi.tpz_fonts(handle(Document, doc), &items, &n), doc, "Can't read fonts")) return null;
+        defer release(items);
+        return objects(env, J.font_info, cSlice(items, n), struct {
+            fn make(e: Env, f: capi.FontInfo) !Object {
+                const name = try stringOrFail(e, f.name);
+                defer dropLocal(e, name);
+                const kind = try stringOrFail(e, f.type);
+                defer dropLocal(e, kind);
+                return new(e, J.font_info, J.font_info_new, .{ name, kind, jbool(f.embedded), jbool(f.subset) }) orelse error.Failed;
+            }
+        }.make);
+    }
+
+    pub fn attachments(env: Env, _: Class, doc: c.jlong) callconv(.c) c.jobjectArray {
+        var items: ?[*]capi.Attachment = null;
+        var n: i32 = 0;
+        if (!edited(env, capi.tpz_attachments(handle(Document, doc), &items, &n), doc, "Can't read attachments")) return null;
+        defer release(items);
+        return objects(env, J.attachment_info, cSlice(items, n), struct {
+            fn make(e: Env, a: capi.Attachment) !Object {
+                const name = try stringOrFail(e, a.name);
+                defer dropLocal(e, name);
+                const desc = try stringOrFail(e, a.description);
+                defer dropLocal(e, desc);
+                return new(e, J.attachment_info, J.attachment_info_new, .{ name, desc, a.size, a.page, a.index_or_obj_num }) orelse error.Failed;
+            }
+        }.make);
+    }
+
+    pub fn attachmentData(env: Env, _: Class, doc: c.jlong, page: c.jint, index_or_obj_num: c.jint) callconv(.c) c.jbyteArray {
+        var data: ?[*]u8 = null;
+        var len: usize = 0;
+        if (!edited(env, capi.tpz_attachment_data(handle(Document, doc), page, index_or_obj_num, &data, &len), doc, "Can't read attachment")) return null;
+        defer release(data);
+        const bytes: []const c.jbyte = if (data) |d| @as([*]const c.jbyte, @ptrCast(d))[0..len] else &.{};
+        return primitiveArray(env, c.jbyte, bytes);
+    }
+
+    pub fn addAttachment(env: Env, _: Class, doc: c.jlong, name: String, data: c.jbyteArray) callconv(.c) void {
+        const n = utf8(env, name) orelse return;
+        defer free(n);
+        const bytes = Elements(c.jbyte).get(env, data) orelse return;
+        defer bytes.release(env);
+        const p: ?[*]const u8 = if (bytes.items.len > 0) @ptrCast(bytes.items.ptr) else null;
+        _ = edited(env, capi.tpz_add_attachment(handle(Document, doc), n.ptr, p, bytes.items.len), doc, "Can't attach file");
+    }
+
+    pub fn addAttachmentIcon(env: Env, _: Class, doc: c.jlong, page: c.jint, x: c.jfloat, y: c.jfloat, name: String, data: c.jbyteArray) callconv(.c) c.jint {
+        const n = utf8(env, name) orelse return 0;
+        defer free(n);
+        const bytes = Elements(c.jbyte).get(env, data) orelse return 0;
+        defer bytes.release(env);
+        const p: ?[*]const u8 = if (bytes.items.len > 0) @ptrCast(bytes.items.ptr) else null;
+        var id: i32 = 0;
+        _ = edited(env, capi.tpz_add_attachment_icon(handle(Document, doc), page, x, y, n.ptr, p, bytes.items.len, &id), doc, "Can't attach file");
+        return id;
+    }
+
+    pub fn removeAttachment(env: Env, _: Class, doc: c.jlong, page: c.jint, index_or_obj_num: c.jint) callconv(.c) void {
+        _ = edited(env, capi.tpz_remove_attachment(handle(Document, doc), page, index_or_obj_num), doc, "Can't remove attachment");
+    }
+
+    pub fn signatures(env: Env, _: Class, doc: c.jlong) callconv(.c) c.jobjectArray {
+        var items: ?[*]capi.Signature = null;
+        var n: i32 = 0;
+        if (!edited(env, capi.tpz_signatures(handle(Document, doc), &items, &n), doc, "Can't read signatures")) return null;
+        defer release(items);
+        return objects(env, J.signature_info, cSlice(items, n), struct {
+            fn make(e: Env, s: capi.Signature) !Object {
+                const signer = try stringOrFail(e, s.signer);
+                defer dropLocal(e, signer);
+                const reason = try stringOrFail(e, s.reason);
+                defer dropLocal(e, reason);
+                const location = try stringOrFail(e, s.location);
+                defer dropLocal(e, location);
+                const detail = try stringOrFail(e, s.detail);
+                defer dropLocal(e, detail);
+                return new(e, J.signature_info, J.signature_info_new, .{ signer, s.date, reason, location, s.page, s.obj_num, s.status, detail, jbool(s.removable) }) orelse error.Failed;
+            }
+        }.make);
+    }
+
+    pub fn hasRecognizedText(_: Env, _: Class, doc: c.jlong) callconv(.c) c.jboolean {
+        return jbool(capi.tpz_has_recognized_text(handle(Document, doc)));
+    }
+
+    pub fn recognizePages(env: Env, _: Class, doc: c.jlong, pages: c.jintArray, language: String, skip_text: c.jboolean) callconv(.c) c.jint {
+        const lang = utf8(env, language) orelse return 0;
+        defer free(lang);
+        const list = Elements(c.jint).get(env, pages) orelse return 0;
+        defer list.release(env);
+        var recognized: i32 = 0;
+        _ = edited(env, capi.tpz_recognize_pages(handle(Document, doc), list.ptr(), list.len(), lang.ptr, skip_text != 0, &recognized), doc, "Can't recognize text");
+        return recognized;
+    }
+
+    pub fn removeRecognizedText(env: Env, _: Class, doc: c.jlong, pages: c.jintArray) callconv(.c) c.jint {
+        const list = Elements(c.jint).get(env, pages) orelse return 0;
+        defer list.release(env);
+        var removed: i32 = 0;
+        _ = edited(env, capi.tpz_remove_recognized_text(handle(Document, doc), list.ptr(), list.len(), &removed), doc, "Can't remove recognized text");
+        return removed;
+    }
+
+    pub fn needsRepair(_: Env, _: Class, doc: c.jlong) callconv(.c) c.jboolean {
+        return jbool(capi.tpz_needs_repair(handle(Document, doc)));
+    }
+
+    pub fn isUnrestricted(env: Env, _: Class, path: String, password: String) callconv(.c) c.jboolean {
+        const p = utf8(env, path) orelse return 0;
+        defer free(p);
+        const pw = optUtf8(env, password) catch return 0;
+        defer freeSecret(pw);
+        var out: bool = false;
+        if (!read(env, capi.tpz_is_unrestricted(p.ptr, ptr(pw), &out), "Can't check permissions")) return 0;
+        return jbool(out);
+    }
+
+    pub fn rewriteEx(
+        env: Env,
+        _: Class,
+        src: String,
+        password: String,
+        dst: String,
+        compress: c.jint,
+        flags: c.jint,
+        mode: c.jint,
+        user: String,
+        owner: String,
+        int_params: c.jintArray,
+        float_params: c.jfloatArray,
+        bool_flags: c.jint,
+        bates_start: c.jlong,
+        mark_text: String,
+    ) callconv(.c) void {
+        const s = utf8(env, src) orelse return;
+        defer free(s);
+        const d = utf8(env, dst) orelse return;
+        defer free(d);
+        const pw = optUtf8(env, password) catch return;
+        defer freeSecret(pw);
+        const u = optUtf8(env, user) catch return;
+        defer freeSecret(u);
+        const o = optUtf8(env, owner) catch return;
+        defer freeSecret(o);
+        const mt = optUtf8(env, mark_text) catch return;
+        defer free(mt);
+        if (int_params == null or jni(env, "GetArrayLength", .{int_params}) != 10) {
+            throwMessage(env, J.argument_exception, "Expected 10 int parameters");
+            return;
+        }
+        var ip: [10]c.jint = undefined;
+        jni(env, "GetIntArrayRegion", .{ int_params, 0, 10, &ip });
+        const fp = floats(env, float_params, 17, "Expected 17 float parameters") orelse return;
+        const opts: capi.RewriteExOptions = .{
+            .base = .{
+                .compress = compress,
+                .flatten_annots = flags & 1 != 0,
+                .flatten_fields = flags & 2 != 0,
+                .redraw_fields = flags & 4 != 0,
+                .password = mode,
+                .user_password = ptr(u),
+                .owner_password = ptr(o),
+                .deny_print = flags & 8 != 0,
+                .deny_copy = flags & 16 != 0,
+                .deny_edit = flags & 32 != 0,
+            },
+            .bates_start = bates_start,
+            .mark_text = ptr(mt),
+            .garbage = ip[0],
+            .image_dpi = ip[1],
+            .jpeg_quality = ip[2],
+            .mark_placement = ip[3],
+            .bates_digits = ip[4],
+            .n_up_per_sheet = ip[5],
+            .cut_cols = ip[6],
+            .cut_rows = ip[7],
+            .poster_fit_axis = ip[8],
+            .poster_fit_count = ip[9],
+            .mark_size = fp[0],
+            .mark_rgb = .{ fp[1], fp[2], fp[3] },
+            .mark_opacity = fp[4],
+            .mark_margin = fp[5],
+            .mark_at_x = fp[6],
+            .mark_at_y = fp[7],
+            .n_up_sheet_w = fp[8],
+            .n_up_sheet_h = fp[9],
+            .n_up_margin = fp[10],
+            .cut_overlap = fp[11],
+            .poster_sheet_w = fp[12],
+            .poster_sheet_h = fp[13],
+            .poster_scale = fp[14],
+            .poster_margin = fp[15],
+            .poster_overlap = fp[16],
+            .has_custom_compress = bool_flags & (1 << 0) != 0,
+            .object_streams = bool_flags & (1 << 1) != 0,
+            .max_effort = bool_flags & (1 << 2) != 0,
+            .clean_content = bool_flags & (1 << 3) != 0,
+            .sanitize = bool_flags & (1 << 4) != 0,
+            .subset_fonts = bool_flags & (1 << 5) != 0,
+            .grayscale = bool_flags & (1 << 6) != 0,
+            .has_mark = bool_flags & (1 << 7) != 0,
+            .is_bates = bool_flags & (1 << 8) != 0,
+            .has_n_up = bool_flags & (1 << 9) != 0,
+            .n_up_borders = bool_flags & (1 << 10) != 0,
+            .has_cut = bool_flags & (1 << 11) != 0,
+            .cut_rtl = bool_flags & (1 << 12) != 0,
+            .has_poster = bool_flags & (1 << 13) != 0,
+            .poster_marks = bool_flags & (1 << 14) != 0,
+        };
+        var err: [256]u8 = @splat(0);
+        const st = capi.tpz_rewrite_ex(s.ptr, ptr(pw), d.ptr, &opts, &err, err.len);
+        if (st != .ok) throwStatus(env, st, @ptrCast(&err), "Can't write the PDF");
+    }
+
+    pub fn merge(env: Env, _: Class, paths: c.jobjectArray, passwords: c.jobjectArray, dst: String) callconv(.c) void {
+        if (paths == null) {
+            throwMessage(env, J.argument_exception, "Paths are required");
+            return;
+        }
+        const d = utf8(env, dst) orelse return;
+        defer free(d);
+        const n: usize = @intCast(jni(env, "GetArrayLength", .{paths}));
+        if (n == 0) {
+            throwMessage(env, J.argument_exception, "At least one PDF is required");
+            return;
+        }
+        const owned_paths = allocOrThrow(env, [:0]u8, n) orelse return;
+        defer allocator.free(owned_paths);
+        const owned_pws = allocOrThrow(env, ?[:0]u8, n) orelse return;
+        defer allocator.free(owned_pws);
+        const c_paths = allocOrThrow(env, [*:0]const u8, n) orelse return;
+        defer allocator.free(c_paths);
+        const c_pws = allocOrThrow(env, ?[*:0]const u8, n) orelse return;
+        defer allocator.free(c_pws);
+        var made: usize = 0;
+        defer for (0..made) |idx| {
+            free(owned_paths[idx]);
+            freeSecret(owned_pws[idx]);
+        };
+        const pw_len: usize = if (passwords != null) @intCast(jni(env, "GetArrayLength", .{passwords})) else 0;
+        for (0..n) |idx| {
+            const jp = jni(env, "GetObjectArrayElement", .{ paths, @as(c.jsize, @intCast(idx)) });
+            defer dropLocal(env, jp);
+            const sp = utf8(env, @ptrCast(jp)) orelse return;
+            var spw: ?[:0]u8 = null;
+            if (idx < pw_len) {
+                const jpw = jni(env, "GetObjectArrayElement", .{ passwords, @as(c.jsize, @intCast(idx)) });
+                defer dropLocal(env, jpw);
+                spw = optUtf8(env, @ptrCast(jpw)) catch {
+                    free(sp);
+                    return;
+                };
+            }
+            owned_paths[idx] = sp;
+            owned_pws[idx] = spw;
+            c_paths[idx] = sp.ptr;
+            c_pws[idx] = ptr(spw);
+            made += 1;
+        }
+        var err: [256]u8 = @splat(0);
+        const st = capi.tpz_merge(c_paths.ptr, c_pws.ptr, @intCast(n), d.ptr, &err, err.len);
+        if (st != .ok) throwStatus(env, st, @ptrCast(&err), "Can't merge PDFs");
+    }
+
+    pub fn splitPages(env: Env, _: Class, src: String, password: String, pages: c.jintArray, dst: String) callconv(.c) void {
+        const s = utf8(env, src) orelse return;
+        defer free(s);
+        const pw = optUtf8(env, password) catch return;
+        defer freeSecret(pw);
+        const d = utf8(env, dst) orelse return;
+        defer free(d);
+        const list = Elements(c.jint).get(env, pages) orelse return;
+        defer list.release(env);
+        var err: [256]u8 = @splat(0);
+        const st = capi.tpz_split_pages(s.ptr, ptr(pw), list.ptr(), list.len(), d.ptr, &err, err.len);
+        if (st != .ok) throwStatus(env, st, @ptrCast(&err), "Can't split PDF");
+    }
+
+    pub fn filePageCount(env: Env, _: Class, src: String, password: String) callconv(.c) c.jint {
+        const s = utf8(env, src) orelse return 0;
+        defer free(s);
+        const pw = optUtf8(env, password) catch return 0;
+        defer freeSecret(pw);
+        var count: i32 = 0;
+        var err: [256]u8 = @splat(0);
+        const st = capi.tpz_file_page_count(s.ptr, ptr(pw), &count, &err, err.len);
+        if (st != .ok) {
+            throwStatus(env, st, @ptrCast(&err), "Can't open PDF");
+            return 0;
+        }
+        return count;
+    }
+
+    pub fn exportFile(env: Env, _: Class, doc: c.jlong, format: c.jint, pages: c.jintArray, dpi: c.jint, dst: String) callconv(.c) void {
+        const d = utf8(env, dst) orelse return;
+        defer free(d);
+        const list = Elements(c.jint).get(env, pages) orelse return;
+        defer list.release(env);
+        _ = edited(env, capi.tpz_export(handle(Document, doc), format, list.ptr(), list.len(), dpi, d.ptr), doc, "Can't export document");
+    }
+
+    pub fn exportMemory(env: Env, _: Class, doc: c.jlong, format: c.jint, pages: c.jintArray, dpi: c.jint) callconv(.c) c.jbyteArray {
+        const list = Elements(c.jint).get(env, pages) orelse return null;
+        defer list.release(env);
+        var data: ?[*]u8 = null;
+        var len: usize = 0;
+        if (!edited(env, capi.tpz_export_memory(handle(Document, doc), format, list.ptr(), list.len(), dpi, &data, &len), doc, "Can't export document")) return null;
+        defer release(data);
+        const bytes: []const c.jbyte = if (data) |d| @as([*]const c.jbyte, @ptrCast(d))[0..len] else &.{};
+        return primitiveArray(env, c.jbyte, bytes);
+    }
+
+    pub fn compareAnalyze(env: Env, _: Class, old_path: String, old_password: String, new_path: String, new_password: String) callconv(.c) Object {
+        const op = utf8(env, old_path) orelse return null;
+        defer free(op);
+        const opw = optUtf8(env, old_password) catch return null;
+        defer freeSecret(opw);
+        const np = utf8(env, new_path) orelse return null;
+        defer free(np);
+        const npw = optUtf8(env, new_password) catch return null;
+        defer freeSecret(npw);
+        var res: ?*capi.CompareResult = null;
+        var err: [256]u8 = @splat(0);
+        const st = capi.tpz_compare_analyze(op.ptr, ptr(opw), np.ptr, ptr(npw), &res, &err, err.len);
+        if (st != .ok) {
+            throwStatus(env, st, @ptrCast(&err), "Can't compare PDFs");
+            return null;
+        }
+        defer release(res);
+        const r = res orelse return null;
+        const changes = objects(env, J.compare_change, cSlice(r.changes, r.change_count), struct {
+            fn make(e: Env, ch: capi.CompareChange) !Object {
+                const lbl = try stringOrFail(e, ch.label);
+                defer dropLocal(e, lbl);
+                return new(e, J.compare_change, J.compare_change_new, .{ ch.kind, ch.old_page, ch.new_page, lbl, ch.y }) orelse error.Failed;
+            }
+        }.make) orelse return null;
+        defer dropLocal(env, changes);
+        return new(env, J.compare_result, J.compare_result_new, .{ r.inserted, r.deleted, r.replaced, r.pages_added, r.pages_removed, changes });
+    }
+
+    pub fn compareReport(env: Env, _: Class, old_path: String, old_password: String, new_path: String, new_password: String, dst: String) callconv(.c) void {
+        const op = utf8(env, old_path) orelse return;
+        defer free(op);
+        const opw = optUtf8(env, old_password) catch return;
+        defer freeSecret(opw);
+        const np = utf8(env, new_path) orelse return;
+        defer free(np);
+        const npw = optUtf8(env, new_password) catch return;
+        defer freeSecret(npw);
+        const d = utf8(env, dst) orelse return;
+        defer free(d);
+        var err: [256]u8 = @splat(0);
+        const st = capi.tpz_compare_report(op.ptr, ptr(opw), np.ptr, ptr(npw), d.ptr, &err, err.len);
+        if (st != .ok) throwStatus(env, st, @ptrCast(&err), "Can't write comparison report");
+    }
+
+    pub fn signDocument(env: Env, _: Class, src: String, password: String, cert_bytes: c.jbyteArray, cert_password: String, reason: String, location: String, dst: String) callconv(.c) void {
+        const s = utf8(env, src) orelse return;
+        defer free(s);
+        const pw = optUtf8(env, password) catch return;
+        defer freeSecret(pw);
+        const cpw = optUtf8(env, cert_password) catch return;
+        defer freeSecret(cpw);
+        const r = optUtf8(env, reason) catch return;
+        defer free(r);
+        const l = optUtf8(env, location) catch return;
+        defer free(l);
+        const d = utf8(env, dst) orelse return;
+        defer free(d);
+        const cb = Elements(c.jbyte).get(env, cert_bytes) orelse return;
+        defer cb.release(env);
+        var err: [256]u8 = @splat(0);
+        const st: Status = if (cb.items.len == 0) .invalid_argument else capi.tpz_sign_document(s.ptr, ptr(pw), @ptrCast(cb.items.ptr), cb.items.len, ptr(cpw), ptr(r), ptr(l), d.ptr, &err, err.len);
+        if (st != .ok) throwStatus(env, st, @ptrCast(&err), "Can't sign PDF");
+    }
+
+    pub fn removeLatestSignature(env: Env, _: Class, src: String, password: String, dst: String) callconv(.c) void {
+        const s = utf8(env, src) orelse return;
+        defer free(s);
+        const pw = optUtf8(env, password) catch return;
+        defer freeSecret(pw);
+        const d = utf8(env, dst) orelse return;
+        defer free(d);
+        var err: [256]u8 = @splat(0);
+        const st = capi.tpz_remove_latest_signature(s.ptr, ptr(pw), d.ptr, &err, err.len);
+        if (st != .ok) throwStatus(env, st, @ptrCast(&err), "Can't remove signature");
     }
 };
 

@@ -39,6 +39,22 @@ export class Core {
         return this.#string(this.#x.tpz_version());
     }
 
+    ocrAvailable() {
+        return !!this.#x.tpz_ocr_available();
+    }
+
+    signingAvailable() {
+        return !!this.#x.tpz_signing_available();
+    }
+
+    recolorAvailable() {
+        return !!this.#x.tpz_recolor_available();
+    }
+
+    ocrLanguages() {
+        return this.#list(0, (out, count) => this.#x.tpz_ocr_languages(out, count), 4, (v, p) => this.#string(v.getUint32(p, true)));
+    }
+
     /**
      * bytes: the file, a Uint8Array; name: its file name or MIME type, for the format.
      * options: { password, em, publisherStyles, bookFont (as TPZ_BOOK_FONT_*), maxStore }, all optional.
@@ -580,6 +596,553 @@ export class Core {
         const s = this.#scratch;
         this.#check(this.#x.tpz_save_memory(handle, incremental ? 1 : 0, s, s + 4), handle);
         return this.#takeBytes();
+    }
+
+    // ---- Extended Annotations, Forms, Editing, Inspection & Tools ----
+
+    setMetadataDate(handle, key, epochSeconds) {
+        this.#withString(key, (k) => {
+            const clear = epochSeconds == null ? 1 : 0;
+            const secs = epochSeconds == null ? 0n : BigInt(Math.trunc(epochSeconds));
+            this.#check(this.#x.tpz_set_metadata_date(handle, k, clear, secs), handle);
+        });
+    }
+
+    addPolygon(handle, page, points, rgb, width) {
+        return this.#withFloats([points, rgb], ([p, c]) =>
+            this.#id(handle, (id) => this.#x.tpz_add_polygon(handle, page, p, points.length / 2, c, width, id)));
+    }
+
+    addCaret(handle, page, x0, y0, x1, y1, rgb, text = '') {
+        return this.#withString(text, (t) => this.#withFloats([rgb], ([c]) =>
+            this.#id(handle, (id) => this.#x.tpz_add_caret(handle, page, x0, y0, x1, y1, c, t, id))));
+    }
+
+    setStampImage(handle, page, id, image) {
+        this.#withBytes(image, (data) => this.#check(this.#x.tpz_set_stamp_image_memory(handle, page, id, data, image.length), handle));
+    }
+
+    addRedactionEx(handle, page, rects, rgb = null, text = null, repeat = false) {
+        return this.#withString(text, (t) => this.#withFloats([rects, rgb ?? []], ([r, c]) =>
+            this.#id(handle, (id) => this.#x.tpz_add_redaction_ex(handle, page, r, rects.length / 4, rgb ? c : 0, t, repeat ? 1 : 0, id))));
+    }
+
+    setOverlayText(handle, page, id, text) {
+        this.#withString(text, (t) => this.#check(this.#x.tpz_set_overlay_text(handle, page, id, t), handle));
+    }
+
+    overlayText(handle, page, id) {
+        return this.#takeString(handle, (out) => this.#x.tpz_overlay_text(handle, page, id, out));
+    }
+
+    setOverlayRepeat(handle, page, id, repeat) {
+        this.#check(this.#x.tpz_set_overlay_repeat(handle, page, id, repeat ? 1 : 0), handle);
+    }
+
+    overlayRepeats(handle, page, id) {
+        return !!this.#x.tpz_overlay_repeats(handle, page, id);
+    }
+
+    copyAnnot(handle, page, id) {
+        const s = this.#scratch;
+        this.#check(this.#x.tpz_copy_annot(handle, page, id, s, s + 4), handle);
+        return this.#takeBytes();
+    }
+
+    pasteAnnot(handle, page, data, x = null, y = null) {
+        const hasPos = x != null && y != null ? 1 : 0;
+        return this.#withBytes(data, (p) =>
+            this.#id(handle, (id) => this.#x.tpz_paste_annot(handle, page, p, data.length, hasPos, x ?? 0, y ?? 0, id)));
+    }
+
+    addLinks(handle, page, rects, uri) {
+        this.#withString(uri, (u) => this.#withFloats([rects], ([r]) =>
+            this.#check(this.#x.tpz_add_links(handle, page, r, rects.length / 4, u), handle)));
+    }
+
+    addField(handle, page, kind, x0, y0, x1, y1, join = 0) {
+        return this.#id(handle, (id) => this.#x.tpz_add_field(handle, page, kind, x0, y0, x1, y1, join, id));
+    }
+
+    fieldProps(handle, page, id) {
+        this.#check(this.#x.tpz_field_props(handle, page, id, this.#scratch), handle);
+        const p = this.#view().getUint32(this.#scratch, true);
+        if (!p) return null;
+        try {
+            const v = this.#view();
+            const optPtr = v.getUint32(p + 12, true);
+            const optCount = v.getInt32(p + 16, true);
+            const options = [];
+            for (let i = 0; i < optCount; i++) {
+                const o = optPtr + i * 8;
+                options.push({
+                    label: this.#string(v.getUint32(o, true)),
+                    exportValue: this.#string(v.getUint32(o + 4, true)),
+                });
+            }
+            return {
+                name: this.#string(v.getUint32(p, true)),
+                tooltip: this.#string(v.getUint32(p + 4, true)),
+                value: this.#string(v.getUint32(p + 8, true)),
+                options,
+                readOnly: !!v.getUint8(p + 20),
+                required: !!v.getUint8(p + 21),
+                multiline: !!v.getUint8(p + 22),
+            };
+        } finally {
+            this.#x.tpz_free(p);
+        }
+    }
+
+    setFieldProps(handle, page, id, props) {
+        const allocated = [];
+        const str = (s) => {
+            const p = this.#cString(s ?? '');
+            allocated.push(p);
+            return p;
+        };
+        const structPtr = this.#malloc(24);
+        allocated.push(structPtr);
+        try {
+            const hasOpts = Array.isArray(props.options) && props.options.length > 0;
+            let optsPtr = 0;
+            if (hasOpts) {
+                optsPtr = this.#malloc(props.options.length * 8);
+                allocated.push(optsPtr);
+                const optAddrs = props.options.map((o) => [str(o.label), str(o.exportValue)]);
+                const v = this.#view();
+                optAddrs.forEach(([l, ev], i) => {
+                    v.setUint32(optsPtr + i * 8, l, true);
+                    v.setUint32(optsPtr + i * 8 + 4, ev, true);
+                });
+            }
+            const n = str(props.name);
+            const tt = str(props.tooltip);
+            const val = str(props.value);
+            const v = this.#view();
+            v.setUint32(structPtr, n, true);
+            v.setUint32(structPtr + 4, tt, true);
+            v.setUint32(structPtr + 8, val, true);
+            v.setUint32(structPtr + 12, optsPtr, true);
+            v.setInt32(structPtr + 16, hasOpts ? props.options.length : 0, true);
+            v.setUint8(structPtr + 20, props.readOnly ? 1 : 0);
+            v.setUint8(structPtr + 21, props.required ? 1 : 0);
+            v.setUint8(structPtr + 22, props.multiline ? 1 : 0);
+            this.#check(this.#x.tpz_set_field_props(handle, page, id, structPtr, hasOpts ? 1 : 0), handle);
+        } finally {
+            for (const p of allocated) this.#x.free(p);
+        }
+    }
+
+    setChoiceValue(handle, page, id, value) {
+        this.#withString(value, (v) => this.#check(this.#x.tpz_set_choice_value(handle, page, id, v), handle));
+    }
+
+    hasFormFields(handle) {
+        return !!this.#x.tpz_has_form_fields(handle);
+    }
+
+    exportFormData(handle, format, pdfName) {
+        const s = this.#scratch;
+        this.#withString(pdfName, (n) => this.#check(this.#x.tpz_export_form_data(handle, format, n, s, s + 4), handle));
+        return this.#takeBytes();
+    }
+
+    importFormData(handle, data) {
+        return this.#withBytes(data, (p) => this.#id(handle, (filled) => this.#x.tpz_import_form_data(handle, p, data.length, filled)));
+    }
+
+    textBlockAt(handle, page, x, y) {
+        this.#check(this.#x.tpz_text_block_at(handle, page, x, y, this.#scratch), handle);
+        const p = this.#view().getUint32(this.#scratch, true);
+        if (!p) return null;
+        try {
+            const v = this.#view();
+            return {
+                ...rect(v, p),
+                originX: v.getFloat32(p + 16, true),
+                originY: v.getFloat32(p + 20, true),
+                text: this.#string(v.getUint32(p + 24, true)),
+                fontSize: v.getFloat32(p + 28, true),
+                recognized: !!v.getUint8(p + 32),
+            };
+        } finally {
+            this.#x.tpz_free(p);
+        }
+    }
+
+    replaceText(handle, page, remove, text, originX, originY, font, size, rgb, recognized) {
+        this.#withString(text, (t) => this.#withFloats([remove, rgb ?? []], ([r, c]) =>
+            this.#check(this.#x.tpz_replace_text(handle, page, r, t, originX, originY, font, size, rgb ? c : 0, recognized ? 1 : 0), handle)));
+    }
+
+    tableAt(handle, page, x, y, csv) {
+        return this.#takeString(handle, (out) => this.#x.tpz_table_at(handle, page, x, y, csv ? 1 : 0, out));
+    }
+
+    imageAt(handle, page, x, y) {
+        return !!this.#x.tpz_image_at(handle, page, x, y);
+    }
+
+    extractImage(handle, page, x, y) {
+        const s = this.#scratch;
+        this.#check(this.#x.tpz_extract_image(handle, page, x, y, s, s + 4, s + 8), handle);
+        const v = this.#view();
+        const ptr = v.getUint32(s, true);
+        const len = v.getUint32(s + 4, true);
+        const isJpeg = !!v.getUint8(s + 8);
+        if (!ptr) return null;
+        try {
+            return { bytes: this.#bytes().slice(ptr, ptr + len), isJpeg };
+        } finally {
+            this.#x.tpz_free(ptr);
+        }
+    }
+
+    renderAreaPng(handle, page, x0, y0, x1, y1, scale) {
+        const s = this.#scratch;
+        this.#check(this.#x.tpz_render_area_png(handle, page, x0, y0, x1, y1, scale, s, s + 4), handle);
+        return this.#takeBytes();
+    }
+
+    pageNumbering(handle, page) {
+        this.#check(this.#x.tpz_page_numbering(handle, page, this.#scratch), handle);
+        const p = this.#view().getUint32(this.#scratch, true);
+        if (!p) return null;
+        try {
+            const v = this.#view();
+            return {
+                firstPage: v.getInt32(p, true),
+                style: v.getInt32(p + 4, true),
+                prefix: this.#string(v.getUint32(p + 8, true)),
+                start: v.getInt32(p + 12, true),
+            };
+        } finally {
+            this.#x.tpz_free(p);
+        }
+    }
+
+    setPageNumbering(handle, page, style, prefix, start) {
+        this.#withString(prefix, (p) => this.#check(this.#x.tpz_set_page_numbering(handle, page, style, p, start), handle));
+    }
+
+    removePageNumbering(handle, page) {
+        this.#check(this.#x.tpz_remove_page_numbering(handle, page), handle);
+    }
+
+    insertBlankPage(handle, at, width, height) {
+        this.#check(this.#x.tpz_insert_blank_page(handle, at, width, height), handle);
+    }
+
+    fonts(handle) {
+        return this.#list(handle, (out, count) => this.#x.tpz_fonts(handle, out, count), 12, (v, p) => ({
+            name: this.#string(v.getUint32(p, true)),
+            type: this.#string(v.getUint32(p + 4, true)),
+            embedded: !!v.getUint8(p + 8),
+            subset: !!v.getUint8(p + 9),
+        }));
+    }
+
+    attachments(handle) {
+        return this.#list(handle, (out, count) => this.#x.tpz_attachments(handle, out, count), 24, (v, p) => ({
+            size: Number(v.getBigInt64(p, true)),
+            name: this.#string(v.getUint32(p + 8, true)),
+            description: this.#string(v.getUint32(p + 12, true)),
+            page: v.getInt32(p + 16, true),
+            indexOrObjNum: v.getInt32(p + 20, true),
+        }));
+    }
+
+    attachmentData(handle, page, indexOrObjNum) {
+        const s = this.#scratch;
+        this.#check(this.#x.tpz_attachment_data(handle, page, indexOrObjNum, s, s + 4), handle);
+        return this.#takeBytes();
+    }
+
+    addAttachment(handle, name, data) {
+        this.#withString(name, (n) => this.#withBytes(data, (d) =>
+            this.#check(this.#x.tpz_add_attachment(handle, n, d, data.length), handle)));
+    }
+
+    addAttachmentIcon(handle, page, x, y, name, data) {
+        return this.#withString(name, (n) => this.#withBytes(data, (d) =>
+            this.#id(handle, (id) => this.#x.tpz_add_attachment_icon(handle, page, x, y, n, d, data.length, id))));
+    }
+
+    removeAttachment(handle, page, indexOrObjNum) {
+        this.#check(this.#x.tpz_remove_attachment(handle, page, indexOrObjNum), handle);
+    }
+
+    signatures(handle) {
+        return this.#list(handle, (out, count) => this.#x.tpz_signatures(handle, out, count), 40, (v, p) => ({
+            date: Number(v.getBigInt64(p, true)),
+            signer: this.#string(v.getUint32(p + 8, true)),
+            reason: this.#string(v.getUint32(p + 12, true)),
+            location: this.#string(v.getUint32(p + 16, true)),
+            detail: this.#string(v.getUint32(p + 20, true)),
+            page: v.getInt32(p + 24, true),
+            objNum: v.getInt32(p + 28, true),
+            status: v.getInt32(p + 32, true),
+            removable: !!v.getUint8(p + 36),
+        }));
+    }
+
+    hasRecognizedText(handle) {
+        return !!this.#x.tpz_has_recognized_text(handle);
+    }
+
+    recognizePages(handle, pages, language, skipText) {
+        const list = pages && pages.length > 0 ? pages : null;
+        return this.#withString(language, (lang) => {
+            if (!list) return this.#id(handle, (n) => this.#x.tpz_recognize_pages(handle, 0, 0, lang, skipText ? 1 : 0, n));
+            return this.#withInts(list, (p) => this.#id(handle, (n) => this.#x.tpz_recognize_pages(handle, p, list.length, lang, skipText ? 1 : 0, n)));
+        });
+    }
+
+    removeRecognizedText(handle, pages) {
+        const list = pages && pages.length > 0 ? pages : null;
+        if (!list) return this.#id(handle, (n) => this.#x.tpz_remove_recognized_text(handle, 0, 0, n));
+        return this.#withInts(list, (p) => this.#id(handle, (n) => this.#x.tpz_remove_recognized_text(handle, p, list.length, n)));
+    }
+
+    needsRepair(handle) {
+        return !!this.#x.tpz_needs_repair(handle);
+    }
+
+    isUnrestrictedMemory(bytes, password = null) {
+        return this.#withBytes(bytes, (d) => this.#withString(password, (pw) => {
+            this.#check(this.#x.tpz_is_unrestricted_memory(d, bytes.length, pw, this.#scratch), 0);
+            return !!this.#view().getUint8(this.#scratch);
+        }));
+    }
+
+    exportMemory(handle, format, pages, dpi) {
+        const s = this.#scratch;
+        const list = pages && pages.length > 0 ? pages : null;
+        if (!list) {
+            this.#check(this.#x.tpz_export_memory(handle, format, 0, 0, dpi, s, s + 4), handle);
+        } else {
+            this.#withInts(list, (p) => this.#check(this.#x.tpz_export_memory(handle, format, p, list.length, dpi, s, s + 4), handle));
+        }
+        return this.#takeBytes();
+    }
+
+    rewriteExMemory(bytes, password, options = {}) {
+        const data = this.#malloc(bytes.length);
+        const secrets = [password, options.userPassword, options.ownerPassword].map((s) => (s ? this.#cString(s) : 0));
+        const markTextPtr = options.markText ? this.#cString(options.markText) : 0;
+        const opts = this.#malloc(160 + 256);
+        try {
+            this.#bytes().set(bytes, data);
+            this.#bytes().fill(0, opts, opts + 160);
+            const v = this.#view();
+            // base tpz_rewrite_options (0..24)
+            v.setInt32(opts + 0, options.compress ?? 0, true);
+            v.setUint8(opts + 4, options.flattenAnnots ? 1 : 0);
+            v.setUint8(opts + 5, options.flattenFields ? 1 : 0);
+            v.setUint8(opts + 6, options.redrawFields ? 1 : 0);
+            v.setInt32(opts + 8, options.password ?? 0, true);
+            v.setUint32(opts + 12, secrets[1], true);
+            v.setUint32(opts + 16, secrets[2], true);
+            v.setUint8(opts + 20, options.denyPrint ? 1 : 0);
+            v.setUint8(opts + 21, options.denyCopy ? 1 : 0);
+            v.setUint8(opts + 22, options.denyEdit ? 1 : 0);
+            // extended fields (24..160)
+            v.setBigInt64(opts + 24, BigInt(Math.trunc(options.batesStart ?? 1)), true);
+            v.setUint32(opts + 32, markTextPtr, true);
+            v.setInt32(opts + 36, options.garbage ?? 3, true);
+            v.setInt32(opts + 40, options.imageDpi ?? 0, true);
+            v.setInt32(opts + 44, options.jpegQuality ?? 0, true);
+            v.setFloat32(opts + 48, options.markSize ?? 72, true);
+            v.setFloat32(opts + 52, options.markR ?? 0.5, true);
+            v.setFloat32(opts + 56, options.markG ?? 0.5, true);
+            v.setFloat32(opts + 60, options.markB ?? 0.5, true);
+            v.setFloat32(opts + 64, options.markOpacity ?? 0.3, true);
+            v.setInt32(opts + 68, options.markPlacement ?? 0, true);
+            v.setFloat32(opts + 72, options.markMargin ?? 36, true);
+            v.setFloat32(opts + 76, options.markAtX ?? 0.5, true);
+            v.setFloat32(opts + 80, options.markAtY ?? 0.5, true);
+            v.setInt32(opts + 84, options.batesDigits ?? 6, true);
+            v.setInt32(opts + 88, options.nUpPerSheet ?? 2, true);
+            v.setFloat32(opts + 92, options.nUpSheetW ?? 0, true);
+            v.setFloat32(opts + 96, options.nUpSheetH ?? 0, true);
+            v.setFloat32(opts + 100, options.nUpMargin ?? 0, true);
+            v.setInt32(opts + 104, options.cutCols ?? 0, true);
+            v.setInt32(opts + 108, options.cutRows ?? 0, true);
+            v.setFloat32(opts + 112, options.cutOverlap ?? 0, true);
+            v.setFloat32(opts + 116, options.posterSheetW ?? 595.28, true);
+            v.setFloat32(opts + 120, options.posterSheetH ?? 841.89, true);
+            v.setFloat32(opts + 124, options.posterScale ?? 2, true);
+            v.setInt32(opts + 128, options.posterFitAxis ?? 0, true);
+            v.setInt32(opts + 132, options.posterFitCount ?? 0, true);
+            v.setFloat32(opts + 136, options.posterMargin ?? 28.35, true);
+            v.setFloat32(opts + 140, options.posterOverlap ?? 28.35, true);
+            v.setUint8(opts + 144, options.hasCustomCompress ? 1 : 0);
+            v.setUint8(opts + 145, options.objectStreams !== false ? 1 : 0);
+            v.setUint8(opts + 146, options.maxEffort ? 1 : 0);
+            v.setUint8(opts + 147, options.cleanContent ? 1 : 0);
+            v.setUint8(opts + 148, options.sanitize ? 1 : 0);
+            v.setUint8(opts + 149, options.subsetFonts ? 1 : 0);
+            v.setUint8(opts + 150, options.grayscale ? 1 : 0);
+            v.setUint8(opts + 151, options.hasMark ? 1 : 0);
+            v.setUint8(opts + 152, options.isBates ? 1 : 0);
+            v.setUint8(opts + 153, options.hasNUp ? 1 : 0);
+            v.setUint8(opts + 154, options.nUpBorders ? 1 : 0);
+            v.setUint8(opts + 155, options.hasCut ? 1 : 0);
+            v.setUint8(opts + 156, options.cutRtl ? 1 : 0);
+            v.setUint8(opts + 157, options.hasPoster ? 1 : 0);
+            v.setUint8(opts + 158, options.posterMarks !== false ? 1 : 0);
+            const err = opts + 160;
+            const out = this.#scratch;
+            const status = this.#x.tpz_rewrite_ex_memory(data, bytes.length, secrets[0], opts, out, out + 4, err, 256);
+            if (status !== 0) throw new TrapezistError(statuses[status] ?? String(status), this.#string(err));
+            return this.#takeBytes();
+        } finally {
+            for (const s of secrets) if (s) {
+                this.#cBytes(s).fill(0);
+                this.#x.free(s);
+            }
+            if (markTextPtr) this.#x.free(markTextPtr);
+            this.#x.free(opts);
+            this.#x.free(data);
+        }
+    }
+
+    mergeMemory(byteArrays, passwords = []) {
+        const n = byteArrays.length;
+        const dataPtrs = [];
+        const pwPtrs = [];
+        const datasArr = this.#malloc(n * 4);
+        const lensArr = this.#malloc(n * 4);
+        const pwsArr = this.#malloc(n * 4);
+        const err = this.#malloc(256);
+        try {
+            for (let i = 0; i < n; i++) {
+                const b = byteArrays[i];
+                const dp = this.#malloc(b.length);
+                this.#bytes().set(b, dp);
+                dataPtrs.push(dp);
+                const pw = passwords[i] ? this.#cString(passwords[i]) : 0;
+                pwPtrs.push(pw);
+            }
+            const v = this.#view();
+            for (let i = 0; i < n; i++) {
+                v.setUint32(datasArr + i * 4, dataPtrs[i], true);
+                v.setUint32(lensArr + i * 4, byteArrays[i].length, true);
+                v.setUint32(pwsArr + i * 4, pwPtrs[i], true);
+            }
+            const out = this.#scratch;
+            const status = this.#x.tpz_merge_memory(datasArr, lensArr, pwsArr, n, out, out + 4, err, 256);
+            if (status !== 0) throw new TrapezistError(statuses[status] ?? String(status), this.#string(err));
+            return this.#takeBytes();
+        } finally {
+            for (const p of pwPtrs) if (p) {
+                this.#cBytes(p).fill(0);
+                this.#x.free(p);
+            }
+            for (const p of dataPtrs) this.#x.free(p);
+            this.#x.free(datasArr);
+            this.#x.free(lensArr);
+            this.#x.free(pwsArr);
+            this.#x.free(err);
+        }
+    }
+
+    splitPagesMemory(bytes, password, pages) {
+        const err = this.#malloc(256);
+        try {
+            return this.#withBytes(bytes, (d) => this.#withString(password, (pw) => this.#withInts(pages, (p) => {
+                const out = this.#scratch;
+                const status = this.#x.tpz_split_pages_memory(d, bytes.length, pw, p, pages.length, out, out + 4, err, 256);
+                if (status !== 0) throw new TrapezistError(statuses[status] ?? String(status), this.#string(err));
+                return this.#takeBytes();
+            })));
+        } finally {
+            this.#x.free(err);
+        }
+    }
+
+    memoryPageCount(bytes, password = null) {
+        const err = this.#malloc(256);
+        try {
+            return this.#withBytes(bytes, (d) => this.#withString(password, (pw) => {
+                const status = this.#x.tpz_memory_page_count(d, bytes.length, pw, this.#scratch, err, 256);
+                if (status !== 0) throw new TrapezistError(statuses[status] ?? String(status), this.#string(err));
+                return this.#view().getInt32(this.#scratch, true);
+            }));
+        } finally {
+            this.#x.free(err);
+        }
+    }
+
+    compareAnalyzeMemory(oldBytes, oldPassword, newBytes, newPassword) {
+        const err = this.#malloc(256);
+        try {
+            return this.#withBytes(oldBytes, (od) => this.#withBytes(newBytes, (nd) =>
+                this.#withString(oldPassword, (opw) => this.#withString(newPassword, (npw) => {
+                    const status = this.#x.tpz_compare_analyze_memory(od, oldBytes.length, opw, nd, newBytes.length, npw, this.#scratch, err, 256);
+                    if (status !== 0) throw new TrapezistError(statuses[status] ?? String(status), this.#string(err));
+                    const p = this.#view().getUint32(this.#scratch, true);
+                    try {
+                        const v = this.#view();
+                        const chPtr = v.getUint32(p + 20, true);
+                        const chCount = v.getInt32(p + 24, true);
+                        const changes = [];
+                        for (let i = 0; i < chCount; i++) {
+                            const c = chPtr + i * 20;
+                            changes.push({
+                                kind: v.getInt32(c, true),
+                                oldPage: v.getInt32(c + 4, true),
+                                newPage: v.getInt32(c + 8, true),
+                                label: this.#string(v.getUint32(c + 12, true)),
+                                y: v.getFloat32(c + 16, true),
+                            });
+                        }
+                        return {
+                            inserted: v.getInt32(p, true),
+                            deleted: v.getInt32(p + 4, true),
+                            replaced: v.getInt32(p + 8, true),
+                            pagesAdded: v.getInt32(p + 12, true),
+                            pagesRemoved: v.getInt32(p + 16, true),
+                            changes,
+                        };
+                    } finally {
+                        this.#x.tpz_free(p);
+                    }
+                }))));
+        } finally {
+            this.#x.free(err);
+        }
+    }
+
+    compareReportMemory(oldBytes, oldPassword, oldName, newBytes, newPassword, newName) {
+        const err = this.#malloc(256);
+        try {
+            return this.#withBytes(oldBytes, (od) => this.#withBytes(newBytes, (nd) =>
+                this.#withString(oldPassword, (opw) => this.#withString(oldName, (on) =>
+                    this.#withString(newPassword, (npw) => this.#withString(newName, (nn) => {
+                        const s = this.#scratch;
+                        const status = this.#x.tpz_compare_report_memory(od, oldBytes.length, opw, on, nd, newBytes.length, npw, nn, s, s + 4, err, 256);
+                        if (status !== 0) throw new TrapezistError(statuses[status] ?? String(status), this.#string(err));
+                        return this.#takeBytes();
+                    }))))));
+        } finally {
+            this.#x.free(err);
+        }
+    }
+
+    removeLatestSignatureMemory(bytes, password = null) {
+        const err = this.#malloc(256);
+        try {
+            return this.#withBytes(bytes, (d) => this.#withString(password, (pw) => {
+                const s = this.#scratch;
+                const status = this.#x.tpz_remove_latest_signature_memory(d, bytes.length, pw, s, s + 4, err, 256);
+                if (status !== 0) throw new TrapezistError(statuses[status] ?? String(status), this.#string(err));
+                return this.#takeBytes();
+            }));
+        } finally {
+            this.#x.free(err);
+        }
     }
 
     // ---- Memory ----

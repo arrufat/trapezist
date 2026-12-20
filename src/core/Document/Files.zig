@@ -44,6 +44,12 @@ pub const Source = struct {
     password: ?[:0]const u8 = null,
 };
 
+/// A PDF in memory, and the password that opens it if it's protected
+pub const MemorySource = struct {
+    bytes: []const u8,
+    password: ?[:0]const u8 = null,
+};
+
 /// A password for MuPDF
 pub fn cPassword(password_z: ?[:0]const u8) ?[*:0]const u8 {
     return if (password_z) |p| p.ptr else null;
@@ -121,9 +127,11 @@ pub const CompareKind = Compare.Kind;
 
 /// The words of two PDFs compared, to review; on any thread, with its own `ctx`
 pub const analyze = Compare.analyze;
+pub const analyzeMemory = Compare.analyzeMemory;
 
 /// Two PDFs compared by their words, in a report at `dest_path_z`
 pub const compare = Compare.compare;
+pub const compareMemory = Compare.compareMemory;
 
 pub const Encryption = union(enum) {
     keep,
@@ -257,6 +265,13 @@ pub fn merge(io: Io, ctx: *mupdf.Ctx, sources: []const Source, dest_path_z: [:0]
     beside.commit(io, dest_path_z) catch return error.MergeFailed;
 }
 
+/// Merge all pages of memory `sources`, in order, into bytes from malloc; on any thread
+pub fn mergeMemory(ctx: *mupdf.Ctx, sources: []const MemorySource) ![]u8 {
+    var out: []u8 = &.{};
+    Write.mergeMemory(mupdf.context(ctx), sources, &out) catch return error.MergeFailed;
+    return out;
+}
+
 /// Extract 0-based `pages` from `src_path_z` into a new PDF at `dest_path_z`, written beside
 /// it, then moved over it; on any thread
 pub fn extractPages(
@@ -279,10 +294,31 @@ pub fn extractPages(
     beside.commit(io, dest_path_z) catch return error.ExtractFailed;
 }
 
+/// Extract 0-based `pages` from PDF bytes `src` into bytes from malloc; on any thread
+pub fn extractPagesMemory(
+    allocator: Allocator,
+    ctx: *mupdf.Ctx,
+    src: []const u8,
+    password_z: ?[:0]const u8,
+    pages: []const usize,
+) ![]u8 {
+    const idx = try allocator.alloc(c_int, pages.len);
+    defer allocator.free(idx);
+    for (pages, idx) |p, *i| i.* = @intCast(p);
+    var out: []u8 = &.{};
+    Write.extractPagesFromMemory(mupdf.context(ctx), src, cPassword(password_z), idx, &out) catch return error.ExtractFailed;
+    return out;
+}
+
 /// Page count of the PDF at `src_path_z`; on any thread
 pub fn pageCount(ctx: *mupdf.Ctx, src_path_z: [:0]const u8, password_z: ?[:0]const u8) !usize {
     const pw = cPassword(password_z);
     return Write.pageCountOfFile(mupdf.context(ctx), src_path_z.ptr, pw) catch return error.OpenFailed;
+}
+
+/// Page count of the PDF in `src` bytes; on any thread
+pub fn pageCountMemory(ctx: *mupdf.Ctx, src: []const u8, password_z: ?[:0]const u8) !usize {
+    return Write.pageCountOfMemory(mupdf.context(ctx), src, cPassword(password_z)) catch return error.OpenFailed;
 }
 
 /// What `convert` writes, as `mutool convert`
@@ -403,6 +439,45 @@ fn convertTo(
         }
     }
     ex.end(allocator, fz) catch return error.ExportFailed;
+}
+
+/// Convert `pages` (null = all pages) of document bytes `src` (format named by `magic`) to
+/// bytes from malloc (`out` for `std.c.free`). For PNG/SVG, `pages` must have one page.
+pub fn convertMemory(
+    allocator: Allocator,
+    ctx: *mupdf.Ctx,
+    src: []const u8,
+    magic: [:0]const u8,
+    password_z: ?[:0]const u8,
+    pages: ?[]const usize,
+    to: Conversion,
+) ![]u8 {
+    const fz = mupdf.context(ctx);
+    const stm = (mupdf.call(fz, .fz_open_memory, .{ src.ptr, src.len }) catch return error.ExportFailed) orelse return error.ExportFailed;
+    defer mc.fz_drop_stream(fz, stm);
+    const doc = (mupdf.call(fz, .fz_open_document_with_stream, .{ magic.ptr, stm }) catch return error.ExportFailed) orelse return error.ExportFailed;
+    defer mc.fz_drop_document(fz, doc);
+    if ((mupdf.call(fz, .fz_needs_password, .{doc}) catch 0) != 0) {
+        const ok = if (cPassword(password_z)) |p|
+            (mupdf.call(fz, .fz_authenticate_password, .{ doc, p }) catch 0) != 0
+        else
+            false;
+        if (!ok) return mupdf.fail(fz, "Document requires a password") catch return error.ExportFailed;
+    }
+    if ((mupdf.call(fz, .fz_is_document_reflowable, .{doc}) catch 0) != 0) {
+        mupdf.call(fz, .fz_layout_document, .{ doc, @as(f32, 595), @as(f32, 842), @as(f32, 12) }) catch return error.ExportFailed;
+    }
+    const count: usize = @intCast(mupdf.call(fz, .fz_count_pages, .{doc}) catch return error.ExportFailed);
+    if (count == 0) return error.ExportFailed;
+    const all = if (pages == null) try allocator.alloc(usize, count) else null;
+    defer if (all) |a| allocator.free(a);
+    if (all) |a| for (a, 0..) |*p, i| {
+        p.* = i;
+    };
+    const chosen = pages orelse all.?;
+    var out: []u8 = &.{};
+    Write.exportDocToMemory(fz, doc, chosen, to, &out) catch return error.ExportFailed;
+    return out;
 }
 
 /// What a file is, read without laying out its pages
