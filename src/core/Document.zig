@@ -413,6 +413,10 @@ on_change: ?ChangeListener = null,
 content_changes: u64 = 0,
 /// Cached result of `hasAnyTextLayer`; null until scanned or after relevant edits
 has_text_layer: ?bool = null,
+/// The fonts the pages draw text in, with the programs read of them, as listed when
+/// `content_changes` was `doc_fonts_at`; null until needed. Requires the document lock.
+doc_fonts: ?DocFonts = null,
+doc_fonts_at: u64 = 0,
 
 pub const OpenError = error{
     ContextInitFailed,
@@ -811,6 +815,7 @@ pub fn shrinkMemory(self: *Document) void {
     self.dropPreviewedImage();
     self.doc.lock(self.io);
     defer self.doc.unlock(self.io);
+    self.dropFonts();
     mc.fz_empty_store(self.root_ctx.fz);
     mc.fz_purge_glyph_cache(self.root_ctx.fz);
 }
@@ -833,6 +838,7 @@ pub fn deinit(self: *Document) void {
     self.allocator.free(self.page_sizes);
     if (self.epub_title) |t| self.allocator.free(t);
     self.unhideAnnot();
+    self.dropFonts();
     mc.fz_drop_document(self.root_ctx.fz, self.doc.fz);
     if (self.memory) |buf| mc.fz_drop_buffer(self.root_ctx.fz, buf);
     self.dropPreviewedImage();
@@ -2313,7 +2319,8 @@ pub const LineFont = struct {
     family_name: [:0]u8,
     /// Its font's id among `documentFonts`, 0 if none
     id: i32 = 0,
-    /// Its embedded program as text layout can use it, as `documentFontFile` gives it
+    /// If it has no id, its embedded program if text layout reads it; else
+    /// `documentFontFile` gives its program
     file: ?[]u8,
     /// Its size over the line's first character's
     scale: f32,
@@ -2352,20 +2359,27 @@ pub fn lineFonts(self: *Document, allocator: Allocator, page_index: usize, line:
     const joined = joinLines(self.allocator, chars.items) catch return null;
     defer self.allocator.free(joined.text);
     defer self.allocator.free(joined.at);
-    var doc_fonts = self.listFonts() catch DocFonts{};
-    defer doc_fonts.deinit(fz, self.allocator);
     self.doc.lock(self.io);
     defer self.doc.unlock(self.io);
-    const pdf = self.needPdf() catch null;
-    return lineRuns(fz, pdf, allocator, chars.items, joined.at, &doc_fonts) catch null;
+    return lineRuns(fz, allocator, chars.items, joined.at, self.docFonts() catch null) catch null;
 }
 
-/// The document's fonts, as `DocFonts.list` finds them; none if not a PDF
-fn listFonts(self: *Document) !DocFonts {
-    self.doc.lock(self.io);
-    defer self.doc.unlock(self.io);
-    const pdf = self.needPdf() catch return .{};
-    return DocFonts.list(mupdf.context(self.root_ctx), pdf, self.allocator);
+/// The document's fonts, as `DocFonts.list` finds them, listed again after a change; none
+/// if not a PDF. Requires the document lock.
+fn docFonts(self: *Document) DocFonts.Error!*DocFonts {
+    if (self.doc_fonts) |*f| {
+        if (self.doc_fonts_at == self.content_changes) return f;
+        self.dropFonts();
+    }
+    self.doc_fonts = if (self.needPdf()) |pdf| try DocFonts.list(mupdf.context(self.root_ctx), pdf, self.allocator) else |_| .{};
+    self.doc_fonts_at = self.content_changes;
+    return &self.doc_fonts.?;
+}
+
+/// Requires the document lock
+fn dropFonts(self: *Document) void {
+    if (self.doc_fonts) |*f| f.deinit(mupdf.context(self.root_ctx), self.allocator);
+    self.doc_fonts = null;
 }
 
 /// A font the document's pages draw text in
@@ -2401,8 +2415,9 @@ pub const DocumentFont = struct {
 /// `documentFontFile` gives, if `with_files`. Free with `DocumentFont.deinitAll`.
 pub fn documentFonts(self: *Document, allocator: Allocator, with_files: bool) ![]DocumentFont {
     const fz = mupdf.context(self.root_ctx);
-    var list = try self.listFonts();
-    defer list.deinit(fz, self.allocator);
+    self.doc.lock(self.io);
+    defer self.doc.unlock(self.io);
+    const list = try self.docFonts();
     var out: std.ArrayList(DocumentFont) = .empty;
     errdefer {
         for (out.items) |f| f.deinit(allocator);
@@ -2415,7 +2430,7 @@ pub fn documentFonts(self: *Document, allocator: Allocator, with_files: bool) ![
         const family_z = try allocator.dupeSentinel(u8, f.family_name, 0);
         errdefer allocator.free(family_z);
         const has_file = DocFonts.hasProgram(fz, f);
-        const file = if (with_files and has_file) self.fontProgram(allocator, &list, f) else null;
+        const file = if (with_files and has_file) try self.fontProgram(allocator, list, f) else null;
         errdefer if (file) |bytes| allocator.free(bytes);
         out.appendAssumeCapacity(.{
             .id = f.id,
@@ -2434,23 +2449,26 @@ pub fn documentFonts(self: *Document, allocator: Allocator, with_files: bool) ![
 /// The program of the document's font `id` as text layout reads it, TrueType or OpenType,
 /// as `DocFonts.program` gives it; null if it embeds none, or no such font. Caller frees.
 pub fn documentFontFile(self: *Document, allocator: Allocator, id: i32) ?[]u8 {
-    const fz = mupdf.context(self.root_ctx);
-    var list = self.listFonts() catch return null;
-    defer list.deinit(fz, self.allocator);
-    const face = list.byId(id) orelse return null;
-    return self.fontProgram(allocator, &list, face);
-}
-
-/// `face`'s program, of `list`'s, as `DocFonts.program` gives it; null if none or on failure
-fn fontProgram(self: *Document, allocator: Allocator, list: *const DocFonts, face: *const DocFonts.Face) ?[]u8 {
     self.doc.lock(self.io);
     defer self.doc.unlock(self.io);
+    const list = self.docFonts() catch return null;
+    const face = list.byId(id) orelse return null;
+    return self.fontProgram(allocator, list, face) catch null;
+}
+
+/// A copy of `face`'s program, of `list`'s, as `DocFonts.program` gives it; null if none
+/// or it can't be read. Requires the document lock.
+fn fontProgram(self: *Document, allocator: Allocator, list: *DocFonts, face: *const DocFonts.Face) Allocator.Error!?[]u8 {
     const pdf = self.needPdf() catch return null;
-    return list.program(mupdf.context(self.root_ctx), pdf, allocator, face) catch null;
+    const bytes = list.program(mupdf.context(self.root_ctx), pdf, self.allocator, face) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return null,
+    } orelse return null;
+    return try allocator.dupe(u8, bytes);
 }
 
 /// `at` gives where each of `chars` is in the text, null if left out
-fn lineRuns(fz: *mupdf.Context, pdf: ?*mc.pdf_document, allocator: Allocator, chars: []const Edit.LineChar, at: []const ?usize, doc_fonts: *const DocFonts) Allocator.Error![]LineFont {
+fn lineRuns(fz: *mupdf.Context, allocator: Allocator, chars: []const Edit.LineChar, at: []const ?usize, doc_fonts: ?*const DocFonts) Allocator.Error![]LineFont {
     var runs: std.ArrayList(LineFont) = .empty;
     errdefer {
         for (runs.items) |r| {
@@ -2479,19 +2497,15 @@ fn lineRuns(fz: *mupdf.Context, pdf: ?*mc.pdf_document, allocator: Allocator, ch
         try runs.ensureUnusedCapacity(allocator, 1);
         const name = try allocator.dupeSentinel(u8, mupdf.withoutSubsetPrefix(std.mem.span(mc.fz_font_name(fz, ch.font))), 0);
         errdefer allocator.free(name);
-        const face = doc_fonts.of(fz, ch.font);
+        const face = if (doc_fonts) |d| d.of(fz, ch.font) else null;
         const family_name = if (face) |f|
             try allocator.dupeSentinel(u8, f.family_name, 0)
         else
             try DocFonts.displayFamily(allocator, name, mupdf.withoutSubsetPrefix(std.mem.span(mc.tpz_font_family(ch.font))));
         errdefer allocator.free(family_name);
-        // Its face's, rebuilt if need be, else its own if text layout reads it
-        const file = if (face != null and pdf != null)
-            doc_fonts.program(fz, pdf.?, allocator, face.?) catch |e| switch (e) {
-                error.OutOfMemory => return error.OutOfMemory,
-                else => null,
-            }
-        else if (DocFonts.sfntProgram(fz, ch.font)) |f| try allocator.dupe(u8, f) else null;
+        // A document face's program is `documentFontFile`'s; else its own, if text layout
+        // reads it
+        const file = if (face != null) null else if (DocFonts.sfntProgram(fz, ch.font)) |f| try allocator.dupe(u8, f) else null;
         runs.appendAssumeCapacity(.{
             .start = start,
             .name = name,
@@ -3563,10 +3577,16 @@ pub fn replaceText(self: *Document, page_index: usize, remove: SelectionRect, li
     if (wrap) |*w| if (line.alignment) |a| {
         w.alignment = a;
     };
-    const families: []const installed_fonts.Family = for (styles orelse line.styles orelse &.{}) |c| {
-        if (c.family != null and c.family.? == .named) break installed_fonts.families(self.io);
-    } else &.{};
-    const fit = try self.editStep("Edit Text", false, error.AnnotFailed, Edit.replaceText, .{ page_index, as(mc.fz_rect, remove), Edit.RetypedLine{
+    var families: []const installed_fonts.Family = &.{};
+    var in_doc_fonts = false;
+    for (styles orelse line.styles orelse &.{}) |c| if (c.family) |f| switch (f) {
+        .named => if (families.len == 0) {
+            families = installed_fonts.families(self.io);
+        },
+        .document => in_doc_fonts = true,
+        .standard => {},
+    };
+    const fit = try self.editStep("Edit Text", false, error.AnnotFailed, retype, .{ self, in_doc_fonts, page_index, as(mc.fz_rect, remove), Edit.RetypedLine{
         .text = line.text,
         .origin = as(mc.fz_point, line.origin),
         .was = was.items,
@@ -3583,6 +3603,13 @@ pub fn replaceText(self: *Document, page_index: usize, remove: SelectionRect, li
     } });
     self.edited(page_index);
     return fit;
+}
+
+/// `Edit.replaceText`, in the document's fonts if `in_doc_fonts`; under the document lock
+fn retype(ed: Edit, self: *Document, in_doc_fonts: bool, page_index: usize, remove: mc.fz_rect, line: Edit.RetypedLine) Edit.Error!Edit.Fit {
+    var l = line;
+    if (in_doc_fonts) l.fonts = try self.docFonts();
+    return ed.replaceText(page_index, remove, l);
 }
 
 /// Text under retyped text, as `textBelow` finds it

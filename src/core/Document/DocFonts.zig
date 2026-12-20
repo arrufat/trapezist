@@ -15,6 +15,8 @@ pub const Error = mupdf.Error || Allocator.Error;
 
 /// The faces, in the order the pages first use them
 faces: std.ArrayList(Face) = .empty,
+/// The programs `program` rebuilt, by face id; null for none
+rebuilt: std.AutoHashMapUnmanaged(i32, ?[]u8) = .empty,
 
 /// A font object of the document, and the font MuPDF loads from it
 pub const Face = struct {
@@ -41,6 +43,9 @@ pub fn deinit(self: *DocFonts, fz: *mc.fz_context, allocator: Allocator) void {
         allocator.free(f.family_name);
     }
     self.faces.deinit(allocator);
+    var programs = self.rebuilt.valueIterator();
+    while (programs.next()) |p| if (p.*) |bytes| allocator.free(bytes);
+    self.rebuilt.deinit(allocator);
 }
 
 pub fn byId(self: *const DocFonts, id: i32) ?*const Face {
@@ -231,10 +236,20 @@ pub fn hasProgram(fz: *mc.fz_context, f: *const Face) bool {
 /// Face `f`'s program as text layout reads it: as the document embeds it if TrueType or
 /// OpenType, else, for Type 1 and bare CFF, its glyphs for the characters the PDF says
 /// they draw, rebuilt as OpenType, with those of the other subsets of the same font the
-/// document embeds. Null if it embeds none, or has no outlines to rebuild. Caller frees.
-pub fn program(self: *const DocFonts, fz: *mc.fz_context, pdf: *mc.pdf_document, allocator: Allocator, f: *const Face) Error!?[]u8 {
-    if (sfntProgram(fz, f.font)) |bytes| return try allocator.dupe(u8, bytes);
+/// document embeds. Null if it embeds none, or has no outlines to rebuild. Rebuilt once,
+/// then kept; `allocator` must be the one `self` was listed with.
+pub fn program(self: *DocFonts, fz: *mc.fz_context, pdf: *mc.pdf_document, allocator: Allocator, f: *const Face) Error!?[]const u8 {
+    if (sfntProgram(fz, f.font)) |bytes| return bytes;
     if (!rebuildable(fz, f)) return null;
+    if (self.rebuilt.get(f.id)) |kept| return kept;
+    const bytes = try self.rebuild(fz, pdf, allocator, f);
+    errdefer if (bytes) |b| allocator.free(b);
+    try self.rebuilt.put(allocator, f.id, bytes);
+    return bytes;
+}
+
+/// `f`'s glyphs, with those of its sibling subsets, as OpenType; caller frees
+fn rebuild(self: *const DocFonts, fz: *mc.fz_context, pdf: *mc.pdf_document, allocator: Allocator, f: *const Face) Error!?[]u8 {
     var otf: OpenType = try .init(allocator);
     defer otf.deinit(allocator);
     var chars: std.AutoHashMapUnmanaged(u21, void) = .empty;

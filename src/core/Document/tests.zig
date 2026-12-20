@@ -37,11 +37,18 @@ test "Matrix rotates and scales about a point" {
     try std.testing.expectApproxEqAbs(@as(f32, 40.0), s.y, 1e-4);
 }
 
+/// That opening failed with `want`: as `std.testing.expectError`, which can't print a
+/// Document, as MuPDF's fonts it keeps can't be
+fn expectOpenError(want: anyerror, got: anyerror!*Document) !void {
+    const doc = got catch |e| return std.testing.expectEqual(want, e);
+    doc.deinit();
+    return error.TestUnexpectedResult;
+}
+
 test "mupdf_shim safely handles missing file without aborting" {
     var err_buf: [256]u8 = @splat(0);
     const io = std.testing.io;
-    const res = Document.open(std.testing.allocator, io, "/nonexistent/tpz_test_missing.pdf", null, &err_buf);
-    try std.testing.expectError(Document.OpenError.OpenFailed, res);
+    try expectOpenError(Document.OpenError.OpenFailed, Document.open(std.testing.allocator, io, "/nonexistent/tpz_test_missing.pdf", null, &err_buf));
     // MuPDF's message is passed on
     const err_msg = std.mem.sliceTo(&err_buf, 0);
     try std.testing.expect(err_msg.len > 0);
@@ -1750,6 +1757,31 @@ test "a document's font it doesn't embed has no program to show" {
     defer Document.DocumentFont.deinitAll(listed, alloc);
     try std.testing.expect(listed.len > 0);
     for (listed) |f| try std.testing.expect(!f.has_file and f.file == null);
+}
+
+test "the document's fonts are listed again after text is set in a new one, and after undo" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    var err_buf: [256]u8 = @splat(0);
+    const path = try timesPdf("trapezist_document_fonts_relisted_test.pdf", "BT /F1 12 Tf 72 700 Td (Hello) Tj ET");
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const listsHelvetica = struct {
+        fn f(d: *Document) !bool {
+            const listed = try d.documentFonts(std.testing.allocator, false);
+            defer Document.DocumentFont.deinitAll(listed, std.testing.allocator);
+            for (listed) |font| if (std.mem.eql(u8, font.family_name, "Helvetica")) return true;
+            return false;
+        }
+    }.f;
+    try std.testing.expect(!try listsHelvetica(doc));
+    const line = doc.lineAt(alloc, 0, 80, 88) orelse return error.TestUnexpectedResult;
+    defer line.deinit(alloc);
+    _ = try doc.replaceText(0, line.band(), .{ .text = "Hello", .origin = line.origin, .family = .sans });
+    try std.testing.expect(try listsHelvetica(doc));
+    _ = try doc.undo();
+    try std.testing.expect(!try listsHelvetica(doc));
 }
 
 /// The fonts of page 0's retyped text
@@ -4050,8 +4082,8 @@ test "protecting asks for the password to open, and removing it takes it away" {
             .allow = .{ .copy = false },
         } } });
     }
-    try std.testing.expectError(OpenError.NeedsPassword, Document.open(alloc, io, locked_path, null, &err_buf));
-    try std.testing.expectError(OpenError.NeedsPassword, Document.open(alloc, io, locked_path, "wrong", &err_buf));
+    try expectOpenError(OpenError.NeedsPassword, Document.open(alloc, io, locked_path, null, &err_buf));
+    try expectOpenError(OpenError.NeedsPassword, Document.open(alloc, io, locked_path, "wrong", &err_buf));
     {
         const doc = try Document.open(alloc, io, locked_path, "sesame", &err_buf);
         defer doc.deinit();
@@ -4061,7 +4093,7 @@ test "protecting asks for the password to open, and removing it takes it away" {
         // Other rewrites keep it
         try doc.rewrite(locked_path, open_path, "sesame", .{});
     }
-    try std.testing.expectError(OpenError.NeedsPassword, Document.open(alloc, io, open_path, null, &err_buf));
+    try expectOpenError(OpenError.NeedsPassword, Document.open(alloc, io, open_path, null, &err_buf));
     {
         const doc = try Document.open(alloc, io, locked_path, "owner", &err_buf);
         defer doc.deinit();

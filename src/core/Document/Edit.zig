@@ -2446,6 +2446,8 @@ pub const RetypedLine = struct {
     styles: ?[]const Document.CharStyle = null,
     /// Installed families `styles` may name
     installed: []const installed_fonts.Family = &.{},
+    /// The document's fonts, if `styles` name a family of them
+    fonts: ?*const DocFonts = null,
     /// For characters `was` doesn't style
     font: *mc.fz_font,
     size: f32,
@@ -2478,6 +2480,8 @@ pub const Below = struct {
 /// Whether retyped text, and the text it pushed down, still fit on the page
 pub const Fit = enum { fits, overflows };
 
+const no_fonts: DocFonts = .{};
+
 /// Lines of a RetypedLine that doesn't wrap are this many ems apart
 pub const RETYPED_LINE_EM = 1.2;
 
@@ -2496,14 +2500,7 @@ pub fn replaceText(self: Edit, page_index: usize, remove: Rect, line: RetypedLin
     const alloc = self.allocator;
     const pv = try self.pageView(page_index);
 
-    // The document's fonts, if characters are to be set in them
-    var doc_fonts: DocFonts = .{};
-    defer doc_fonts.deinit(self.fz, alloc);
-    if (line.styles) |styles| for (styles) |st| if (st.family) |f| if (f == .document) {
-        doc_fonts = try DocFonts.list(self.fz, self.pdf, alloc);
-        break;
-    };
-    var text: LineWriter = .{ .edit = self, .page = pv.obj, .installed_families = line.installed, .document = &doc_fonts, .ops = .init(alloc) };
+    var text: LineWriter = .{ .edit = self, .page = pv.obj, .installed_families = line.installed, .document = line.fonts orelse &no_fonts, .ops = .init(alloc) };
     defer text.deinit();
     // Before the erasure, which may leave the fonts out of the page's resources
     try text.addStyle(line.font);
