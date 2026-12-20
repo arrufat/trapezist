@@ -286,6 +286,11 @@ pub fn isActive(self: *const InlineText) bool {
     return self.view != null;
 }
 
+/// Whether the text or its look changed since the editor opened, which saving commits
+pub fn isModified(self: *const InlineText) bool {
+    return self.view != null and c.gtk_text_buffer_get_modified(self.textBuffer()) != 0;
+}
+
 /// Retyping page text, whose words can be restyled one by one
 pub fn isRich(self: *const InlineText) bool {
     return self.view != null and self.rich;
@@ -362,6 +367,8 @@ pub fn begin(
     ui.onKey(view, true, &onKeyPressed, self);
     // The view doesn't request more room as it fills, so re-place it on every edit
     ui.connect(buffer, "changed", &onBufferChanged, self);
+    // Save follows it
+    ui.connect(buffer, "modified-changed", &onModifiedChanged, self);
     ui.connect(buffer, "insert-text", &onBeforeInsert, self);
     ui.connect(buffer, "delete-range", &onBeforeDelete, self);
     ui.connect(buffer, "begin-user-action", &onBeginUserAction, self);
@@ -1465,6 +1472,10 @@ fn onBufferChanged(_: *c.GtkTextBuffer, userdata: ?*anyopaque) callconv(.c) void
     if (self.canvas) |canvas| Canvas.queueDraw(canvas);
     // Undo may have become possible
     if (!self.quiet) self.notifyLook();
+}
+
+fn onModifiedChanged(_: *c.GtkTextBuffer, userdata: ?*anyopaque) callconv(.c) void {
+    ui.cast(*InlineText, userdata orelse return).notifyLook();
 }
 
 // ---------------- Undo ----------------

@@ -844,9 +844,17 @@ pub fn syncToolActions(self: *Window) void {
     } else {
         menus.enableForFiles(self.window);
     }
-    ui.setActionEnabled(cast(*c.GActionMap, self.window), "save", self.tab.session.dirty);
+    self.syncSave();
     if (self.tools.job != null) return menus.disableFileTools(self.window);
     menus.enableFileTools(self.window);
+}
+
+/// Save, in the menu and the bar, is on with unsaved changes, or with a change in the
+/// text being typed, which saving commits first
+pub fn syncSave(self: *Window) void {
+    const on = self.tab.session.dirty or self.annotator.inline_text.isModified();
+    self.annot_bar.setDirty(on);
+    ui.setActionEnabled(cast(*c.GActionMap, self.window), "save", on);
 }
 
 /// The start page has no page indicator or document menu, and its sidebar shows the

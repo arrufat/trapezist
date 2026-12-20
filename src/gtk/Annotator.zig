@@ -2414,6 +2414,7 @@ fn onInlineTextLook(userdata: ?*anyopaque) void {
     const self = cast(*Annotator, userdata orelse return);
     self.syncBar();
     self.updateUndoRedoState();
+    self.window().syncSave();
 }
 
 /// Cover the page line being retyped, so only the editor's text shows
@@ -2468,6 +2469,8 @@ fn commitInlineText(self: *Annotator) ?AnnotRef {
     self.whole_font_then = null;
     const done = self.inline_text.finish(w.allocator) orelse return null;
     defer done.deinit(w.allocator);
+    // Off again if the change came to nothing
+    defer w.syncSave();
     defer self.updateUndoRedoState();
     defer self.syncBar();
     const t = done.target;

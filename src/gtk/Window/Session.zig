@@ -325,8 +325,7 @@ pub fn setDirty(self: *Session, dirty: bool) void {
     self.tab().updatePage();
     if (!self.shown()) return;
     w.updateWindowTitle();
-    w.annot_bar.setDirty(dirty);
-    ui.setActionEnabled(cast(*c.GActionMap, w.window), "save", dirty);
+    w.syncSave();
     w.annotator.updateUndoRedoState();
 }
 
