@@ -22,6 +22,7 @@ import java.awt.Graphics2D
 import java.awt.RenderingHints
 import java.awt.geom.AffineTransform
 import java.awt.image.BufferedImage
+import java.awt.image.DataBufferInt
 import java.awt.print.PageFormat
 import java.awt.print.Printable
 import java.awt.print.PrinterAbortException
@@ -373,13 +374,14 @@ private class DocumentPrintable(
     }
 }
 
-private fun ImageBitmap.toBufferedImage(): BufferedImage {
-    val pixels = IntArray(width * height)
-    readPixels(pixels)
-    return BufferedImage(width, height, BufferedImage.TYPE_INT_RGB).apply {
-        setRGB(0, 0, width, height, pixels, 0, width)
+/**
+ * Compose reads pixels as non-premultiplied 0xAARRGGBB ints, the layout of TYPE_INT_ARGB,
+ * so they go straight into the image's own buffer, without a copy pixel by pixel.
+ */
+internal fun ImageBitmap.toBufferedImage(): BufferedImage =
+    BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB).also {
+        readPixels((it.raster.dataBuffer as DataBufferInt).data)
     }
-}
 
 actual val canKeepScreenOn: Boolean = false
 
