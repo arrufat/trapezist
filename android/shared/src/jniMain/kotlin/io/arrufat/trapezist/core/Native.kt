@@ -247,6 +247,9 @@ internal object Native {
 
     @JvmStatic external fun textBlockAt(doc: Long, page: Int, x: Float, y: Float): TextBlock?
 
+    /** Each installed family's name, then its regular face's file */
+    @JvmStatic external fun fontFamilies(): Array<String>
+
     @JvmStatic external fun replaceText(
         doc: Long,
         page: Int,
@@ -260,6 +263,14 @@ internal object Native {
         /** Left, right and pitch, null for one line */
         wrap: FloatArray?,
         alignment: Int,
+        /** As wrap's, -1 to keep */
+        newAlignment: Int,
+        /** In ems, 0 to keep */
+        spacing: Float,
+        /** Style runs, as StyleRun.flatten gives them */
+        runInts: IntArray,
+        runFloats: FloatArray,
+        runNames: Array<String?>,
         recognized: Boolean,
     )
 

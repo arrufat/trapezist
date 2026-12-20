@@ -1562,6 +1562,199 @@ test "retyped text keeps bold and italic, new letters as the word they join; in 
     try std.testing.expectEqualStrings("NimbusSans-Italic", sans_runs[0].name);
 }
 
+/// Styles for each character of `text`: `look` from `from` to `to`, `rest` elsewhere
+fn stylesFor(comptime text: []const u8, from: usize, to: usize, look: Document.CharStyle, rest: Document.CharStyle) [text.len]Document.CharStyle {
+    var out: [text.len]Document.CharStyle = @splat(rest);
+    for (from..to) |i| out[i] = look;
+    return out;
+}
+
+/// A page with `content`, its fonts /F1 Times-Roman and /F2 Times-Italic
+fn timesPdf(comptime name: []const u8, comptime content: []const u8) ![:0]const u8 {
+    const path = tmpPath(name);
+    try writePdf(std.testing.io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ content.len, content }),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Italic /Encoding /WinAnsiEncoding >>",
+    });
+    return path;
+}
+
+fn runsAt(doc: *Document, x: f32, y: f32) ![]Document.LineFont {
+    const alloc = std.testing.allocator;
+    const line = doc.lineAt(alloc, 0, x, y) orelse return error.TestUnexpectedResult;
+    defer line.deinit(alloc);
+    return doc.lineFonts(alloc, 0, line) orelse error.TestUnexpectedResult;
+}
+
+test "selected words are retyped bold, italic, in another family or size, coloured, decorated" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    var err_buf: [256]u8 = @splat(0);
+    const path = try timesPdf("trapezist_retype_styles_test.pdf", "BT /F1 12 Tf 72 700 Td (Plain words) Tj ET BT /F2 12 Tf 132 700 Td (Slanted) Tj ET");
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    const line = doc.lineAt(alloc, 0, 80, 88) orelse return error.TestUnexpectedResult;
+    defer line.deinit(alloc);
+    try std.testing.expectEqualStrings("Plain words Slanted", line.text);
+    const before = try runsAt(doc, 80, 88);
+    defer Document.LineFont.deinitAll(before, alloc);
+    try std.testing.expectEqual(@as(usize, 2), before.len);
+
+    // "words" bold, "Slanted" upright, typed "very " into the bold words bold too
+    const text = "Plain very words Slanted";
+    var styles = stylesFor(text, 6, 16, .{ .bold = true }, .{});
+    for (16..text.len) |i| styles[i] = .{ .italic = false };
+    try doc.replaceText(0, line.band(), .{ .text = text, .origin = line.origin, .styles = &styles });
+    {
+        const runs = try runsAt(doc, 80, 88);
+        defer Document.LineFont.deinitAll(runs, alloc);
+        try std.testing.expectEqual(@as(usize, 3), runs.len);
+        // The rest in the line's own Times-Roman, the italic one's too
+        try std.testing.expectEqualStrings(before[0].name, runs[0].name);
+        try std.testing.expect(!runs[0].bold and !runs[0].italic);
+        try std.testing.expectEqual(@as(usize, 6), runs[1].start);
+        try std.testing.expect(runs[1].bold and !runs[1].italic and runs[1].family == .serif);
+        try std.testing.expectEqualStrings(before[0].name, runs[2].name);
+    }
+
+    // "very" in mono and larger, "words" underlined and red, "Slanted" struck through on yellow
+    const bold = doc.lineAt(alloc, 0, 80, 88) orelse return error.TestUnexpectedResult;
+    defer bold.deinit(alloc);
+    styles = stylesFor(text, 6, 10, .{ .family = .{ .standard = .mono }, .size = 16 }, .{});
+    for (11..16) |i| styles[i] = .{ .underline = true, .color = .{ 1, 0, 0 } };
+    for (17..text.len) |i| styles[i] = .{ .strikethrough = true, .highlight = @as(?[3]f32, .{ 1, 1, 0 }) };
+    try doc.replaceText(0, bold.band(), .{ .text = text, .origin = bold.origin, .styles = &styles });
+    {
+        const runs = try runsAt(doc, 80, 88);
+        defer Document.LineFont.deinitAll(runs, alloc);
+        var mono = false;
+        var underlined: ?usize = null;
+        var struck: ?usize = null;
+        for (runs) |r| {
+            if (r.family == .mono) {
+                mono = true;
+                try std.testing.expectEqual(@as(f32, 16), r.size);
+                try std.testing.expect(r.bold);
+            }
+            if (r.underline) {
+                underlined = r.start;
+                try std.testing.expectEqual([3]f32{ 1, 0, 0 }, r.color);
+                try std.testing.expect(r.bold);
+            }
+            if (r.strikethrough) {
+                struck = r.start;
+                try std.testing.expect(r.highlight != null);
+            }
+        }
+        try std.testing.expect(mono);
+        try std.testing.expectEqual(@as(?usize, 11), underlined);
+        try std.testing.expectEqual(@as(?usize, 17), struck);
+    }
+
+    // Kept as they are when retyped without styles; gone when asked
+    const marked = doc.lineAt(alloc, 0, 80, 88) orelse return error.TestUnexpectedResult;
+    defer marked.deinit(alloc);
+    const longer = "Plain very words Slanted!";
+    try doc.replaceText(0, marked.band(), .{ .text = longer, .origin = marked.origin });
+    const again = doc.lineAt(alloc, 0, 80, 88) orelse return error.TestUnexpectedResult;
+    defer again.deinit(alloc);
+    {
+        const runs = try runsAt(doc, 80, 88);
+        defer Document.LineFont.deinitAll(runs, alloc);
+        var underlined = false;
+        var struck = false;
+        for (runs) |r| {
+            underlined = underlined or r.underline;
+            struck = struck or (r.strikethrough and r.highlight != null);
+        }
+        try std.testing.expect(underlined and struck);
+    }
+    const plain = stylesFor(longer, 0, 0, .{}, .{ .bold = false, .underline = false, .strikethrough = false, .highlight = @as(?[3]f32, null) });
+    try doc.replaceText(0, again.band(), .{ .text = longer, .origin = again.origin, .styles = &plain });
+    {
+        const runs = try runsAt(doc, 80, 88);
+        defer Document.LineFont.deinitAll(runs, alloc);
+        for (runs) |r| try std.testing.expect(!r.underline and !r.strikethrough and !r.bold and r.highlight == null);
+    }
+}
+
+test "retyped text aligned, spaced, and listed with a hanging indent" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    var err_buf: [256]u8 = @splat(0);
+    const path = try timesPdf("trapezist_retype_layout_test.pdf", "BT /F1 12 Tf 72 700 Td (A short line) Tj ET");
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    const line = doc.lineAt(alloc, 0, 80, 88) orelse return error.TestUnexpectedResult;
+    defer line.deinit(alloc);
+    // Right-aligned within a box wider than the line
+    var band = line.band();
+    band.x1 = 400;
+    try doc.replaceText(0, band, .{ .text = "A short line", .origin = line.origin, .alignment = .right });
+    const right = doc.lineAt(alloc, 0, 390, 88) orelse return error.TestUnexpectedResult;
+    defer right.deinit(alloc);
+    try std.testing.expect(right.rect.x1 > 395 and right.rect.x1 < 401);
+
+    // Items wrapped within a paragraph's bounds, each line after an item's first under its text
+    try doc.replaceText(0, right.band(), .{
+        .text = "\u{2022} one two three four five six seven\n\u{2022} eight",
+        .origin = line.origin,
+        .wrap = .{ .left = 72, .right = 160, .pitch = 14, .alignment = .left },
+        .spacing = 2,
+    });
+    const first = doc.lineAt(alloc, 0, 74, 88) orelse return error.TestUnexpectedResult;
+    defer first.deinit(alloc);
+    const wrapped = doc.lineAt(alloc, 0, 100, 112) orelse return error.TestUnexpectedResult;
+    defer wrapped.deinit(alloc);
+    // The bullet at the origin; the wrapped line where the item's text starts, past it
+    try std.testing.expectApproxEqAbs(@as(f32, 72), first.origin.x, 0.5);
+    try std.testing.expect(wrapped.origin.x > 76 and wrapped.origin.x < 84);
+    // Lines two ems of 12 points apart
+    try std.testing.expectApproxEqAbs(@as(f32, 24), wrapped.origin.y - first.origin.y, 0.5);
+}
+
+test "selected words are retyped in an installed family, where there are any" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    var err_buf: [256]u8 = @splat(0);
+    const families = @import("../installed_fonts.zig").families(io);
+    // Without the font folders of a desktop, nothing to set it in
+    const family = for (families) |f| {
+        if (f.faces.len > 0 and std.mem.findScalar(u8, f.name, '?') == null) break f;
+    } else return;
+    const path = try timesPdf("trapezist_retype_installed_test.pdf", "BT /F1 12 Tf 72 700 Td (Set in another) Tj ET");
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const line = doc.lineAt(alloc, 0, 80, 88) orelse return error.TestUnexpectedResult;
+    defer line.deinit(alloc);
+    const text = "Set in another";
+    const styles = stylesFor(text, 7, text.len, .{ .family = .{ .named = family.name } }, .{});
+    try doc.replaceText(0, line.band(), .{ .text = text, .origin = line.origin, .styles = &styles });
+    const runs = try runsAt(doc, 80, 88);
+    defer Document.LineFont.deinitAll(runs, alloc);
+    try std.testing.expectEqual(@as(usize, 2), runs.len);
+    try std.testing.expectEqual(@as(usize, 7), runs[1].start);
+    try std.testing.expect(std.ascii.eqlIgnoreCase(family.name, runs[1].family_name));
+}
+
+test "list markers" {
+    const marker = Document.listMarker;
+    try std.testing.expectEqual(Document.ListKind.bullet, marker(&.{ 0x2022, ' ', 'a' }).?.kind);
+    try std.testing.expectEqual(@as(usize, 3), marker(&.{ '1', '.', ' ', 'a' }).?.len);
+    try std.testing.expectEqual(Document.ListKind.numbered, marker(&.{ 'i', 'v', ')', ' ', 'a' }).?.kind);
+    try std.testing.expect(marker(&.{ 'w', 'o', 'r', 'd', '.', ' ' }) == null);
+    try std.testing.expect(marker(&.{ '1', '.', '5' }) == null);
+}
+
 test "of two objects of one font, the one giving its letters widths is retyped in" {
     const alloc = std.testing.allocator;
     const io = std.testing.io;

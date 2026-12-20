@@ -366,6 +366,9 @@ int tpz_glyphs_in(fz_context *fz, fz_display_list *dl, fz_rect area, tpz_glyph *
 /* The program `font` was loaded from, which its bitfields hide from Zig; not a reference */
 fz_buffer *tpz_font_buffer(fz_font *font);
 
+/* The family `font`'s program names, "" if none; not a copy */
+const char *tpz_font_family(fz_font *font);
+
 /* Pixel dimensions of `image`, which its bitfields hide from Zig */
 void tpz_image_size(fz_image *image, int *w, int *h);
 

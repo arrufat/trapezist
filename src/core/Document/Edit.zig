@@ -9,6 +9,7 @@ const geometry = @import("../geometry.zig");
 const name = mupdf.pdfName;
 const Document = @import("../Document.zig");
 const FontMap = @import("FontMap.zig");
+const installed_fonts = @import("../installed_fonts.zig");
 const FormData = @import("FormData.zig");
 const ocr = @import("../ocr.zig");
 const Edit = @This();
@@ -1012,12 +1013,21 @@ fn redactOptions() mc.pdf_redact_options {
 
 /// Remove only text overlapping `area`, leaving images and graphics
 pub fn eraseText(self: Edit, page_index: usize, area: Rect) Error!void {
+    try self.eraseIn(page_index, area, mc.PDF_REDACT_TEXT_REMOVE, mc.PDF_REDACT_LINE_ART_NONE);
+}
+
+/// Erase lines and shapes all within `area`, keeping text
+fn eraseLineArt(self: Edit, page_index: usize, area: Rect) Error!void {
+    try self.eraseIn(page_index, area, mc.PDF_REDACT_TEXT_NONE, mc.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED);
+}
+
+fn eraseIn(self: Edit, page_index: usize, area: Rect, text: c_int, line_art: c_int) Error!void {
     const page = try self.loadPage(self.pdf, page_index);
     defer self.dropPage(page);
     var opts = std.mem.zeroes(mc.pdf_redact_options);
     opts.image_method = mc.PDF_REDACT_IMAGE_NONE;
-    opts.line_art = mc.PDF_REDACT_LINE_ART_NONE;
-    opts.text = mc.PDF_REDACT_TEXT_REMOVE;
+    opts.line_art = line_art;
+    opts.text = text;
     const mark: *Annot = (try self.call(.pdf_create_annot, .{ page, mc.PDF_ANNOT_REDACT })).?;
     defer mc.pdf_drop_annot(self.fz, mark);
     try self.call(.pdf_set_annot_rect, .{ mark, area });
@@ -2413,6 +2423,10 @@ pub const LineChar = struct {
     /// Its line, counted from the paragraph's first, and that line's baseline
     line: u32 = 0,
     base: f32,
+    /// Lines drawn under or through it, and its background, as MuPDF finds them
+    underline: bool = false,
+    strikethrough: bool = false,
+    highlight: ?[3]f32 = null,
 };
 
 /// Text to put in the page's content, in place of a line or paragraph
@@ -2421,18 +2435,27 @@ pub const RetypedLine = struct {
     text: []const u8,
     /// The first baseline's start, on the page as shown, y down
     origin: Point,
-    /// The text as it was. Characters kept from it keep their font, size, colour and
-    /// rise; new ones take those of the one before. Empty to draw all of `text` in
-    /// `font` at `size`.
+    /// The text as it was. Characters kept from it keep their font, size, colour, rise
+    /// and decorations; new ones take those of the one before.
     was: []const LineChar = &.{},
-    /// For all characters, if `was` is empty or for those `was` doesn't style
+    /// The lines and fills drawing `was`'s underlines, strikethroughs and highlights,
+    /// erased to be drawn anew
+    marks: []const Rect = &.{},
+    /// Null to style characters as `was` did, else one for each character of `text`
+    styles: ?[]const Document.CharStyle = null,
+    /// Installed families `styles` may name
+    installed: []const installed_fonts.Family = &.{},
+    /// For characters `was` doesn't style
     font: *mc.fz_font,
     size: f32,
-    /// Instead of the text's colours
-    rgb: ?[3]f32 = null,
     /// Lines wrapped within these bounds, else broken only at "\n" and started under
     /// the origin
     wrap: ?Document.Wrap = null,
+    /// Lines that don't wrap set between the origin and `right`; justified, flush left
+    alignment: ?Document.Wrap.Alignment = null,
+    right: f32 = 0,
+    /// From one baseline to the next, in ems of the largest text; null to keep
+    spacing: ?f32 = null,
 };
 
 /// Lines of a RetypedLine that doesn't wrap are this many ems apart
@@ -2449,25 +2472,33 @@ pub fn replaceText(self: Edit, page_index: usize, remove: Rect, line: RetypedLin
     const alloc = self.allocator;
     const pv = try self.pageView(page_index);
 
-    var text: LineWriter = .{ .edit = self, .ops = .init(alloc) };
+    var text: LineWriter = .{ .edit = self, .page = pv.obj, .installed_families = line.installed, .ops = .init(alloc) };
     defer text.deinit();
     // Before the erasure, which may leave the fonts out of the page's resources
-    try text.addStyle(pv.obj, line.font);
-    for (line.was) |ch| try text.addStyle(pv.obj, ch.font);
-    try self.eraseText(page_index, remove);
-    if (line.text.len == 0) return;
+    try text.addStyle(line.font);
+    for (line.was) |ch| try text.addStyle(ch.font);
+    if (line.text.len == 0) return self.eraseLine(page_index, remove, line.marks);
 
     var chars: std.ArrayList(u21) = .empty;
     defer chars.deinit(alloc);
+    var looks: std.ArrayList(Document.CharStyle) = .empty;
+    defer looks.deinit(alloc);
     var it = (std.unicode.Utf8View.init(line.text) catch return self.fail("Not UTF-8")).iterator();
-    while (it.nextCodepoint()) |char| if (char != '\r') try chars.append(alloc, char);
+    var at: usize = 0;
+    while (it.nextCodepoint()) |char| : (at += 1) {
+        if (char == '\r') continue;
+        try chars.append(alloc, char);
+        if (line.styles) |styles| if (at < styles.len) try looks.append(alloc, styles[at]);
+    }
+    if (line.styles) |styles| if (styles.len != at) return self.fail("Not a style for each character");
     const was = line.was;
     const kept = try alloc.alloc(?usize, chars.items.len);
     defer alloc.free(kept);
     try matchChars(alloc, chars.items, was, kept);
 
     // Justified spaces were stretched, so all take the font's width, to stretch anew
-    const justified = if (line.wrap) |w| w.alignment == .justify else false;
+    const alignment = if (line.wrap) |w| w.alignment else line.alignment orelse .left;
+    const justified = line.wrap != null and alignment == .justify;
     // The text's own spaces, for new ones
     var space: ?f32 = null;
     if (!justified) for (was[0 .. @max(was.len, 1) - 1], 0..) |ch, i| {
@@ -2481,37 +2512,48 @@ pub fn replaceText(self: Edit, page_index: usize, remove: Rect, line: RetypedLin
     defer alloc.free(glyphs);
     var style: ?usize = null;
     var rise: f32 = 0;
+    // The largest text, as was and as now, which lines are spaced by
+    var was_size: f32 = 0;
+    for (was) |ch| was_size = @max(was_size, ch.size);
+    var new_size: f32 = 0;
     for (chars.items, kept, glyphs, 0..) |char, k, *g, n| {
-        if (char == '\n') {
-            g.* = .{ .size = if (style) |i| was[i].size else line.size };
-            rise = 0;
-            continue;
-        }
-        // Kept characters stay raised or lowered from their line as they were, and
-        // new ones after them too
         if (k) |i| {
+            // Kept characters stay raised or lowered from their line as they were, and
+            // new ones after them too
             rise = was[i].origin.y - was[i].base;
             style = i;
         } else if (style == null) style = for (kept[n..]) |later| (if (later) |l| break l) else if (was.len > 0) 0 else null;
+        // The character it is, or follows
         const s: ?LineChar = if (style) |i| was[i] else null;
-        const font = if (s) |c| c.font else line.font;
-        const size = if (s) |c| c.size else line.size;
-        // Kept characters in their own glyphs, a ligature's only if all of it is kept;
-        // new ones in the same variant as the one before
+        const asked: Document.CharStyle = if (looks.items.len > 0) looks.items[n] else .{};
+        const own_font = if (s) |c| c.font else line.font;
+        const own_style: mupdf.Base14.Style = .of(self.fz, own_font, null);
+        const size = asked.size orelse if (s) |c| c.size else line.size;
+        const rgb = asked.color orelse if (s) |c| c.rgb else .{ 0, 0, 0 };
+        if (char == '\n') {
+            g.* = .{ .size = size };
+            rise = 0;
+            continue;
+        }
+        new_size = @max(new_size, size);
+        const font = try text.variant(own_font, asked.family, asked.bold orelse own_style.bold, asked.italic orelse own_style.italic);
+        // Kept characters in their own glyphs and places, a ligature's only if all of it
+        // is kept; new ones in the same variant as the one before
         var want: LineWriter.Want = .{};
         var broken = false;
-        if (k) |i| {
+        const same: ?usize = if (k) |i| (if (font.font == was[i].font and size == was[i].size) i else null) else null;
+        if (same) |i| {
             const lig = ligatureOf(was, kept, n, i);
             broken = lig.len > 1 and !lig.whole;
             if (i == lig.head and was[i].gid > 0 and !broken) want.gid = was[i].gid;
             // Drawn by the ligature it ends
             if (i != lig.head and lig.whole) want.drawn = true;
         } else want.alternate = if (n > 0 and isWordChar(chars.items[n - 1])) variants.inner else variants.initial;
-        const shown = try text.resolve(font, char, want);
+        const shown = try text.resolve(font.font, char, want);
         var advance = shown.advance * size;
         // Kept characters move the pen as far as they did, spacing and kerning included,
         // unless their ligature is now broken up
-        if (k) |i| if (!broken and !(justified and FontMap.isSpace(char)) and i + 1 < was.len and was[i + 1].line == was[i].line and was[i + 1].origin.x > was[i].origin.x) {
+        if (same) |i| if (!broken and !(justified and FontMap.isSpace(char)) and i + 1 < was.len and was[i + 1].line == was[i].line and was[i + 1].origin.x > was[i].origin.x) {
             advance = was[i + 1].origin.x - was[i].origin.x;
         };
         if (k == null and FontMap.isSpace(char)) if (space) |em| {
@@ -2521,30 +2563,114 @@ pub fn replaceText(self: Edit, page_index: usize, remove: Rect, line: RetypedLin
             .shown = shown,
             .advance = advance,
             .size = size,
-            .rgb = line.rgb orelse if (s) |c| c.rgb else .{ 0, 0, 0 },
+            .rgb = rgb,
             .rise = rise,
+            .fake = font.fake,
+            .ascent = mc.fz_font_ascender(self.fz, font.font),
+            .descent = mc.fz_font_descender(self.fz, font.font),
+            .underline = asked.underline orelse if (s) |c| c.underline else false,
+            .strikethrough = asked.strikethrough orelse if (s) |c| c.strikethrough else false,
+            .highlight = asked.highlight orelse if (s) |c| c.highlight else null,
         };
     }
 
-    const rows = try layOut(alloc, chars.items, glyphs, line.origin, line.wrap);
+    var wrap = line.wrap;
+    if (wrap) |*w| {
+        if (line.spacing) |em| {
+            w.pitch = em * @max(new_size, was_size * @intFromBool(new_size == 0));
+        } else if (was_size > 0 and new_size > 0 and new_size != was_size) w.pitch *= new_size / was_size;
+    }
+    const rows = try layOut(alloc, chars.items, glyphs, line.origin, wrap, .{
+        .alignment = alignment,
+        .right = line.right,
+        .em = line.spacing orelse RETYPED_LINE_EM,
+    });
     defer alloc.free(rows);
 
-    // y down from the top left of the page as shown, as `stampForm` takes it
-    text.print("1 0 0 -1 0 {d} cm BT\n", .{pv.h}) catch return error.OutOfMemory;
+    // Where each character is drawn, and the lines and fills under, through and behind
+    const xs = try alloc.alloc(f32, chars.items.len);
+    defer alloc.free(xs);
+    var marks: std.ArrayList(Decoration) = .empty;
+    defer marks.deinit(alloc);
     for (rows) |row| {
         var x = row.x;
-        // Spaces left hanging at the end aren't drawn
-        var end = row.end;
-        while (end > row.start and FontMap.isSpace(chars.items[end - 1])) end -= 1;
-        for (chars.items[row.start..end], glyphs[row.start..end]) |char, g| {
-            try text.draw(g.shown, g.size, g.rgb, .{ .x = x - pv.view.x0, .y = row.y + g.rise - pv.view.y0 });
-            x += g.advance;
-            if (FontMap.isSpace(char)) x += row.stretch;
+        for (chars.items[row.start..row.drawn], glyphs[row.start..row.drawn], row.start..) |char, g, i| {
+            xs[i] = x;
+            const width = g.advance + if (FontMap.isSpace(char)) row.stretch else 0;
+            const base = row.y + g.rise;
+            if (g.highlight) |h| try Decoration.add(&marks, alloc, .{ .kind = .highlight, .x0 = x, .x1 = x + width, .y0 = base - g.ascent * g.size, .y1 = base - g.descent * g.size, .rgb = h });
+            inline for (.{ .underline, .strikethrough }) |kind| if (@field(g, @tagName(kind))) {
+                const mid = base + g.size * Decoration.offset(kind);
+                const h = g.size * Decoration.thickness / 2;
+                try Decoration.add(&marks, alloc, .{ .kind = kind, .x0 = x, .x1 = x + width, .y0 = mid - h, .y1 = mid + h, .rgb = g.rgb });
+            };
+            x += width;
+        }
+    }
+
+    try self.eraseLine(page_index, remove, line.marks);
+    // y down from the top left of the page as shown, as `stampForm` takes it
+    text.print("1 0 0 -1 {d} {d} cm\n", .{ -pv.view.x0, pv.h + pv.view.y0 }) catch return error.OutOfMemory;
+    // Highlights behind the text, lines over it
+    for (marks.items) |m| if (m.kind == .highlight) m.write(&text.ops.writer) catch return error.OutOfMemory;
+    text.writeAll("BT\n") catch return error.OutOfMemory;
+    for (rows) |row| {
+        for (row.start..row.drawn) |i| {
+            const g = glyphs[i];
+            try text.draw(g.shown, g.size, g.rgb, g.fake, .{ .x = xs[i], .y = row.y + g.rise });
         }
     }
     try text.endRun();
     text.writeAll("ET\n") catch return error.OutOfMemory;
+    for (marks.items) |m| if (m.kind != .highlight) m.write(&text.ops.writer) catch return error.OutOfMemory;
     try text.stamp(pv);
+}
+
+/// A line drawn under or through retyped text, in its colour, or a fill behind it, as
+/// MuPDF has no call to draw them: drop for one if it gains it
+const Decoration = struct {
+    kind: Kind,
+    x0: f32,
+    x1: f32,
+    /// y down
+    y0: f32,
+    y1: f32,
+    rgb: [3]f32,
+
+    const Kind = enum { underline, strikethrough, highlight };
+
+    /// A line's middle, below the baseline, in ems: as the standard fonts put them,
+    /// which MuPDF doesn't tell for others
+    fn offset(comptime kind: Kind) f32 {
+        return switch (kind) {
+            .underline => 0.1,
+            .strikethrough => -0.27,
+            .highlight => unreachable,
+        };
+    }
+
+    /// A line's thickness, in ems
+    const thickness = 0.05;
+
+    /// Add `d`, or go on with the one it continues
+    fn add(marks: *std.ArrayList(Decoration), alloc: Allocator, d: Decoration) Allocator.Error!void {
+        for (marks.items) |*m| if (m.kind == d.kind and @abs(m.x1 - d.x0) < 0.01 and @abs(m.y0 - d.y0) < 0.01 and @abs(m.y1 - d.y1) < 0.01 and std.mem.eql(f32, &m.rgb, &d.rgb)) {
+            m.x1 = d.x1;
+            return;
+        };
+        try marks.append(alloc, d);
+    }
+
+    fn write(m: Decoration, out: *std.Io.Writer) std.Io.Writer.Error!void {
+        try out.print("{d} {d} {d} rg {d} {d} {d} {d} re f\n", .{ m.rgb[0], m.rgb[1], m.rgb[2], m.x0, m.y0, m.x1 - m.x0, m.y1 - m.y0 });
+    }
+};
+
+/// Erase text overlapping `remove`, and the lines and fills of `marks`, which retyped text
+/// draws anew
+fn eraseLine(self: Edit, page_index: usize, remove: Rect, marks: []const Rect) Error!void {
+    try self.eraseText(page_index, remove);
+    for (marks) |m| try self.eraseLineArt(page_index, mc.fz_expand_rect(m, 0.5));
 }
 
 /// The ligature character `was[i]`, kept as `chars[n]`, is part of: its first character,
@@ -2573,37 +2699,86 @@ const Glyph = struct {
     rgb: [3]f32 = .{ 0, 0, 0 },
     /// Below its line's baseline, y down
     rise: f32 = 0,
+    fake: LineWriter.Fake = .{},
+    /// Its font's, in ems
+    ascent: f32 = 0.8,
+    descent: f32 = -0.2,
+    underline: bool = false,
+    strikethrough: bool = false,
+    highlight: ?[3]f32 = null,
 };
 
 /// A line of retyped text: characters `start` to `end`, "\n" left out, from `x` on
-/// baseline `y`, each space widened by `stretch`
-const Row = struct { start: usize, end: usize, x: f32, y: f32, stretch: f32 = 0 };
+/// baseline `y`, each space widened by `stretch`; those to `drawn`, spaces left hanging
+/// at its end left out, drawn
+const Row = struct { start: usize, end: usize, drawn: usize = 0, x: f32, y: f32, stretch: f32 = 0 };
 
-/// Break `chars` into lines at "\n", and within `wrap` if given, and place them
-fn layOut(alloc: Allocator, chars: []const u21, glyphs: []const Glyph, origin: Point, wrap: ?Document.Wrap) Allocator.Error![]Row {
+/// How lines that don't wrap are set
+const Unwrapped = struct {
+    alignment: Document.Wrap.Alignment,
+    /// Where they're aligned to, from the origin
+    right: f32,
+    /// From one baseline to the next, in ems
+    em: f32,
+};
+
+/// Break `chars` into lines at "\n", and within `wrap` if given, and place them. A list
+/// item's lines after its first start where its text does, after the marker.
+fn layOut(alloc: Allocator, chars: []const u21, glyphs: []const Glyph, origin: Point, wrap: ?Document.Wrap, unwrapped: Unwrapped) Allocator.Error![]Row {
     var rows: std.ArrayList(Row) = .empty;
     errdefer rows.deinit(alloc);
     var y = origin.y;
     var from: usize = 0;
     while (true) {
         const stop = std.mem.findScalarPos(u21, chars, from, '\n') orelse chars.len;
+        // Past a list item's marker
+        const hanging: ?f32 = if (listMarker(chars[from..stop])) |m| x: {
+            var x = origin.x;
+            for (glyphs[from..][0..m.len]) |g| x += g.advance;
+            break :x x;
+        } else null;
         var start = from;
         while (true) {
             // Paragraphs start at the origin's x, indented or not as the first line was
-            const x = if (wrap == null or start == from) origin.x else wrap.?.left;
+            const x = if (wrap == null or start == from) origin.x else hanging orelse wrap.?.left;
             const end = if (wrap) |w| breakAt(chars, glyphs, start, stop, w.right - x) else stop;
             var row: Row = .{ .start = start, .end = end, .x = x, .y = y };
-            if (wrap) |w| alignRow(&row, chars, glyphs, w, end == stop);
+            row.drawn = end;
+            while (row.drawn > start and FontMap.isSpace(chars[row.drawn - 1])) row.drawn -= 1;
+            if (wrap) |w| alignRow(&row, chars, glyphs, w.alignment, w.left, w.right, end == stop) else alignRow(&row, chars, glyphs, unwrapped.alignment, origin.x, @max(unwrapped.right, origin.x), true);
             try rows.append(alloc, row);
             if (end >= stop) break;
             start = end;
             y += wrap.?.pitch;
         }
         if (stop >= chars.len) break;
-        y += if (wrap) |w| w.pitch else glyphs[stop].size * RETYPED_LINE_EM;
+        y += if (wrap) |w| w.pitch else glyphs[stop].size * unwrapped.em;
         from = stop + 1;
     }
     return rows.toOwnedSlice(alloc);
+}
+
+/// The kinds of list items
+pub const ListKind = enum { none, bullet, numbered };
+
+/// The marker starting list item `text`, and the spaces after it: a bullet or dash, or a
+/// number, letter or roman numeral with "." or ")"; null if it starts none
+pub fn listMarker(text: []const u21) ?struct { len: usize, kind: ListKind } {
+    if (text.len < 2) return null;
+    const bullet = std.mem.findScalar(u21, &.{ 0x2022, 0x25E6, 0x2013, '-', '*', 0x25AA, 0x2023, 0x25CF }, text[0]) != null;
+    var i: usize = if (bullet) 1 else 0;
+    if (!bullet) {
+        while (i < text.len and i < 6 and text[i] < 128 and std.ascii.isAlphanumeric(@intCast(text[i]))) i += 1;
+        if (i == 0 or i >= text.len or (text[i] != '.' and text[i] != ')')) return null;
+        const label = text[0..i];
+        const number = for (label) |c| (if (!std.ascii.isDigit(@intCast(c))) break false) else true;
+        const roman = for (label) |c| (if (std.mem.findScalar(u8, "ivxlcIVXLC", @intCast(c)) == null) break false) else true;
+        if (!number and !roman and label.len != 1) return null;
+        i += 1;
+    }
+    if (i >= text.len or (text[i] != ' ' and text[i] != '\t')) return null;
+    while (i < text.len and (text[i] == ' ' or text[i] == '\t')) i += 1;
+    return .{ .len = i, .kind = if (bullet) .bullet else .numbered };
 }
 
 /// Where the line from `start` ends to fit `room`: after the last space or hyphen
@@ -2628,9 +2803,9 @@ fn breakAt(chars: []const u21, glyphs: []const Glyph, start: usize, stop: usize,
     return stop;
 }
 
-/// Move `row` to `wrap`'s alignment, its trailing spaces not counted; a paragraph's
-/// `last` line justified is set flush left
-fn alignRow(row: *Row, chars: []const u21, glyphs: []const Glyph, wrap: Document.Wrap, last: bool) void {
+/// Move `row` to `alignment` between `left` and `right`, its trailing spaces not counted;
+/// a paragraph's `last` line justified is set flush left
+fn alignRow(row: *Row, chars: []const u21, glyphs: []const Glyph, alignment: Document.Wrap.Alignment, left: f32, right: f32, last: bool) void {
     var end = row.end;
     while (end > row.start and FontMap.isSpace(chars[end - 1])) end -= 1;
     var width: f32 = 0;
@@ -2639,12 +2814,14 @@ fn alignRow(row: *Row, chars: []const u21, glyphs: []const Glyph, wrap: Document
         width += glyphs[i].advance;
         if (FontMap.isSpace(chars[i])) spaces += 1;
     }
-    switch (wrap.alignment) {
+    // Too wide to move, as a line that doesn't wrap may be
+    if (width > right - left and alignment != .justify) return;
+    switch (alignment) {
         .left => {},
-        .center => row.x = (wrap.left + wrap.right - width) / 2,
-        .right => row.x = wrap.right - width,
+        .center => row.x = (left + right - width) / 2,
+        .right => row.x = right - width,
         .justify => if (!last and spaces > 0) {
-            row.stretch = @max(0, (wrap.right - row.x - width) / @as(f32, @floatFromInt(spaces)));
+            row.stretch = @max(0, (right - row.x - width) / @as(f32, @floatFromInt(spaces)));
         },
     }
 }
@@ -2699,6 +2876,10 @@ fn matchChars(alloc: Allocator, all_chars: []const u21, all_was: []const LineCha
 /// colour, its fonts named TpzText0, TpzText1…
 const LineWriter = struct {
     edit: Edit,
+    /// The page's object, whose fonts the text's are looked up in
+    page: *Obj,
+    /// Families characters may be set in by name
+    installed_families: []const installed_fonts.Family = &.{},
     ops: std.Io.Writer.Allocating,
     /// The fonts the text is styled in, with their PDF fonts where the page has them
     styles: std.ArrayList(Style) = .empty,
@@ -2725,7 +2906,15 @@ const LineWriter = struct {
         looked: bool = false,
         /// The standard font of its style, once needed
         standard: ?*mc.fz_font = null,
+        /// The standard font of this name, or the installed font of this file, which
+        /// `variant` loaded and drops
+        owned: ?[*:0]const u8 = null,
+        /// An installed font, drawn as its subset
+        from_file: bool = false,
     };
+
+    /// Bold or italic a font hasn't, drawn by stroking or slanting its glyphs
+    const Fake = struct { bold: bool = false, italic: bool = false };
 
     const Installed = struct {
         font: *mc.fz_font,
@@ -2740,6 +2929,7 @@ const LineWriter = struct {
         font: usize,
         size: f32,
         rgb: [3]f32,
+        fake: Fake,
         y: f32,
         /// Where the font's widths take the next glyph
         next_x: f32,
@@ -2759,6 +2949,7 @@ const LineWriter = struct {
                 i.chars.deinit(w.edit.allocator);
             }
             mc.fz_drop_font(fz, s.standard);
+            if (s.owned != null) mc.fz_drop_font(fz, s.font);
         }
         w.styles.deinit(w.edit.allocator);
         for (w.fonts.items) |f| if (f.obj) |o| mc.pdf_drop_obj(fz, o);
@@ -2774,13 +2965,96 @@ const LineWriter = struct {
         try w.ops.writer.writeAll(bytes);
     }
 
-    /// Look `font` up among those of page `page_obj` once
-    fn addStyle(w: *LineWriter, page_obj: *Obj, font: *mc.fz_font) Error!void {
+    /// Look `font` up among the page's once
+    fn addStyle(w: *LineWriter, font: *mc.fz_font) Error!void {
         for (w.styles.items) |s| if (s.font == font) return;
         const edit = w.edit;
-        var map = try FontMap.find(edit.fz, edit.pdf, edit.allocator, page_obj, font);
+        var map = try FontMap.find(edit.fz, edit.pdf, edit.allocator, w.page, font);
         errdefer if (map) |*m| m.deinit(edit.fz, edit.allocator);
         try w.styles.append(edit.allocator, .{ .font = font, .map = map });
+    }
+
+    /// A font to draw in, and the style it must fake
+    const Variant = struct { font: *mc.fz_font, fake: Fake = .{} };
+
+    /// `font`, or one like it in `family`, null for its own, `bold` and `italic`: of the
+    /// line's fonts, else installed, else a standard font
+    fn variant(w: *LineWriter, font: *mc.fz_font, family: ?Document.FontFamily, bold: bool, italic: bool) Error!Variant {
+        const edit = w.edit;
+        const fz = edit.fz;
+        const has: mupdf.Base14.Style = .of(fz, font, null);
+        // By name: of the font's own family, or another
+        const own_name = std.mem.span(mc.tpz_font_family(font));
+        const named: ?[]const u8 = if (family) |f| switch (f) {
+            .named => |n| n,
+            .standard => null,
+        } else if (own_name.len > 0) own_name else null;
+        const standard: usize = if (family) |f| switch (f) {
+            .standard => |s| @backingInt(s),
+            .named => @backingInt(has.family),
+        } else @backingInt(has.family);
+        const same_family = if (family) |f| switch (f) {
+            .standard => |s| @backingInt(s) == @backingInt(has.family),
+            .named => |n| std.ascii.eqlIgnoreCase(n, own_name),
+        } else true;
+        if (same_family and bold == has.bold and italic == has.italic) return .{ .font = font };
+        // The line's own, of the family's name
+        for (w.styles.items) |s| {
+            if (s.from_file) continue;
+            const style_of: mupdf.Base14.Style = .of(fz, s.font, null);
+            if (style_of.bold != bold or style_of.italic != italic) continue;
+            const alike = if (named) |n|
+                std.ascii.eqlIgnoreCase(std.mem.span(mc.tpz_font_family(s.font)), n) or (family == null and std.ascii.eqlIgnoreCase(nameKey(fz, s.font), nameKey(fz, font)))
+            else
+                same_family and std.ascii.eqlIgnoreCase(nameKey(fz, s.font), nameKey(fz, font));
+            if (alike) return .{ .font = s.font };
+        }
+        // Installed
+        if (named) |n| if (installed_fonts.find(w.installed_families, n)) |fam| {
+            const match = fam.face(bold, italic);
+            return .{ .font = try w.loadFace(match.face.path), .fake = .{ .bold = match.fake_bold, .italic = match.fake_italic } };
+        };
+        const name14 = mupdf.Base14.styled(standard, bold, italic);
+        for (w.styles.items) |s| if (s.owned == name14) return .{ .font = s.font };
+        const loaded = try edit.call(.fz_new_base14_font, .{name14}) orelse return edit.fail("No font");
+        w.addStyle(loaded) catch |e| {
+            mc.fz_drop_font(fz, loaded);
+            return e;
+        };
+        w.styles.items[w.styles.items.len - 1].owned = name14;
+        return .{ .font = loaded };
+    }
+
+    /// The installed font of file `path`, loaded once
+    fn loadFace(w: *LineWriter, path: [:0]const u8) Error!*mc.fz_font {
+        for (w.styles.items) |s| if (s.from_file and s.owned == path.ptr) return s.font;
+        const edit = w.edit;
+        const file = try edit.call(.fz_read_file, .{path.ptr}) orelse return edit.fail("No font");
+        errdefer mc.fz_drop_buffer(edit.fz, file);
+        const font = try edit.call(.fz_new_font_from_buffer, .{ null, file, @as(c_int, 0), @as(c_int, 0) }) orelse return edit.fail("No font");
+        errdefer mc.fz_drop_font(edit.fz, font);
+        const name_z = try edit.allocator.dupeSentinel(u8, std.mem.span(mc.fz_font_name(edit.fz, font)), 0);
+        errdefer edit.allocator.free(name_z);
+        try w.styles.append(edit.allocator, .{
+            .font = font,
+            .map = null,
+            .installed = .{ .font = mc.fz_keep_font(edit.fz, font).?, .file = file, .name = name_z },
+            .looked = true,
+            .owned = path.ptr,
+            .from_file = true,
+        });
+        return font;
+    }
+
+    /// A font's name without a subset's prefix, its style, or a foundry's "MT" or "PS",
+    /// alike for the fonts of a family
+    fn nameKey(fz: *mc.fz_context, font: *mc.fz_font) []const u8 {
+        var key = mupdf.withoutSubsetPrefix(std.mem.span(mc.fz_font_name(fz, font)));
+        if (std.mem.findAny(u8, key, "-,")) |i| key = key[0..i];
+        for ([_][]const u8{ "MT", "PS" }) |suffix| {
+            if (key.len > suffix.len and std.mem.endsWith(u8, key, suffix)) key = key[0 .. key.len - suffix.len];
+        }
+        return key;
     }
 
     fn style(w: *LineWriter, font: *mc.fz_font) *Style {
@@ -2881,7 +3155,8 @@ const LineWriter = struct {
         // The font itself, re-embedded, else the standard font of its style or MuPDF's
         // fallbacks from it
         var found: ?*mc.fz_font = font;
-        var gid = try edit.call(.fz_encode_character, .{ font, @as(c_int, char) });
+        // An installed font's, from its subset
+        var gid = if (s.from_file) 0 else try edit.call(.fz_encode_character, .{ font, @as(c_int, char) });
         if (gid > 0 and !FontMap.isSpace(char) and !try mupdf.hasOutline(fz, font, gid)) gid = 0;
         // Spaces subsets left without a width too
         if (gid > 0 and FontMap.isSpace(char) and try edit.call(.fz_advance_glyph, .{ font, gid, @as(c_int, 0) }) < 0.1) gid = 0;
@@ -2906,10 +3181,10 @@ const LineWriter = struct {
     }
 
     /// Draw `shown` at `at`
-    fn draw(w: *LineWriter, shown: Shown, size: f32, rgb: [3]f32, at: Point) Error!void {
+    fn draw(w: *LineWriter, shown: Shown, size: f32, rgb: [3]f32, fake: Fake, at: Point) Error!void {
         switch (shown.draw) {
             .none => {},
-            .own => |o| try w.glyph(try w.fontIndex(o.font, .{ .obj = o.obj }), o.code, o.bytes, shown.advance, size, rgb, at),
+            .own => |o| try w.glyph(try w.fontIndex(o.font, .{ .obj = o.obj }), o.code, o.bytes, shown.advance, size, rgb, fake, at),
             .installed => |i| {
                 const inst = i.inst;
                 if (std.mem.findScalar(c_int, inst.gids.items, i.gid) == null) {
@@ -2918,19 +3193,28 @@ const LineWriter = struct {
                     inst.gids.appendAssumeCapacity(i.gid);
                 }
                 // Identity-H: the code is the glyph
-                try w.glyph(try w.fontIndex(inst.font, .installed), @intCast(i.gid), 2, shown.advance, size, rgb, at);
+                try w.glyph(try w.fontIndex(inst.font, .installed), @intCast(i.gid), 2, shown.advance, size, rgb, fake, at);
             },
-            .embed => |e| try w.glyph(try w.fontIndex(e.font, .embed), @intCast(e.gid), 2, shown.advance, size, rgb, at),
+            .embed => |e| try w.glyph(try w.fontIndex(e.font, .embed), @intCast(e.gid), 2, shown.advance, size, rgb, fake, at),
         }
     }
 
     /// Show `code`, `bytes` long and `advance` ems wide, in font `index` at `at`
-    fn glyph(w: *LineWriter, index: usize, code: u32, bytes: u8, advance: f32, size: f32, rgb: [3]f32, at: Point) Error!void {
-        const same = if (w.run) |r| r.font == index and r.size == size and std.mem.eql(f32, &r.rgb, &rgb) and @abs(r.y - at.y) < 0.01 and @abs(at.x - r.next_x) < size * 4 else false;
+    fn glyph(w: *LineWriter, index: usize, code: u32, bytes: u8, advance: f32, size: f32, rgb: [3]f32, fake: Fake, at: Point) Error!void {
+        const same = if (w.run) |r| r.font == index and r.size == size and std.mem.eql(f32, &r.rgb, &rgb) and std.meta.eql(r.fake, fake) and @abs(r.y - at.y) < 0.01 and @abs(at.x - r.next_x) < size * 4 else false;
         if (!same) {
             try w.endRun();
-            w.print("{d} {d} {d} rg /TpzText{d} {d} Tf 1 0 0 -1 {d} {d} Tm [", .{ rgb[0], rgb[1], rgb[2], index, size, at.x, at.y }) catch return error.OutOfMemory;
-            w.run = .{ .font = index, .size = size, .rgb = rgb, .y = at.y, .next_x = at.x, .open = false };
+            // Bold faked by stroking the glyphs too, italic by slanting them 12 degrees:
+            // MuPDF fakes them only when drawing a font, not in a page's content
+            const stroke = if (fake.bold) size * 0.03 else 0;
+            w.print("{d} {d} {d} rg {d} {d} {d} RG {d} w {d} Tr /TpzText{d} {d} Tf 1 0 {d} -1 {d} {d} Tm [", .{
+                rgb[0], rgb[1],                                   rgb[2],
+                rgb[0], rgb[1],                                   rgb[2],
+                stroke, @as(u8, if (fake.bold) 2 else 0),         index,
+                size,   @as(f32, if (fake.italic) 0.2126 else 0), at.x,
+                at.y,
+            }) catch return error.OutOfMemory;
+            w.run = .{ .font = index, .size = size, .rgb = rgb, .fake = fake, .y = at.y, .next_x = at.x, .open = false };
         }
         const r = &w.run.?;
         // Moved from where the widths put it, in thousandths of an em, against the pen

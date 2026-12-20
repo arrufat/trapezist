@@ -17,6 +17,7 @@ import io.arrufat.trapezist.core.FontInfo
 import io.arrufat.trapezist.core.FormDataFormat
 import io.arrufat.trapezist.core.Layer
 import io.arrufat.trapezist.core.Link
+import io.arrufat.trapezist.core.ListKind
 import io.arrufat.trapezist.core.OutlineItem
 import io.arrufat.trapezist.core.PageNumbering
 import io.arrufat.trapezist.core.Picture
@@ -27,6 +28,7 @@ import io.arrufat.trapezist.core.SearchOptions
 import io.arrufat.trapezist.core.Signature
 import io.arrufat.trapezist.core.SignatureInfo
 import io.arrufat.trapezist.core.Size
+import io.arrufat.trapezist.core.StyleRun
 import io.arrufat.trapezist.core.TextBlock
 import io.arrufat.trapezist.core.TextFont
 import io.arrufat.trapezist.core.TextWrap
@@ -360,6 +362,24 @@ internal class WebDocument private constructor(
                 floatsOf(it.rgb).let { c -> rgb(c[0], c[1], c[2]) },
                 it.bold,
                 it.italic,
+                list(it.runs) { r ->
+                    val run = r!!.unsafeCast<JsStyleRun>()
+                    StyleRun(
+                        start = run.start,
+                        length = run.length,
+                        family = TextFont.entries.getOrNull(run.family),
+                        familyName = run.familyName,
+                        size = run.size.toFloat(),
+                        color = floatsOf(run.rgb).let { c -> rgb(c[0], c[1], c[2]) },
+                        bold = run.bold,
+                        italic = run.italic,
+                        underline = run.underline,
+                        strikethrough = run.strikethrough,
+                        highlight = run.highlight?.let { h -> floatsOf(h).let { c -> rgb(c[0], c[1], c[2]) } },
+                    )
+                },
+                it.spacing.toFloat(),
+                ListKind.entries.getOrElse(it.list) { ListKind.None },
             )
         }
 
@@ -374,11 +394,24 @@ internal class WebDocument private constructor(
         rgb: FloatArray?,
         wrap: TextWrap?,
         recognized: Boolean,
+        alignment: Int,
+        spacing: Float,
+        styles: List<StyleRun>,
     ) {
+        fun flag(b: Boolean?) = when (b) { null -> -1; true -> 1; false -> 0 }
+        val runs = JsArray<JsAny?>()
+        styles.forEachIndexed { i, r ->
+            runs[i] = styleRunObj(
+                r.start, r.length, r.family?.ordinal ?: -1, r.familyName, (r.size ?: 0f).toDouble(),
+                r.color?.let { floats(channels(it)) }, r.highlight?.let { floats(channels(it)) },
+                flag(r.bold), flag(r.italic), flag(r.underline), flag(r.strikethrough),
+            )
+        }
         js.invoke(
             "replaceText", page.toJsNumber(), floats(remove), text.toJsString(),
             originX.js, originY.js, font.toJsNumber(), size.js, rgb?.let(::floats),
             wrap?.let { textWrapObj(it.left, it.right, it.pitch, it.alignment.ordinal) }, recognized.toJsBoolean(),
+            alignment.toJsNumber(), spacing.js, runs,
         )
     }
 
@@ -643,6 +676,23 @@ private external interface JsTextBlock : JsRect {
     val rgb: JsArray<JsNumber>
     val bold: Boolean
     val italic: Boolean
+    val runs: JsArray<JsAny?>
+    val spacing: Double
+    val list: Int
+}
+
+private external interface JsStyleRun : JsAny {
+    val start: Int
+    val length: Int
+    val family: Int
+    val familyName: String?
+    val size: Double
+    val rgb: JsArray<JsNumber>
+    val highlight: JsArray<JsNumber>?
+    val bold: Boolean
+    val italic: Boolean
+    val underline: Boolean
+    val strikethrough: Boolean
 }
 
 private external interface JsTextWrap : JsAny {
@@ -814,6 +864,21 @@ private fun setPosterOptions(
 private fun choiceOptionObj(label: String, exportValue: String): JsAny = js("({ label, exportValue })")
 
 private fun textWrapObj(left: Float, right: Float, pitch: Float, alignment: Int): JsAny = js("({ left, right, pitch, alignment })")
+
+/** A run as core.js takes it: flags -1 kept; highlight null for none */
+private fun styleRunObj(
+    start: Int,
+    length: Int,
+    family: Int,
+    familyName: String?,
+    size: Double,
+    rgb: JsAny?,
+    highlight: JsAny?,
+    bold: Int,
+    italic: Int,
+    underline: Int,
+    strikethrough: Int,
+): JsAny = js("({ start, length, family, familyName, size, rgb, highlight, bold: bold < 0 ? null : bold == 1, italic: italic < 0 ? null : italic == 1, underline: underline < 0 ? null : underline == 1, strikethrough: strikethrough < 0 ? null : strikethrough == 1 })")
 
 private fun fieldPropsObj(
     name: String,

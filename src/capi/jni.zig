@@ -151,7 +151,7 @@ fn load(env: Env) !void {
     J.page_numbering_new = try method(env, J.page_numbering, "<init>", "(IILjava/lang/String;I)V");
     J.compare_change_new = try method(env, J.compare_change, "<init>", "(IIILjava/lang/String;F)V");
     J.compare_result_new = try method(env, J.compare_result, "<init>", "(IIIII[Lio/arrufat/trapezist/core/CompareChange;)V");
-    J.text_block_new = try method(env, J.text_block, "<init>", "(FFFFFFLjava/lang/String;FZFFFFZFFFIIFFFZZ)V");
+    J.text_block_new = try method(env, J.text_block, "<init>", "(FFFFFFLjava/lang/String;FZFFFFZFFFIIFFFZZ[I[F[Ljava/lang/String;FI)V");
     J.font_info_new = try method(env, J.font_info, "<init>", "(Ljava/lang/String;Ljava/lang/String;ZZ)V");
     J.attachment_info_new = try method(env, J.attachment_info, "<init>", "(Ljava/lang/String;Ljava/lang/String;JII)V");
     J.extracted_image_new = try method(env, J.extracted_image, "<init>", "([BZ)V");
@@ -291,6 +291,43 @@ fn utf8At(env: Env, array: c.jobjectArray, i: usize) ?[:0]u8 {
     return utf8(env, @ptrCast(str));
 }
 
+/// A style run as ints: start, length, family, bold, italic, underline, strikethrough,
+/// whether it sets its colour, and its highlight's (1 set, 0 none, -1 kept)
+const style_ints = 9;
+/// And as floats: size, colour, highlight colour
+const style_floats = 7;
+
+fn styleInts(r: capi.StyleRun) [style_ints]c.jint {
+    return .{ r.start, r.len, r.family, r.bold, r.italic, r.underline, r.strikethrough, @intFromBool(r.has_rgb), r.has_highlight };
+}
+
+fn styleFloats(r: capi.StyleRun) [style_floats]c.jfloat {
+    return .{ r.size, r.rgb[0], r.rgb[1], r.rgb[2], r.highlight[0], r.highlight[1], r.highlight[2] };
+}
+
+fn styleRun(i: [style_ints]c.jint, f: [style_floats]c.jfloat, family_name: ?[*:0]const u8) capi.StyleRun {
+    const byte = struct {
+        fn b(v: c.jint) i8 {
+            return std.math.cast(i8, v) orelse 2;
+        }
+    }.b;
+    return .{
+        .start = i[0],
+        .len = i[1],
+        .family = i[2],
+        .family_name = family_name,
+        .bold = byte(i[3]),
+        .italic = byte(i[4]),
+        .underline = byte(i[5]),
+        .strikethrough = byte(i[6]),
+        .has_rgb = i[7] != 0,
+        .has_highlight = byte(i[8]),
+        .size = f[0],
+        .rgb = f[1..4].*,
+        .highlight = f[4..7].*,
+    };
+}
+
 fn free(s: ?[:0]u8) void {
     if (s) |t| allocator.free(t);
 }
@@ -320,6 +357,11 @@ fn fileDest(path: [:0]const u8) capi.Dest {
 }
 
 // ---- Errors ----
+
+/// With an OutOfMemoryError thrown
+fn outOfMemory(env: Env) void {
+    _ = jni(env, "ThrowNew", .{ J.out_of_memory, "Out of memory" });
+}
 
 fn throwMessage(env: Env, ex: Exception, msg: [*:0]const u8) void {
     const text = cString(env, msg);
@@ -1292,10 +1334,38 @@ const Native = struct {
         const text = cString(env, b.text) orelse return null;
         defer dropLocal(env, text);
         const w = b.wrap;
+        const runs = b.runs[0..@intCast(b.n_runs)];
+        var ints: std.ArrayList(c.jint) = .empty;
+        defer ints.deinit(allocator);
+        var fl: std.ArrayList(c.jfloat) = .empty;
+        defer fl.deinit(allocator);
+        for (runs) |r| {
+            const i = styleInts(r);
+            const f = styleFloats(r);
+            ints.appendSlice(allocator, &i) catch {
+                outOfMemory(env);
+                return null;
+            };
+            fl.appendSlice(allocator, &f) catch {
+                outOfMemory(env);
+                return null;
+            };
+        }
+        const run_ints = primitiveArray(env, c.jint, ints.items) orelse return null;
+        defer dropLocal(env, run_ints);
+        const run_floats = primitiveArray(env, c.jfloat, fl.items) orelse return null;
+        defer dropLocal(env, run_floats);
+        const names = objects(env, J.string, runs, struct {
+            fn make(e: Env, r: capi.StyleRun) !Object {
+                return stringOrFail(e, r.family_name);
+            }
+        }.make) orelse return null;
+        defer dropLocal(env, names);
         return new(env, J.text_block, J.text_block_new, .{
-            b.x0,      b.y0,      b.x1,      b.y1,      b.origin_x,       b.origin_y, text,    b.font_size, jbool(b.recognized),
-            b.band.x0, b.band.y0, b.band.x1, b.band.y1, jbool(b.wrapped), w.left,     w.right, w.pitch,     w.alignment,
-            b.family,  b.rgb[0],  b.rgb[1],  b.rgb[2],  jbool(b.bold), jbool(b.italic),
+            b.x0,      b.y0,      b.x1,      b.y1,      b.origin_x,       b.origin_y,      text,     b.font_size, jbool(b.recognized),
+            b.band.x0, b.band.y0, b.band.x1, b.band.y1, jbool(b.wrapped), w.left,          w.right,  w.pitch,     w.alignment,
+            b.family,  b.rgb[0],  b.rgb[1],  b.rgb[2],  jbool(b.bold),    jbool(b.italic), run_ints, run_floats,  names,
+            b.spacing, b.list,
         });
     }
 
@@ -1313,9 +1383,35 @@ const Native = struct {
         color: c.jfloatArray,
         wrap: c.jfloatArray,
         alignment: c.jint,
+        new_alignment: c.jint,
+        spacing: c.jfloat,
+        run_ints: c.jintArray,
+        run_floats: c.jfloatArray,
+        run_names: c.jobjectArray,
         recognized: c.jboolean,
     ) callconv(.c) void {
         const r = floats(env, remove, 4, "Four coordinates, please") orelse return;
+        // The runs, each as `styleInts` and `styleFloats` give them, and a family name or null
+        const ints = Elements(c.jint).get(env, run_ints) orelse return;
+        defer ints.release(env);
+        const fl = Elements(c.jfloat).get(env, run_floats) orelse return;
+        defer fl.release(env);
+        const n_runs = ints.items.len / style_ints;
+        if (ints.items.len % style_ints != 0 or fl.items.len != n_runs * style_floats or (n_runs > 0 and (run_names == null or jni(env, "GetArrayLength", .{run_names}) != n_runs))) {
+            return throwMessage(env, J.argument_exception, "Style runs don't match");
+        }
+        const runs = allocator.alloc(capi.StyleRun, n_runs) catch return outOfMemory(env);
+        defer allocator.free(runs);
+        const names = allocator.alloc(?[:0]u8, n_runs) catch return outOfMemory(env);
+        @memset(names, null);
+        defer {
+            for (names) |n| free(n);
+            allocator.free(names);
+        }
+        for (runs, names, 0..) |*run, *name, k| {
+            name.* = optUtf8At(env, run_names, k) catch return outOfMemory(env);
+            run.* = styleRun(ints.items[k * style_ints ..][0..style_ints].*, fl.items[k * style_floats ..][0..style_floats].*, if (name.*) |n| n.ptr else null);
+        }
         const t = utf8(env, text) orelse return;
         defer free(t);
         const col = optRgb(env, color) catch return;
@@ -1325,8 +1421,31 @@ const Native = struct {
             const w = floats(env, wrap, 3, "Left, right and pitch, please") orelse return;
             break :blk .{ .left = w[0], .right = w[1], .pitch = w[2], .alignment = alignment };
         };
-        const st = capi.tpz_replace_text(handle(Document, doc), page, &rem, t.ptr, origin_x, origin_y, font, size, if (col) |*k| k else null, if (para) |*p| p else null, recognized != 0);
+        const st = capi.tpz_replace_text(handle(Document, doc), page, &rem, t.ptr, origin_x, origin_y, font, size, if (col) |*k| k else null, if (para) |*p| p else null, new_alignment, spacing, runs.ptr, @intCast(runs.len), recognized != 0);
         _ = edited(env, st, doc, "Can't edit text on page");
+    }
+
+    pub fn fontFamilies(env: Env, _: Class) callconv(.c) c.jobjectArray {
+        var families: ?[*]capi.FontFamily = null;
+        var n: i32 = 0;
+        if (!read(env, capi.tpz_font_families(&families, &n), "Can't list fonts")) return null;
+        defer release(families);
+        // Each family's name, then its regular face's file
+        const list = cSlice(families, n);
+        const strings = allocator.alloc([*:0]const u8, list.len * 2) catch {
+            outOfMemory(env);
+            return null;
+        };
+        defer allocator.free(strings);
+        for (list, 0..) |f, i| {
+            strings[2 * i] = f.name;
+            strings[2 * i + 1] = f.path;
+        }
+        return objects(env, J.string, strings, struct {
+            fn make(e: Env, s: [*:0]const u8) !Object {
+                return stringOrFail(e, s);
+            }
+        }.make);
     }
 
     pub fn tableAt(env: Env, _: Class, doc: c.jlong, page: c.jint, x: c.jfloat, y: c.jfloat, csv: c.jboolean) callconv(.c) String {

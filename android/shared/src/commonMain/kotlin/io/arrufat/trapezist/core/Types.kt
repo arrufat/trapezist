@@ -419,6 +419,84 @@ data class TextWrap(val left: Float, val right: Float, val pitch: Float, val ali
     enum class Alignment { Left, Center, Right, Justify }
 }
 
+/**
+ * How a run of characters of edited text looks: as a [TextBlock] reports it, each field set,
+ * [family] its font's closest and [familyName] its font's family; or how it is to, as
+ * [Document.replaceText] takes it, null keeping each character's, but [highlight]: null for
+ * none. [familyName], when sent, names a family of the line's fonts or an installed one.
+ */
+data class StyleRun(
+    val start: Int,
+    val length: Int,
+    val family: TextFont? = null,
+    val familyName: String? = null,
+    val size: Float? = null,
+    /** ARGB */
+    val color: Int? = null,
+    val bold: Boolean? = null,
+    val italic: Boolean? = null,
+    val underline: Boolean? = null,
+    val strikethrough: Boolean? = null,
+    /** ARGB background, null for none */
+    val highlight: Int? = null,
+) {
+    companion object {
+        /** Ints and floats a run takes, flattened as the C API's bridges pass them */
+        const val INTS = 9
+        const val FLOATS = 7
+
+        /** Runs from [ints], [floats] and [names], flattened by the C API's bridges */
+        fun unflatten(ints: IntArray, floats: FloatArray, names: Array<String?>): List<StyleRun> =
+            names.indices.map { k ->
+                val i = k * INTS
+                val f = k * FLOATS
+                StyleRun(
+                    start = ints[i],
+                    length = ints[i + 1],
+                    family = TextFont.entries.getOrNull(ints[i + 2]),
+                    familyName = names[k],
+                    size = floats[f],
+                    color = rgb(floats[f + 1], floats[f + 2], floats[f + 3]),
+                    bold = ints[i + 3] == 1,
+                    italic = ints[i + 4] == 1,
+                    underline = ints[i + 5] == 1,
+                    strikethrough = ints[i + 6] == 1,
+                    highlight = if (ints[i + 8] == 1) rgb(floats[f + 4], floats[f + 5], floats[f + 6]) else null,
+                )
+            }
+
+        /** [runs] flattened, as [unflatten] takes them */
+        fun flatten(runs: List<StyleRun>): Triple<IntArray, FloatArray, Array<String?>> {
+            val ints = IntArray(runs.size * INTS)
+            val floats = FloatArray(runs.size * FLOATS)
+            fun flag(b: Boolean?) = when (b) { null -> -1; true -> 1; false -> 0 }
+            runs.forEachIndexed { k, r ->
+                val i = k * INTS
+                val f = k * FLOATS
+                ints[i] = r.start
+                ints[i + 1] = r.length
+                ints[i + 2] = r.family?.ordinal ?: -1
+                ints[i + 3] = flag(r.bold)
+                ints[i + 4] = flag(r.italic)
+                ints[i + 5] = flag(r.underline)
+                ints[i + 6] = flag(r.strikethrough)
+                ints[i + 7] = if (r.color != null) 1 else 0
+                ints[i + 8] = if (r.highlight != null) 1 else 0
+                floats[f] = r.size ?: 0f
+                r.color?.let { channels(it).copyInto(floats, f + 1) }
+                r.highlight?.let { channels(it).copyInto(floats, f + 4) }
+            }
+            return Triple(ints, floats, Array(runs.size) { runs[it].familyName })
+        }
+    }
+}
+
+/** An installed font family, and its regular face's file, to show text in */
+data class InstalledFont(val name: String, val path: String)
+
+/** What a paragraph of edited text is, as its text starts */
+enum class ListKind { None, Bulleted, Numbered }
+
 /** An editable line or paragraph of text on a PDF page */
 @Keep
 data class TextBlock(
@@ -442,6 +520,11 @@ data class TextBlock(
     /** Bold or italic, kept in another family too */
     val bold: Boolean,
     val italic: Boolean,
+    /** Its runs of characters in one font, size, colour and decoration, covering [text] */
+    val styles: List<StyleRun> = emptyList(),
+    /** From one baseline to the next, in ems: a paragraph's pitch over its size, 1.2 for a line */
+    val spacing: Float = 1.2f,
+    val list: ListKind = ListKind.None,
 ) {
     /** As the C API gives it */
     constructor(
@@ -469,6 +552,11 @@ data class TextBlock(
         blue: Float,
         bold: Boolean,
         italic: Boolean,
+        runInts: IntArray,
+        runFloats: FloatArray,
+        runNames: Array<String?>,
+        spacing: Float,
+        list: Int,
     ) : this(
         x0, y0, x1, y1, originX, originY, text, fontSize, recognized,
         listOf(bandX0, bandY0, bandX1, bandY1),
@@ -477,6 +565,9 @@ data class TextBlock(
         rgb(red, green, blue),
         bold,
         italic,
+        StyleRun.unflatten(runInts, runFloats, runNames),
+        spacing,
+        ListKind.entries.getOrElse(list) { ListKind.None },
     )
 }
 

@@ -15,6 +15,7 @@ pub const ocr = @import("ocr.zig");
 pub const signing = @import("signing.zig");
 pub const library = @import("library.zig");
 pub const http = @import("http.zig");
+pub const installed_fonts = @import("installed_fonts.zig");
 
 /// Small PDFs written for tests, for the C API's too
 pub const testing = @import("Document/tests.zig");
@@ -26,4 +27,5 @@ test {
     _ = ocr;
     _ = signing;
     _ = library;
+    _ = installed_fonts;
 }

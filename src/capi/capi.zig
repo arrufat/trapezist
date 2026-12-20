@@ -1601,6 +1601,84 @@ pub const Wrap = extern struct {
     }
 };
 
+/// How a run of a text block's characters looks, as `tpz_text_block_at` gives it; or how
+/// it is to, as `tpz_replace_text` takes it, -1 or false keeping what each has
+pub const StyleRun = extern struct {
+    /// Its first character, and how many, counted in characters
+    start: i32,
+    len: i32,
+    /// TPZ_FONT_*, its font's closest; -1 to keep each character's
+    family: i32,
+    /// Its font's family's name; to set it in a family of the line's fonts or installed
+    /// by name, instead of `family`, else null
+    family_name: ?[*:0]const u8,
+    /// Points; 0 to keep
+    size: f32,
+    rgb: [3]f32,
+    highlight: [3]f32,
+    /// 1 or 0; -1 to keep
+    bold: i8,
+    italic: i8,
+    underline: i8,
+    strikethrough: i8,
+    /// Whether to set `rgb`
+    has_rgb: bool,
+    /// 1 to set `highlight`, 0 for none, -1 to keep
+    has_highlight: i8,
+
+    fn of(run: Document.LineFont, len: usize, family_name: [*:0]const u8) StyleRun {
+        return .{
+            .start = @intCast(run.start),
+            .len = @intCast(len),
+            .family = @backingInt(run.family),
+            .family_name = family_name,
+            .size = run.size,
+            .rgb = run.color,
+            .highlight = run.highlight orelse .{ 0, 0, 0 },
+            .bold = @intFromBool(run.bold),
+            .italic = @intFromBool(run.italic),
+            .underline = @intFromBool(run.underline),
+            .strikethrough = @intFromBool(run.strikethrough),
+            .has_rgb = true,
+            .has_highlight = @intFromBool(run.highlight != null),
+        };
+    }
+
+    fn change(self: StyleRun) error{InvalidArgument}!Document.CharStyle {
+        const flag = struct {
+            fn f(v: i8) error{InvalidArgument}!?bool {
+                return switch (v) {
+                    -1 => null,
+                    0 => false,
+                    1 => true,
+                    else => error.InvalidArgument,
+                };
+            }
+        }.f;
+        if (self.size != 0 and !validFontSize(self.size)) return error.InvalidArgument;
+        return .{
+            .family = if (self.family_name) |n|
+                .{ .named = std.mem.span(n) }
+            else if (self.family < 0)
+                null
+            else
+                .{ .standard = freeTextFont(self.family) orelse return error.InvalidArgument },
+            .size = if (self.size > 0) self.size else null,
+            .color = if (self.has_rgb) self.rgb else null,
+            .bold = try flag(self.bold),
+            .italic = try flag(self.italic),
+            .underline = try flag(self.underline),
+            .strikethrough = try flag(self.strikethrough),
+            .highlight = switch (self.has_highlight) {
+                -1 => null,
+                0 => @as(?[3]f32, null),
+                1 => @as(?[3]f32, self.highlight),
+                else => return error.InvalidArgument,
+            },
+        };
+    }
+};
+
 pub const TextBlock = extern struct {
     x0: f32,
     y0: f32,
@@ -1623,6 +1701,14 @@ pub const TextBlock = extern struct {
     rgb: [3]f32,
     bold: bool,
     italic: bool,
+    /// Its runs of characters each in one font, size, colour and decoration
+    runs: [*]const StyleRun,
+    n_runs: i32,
+    /// From one baseline to the next, in ems of its first character: a paragraph's
+    /// pitch, 1.2 for a line
+    spacing: f32,
+    /// 0 none, 1 bulleted, 2 numbered, as its text starts
+    list: i32,
 };
 
 // As web/core.js reads it
@@ -1636,6 +1722,19 @@ comptime {
         std.debug.assert(@offsetOf(TextBlock, "rgb") == 72);
         std.debug.assert(@offsetOf(TextBlock, "bold") == 84);
         std.debug.assert(@offsetOf(TextBlock, "italic") == 85);
+        std.debug.assert(@offsetOf(TextBlock, "runs") == 88);
+        std.debug.assert(@offsetOf(TextBlock, "n_runs") == 92);
+        std.debug.assert(@offsetOf(TextBlock, "spacing") == 96);
+        std.debug.assert(@offsetOf(TextBlock, "list") == 100);
+        std.debug.assert(@offsetOf(StyleRun, "family_name") == 12);
+        std.debug.assert(@offsetOf(StyleRun, "size") == 16);
+        std.debug.assert(@offsetOf(StyleRun, "rgb") == 20);
+        std.debug.assert(@offsetOf(StyleRun, "highlight") == 32);
+        std.debug.assert(@offsetOf(StyleRun, "bold") == 44);
+        std.debug.assert(@offsetOf(StyleRun, "has_rgb") == 48);
+        std.debug.assert(@offsetOf(StyleRun, "has_highlight") == 49);
+        std.debug.assert(@sizeOf(StyleRun) == 52);
+        std.debug.assert(@sizeOf(FontFamily) == 12);
         std.debug.assert(@sizeOf(Wrap) == 16);
     }
 }
@@ -1645,8 +1744,23 @@ pub export fn tpz_text_block_at(doc: *Document, page: i32, x: f32, y: f32, out: 
     const i = pageIndex(doc, page) orelse return .out_of_range;
     const line = doc.paragraphAt(allocator, i, x, y) orelse return .ok;
     defer line.deinit(allocator);
-    var block = Block(TextBlock).alloc(1, line.text.len + 1) orelse return .out_of_memory;
+    const fonts = doc.lineFonts(allocator, i, line) orelse &.{};
+    defer Document.LineFont.deinitAll(fonts, allocator);
+    var names_len: usize = 0;
+    for (fonts) |f| names_len += f.family_name.len + 1;
+    var block = Block(TextBlock).alloc(1, fonts.len * @sizeOf(StyleRun) + names_len + line.text.len + 1) orelse return .out_of_memory;
+    const runs = block.take(StyleRun, fonts.len);
+    const n_chars = std.unicode.utf8CountCodepoints(line.text) catch line.text.len;
+    for (fonts, runs, 0..) |f, *r, k| {
+        const end = if (k + 1 < fonts.len) fonts[k + 1].start else n_chars;
+        r.* = .of(f, end -| f.start, block.string(f.family_name));
+    }
     const band = line.band();
+    const chars = std.unicode.Utf8View.init(line.text) catch unreachable;
+    var it = chars.iterator();
+    var head: [8]u21 = undefined;
+    var n: usize = 0;
+    while (n < head.len) : (n += 1) head[n] = it.nextCodepoint() orelse break;
     block.items[0] = .{
         .x0 = line.rect.x0,
         .y0 = line.rect.y0,
@@ -1664,6 +1778,10 @@ pub export fn tpz_text_block_at(doc: *Document, page: i32, x: f32, y: f32, out: 
         .rgb = line.color,
         .bold = line.bold,
         .italic = line.italic,
+        .runs = runs.ptr,
+        .n_runs = @intCast(runs.len),
+        .spacing = if (line.wrap) |w| w.pitch / line.size else Document.RETYPED_LINE_EM,
+        .list = if (Document.listMarker(head[0..n])) |m| @backingInt(m.kind) else 0,
     };
     out.* = &block.items[0];
     return .ok;
@@ -1680,6 +1798,10 @@ pub export fn tpz_replace_text(
     size: f32,
     rgb: ?*const [3]f32,
     wrap: ?*const Wrap,
+    alignment: i32,
+    spacing: f32,
+    runs: ?[*]const StyleRun,
+    n_runs: i32,
     recognized: bool,
 ) Status {
     const i = pageIndex(doc, page) orelse return .out_of_range;
@@ -1687,7 +1809,21 @@ pub export fn tpz_replace_text(
     const t = std.mem.span(text orelse return .invalid_argument);
     const family: ?Document.FreeTextFont = if (font < 0) null else (freeTextFont(font) orelse return .invalid_argument);
     if (size < 0 or size > 300) return .invalid_argument;
+    if (spacing < 0 or spacing > 10) return .invalid_argument;
     const paragraph: ?Document.Wrap = if (wrap) |w| (w.toCore() orelse return .invalid_argument) else null;
+    const aligned: ?Document.Wrap.Alignment = if (alignment < 0) null else std.enums.fromInt(Document.Wrap.Alignment, alignment) orelse return .invalid_argument;
+    // A style for each character, from the runs
+    const n_chars = std.unicode.utf8CountCodepoints(t) catch return .invalid_argument;
+    const styles: ?[]Document.CharStyle = if (runs != null and n_runs > 0) allocator.alloc(Document.CharStyle, n_chars) catch return .out_of_memory else null;
+    defer if (styles) |st| allocator.free(st);
+    if (styles) |st| {
+        @memset(st, .{});
+        for (runs.?[0..@intCast(n_runs)]) |run| {
+            if (run.start < 0 or run.len < 0 or @as(usize, @intCast(run.start)) + @as(usize, @intCast(run.len)) > n_chars) return .invalid_argument;
+            const look = run.change() catch return .invalid_argument;
+            @memset(st[@intCast(run.start)..][0..@intCast(run.len)], look);
+        }
+    }
 
     doc.replaceText(i, .{ .x0 = rem.x0, .y0 = rem.y0, .x1 = rem.x1, .y1 = rem.y1 }, .{
         .text = t,
@@ -1695,9 +1831,40 @@ pub export fn tpz_replace_text(
         .size = if (size > 0) size else null,
         .rgb = if (rgb) |c| c.* else null,
         .family = family,
+        .styles = styles,
+        .alignment = aligned,
+        .spacing = if (spacing > 0) spacing else null,
         .wrap = paragraph,
         .recognized = recognized,
     }) catch |e| return editFailed(e);
+    return .ok;
+}
+
+/// The installed font families, by name: *out one block for tpz_free, n_out how many
+pub const FontFamily = extern struct {
+    name: [*:0]const u8,
+    /// Its regular face's file, to show text in
+    path: [*:0]const u8,
+    has_bold: bool,
+    has_italic: bool,
+};
+
+pub export fn tpz_font_families(out: *?[*]FontFamily, n_out: *i32) Status {
+    out.* = null;
+    n_out.* = 0;
+    const families = core.installed_fonts.families(io());
+    if (families.len == 0) return .ok;
+    var names_len: usize = 0;
+    for (families) |f| names_len += f.name.len + 1 + f.face(false, false).face.path.len + 1;
+    var block = Block(FontFamily).alloc(families.len, names_len) orelse return .out_of_memory;
+    for (families, block.items) |f, *o| o.* = .{
+        .name = block.string(f.name),
+        .path = block.string(f.face(false, false).face.path),
+        .has_bold = f.hasBold(),
+        .has_italic = f.hasItalic(),
+    };
+    out.* = block.items.ptr;
+    n_out.* = @intCast(families.len);
     return .ok;
 }
 
@@ -4143,17 +4310,29 @@ test "C API text block reports its family and colour, kept when retyped" {
     try std.testing.expectApproxEqAbs(@as(f32, 0), b.rgb[1], 0.01);
     try std.testing.expectApproxEqAbs(@as(f32, 0), b.rgb[2], 0.01);
 
-    // No font, size or colour given: still Times, still red
-    try std.testing.expectEqual(Status.ok, tpz_replace_text(d, 0, &b.band, "Still in Times Roman", b.origin_x, b.origin_y, -1, 0, null, null, b.recognized));
+    try std.testing.expectEqual(@as(i32, 1), b.n_runs);
+    try std.testing.expectEqual(@as(i32, @intCast(std.mem.span(b.text).len)), b.runs[0].len);
+    try std.testing.expectEqual(@as(i8, 0), b.runs[0].bold);
+
+    // No font, size or colour given: still Times, still red; "Times" bold
+    var bold_run = std.mem.zeroes(StyleRun);
+    bold_run = .{ .start = 9, .len = 5, .family = -1, .family_name = null, .size = 0, .rgb = .{ 0, 0, 0 }, .highlight = .{ 0, 0, 0 }, .bold = 1, .italic = -1, .underline = -1, .strikethrough = -1, .has_rgb = false, .has_highlight = -1 };
+    try std.testing.expectEqual(Status.ok, tpz_replace_text(d, 0, &b.band, "Still in Times Roman", b.origin_x, b.origin_y, -1, 0, null, null, -1, 0, @ptrCast(&bold_run), 1, b.recognized));
     var kept: ?*TextBlock = null;
     try std.testing.expectEqual(Status.ok, tpz_text_block_at(d, 0, 100, 88, &kept));
     defer tpz_free(kept);
     try std.testing.expectEqualStrings("Still in Times Roman", std.mem.span(kept.?.text));
+    try std.testing.expectEqual(@as(i32, 3), kept.?.n_runs);
+    try std.testing.expectEqual(@as(i32, 9), kept.?.runs[1].start);
+    try std.testing.expectEqual(@as(i8, 1), kept.?.runs[1].bold);
+    // A run past the text is refused
+    bold_run.len = 50;
+    try std.testing.expectEqual(Status.invalid_argument, tpz_replace_text(d, 0, &kept.?.band, "Short", kept.?.origin_x, kept.?.origin_y, -1, 0, null, null, -1, 0, @ptrCast(&bold_run), 1, false));
     try std.testing.expectEqual(b.family, kept.?.family);
     try std.testing.expectApproxEqAbs(b.rgb[0], kept.?.rgb[0], 0.01);
 
     // A family chosen replaces it
-    try std.testing.expectEqual(Status.ok, tpz_replace_text(d, 0, &kept.?.band, "Now in Helvetica", kept.?.origin_x, kept.?.origin_y, @backingInt(Document.FreeTextFont.sans), 0, null, null, false));
+    try std.testing.expectEqual(Status.ok, tpz_replace_text(d, 0, &kept.?.band, "Now in Helvetica", kept.?.origin_x, kept.?.origin_y, @backingInt(Document.FreeTextFont.sans), 0, null, null, -1, 0, null, 0, false));
     var sans: ?*TextBlock = null;
     try std.testing.expectEqual(Status.ok, tpz_text_block_at(d, 0, 100, 88, &sans));
     defer tpz_free(sans);
@@ -4191,7 +4370,7 @@ test "C API retypes a paragraph wrapping as it did" {
 
     // Longer, it takes another line, each within the paragraph's width
     const longer = "The quick brown fox jumps over the lazy dog, and then it runs far, far away, over the hills and through the fields, into the deep and dark woodland.";
-    try std.testing.expectEqual(Status.ok, tpz_replace_text(d, 0, &b.band, longer, b.origin_x, b.origin_y, -1, 0, null, &b.wrap, b.recognized));
+    try std.testing.expectEqual(Status.ok, tpz_replace_text(d, 0, &b.band, longer, b.origin_x, b.origin_y, -1, 0, null, &b.wrap, -1, 0, null, 0, b.recognized));
     var again: ?*TextBlock = null;
     try std.testing.expectEqual(Status.ok, tpz_text_block_at(d, 0, 80, 92, &again));
     defer tpz_free(again);
@@ -4204,7 +4383,7 @@ test "C API retypes a paragraph wrapping as it did" {
     // An alignment that isn't one is refused
     var bad = b.wrap;
     bad.alignment = 7;
-    try std.testing.expectEqual(Status.invalid_argument, tpz_replace_text(d, 0, &b.band, "x", b.origin_x, b.origin_y, -1, 0, null, &bad, false));
+    try std.testing.expectEqual(Status.invalid_argument, tpz_replace_text(d, 0, &b.band, "x", b.origin_x, b.origin_y, -1, 0, null, &bad, -1, 0, null, 0, false));
 }
 
 test "C API rewrite_ex, merge, split, export, compare, text edit" {
@@ -4394,7 +4573,7 @@ test "C API rewrite_ex, merge, split, export, compare, text edit" {
     try std.testing.expect(tb != null);
     try std.testing.expect(std.mem.find(u8, std.mem.span(tb.?.text), "original") != null);
     try std.testing.expect(!tb.?.wrapped);
-    try std.testing.expectEqual(Status.ok, tpz_replace_text(d, 0, &tb.?.band, "Hello edited world", tb.?.origin_x, tb.?.origin_y, -1, 0, null, null, tb.?.recognized));
+    try std.testing.expectEqual(Status.ok, tpz_replace_text(d, 0, &tb.?.band, "Hello edited world", tb.?.origin_x, tb.?.origin_y, -1, 0, null, null, -1, 0, null, 0, tb.?.recognized));
     tpz_free(tb);
 
     var matches: ?[*]SearchMatch = null;

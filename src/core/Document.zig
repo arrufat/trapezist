@@ -31,6 +31,7 @@ pub const ocr = @import("ocr.zig");
 const Write = @import("Document/Write.zig");
 const Tables = @import("Document/Tables.zig");
 const FontMap = @import("Document/FontMap.zig");
+const installed_fonts = @import("installed_fonts.zig");
 pub const FormData = @import("Document/FormData.zig");
 const Document = @This();
 
@@ -2011,6 +2012,33 @@ pub const TextLine = struct {
     }
 };
 
+pub const listMarker = Edit.listMarker;
+pub const RETYPED_LINE_EM = Edit.RETYPED_LINE_EM;
+pub const ListKind = Edit.ListKind;
+
+/// A family of fonts for retyped text
+pub const FontFamily = union(enum) {
+    /// The standard fonts'
+    standard: FreeTextFont,
+    /// A family of the line's fonts, or installed, by name
+    named: []const u8,
+};
+
+/// How a character of retyped text is to look; null keeps what the character, or the
+/// one it follows, has
+pub const CharStyle = struct {
+    /// In a font of this family, else in its own
+    family: ?FontFamily = null,
+    size: ?f32 = null,
+    color: ?[3]f32 = null,
+    bold: ?bool = null,
+    italic: ?bool = null,
+    underline: ?bool = null,
+    strikethrough: ?bool = null,
+    /// Its background colour; null within for none
+    highlight: ??[3]f32 = null,
+};
+
 /// A font's style, as the standard fonts tell apart
 const TextStyle = struct {
     family: FreeTextFont,
@@ -2183,7 +2211,7 @@ pub fn paragraphAt(self: *Document, allocator: Allocator, page_index: usize, x_p
         for (chars.items) |ch| mc.fz_drop_font(fz, ch.font);
         chars.deinit(self.allocator);
     }
-    self.lineChars(page_index, origin, true, &chars) catch return line;
+    self.lineChars(page_index, origin, true, &chars, null) catch return line;
     if (chars.items.len == 0) return line;
     const joined = joinLines(allocator, chars.items) catch return line;
     allocator.free(joined.at);
@@ -2257,12 +2285,14 @@ fn isLetter(char: u21) bool {
     return if (char < 128) std.ascii.isAlphabetic(@intCast(char)) else !FontMap.isSpace(char);
 }
 
-/// A run of a page line in one font, size and case
+/// A run of a page line in one font, size, case, colour and decoration
 pub const LineFont = struct {
     /// Its first character's index in `TextLine.text`, counted in characters
     start: usize,
     /// The font's PostScript name, without a subset's prefix
     name: [:0]u8,
+    /// Its family's name, as its program gives it, else as its PostScript name begins
+    family_name: [:0]u8,
     /// Its embedded program, if TrueType or OpenType, which text layout can use
     file: ?[]u8,
     /// Its size over the line's first character's
@@ -2272,17 +2302,24 @@ pub const LineFont = struct {
     italic: bool,
     /// Capitals drawn as small capitals
     small_caps: bool,
+    size: f32 = 0,
+    color: [3]f32 = .{ 0, 0, 0 },
+    /// Lines drawn under or through it, and its background, as MuPDF finds them
+    underline: bool = false,
+    strikethrough: bool = false,
+    highlight: ?[3]f32 = null,
 
     pub fn deinitAll(runs: []const LineFont, allocator: Allocator) void {
         for (runs) |r| {
             allocator.free(r.name);
+            allocator.free(r.family_name);
             if (r.file) |f| allocator.free(f);
         }
         allocator.free(runs);
     }
 };
 
-/// The runs of `line`'s text, each in one font, size and case; free with
+/// The runs of `line`'s text, each in one font, size, case, colour and decoration; free with
 /// `LineFont.deinitAll`
 pub fn lineFonts(self: *Document, allocator: Allocator, page_index: usize, line: TextLine) ?[]LineFont {
     const fz = mupdf.context(self.root_ctx);
@@ -2291,7 +2328,7 @@ pub fn lineFonts(self: *Document, allocator: Allocator, page_index: usize, line:
         for (chars.items) |ch| mc.fz_drop_font(fz, ch.font);
         chars.deinit(self.allocator);
     }
-    self.lineChars(page_index, line.origin, line.wrap != null, &chars) catch return null;
+    self.lineChars(page_index, line.origin, line.wrap != null, &chars, null) catch return null;
     const joined = joinLines(self.allocator, chars.items) catch return null;
     defer self.allocator.free(joined.text);
     defer self.allocator.free(joined.at);
@@ -2304,6 +2341,7 @@ fn lineRuns(fz: *mupdf.Context, allocator: Allocator, chars: []const Edit.LineCh
     errdefer {
         for (runs.items) |r| {
             allocator.free(r.name);
+            allocator.free(r.family_name);
             if (r.file) |f| allocator.free(f);
         }
         runs.deinit(allocator);
@@ -2318,23 +2356,34 @@ fn lineRuns(fz: *mupdf.Context, allocator: Allocator, chars: []const Edit.LineCh
         const small_caps = ch.gid > 0 and plain > 0 and plain != ch.gid and std.ascii.isUpper(std.math.cast(u8, ch.char) orelse 0);
         if (runs.items.len > 0) {
             const last = runs.items[runs.items.len - 1];
-            if (chars[first].font == ch.font and chars[first].size == ch.size and last.small_caps == small_caps) continue;
+            if (chars[first].font == ch.font and chars[first].size == ch.size and last.small_caps == small_caps and
+                std.mem.eql(f32, &last.color, &ch.rgb) and last.underline == ch.underline and
+                last.strikethrough == ch.strikethrough and std.meta.eql(last.highlight, ch.highlight)) continue;
         }
         first = i;
         const style: mupdf.Base14.Style = .of(fz, ch.font, null);
         try runs.ensureUnusedCapacity(allocator, 1);
         const name = try allocator.dupeSentinel(u8, mupdf.withoutSubsetPrefix(std.mem.span(mc.fz_font_name(fz, ch.font))), 0);
         errdefer allocator.free(name);
+        const own_family = std.mem.span(mc.tpz_font_family(ch.font));
+        const family_name = try allocator.dupeSentinel(u8, if (own_family.len > 0) own_family else name[0 .. std.mem.findAny(u8, name, "-,") orelse name.len], 0);
+        errdefer allocator.free(family_name);
         const file = if (fontProgram(fz, ch.font)) |f| try allocator.dupe(u8, f) else null;
         runs.appendAssumeCapacity(.{
             .start = start,
             .name = name,
+            .family_name = family_name,
             .file = file,
             .scale = if (chars[0].size > 0) ch.size / chars[0].size else 1,
             .family = @fromBackingInt(@intCast(@backingInt(style.family))),
             .bold = style.bold,
             .italic = style.italic,
             .small_caps = small_caps,
+            .size = ch.size,
+            .color = ch.rgb,
+            .underline = ch.underline,
+            .strikethrough = ch.strikethrough,
+            .highlight = ch.highlight,
         });
     }
     return runs.toOwnedSlice(allocator);
@@ -3335,16 +3384,23 @@ pub const Retype = struct {
     rgb: ?[3]f32 = null,
     /// Null for the line's own fonts, else the standard font of this family for all
     family: ?FreeTextFont = null,
+    /// Null to keep each character's style, else one for each character of `text`
+    styles: ?[]const CharStyle = null,
+    /// Null to keep a paragraph's, or set a line flush left
+    alignment: ?Wrap.Alignment = null,
+    /// From one baseline to the next, in ems of the line's largest text; null to keep
+    spacing: ?f32 = null,
     /// A paragraph's, as `paragraphAt` found it: its lines are retyped as one text
     wrap: ?Wrap = null,
     /// A recognized line's, retyped unseen in its place: style and place are ignored
     recognized: bool = false,
 };
 
-/// One undo step: erase text overlapping `remove`, keeping graphics, then draw `line` in
-/// the page's content, unless empty. Characters kept from the line at `line.origin`, or
-/// its paragraph, keep its fonts, sizes, colours and places, as far as the text didn't
-/// change before them.
+/// One undo step: erase text overlapping `remove`, keeping graphics but the line's
+/// underlines and strikethroughs, then draw `line` in the page's content, unless empty.
+/// Characters kept from the line at `line.origin`, or its paragraph, keep its fonts,
+/// sizes, colours, places and decorations, as far as the text didn't change before them
+/// and `line.styles` doesn't restyle them.
 pub fn replaceText(self: *Document, page_index: usize, remove: SelectionRect, line: Retype) !void {
     if (line.recognized) {
         try self.editStep("Edit Text", false, error.AnnotFailed, Edit.retypeTextLayer, .{ page_index, remove, line.text, as(mc.fz_point, line.origin), line.size orelse default_font_size });
@@ -3359,31 +3415,49 @@ pub fn replaceText(self: *Document, page_index: usize, remove: SelectionRect, li
         for (was.items) |ch| mc.fz_drop_font(fz, ch.font);
         was.deinit(self.allocator);
     }
-    try self.lineChars(page_index, line.origin, line.wrap != null, &was);
-    const font = if (line.family) |f| font: {
-        // Bold or italic as the text was
-        const style: TextStyle = if (was.items.len > 0) .of(fz, was.items[0].font) else .{ .family = f, .bold = false, .italic = false };
-        const name = mupdf.Base14.styled(@backingInt(f), style.bold, style.italic);
-        break :font mupdf.call(fz, .fz_new_base14_font, .{name}) catch null orelse return error.AnnotFailed;
-    } else if (was.items.len > 0)
-        mc.fz_keep_font(fz, was.items[0].font)
-    else
-        mupdf.call(fz, .fz_new_base14_font, .{"Helvetica"}) catch null orelse return error.AnnotFailed;
+    var marks: std.ArrayList(mc.fz_rect) = .empty;
+    defer marks.deinit(self.allocator);
+    try self.lineChars(page_index, line.origin, line.wrap != null, &was, &marks);
+    // For text where there was none
+    const font = mupdf.call(fz, .fz_new_base14_font, .{mupdf.Base14.styled(if (line.family) |f| @backingInt(f) else 0, false, false)}) catch null orelse return error.AnnotFailed;
     defer mc.fz_drop_font(fz, font);
-    // Changed sizes or fonts apply to the whole line, its spacing scaled with the size
-    const restyled = line.family != null or line.size != null;
+    // A family, size or colour for all is each character's
+    var styles: ?[]Document.CharStyle = null;
+    defer if (styles) |st| self.allocator.free(st);
+    if (line.family != null or line.size != null or line.rgb != null) {
+        const n = std.unicode.utf8CountCodepoints(line.text) catch return error.InvalidArgument;
+        const st = try self.allocator.alloc(Document.CharStyle, n);
+        styles = st;
+        if (line.styles) |given| {
+            if (given.len != n) return error.InvalidArgument;
+            @memcpy(st, given);
+        } else @memset(st, .{});
+        for (st) |*c| {
+            if (line.family) |f| c.family = .{ .standard = f };
+            if (line.size) |size| c.size = size;
+            if (line.rgb) |rgb| c.color = rgb;
+        }
+    }
     var wrap = line.wrap;
-    if (wrap) |*w| if (line.size) |size| if (was.items.len > 0) {
-        w.pitch *= size / was.items[0].size;
+    if (wrap) |*w| if (line.alignment) |a| {
+        w.alignment = a;
     };
+    const families: []const installed_fonts.Family = for (styles orelse line.styles orelse &.{}) |c| {
+        if (c.family != null and c.family.? == .named) break installed_fonts.families(self.io);
+    } else &.{};
     try self.editStep("Edit Text", false, error.AnnotFailed, Edit.replaceText, .{ page_index, as(mc.fz_rect, remove), Edit.RetypedLine{
         .text = line.text,
         .origin = as(mc.fz_point, line.origin),
-        .was = if (restyled) &.{} else was.items,
+        .was = was.items,
+        .marks = marks.items,
+        .styles = styles orelse line.styles,
+        .installed = families,
         .font = font,
-        .size = line.size orelse if (was.items.len > 0) was.items[0].size else default_font_size,
-        .rgb = line.rgb orelse if (restyled and was.items.len > 0) was.items[0].rgb else null,
+        .size = if (was.items.len > 0) was.items[0].size else default_font_size,
         .wrap = wrap,
+        .alignment = line.alignment,
+        .right = remove.x1,
+        .spacing = line.spacing,
     } });
     self.edited(page_index);
 }
@@ -3420,7 +3494,22 @@ fn ligatureHead(ucs: c_int) c_int {
 
 /// The characters of the line whose first baseline starts at `origin`, or of all lines
 /// of its text block if `paragraph`, their fonts kept
-fn lineChars(self: *Document, page_index: usize, origin: geometry.PointPt, paragraph: bool, out: *std.ArrayList(Edit.LineChar)) !void {
+/// With `marks`, the lines and fills drawing their underlines, strikethroughs and
+/// highlights too.
+fn lineChars(self: *Document, page_index: usize, origin: geometry.PointPt, paragraph: bool, out: *std.ArrayList(Edit.LineChar), marks: ?*std.ArrayList(mc.fz_rect)) !void {
+    try self.lineCharsOf(page_index, origin, paragraph, out, marks);
+    // A space a line under or through a word reaches into is decorated only within a run
+    const chars = out.items;
+    for (chars, 0..) |*ch, i| if (FontMap.isSpace(ch.char)) {
+        const next: ?Edit.LineChar = if (i + 1 < chars.len and chars[i + 1].line == ch.line) chars[i + 1] else null;
+        const prev: ?Edit.LineChar = if (i > 0 and chars[i - 1].line == ch.line) chars[i - 1] else null;
+        if (next == null or prev == null or !next.?.underline or !prev.?.underline) ch.underline = false;
+        if (next == null or prev == null or !next.?.strikethrough or !prev.?.strikethrough) ch.strikethrough = false;
+        if (next == null or prev == null or next.?.highlight == null or prev.?.highlight == null) ch.highlight = null;
+    };
+}
+
+fn lineCharsOf(self: *Document, page_index: usize, origin: geometry.PointPt, paragraph: bool, out: *std.ArrayList(Edit.LineChar), marks: ?*std.ArrayList(mc.fz_rect)) !void {
     const stext = self.stextFor(page_index) orelse return;
     const fz = mupdf.context(self.root_ctx);
     // Just above the baseline, inside the first character
@@ -3440,10 +3529,18 @@ fn lineChars(self: *Document, page_index: usize, origin: geometry.PointPt, parag
     const glyphs = try self.allocator.alloc(mc.tpz_glyph, n_chars * 2 + 64);
     defer self.allocator.free(glyphs);
     var count: c_int = 0;
-    if (self.acquireDisplayList(self.root_ctx, page_index)) |dl| {
-        defer mupdf.dropDisplayList(self.root_ctx, dl);
-        if (mc.tpz_glyphs_in(fz, dl, mc.fz_expand_rect(area, 1), glyphs.ptr, @intCast(glyphs.len), &count) != 0) count = 0;
-    }
+    const dl = self.acquireDisplayList(self.root_ctx, page_index);
+    defer if (dl) |d| mupdf.dropDisplayList(self.root_ctx, d);
+    if (dl) |d| if (mc.tpz_glyphs_in(fz, d, mc.fz_expand_rect(area, 1), glyphs.ptr, @intCast(glyphs.len), &count) != 0) {
+        count = 0;
+    };
+    const decorated: Decorations = if (dl) |d| try .find(fz, self.allocator, d, area) else .empty;
+    defer decorated.deinit(self.allocator);
+    // Where each character is, to tell the lines and fills drawn for it
+    var boxes: std.ArrayList(mc.fz_rect) = .empty;
+    defer boxes.deinit(self.allocator);
+    const from = out.items.len;
+    defer settleDecorations(self.allocator, decorated.rects, out.items[from..], boxes.items, marks) catch {};
     const used = try self.allocator.alloc(bool, glyphs.len);
     defer self.allocator.free(used);
     @memset(used, false);
@@ -3468,22 +3565,141 @@ fn lineChars(self: *Document, page_index: usize, origin: geometry.PointPt, parag
             const char = std.math.cast(u21, c.c) orelse std.unicode.replacement_character;
             const drawn = c != l.first_char and c.quad.ur.x - c.quad.ul.x < 0.01 and !FontMap.isSpace(char);
             const gid = if (drawn) -1 else glyphOf(glyphs[0..@intCast(count)], used, c);
+            const decor = decorated.of(c.c, c.origin);
+            const flags: u16 = if (decor) |d| d.flags else 0;
+            try boxes.append(self.allocator, mc.fz_rect_from_quad(c.quad));
             try out.append(self.allocator, .{
+                .underline = flags & mc.FZ_STEXT_UNDERLINE != 0,
+                .strikethrough = flags & mc.FZ_STEXT_STRIKEOUT != 0,
+                .highlight = if (decor) |d| d.highlight else null,
                 .gid = gid,
                 .char = char,
                 .font = mc.fz_keep_font(fz, font).?,
                 .size = c.size,
                 .origin = c.origin,
-                .rgb = .{
-                    @as(f32, @floatFromInt((c.argb >> 16) & 0xff)) / 255.0,
-                    @as(f32, @floatFromInt((c.argb >> 8) & 0xff)) / 255.0,
-                    @as(f32, @floatFromInt(c.argb & 0xff)) / 255.0,
-                },
+                .rgb = rgbOf(c.argb),
                 .line = index,
                 .base = base.?,
             });
         }
     }
+}
+
+/// Keep the decorations of `chars` drawn by lines and fills of `rects` only for those
+/// under, through or behind them alone, which `marks` takes; others, such as a table's
+/// rules or a box's background, are no decorations of theirs
+fn settleDecorations(allocator: Allocator, rects: []const Decorations.Mark, chars: []Edit.LineChar, boxes: []const mc.fz_rect, marks: ?*std.ArrayList(mc.fz_rect)) !void {
+    for (rects) |m| {
+        const r = m.rect;
+        var reach = mc.fz_empty_rect;
+        var size: f32 = 0;
+        for (chars, boxes) |ch, box| {
+            if (!decoratedBy(ch, m.flags)) continue;
+            if (box.x0 > r.x1 or box.x1 < r.x0 or box.y0 - ch.size * 0.5 > r.y1 or box.y1 + ch.size * 0.5 < r.y0) continue;
+            reach = mc.fz_union_rect(reach, box);
+            size = @max(size, ch.size);
+        }
+        if (mc.fz_is_empty_rect(reach) != 0) continue;
+        const tight = r.x0 >= reach.x0 - size * 0.6 and r.x1 <= reach.x1 + size * 0.6 and r.y1 - r.y0 <= size * 2;
+        if (tight) {
+            if (marks) |list| try list.append(allocator, r);
+            continue;
+        }
+        for (chars, boxes) |*ch, box| {
+            if (box.x0 > r.x1 or box.x1 < r.x0 or box.y0 - ch.size * 0.5 > r.y1 or box.y1 + ch.size * 0.5 < r.y0) continue;
+            if (m.flags & mc.FZ_STEXT_VECTOR_IS_UNDERLINE != 0) ch.underline = false;
+            if (m.flags & mc.FZ_STEXT_VECTOR_IS_STRIKEOUT != 0) ch.strikethrough = false;
+            if (m.flags & mc.FZ_STEXT_VECTOR_IS_HIGHLIGHT != 0) ch.highlight = null;
+        }
+    }
+}
+
+fn decoratedBy(ch: Edit.LineChar, flags: u32) bool {
+    return (flags & mc.FZ_STEXT_VECTOR_IS_UNDERLINE != 0 and ch.underline) or
+        (flags & mc.FZ_STEXT_VECTOR_IS_STRIKEOUT != 0 and ch.strikethrough) or
+        (flags & mc.FZ_STEXT_VECTOR_IS_HIGHLIGHT != 0 and ch.highlight != null);
+}
+
+/// Underlines, strikethroughs and highlights found on a page, and where
+const Decorations = struct {
+    chars: []const Char,
+    /// The lines and fills drawing them
+    rects: []const Mark,
+
+    const Mark = struct { rect: mc.fz_rect, flags: u32 };
+
+    const Char = struct { char: c_int, origin: mc.fz_point, flags: u16, highlight: ?[3]f32 };
+
+    const empty: Decorations = .{ .chars = &.{}, .rects = &.{} };
+
+    fn deinit(self: Decorations, allocator: Allocator) void {
+        allocator.free(self.chars);
+        allocator.free(self.rects);
+    }
+
+    /// Those of the characters in `area`, as MuPDF finds lines under, through and fills
+    /// behind them
+    fn find(fz: *mupdf.Context, allocator: Allocator, dl: *mc.fz_display_list, area: mc.fz_rect) !Decorations {
+        var chars: std.ArrayList(Char) = .empty;
+        errdefer chars.deinit(allocator);
+        var rects: std.ArrayList(Mark) = .empty;
+        errdefer rects.deinit(allocator);
+        // Looking for them takes all the page's graphics, so only here, not for every page
+        const opts: mc.fz_stext_options = .{ .flags = mc.FZ_STEXT_COLLECT_STYLES | mc.FZ_STEXT_COLLECT_VECTORS };
+        const stext = mupdf.call(fz, .fz_new_stext_page_from_display_list, .{ dl, &opts }) catch null orelse return .empty;
+        defer mc.fz_drop_stext_page(fz, stext);
+        const within = mc.fz_expand_rect(area, 1);
+        const kinds = mc.FZ_STEXT_VECTOR_IS_UNDERLINE | mc.FZ_STEXT_VECTOR_IS_STRIKEOUT | mc.FZ_STEXT_VECTOR_IS_HIGHLIGHT;
+        var block = stext.*.first_block;
+        while (block) |b| : (block = b.*.next) {
+            if (mc.fz_is_empty_rect(mc.fz_intersect_rect(b.*.bbox, within)) != 0) continue;
+            if (b.*.type == mc.FZ_STEXT_BLOCK_VECTOR and b.*.u.v.flags & kinds != 0) try rects.append(allocator, .{ .rect = b.*.bbox, .flags = b.*.u.v.flags });
+        }
+        block = stext.*.first_block;
+        while (block) |b| : (block = b.*.next) {
+            if (b.*.type != mc.FZ_STEXT_BLOCK_TEXT or mc.fz_is_empty_rect(mc.fz_intersect_rect(b.*.bbox, within)) != 0) continue;
+            var line = b.*.u.t.first_line;
+            while (line) |l| : (line = l.*.next) {
+                var ch = l.*.first_char;
+                while (ch) |c| : (ch = c.*.next) {
+                    const flags = c.*.flags & (mc.FZ_STEXT_UNDERLINE | mc.FZ_STEXT_STRIKEOUT | mc.FZ_STEXT_HIGHLIGHT);
+                    if (flags == 0) continue;
+                    try chars.append(allocator, .{
+                        .char = c.*.c,
+                        .origin = c.*.origin,
+                        .flags = @intCast(flags),
+                        .highlight = if (flags & mc.FZ_STEXT_HIGHLIGHT != 0) highlightOf(stext, mc.fz_rect_from_quad(c.*.quad)) else null,
+                    });
+                }
+            }
+        }
+        return .{ .chars = try chars.toOwnedSlice(allocator), .rects = try rects.toOwnedSlice(allocator) };
+    }
+
+    /// The colour of the highlight behind `box`
+    fn highlightOf(stext: *mc.fz_stext_page, box: mc.fz_rect) [3]f32 {
+        const mid: mc.fz_point = .{ .x = (box.x0 + box.x1) / 2, .y = (box.y0 + box.y1) / 2 };
+        var block = stext.first_block;
+        while (block) |b| : (block = b.*.next) {
+            if (b.*.type != mc.FZ_STEXT_BLOCK_VECTOR or b.*.u.v.flags & mc.FZ_STEXT_VECTOR_IS_HIGHLIGHT == 0) continue;
+            if (mc.fz_is_point_inside_rect(mid, b.*.bbox) != 0) return rgbOf(b.*.u.v.argb);
+        }
+        return .{ 1, 1, 0 };
+    }
+
+    /// Those of `chars`, a character of `ch` at `origin`
+    fn of(self: Decorations, char: c_int, origin: mc.fz_point) ?Char {
+        for (self.chars) |d| if (d.char == char and @abs(d.origin.x - origin.x) < 0.01 and @abs(d.origin.y - origin.y) < 0.01) return d;
+        return null;
+    }
+};
+
+fn rgbOf(argb: u32) [3]f32 {
+    return .{
+        @as(f32, @floatFromInt((argb >> 16) & 0xff)) / 255.0,
+        @as(f32, @floatFromInt((argb >> 8) & 0xff)) / 255.0,
+        @as(f32, @floatFromInt(argb & 0xff)) / 255.0,
+    };
 }
 
 fn freeTextSpec(rect: SelectionRect, text: [:0]const u8, font: FreeTextFont, font_size: f32, rgb: [3]f32) Edit.AnnotSpec {

@@ -19,6 +19,7 @@ import io.arrufat.trapezist.core.Rewrite
 import io.arrufat.trapezist.core.SearchOptions
 import io.arrufat.trapezist.core.SignatureInfo
 import io.arrufat.trapezist.core.SplitMode
+import io.arrufat.trapezist.core.StyleRun
 import io.arrufat.trapezist.core.TextFont
 import io.arrufat.trapezist.core.TextMark
 import java.io.ByteArrayInputStream
@@ -557,6 +558,15 @@ class CoreParityTest {
             assertEquals("Receipt 999999 Settled", kept.text)
             assertEquals(TextFont.Serif, kept.family)
             assertEquals(red, kept.color)
+            assertEquals(kept.text.length, kept.styles.sumOf { it.length })
+            // "999999" bold and underlined, the rest kept
+            doc.replaceText(0, kept, "Receipt 999999 Settled", null, null, null, listOf(StyleRun(8, 6, bold = true, underline = true)))
+            val styled = assertNotNull(doc.textBlockAt(0, cx, cy))
+            val number = assertNotNull(styled.styles.firstOrNull { it.start == 8 })
+            assertEquals(true, number.bold)
+            assertEquals(true, number.underline)
+            assertEquals(false, styled.styles.first().bold)
+            assertTrue(doc.fontFamilies().all { it.name.isNotBlank() && it.path.isNotBlank() })
 
             // Render Area PNG
             val areaPng = doc.renderAreaPng(0, 50f, 50f, 250f, 150f, 1f)

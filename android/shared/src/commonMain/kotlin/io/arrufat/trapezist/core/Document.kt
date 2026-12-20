@@ -309,10 +309,17 @@ abstract class Document : AutoCloseable {
         font: TextFont?,
         size: Float?,
         color: Int?,
+        styles: List<StyleRun>? = null,
+        alignment: TextWrap.Alignment? = null,
+        spacing: Float? = null,
     ) = replaceText(
         page, block.band.toFloatArray(), text, block.originX, block.originY,
         font?.ordinal ?: -1, size ?: 0f, color?.let(::channels), block.wrap, block.recognized,
+        alignment?.ordinal ?: -1, spacing ?: 0f, styles.orEmpty(),
     )
+
+    /** The installed font families, sorted by name; none on the web */
+    open suspend fun fontFamilies(): List<InstalledFont> = emptyList()
 
     abstract suspend fun tableAt(page: Int, x: Float, y: Float, csv: Boolean): String?
 
@@ -544,6 +551,9 @@ abstract class Document : AutoCloseable {
         rgb: FloatArray?,
         wrap: TextWrap?,
         recognized: Boolean,
+        alignment: Int,
+        spacing: Float,
+        styles: List<StyleRun>,
     )
 
     protected abstract suspend fun addBlankPage(at: Int, width: Float, height: Float)

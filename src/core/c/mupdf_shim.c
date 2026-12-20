@@ -68,6 +68,10 @@ fz_buffer *tpz_font_buffer(fz_font *font) {
     return font->buffer;
 }
 
+const char *tpz_font_family(fz_font *font) {
+    return font->family;
+}
+
 void tpz_image_size(fz_image *image, int *w, int *h) {
     *w = image->w;
     *h = image->h;

@@ -55,6 +55,7 @@ import io.arrufat.trapezist.core.SignatureInfo
 import io.arrufat.trapezist.core.Size
 import io.arrufat.trapezist.core.SplitMode
 import io.arrufat.trapezist.core.TextBlock
+import io.arrufat.trapezist.core.StyleRun
 import io.arrufat.trapezist.core.TextWrap
 import io.arrufat.trapezist.data.JsonStore
 import io.arrufat.trapezist.data.Position
@@ -588,6 +589,9 @@ class UiParityRenderTest {
             rgb: FloatArray?,
             wrap: TextWrap?,
             recognized: Boolean,
+            alignment: Int,
+            spacing: Float,
+            styles: List<StyleRun>,
         ) {}
         override suspend fun addBlankPage(at: Int, width: Float, height: Float) {}
         override suspend fun applyPageNumbering(page: Int, style: Int, prefix: String, start: Int) {}

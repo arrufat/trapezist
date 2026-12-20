@@ -731,20 +731,86 @@ export class Core {
                 rgb: [v.getFloat32(p + 72, true), v.getFloat32(p + 76, true), v.getFloat32(p + 80, true)],
                 bold: !!v.getUint8(p + 84),
                 italic: !!v.getUint8(p + 85),
+                runs: this.#styleRuns(v, v.getUint32(p + 88, true), v.getInt32(p + 92, true)),
+                spacing: v.getFloat32(p + 96, true),
+                list: v.getInt32(p + 100, true),
             };
         } finally {
             this.#x.tpz_free(p);
         }
     }
 
-    /** remove: a block's band; wrap: its { left, right, pitch, alignment }, null for one line */
-    replaceText(handle, page, remove, text, originX, originY, font, size, rgb, wrap, recognized) {
+    /** tpz_style_run's at p, n of them */
+    #styleRuns(v, p, n) {
+        const runs = [];
+        for (let i = 0; i < n; i++, p += 52) {
+            const name = v.getUint32(p + 12, true);
+            runs.push({
+                start: v.getInt32(p, true),
+                length: v.getInt32(p + 4, true),
+                family: v.getInt32(p + 8, true),
+                familyName: name ? this.#string(name) : null,
+                size: v.getFloat32(p + 16, true),
+                rgb: [0, 1, 2].map((k) => v.getFloat32(p + 20 + 4 * k, true)),
+                highlight: v.getInt8(p + 49) === 1 ? [0, 1, 2].map((k) => v.getFloat32(p + 32 + 4 * k, true)) : null,
+                bold: v.getInt8(p + 44) === 1,
+                italic: v.getInt8(p + 45) === 1,
+                underline: v.getInt8(p + 46) === 1,
+                strikethrough: v.getInt8(p + 47) === 1,
+            });
+        }
+        return runs;
+    }
+
+    /**
+     * remove: a block's band; wrap: its { left, right, pitch, alignment }, null for one line.
+     * alignment: as wrap's, -1 to keep; spacing: in ems, 0 to keep. runs: [{ start, length,
+     * family, familyName, size, rgb, highlight, bold, italic, underline, strikethrough }],
+     * each left out or null to keep, but highlight: null for none, undefined to keep.
+     */
+    replaceText(handle, page, remove, text, originX, originY, font, size, rgb, wrap, recognized, alignment = -1, spacing = 0, runs = null) {
         const w = wrap ? [wrap.left, wrap.right, wrap.pitch, 0] : [];
-        this.#withString(text, (t) => this.#withFloats([remove, rgb ?? [], w], ([r, c, wp]) => {
-            // tpz_wrap's alignment is an int32
-            if (wrap) this.#view().setInt32(wp + 12, wrap.alignment, true);
-            this.#check(this.#x.tpz_replace_text(handle, page, r, t, originX, originY, font, size, rgb ? c : 0, wrap ? wp : 0, recognized ? 1 : 0), handle);
-        }));
+        const list = runs ?? [];
+        const names = list.map((r) => (r.familyName == null ? 0 : this.#cString(r.familyName)));
+        const at = this.#malloc(list.length * 52);
+        try {
+            const v = this.#view();
+            const flag = (b) => (b == null ? -1 : b ? 1 : 0);
+            list.forEach((r, i) => {
+                const p = at + i * 52;
+                v.setInt32(p, r.start, true);
+                v.setInt32(p + 4, r.length, true);
+                v.setInt32(p + 8, r.family ?? -1, true);
+                v.setUint32(p + 12, names[i], true);
+                v.setFloat32(p + 16, r.size ?? 0, true);
+                for (let k = 0; k < 3; k++) {
+                    v.setFloat32(p + 20 + 4 * k, r.rgb?.[k] ?? 0, true);
+                    v.setFloat32(p + 32 + 4 * k, r.highlight?.[k] ?? 0, true);
+                }
+                v.setInt8(p + 44, flag(r.bold));
+                v.setInt8(p + 45, flag(r.italic));
+                v.setInt8(p + 46, flag(r.underline));
+                v.setInt8(p + 47, flag(r.strikethrough));
+                v.setUint8(p + 48, r.rgb ? 1 : 0);
+                v.setInt8(p + 49, r.highlight === undefined ? -1 : r.highlight ? 1 : 0);
+                v.setUint16(p + 50, 0, true);
+            });
+            this.#withString(text, (t) => this.#withFloats([remove, rgb ?? [], w], ([r, c, wp]) => {
+                // tpz_wrap's alignment is an int32
+                if (wrap) this.#view().setInt32(wp + 12, wrap.alignment, true);
+                this.#check(this.#x.tpz_replace_text(handle, page, r, t, originX, originY, font, size, rgb ? c : 0, wrap ? wp : 0,
+                    alignment, spacing, list.length ? at : 0, list.length, recognized ? 1 : 0), handle);
+            }));
+        } finally {
+            this.#x.free(at);
+            for (const n of names) if (n) this.#x.free(n);
+        }
+    }
+
+    /** The installed font families, as { name, path }: none on the web */
+    fontFamilies() {
+        return this.#list(0, (out, count) => this.#x.tpz_font_families(out, count), 12,
+            (v, p) => ({ name: this.#string(v.getUint32(p, true)), path: this.#string(v.getUint32(p + 4, true)) }));
     }
 
     tableAt(handle, page, x, y, csv) {

@@ -287,9 +287,20 @@ internal class JniDocument private constructor(
         rgb: FloatArray?,
         wrap: TextWrap?,
         recognized: Boolean,
+        alignment: Int,
+        spacing: Float,
+        styles: List<StyleRun>,
     ) = onThread {
         val edges = wrap?.let { floatArrayOf(it.left, it.right, it.pitch) }
-        Native.replaceText(handle, page, remove, text, originX, originY, font, size, rgb, edges, wrap?.alignment?.ordinal ?: 0, recognized)
+        val (ints, floats, names) = StyleRun.flatten(styles)
+        Native.replaceText(
+            handle, page, remove, text, originX, originY, font, size, rgb, edges, wrap?.alignment?.ordinal ?: 0,
+            alignment, spacing, ints, floats, names, recognized,
+        )
+    }
+
+    override suspend fun fontFamilies(): List<InstalledFont> = onThread {
+        Native.fontFamilies().toList().chunked(2) { (name, path) -> InstalledFont(name, path) }
     }
 
     override suspend fun tableAt(page: Int, x: Float, y: Float, csv: Boolean): String? =

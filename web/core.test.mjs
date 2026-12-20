@@ -289,6 +289,20 @@ test('retypes a paragraph wrapping as it did', () => {
         assert.equal(again.text, longer);
         assert.ok(again.wrap);
         assert.ok(again.x1 <= tb.wrap.right + 0.5);
+        assert.ok(Math.abs(again.spacing - 1.2) < 0.05);
+        assert.equal(again.list, 0);
+        assert.equal(again.runs.length, 1);
+        assert.equal(again.runs[0].length, [...longer].length);
+        // "quick" bold and underlined on yellow, centred, one and a half spaced
+        const againBand = [again.band.x0, again.band.y0, again.band.x1, again.band.y1];
+        core.replaceText(doc.handle, 0, againBand, longer, again.originX, again.originY, -1, 0, null, again.wrap, false, 1, 1.5,
+            [{ start: 4, length: 5, bold: true, underline: true, highlight: [1, 1, 0] }]);
+        const styled = core.textBlockAt(doc.handle, 0, (again.wrap.left + again.wrap.right) / 2, 92);
+        assert.equal(styled.wrap.alignment, 1);
+        assert.ok(Math.abs(styled.spacing - 1.5) < 0.1);
+        const quick = styled.runs.find((r) => r.start === 4);
+        assert.ok(quick && quick.bold && quick.underline && quick.highlight);
+        assert.deepEqual(core.fontFamilies(), []);
     } finally {
         core.close(doc.handle);
     }

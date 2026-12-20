@@ -619,6 +619,28 @@ typedef struct {
     int32_t alignment;
 } tpz_wrap;
 
+/* How a run of a text block's characters looks, as tpz_text_block_at gives it; or how it
+ * is to, as tpz_replace_text takes it, -1 or false keeping what each character has */
+typedef struct {
+    /* Its first character, and how many, counted in characters (code points) */
+    int32_t start, len;
+    /* TPZ_FONT_*, its font's closest; -1 to keep each character's */
+    int32_t family;
+    /* Its font's family's name; to set it in a family of the line's fonts or an
+     * installed one by name instead of family, else NULL */
+    const char *family_name;
+    /* Points; 0 to keep */
+    float size;
+    float rgb[3];
+    float highlight[3];
+    /* 1 or 0; -1 to keep */
+    int8_t bold, italic, underline, strikethrough;
+    /* Whether to set rgb */
+    bool has_rgb;
+    /* 1 to set highlight, 0 for none, -1 to keep */
+    int8_t has_highlight;
+} tpz_style_run;
+
 /* Editable line, or paragraph of lines, on a page */
 typedef struct {
     float x0, y0, x1, y1;
@@ -637,17 +659,41 @@ typedef struct {
     int32_t family;
     float rgb[3];
     bool bold, italic;
+    /* Its runs of characters each in one font, size, colour and decoration */
+    const tpz_style_run *runs;
+    int32_t n_runs;
+    /* From one baseline to the next, in ems: a paragraph's pitch, 1.2 for a line */
+    float spacing;
+    /* 0 none, 1 bulleted, 2 numbered, as its text starts */
+    int32_t list;
 } tpz_text_block;
 
 /* *out is one block for tpz_free, NULL if no editable text at (x, y) */
 tpz_status tpz_text_block_at(tpz_document *doc, int32_t page, float x, float y, tpz_text_block **out);
-/* Erase text in remove (a block's band) and type text from the origin. font < 0 keeps
- * original font, size <= 0 keeps original size, rgb NULL keeps original color; wrap is
- * the block's when wrapped, else NULL for one line */
+/* Erase text in remove (a block's band), its underlines, strikethroughs and highlights,
+ * and type text from the origin. font < 0 keeps original font, size <= 0 keeps original
+ * size, rgb NULL keeps original color, for all text; wrap is the block's when wrapped,
+ * else NULL for one line. alignment (as tpz_wrap's) < 0 keeps the paragraph's, or sets a
+ * line within remove's width; spacing <= 0 keeps the line spacing, else is in ems of the
+ * largest text. runs, n_runs restyle characters of text, others keeping their style. A
+ * paragraph starting with a list marker ("• ", "1. ", "a) ") wraps under its text. */
 tpz_status tpz_replace_text(tpz_document *doc, int32_t page, const tpz_rect *remove,
                             const char *text, float origin_x, float origin_y,
                             int32_t font, float size, const float rgb[3],
-                            const tpz_wrap *wrap, bool recognized);
+                            const tpz_wrap *wrap, int32_t alignment, float spacing,
+                            const tpz_style_run *runs, int32_t n_runs, bool recognized);
+
+/* An installed font family */
+typedef struct {
+    const char *name;
+    /* Its regular face's file, to show text in */
+    const char *path;
+    bool has_bold, has_italic;
+} tpz_font_family;
+
+/* The fonts installed in the system's font folders, by family, sorted: *out one block
+ * for tpz_free. None on the web. */
+tpz_status tpz_font_families(tpz_font_family **out, int32_t *n_out);
 
 /* Extract structured table at (x, y) as TSV or CSV (*out for tpz_free, NULL if none) */
 tpz_status tpz_table_at(tpz_document *doc, int32_t page, float x, float y, bool csv, char **out);
