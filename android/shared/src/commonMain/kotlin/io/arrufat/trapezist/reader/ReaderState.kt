@@ -31,6 +31,7 @@ import io.arrufat.trapezist.core.Annot
 import io.arrufat.trapezist.core.BookmarkEdit
 import io.arrufat.trapezist.core.Changed
 import io.arrufat.trapezist.core.Markup
+import io.arrufat.trapezist.core.NumberStyle
 import io.arrufat.trapezist.core.OutlineItem
 import io.arrufat.trapezist.core.Picture
 import io.arrufat.trapezist.core.Layer
@@ -850,6 +851,61 @@ internal class ReaderState(
         }
     }
 
+    /** Sets PDF page label numbering starting at [page]; one undo step */
+    suspend fun setPageNumbering(page: Int, style: NumberStyle, prefix: String, start: Int) {
+        settle()
+        editing.withLock {
+            document.setPageNumbering(page, style, prefix, start)
+            labels = document.pageLabels()
+            opened.edits.apply(Changed(null))
+        }
+        platform.notify(getString(Res.string.numbering_applied))
+    }
+
+    /** Removes the PDF page label numbering range starting at [page]; one undo step */
+    suspend fun removePageNumbering(page: Int) {
+        settle()
+        editing.withLock {
+            document.removePageNumbering(page)
+            labels = document.pageLabels()
+            opened.edits.apply(Changed(null))
+        }
+        platform.notify(getString(Res.string.numbering_removed))
+    }
+
+    /** Runs Tesseract OCR on [pages] in-place (one undo step) and returns recognized page count */
+    suspend fun recognizeText(pages: IntArray, language: String, skipText: Boolean): Int {
+        settle()
+        actions?.onUpdateSettings?.invoke { it.copy(ocrLanguage = language) }
+        val recognized = editing.withLock {
+            val count = document.recognizePages(pages, language, skipText)
+            if (count > 0) opened.edits.apply(Changed(null))
+            count
+        }
+        if (recognized > 0) {
+            platform.notify(getPluralString(Res.plurals.ocr_recognized_pages, recognized, recognized))
+        } else {
+            platform.notify(getString(Res.string.ocr_nothing_recognized))
+        }
+        return recognized
+    }
+
+    /** Removes invisible OCR text layers from [pages] in-place (one undo step) and returns changed page count */
+    suspend fun removeRecognizedText(pages: IntArray): Int {
+        settle()
+        val removed = editing.withLock {
+            val count = document.removeRecognizedText(pages)
+            if (count > 0) opened.edits.apply(Changed(null))
+            count
+        }
+        if (removed > 0) {
+            platform.notify(getPluralString(Res.plurals.remove_ocr_done, removed, removed))
+        } else {
+            platform.notify(getString(Res.string.remove_ocr_none_changed))
+        }
+        return removed
+    }
+
     /** A PDF's layers; read again as one shows or hides */
     var layers by mutableStateOf<List<Layer>>(emptyList())
 
@@ -939,7 +995,7 @@ internal fun rememberReaderState(opened: Opened, settings: Settings, rows: Rows,
             emptyList()
         }
     }.value
-    state.labels = produceState<List<String?>?>(null, document) { value = document.pageLabels() }.value
+    state.labels = produceState<List<String?>?>(null, document, opened.edits.changes) { value = document.pageLabels() }.value
     LaunchedEffect(state, rows) { state.follow() }
     return state
 }

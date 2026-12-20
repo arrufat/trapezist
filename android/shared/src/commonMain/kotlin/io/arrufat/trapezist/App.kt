@@ -65,6 +65,8 @@ import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.arrufat.trapezist.core.Copy
+import io.arrufat.trapezist.core.SplitMode
 import io.arrufat.trapezist.home.Home
 import io.arrufat.trapezist.home.PasswordDialog
 import io.arrufat.trapezist.reader.LeaveDialog
@@ -72,6 +74,12 @@ import io.arrufat.trapezist.reader.OrganizePages
 import io.arrufat.trapezist.reader.Reader
 import io.arrufat.trapezist.reader.SaveProblemDialog
 import io.arrufat.trapezist.reader.ToolRun
+import io.arrufat.trapezist.reader.ToolsHost
+import io.arrufat.trapezist.reader.tools.CompareRequest
+import io.arrufat.trapezist.reader.tools.ExportRequest
+import io.arrufat.trapezist.reader.tools.MergeRequest
+import io.arrufat.trapezist.reader.tools.SignRequest
+import io.arrufat.trapezist.reader.tools.SplitRequest
 
 @Composable
 fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides model.platform) {
@@ -79,13 +87,45 @@ fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides
     val copier = rememberSaveCopy { target ->
         if (target != null) model.save(to = target) else model.dismissSaveProblem()
     }
-    // A tool's run while a place for its copy is chosen
-    var toolRun by remember { mutableStateOf<Pair<ToolRun, String>?>(null) }
-    val toolCopier = rememberSaveCopy { target ->
-        val (run, name) = toolRun ?: return@rememberSaveCopy
-        toolRun = null
-        if (target != null) model.runTool(run, target, name)
+    // A tool's output while a destination place is chosen
+    var pendingSave by remember { mutableStateOf<PendingToolSave?>(null) }
+    val toolSaver = rememberSaveCopyAs { target ->
+        val pending = pendingSave ?: return@rememberSaveCopyAs
+        pendingSave = null
+        if (target == null) return@rememberSaveCopyAs
+        when (pending) {
+            is PendingToolSave.RewriteRun -> model.runTool(pending.run, target, pending.name)
+            is PendingToolSave.Export -> model.runExport(pending.request, target, pending.name)
+            is PendingToolSave.Merge -> model.runMerge(pending.request, target, pending.name)
+            is PendingToolSave.SplitSingle -> model.runSplitSingle(pending.request, target, pending.name)
+            is PendingToolSave.CompareReport -> model.runCompareReport(pending.request, target, pending.name)
+            is PendingToolSave.Sign -> model.runSignPdf(pending.request, target, pending.name)
+        }
     }
+    // Sequential save queue for multi-file Split PDF outputs (EveryN / EachPage)
+    var splitQueue by remember { mutableStateOf<Pair<List<Pair<String, Copy>>, Int>?>(null) }
+    val launchSplitPart = remember { arrayOfNulls<(String) -> Unit>(1) }
+    val splitSaver = rememberSaveCopy { target ->
+        val (parts, savedCount) = splitQueue ?: return@rememberSaveCopy
+        splitQueue = null
+        if (target == null) {
+            model.finishMultiSplit(savedCount, parts)
+            return@rememberSaveCopy
+        }
+        val (_, copy) = parts.first()
+        val rest = parts.drop(1)
+        model.writeSplitPart(copy, target) { ok ->
+            if (!ok) {
+                model.finishMultiSplit(savedCount, rest, failed = true)
+            } else if (rest.isEmpty()) {
+                model.finishMultiSplit(savedCount + 1, emptyList())
+            } else {
+                splitQueue = rest to (savedCount + 1)
+                launchSplitPart[0]?.invoke(rest.first().first)
+            }
+        }
+    }
+    launchSplitPart[0] = splitSaver
     // Null until read from storage, so the prompt doesn't flash before them
     val recents by model.recentItems.collectAsStateWithLifecycle(initialValue = null)
     // A Surface, so text everywhere takes the theme's content color
@@ -163,29 +203,72 @@ fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides
                                 behind = home,
                                 modifier = Modifier.documentBounds(target.place, MaterialTheme.shapes.large),
                             ) {
-                                if (open) Reader(
-                                    target,
-                                    settings = model.settings,
-                                    onUpdateSettings = model::updateSettings,
-                                    onBack = leave,
-                                    onOpen = { model.leave(pick) },
-                                    onSave = { model.save() },
-                                    onSaveCopy = saveCopy,
-                                    onShare = model::share.takeIf { model.platform.sharesDocuments },
-                                    onMoved = { model.moved(target, it) },
-                                    onBookLayout = model::changeBookLayout,
-                                    onOrganize = model::organize,
-                                    onPagesChanged = { at, tool -> model.pagesChanged(target, at, tool) },
-                                    toolProgress = model.toolProgress,
-                                    onRunTool = { run ->
-                                        val name = "${target.document.name}-${run.tool.suffix}.pdf"
-                                        toolRun = run to name
-                                        toolCopier(name)
-                                    },
-                                    onToolsClosed = model::dismissTool,
-                                    searchOnOpen = model.searchOnOpen,
-                                    onSearchStarted = model::searchStarted,
-                                )
+                                if (open) {
+                                    val toolsHost = remember(target) {
+                                        ToolsHost(
+                                            onRewrite = { run ->
+                                                val suffix = run.tool.suffix ?: "copy"
+                                                val name = "${target.document.name}-$suffix.pdf"
+                                                pendingSave = PendingToolSave.RewriteRun(run, name)
+                                                toolSaver(name, "application/pdf")
+                                            },
+                                            onExport = { req ->
+                                                val ext = req.outputExtension(target.document.pageCount)
+                                                val mime = req.outputMimeType(target.document.pageCount)
+                                                val name = "${target.document.name}.$ext"
+                                                pendingSave = PendingToolSave.Export(req, name)
+                                                toolSaver(name, mime)
+                                            },
+                                            onMerge = { req ->
+                                                val name = "${target.document.name}-merged.pdf"
+                                                pendingSave = PendingToolSave.Merge(req, name)
+                                                toolSaver(name, "application/pdf")
+                                            },
+                                            onSplit = { req ->
+                                                if (req.mode is SplitMode.Range) {
+                                                    val name = "${target.document.name}-split.pdf"
+                                                    pendingSave = PendingToolSave.SplitSingle(req, name)
+                                                    toolSaver(name, "application/pdf")
+                                                } else {
+                                                    model.prepareMultiSplit(req) { parts ->
+                                                        splitQueue = parts to 0
+                                                        splitSaver(parts.first().first)
+                                                    }
+                                                }
+                                            },
+                                            onCompareAnalyze = model::analyzeCompare,
+                                            onCompareReport = { req ->
+                                                val name = "${target.document.name}-comparison.pdf"
+                                                pendingSave = PendingToolSave.CompareReport(req, name)
+                                                toolSaver(name, "application/pdf")
+                                            },
+                                            onSign = { req ->
+                                                val name = "${target.document.name}-signed.pdf"
+                                                pendingSave = PendingToolSave.Sign(req, name)
+                                                toolSaver(name, "application/pdf")
+                                            },
+                                        )
+                                    }
+                                    Reader(
+                                        target,
+                                        settings = model.settings,
+                                        onUpdateSettings = model::updateSettings,
+                                        onBack = leave,
+                                        onOpen = { model.leave(pick) },
+                                        onSave = { model.save() },
+                                        onSaveCopy = saveCopy,
+                                        onShare = model::share.takeIf { model.platform.sharesDocuments },
+                                        onMoved = { model.moved(target, it) },
+                                        onBookLayout = model::changeBookLayout,
+                                        onOrganize = model::organize,
+                                        onPagesChanged = { at, tool -> model.pagesChanged(target, at, tool) },
+                                        toolProgress = model.toolProgress,
+                                        toolsHost = toolsHost,
+                                        onToolsClosed = model::dismissTool,
+                                        searchOnOpen = model.searchOnOpen,
+                                        onSearchStarted = model::searchStarted,
+                                    )
+                                }
                             }
                         }
                     }
@@ -345,3 +428,13 @@ private fun Prompt(onOpen: () -> Unit, failure: Viewing.Failed? = null) = BoxWit
 
 /** The screen that organizes [opened]'s pages, told apart from reading it */
 private data class Organizing(val opened: Opened)
+
+/** A pending tool output waiting for the platform save destination */
+private sealed interface PendingToolSave {
+    class RewriteRun(val run: ToolRun, val name: String) : PendingToolSave
+    class Export(val request: ExportRequest, val name: String) : PendingToolSave
+    class Merge(val request: MergeRequest, val name: String) : PendingToolSave
+    class SplitSingle(val request: SplitRequest, val name: String) : PendingToolSave
+    class CompareReport(val request: CompareRequest, val name: String) : PendingToolSave
+    class Sign(val request: SignRequest, val name: String) : PendingToolSave
+}

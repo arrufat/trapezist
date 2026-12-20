@@ -6,13 +6,24 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import io.arrufat.trapezist.core.Changed
+import io.arrufat.trapezist.core.CompareResult
+import io.arrufat.trapezist.core.Copy
+import io.arrufat.trapezist.core.Document
+import io.arrufat.trapezist.core.FormDataFormat
+import io.arrufat.trapezist.core.PasswordException
+import io.arrufat.trapezist.core.Renderer
 import io.arrufat.trapezist.core.SearchOptions
 import io.arrufat.trapezist.home.FullText
 import io.arrufat.trapezist.home.HomeSearch
-import io.arrufat.trapezist.core.Copy
-import io.arrufat.trapezist.core.Document
-import io.arrufat.trapezist.core.PasswordException
-import io.arrufat.trapezist.core.Renderer
+import io.arrufat.trapezist.reader.tools.CompareRequest
+import io.arrufat.trapezist.reader.tools.CompareSide
+import io.arrufat.trapezist.reader.tools.ExportRequest
+import io.arrufat.trapezist.reader.tools.MergeRequest
+import io.arrufat.trapezist.reader.tools.MergeSource
+import io.arrufat.trapezist.reader.tools.SignRequest
+import io.arrufat.trapezist.reader.tools.SplitRequest
+import org.jetbrains.compose.resources.getPluralString
 import io.arrufat.trapezist.data.Position
 import io.arrufat.trapezist.data.Recent
 import io.arrufat.trapezist.data.Recents
@@ -358,6 +369,350 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
 
     fun dismissTool() {
         if (toolProgress != ToolProgress.Running) toolProgress = null
+    }
+
+    /** Exports the open document (PDF or non-PDF) to [to] in the chosen format */
+    fun runExport(request: ExportRequest, to: Place, name: String) {
+        val opened = (viewing as? Viewing.Open)?.opened ?: return
+        if (opened.edits.saving || toolProgress == ToolProgress.Running) return
+        if (opened.document.isPdf && opened.edits.unsaved) {
+            save(then = { runExport(request, to, name) })
+            return
+        }
+        toolProgress = ToolProgress.Running
+        viewModelScope.launch {
+            try {
+                withContext(NonCancellable) {
+                    val copy = opened.document.export(request.format, request.pages, request.dpi)
+                    try {
+                        documents.write(copy, to)
+                    } finally {
+                        copy.close()
+                    }
+                }
+                toolProgress = null
+                platform.notify(getString(Res.string.tool_wrote, name))
+            } catch (e: IOException) {
+                withContext(NonCancellable) { documents.discard(to) }
+                toolProgress = ToolProgress.Failed(e.message)
+            }
+        }
+    }
+
+    /** Merges the ordered PDFs in [request] into [to] and opens the merged copy */
+    fun runMerge(request: MergeRequest, to: Place, name: String) {
+        val opened = (viewing as? Viewing.Open)?.opened ?: return
+        if (opened.edits.saving || toolProgress == ToolProgress.Running) return
+        if (request.usesOpenDocument && opened.edits.unsaved) {
+            save(then = { runMerge(request, to, name) })
+            return
+        }
+        toolProgress = ToolProgress.Running
+        viewModelScope.launch {
+            try {
+                val written = withContext(NonCancellable) {
+                    val fetched = mutableListOf<Copy>()
+                    try {
+                        val copies = request.sources.map { source ->
+                            when (source) {
+                                is MergeSource.OpenDocument -> opened.document.copy
+                                is MergeSource.External -> documents.fetch(source.place).also { fetched += it }
+                            }
+                        }
+                        val passwords = List<String?>(copies.size) { null }
+                        val merged = documents.mergePdfs(copies, passwords)
+                        try {
+                            documents.writeAsCopy(merged, to)
+                        } catch (e: IOException) {
+                            merged.close()
+                            throw e
+                        }
+                    } finally {
+                        fetched.forEach { it.close() }
+                    }
+                }
+                toolProgress = null
+                if (platform.savesByDownload) {
+                    written.close()
+                    platform.notify(getString(Res.string.tool_wrote, name))
+                } else {
+                    open(to, copy = written)
+                }
+            } catch (e: IOException) {
+                withContext(NonCancellable) { documents.discard(to) }
+                toolProgress = ToolProgress.Failed(e.message)
+            }
+        }
+    }
+
+    /** Splits a single page-range PDF to [to] and opens it */
+    fun runSplitSingle(request: SplitRequest, to: Place, name: String) {
+        val opened = (viewing as? Viewing.Open)?.opened ?: return
+        if (opened.edits.saving || toolProgress == ToolProgress.Running) return
+        if (opened.edits.unsaved) {
+            save(then = { runSplitSingle(request, to, name) })
+            return
+        }
+        toolProgress = ToolProgress.Running
+        viewModelScope.launch {
+            try {
+                val written = withContext(NonCancellable) {
+                    val parts = documents.splitPdf(opened.document.copy, null, request.mode)
+                    val first = parts.firstOrNull()?.second ?: throw IOException("No pages to split")
+                    parts.drop(1).forEach { it.second.close() }
+                    try {
+                        documents.writeAsCopy(first, to)
+                    } catch (e: IOException) {
+                        first.close()
+                        throw e
+                    }
+                }
+                toolProgress = null
+                if (platform.savesByDownload) {
+                    written.close()
+                    platform.notify(getString(Res.string.tool_wrote, name))
+                } else {
+                    open(to, copy = written)
+                }
+            } catch (e: IOException) {
+                withContext(NonCancellable) { documents.discard(to) }
+                toolProgress = ToolProgress.Failed(e.message)
+            }
+        }
+    }
+
+    /** Produces multi-file split outputs and passes them to [onReady] for sequential saving */
+    fun prepareMultiSplit(request: SplitRequest, onReady: (List<Pair<String, Copy>>) -> Unit) {
+        val opened = (viewing as? Viewing.Open)?.opened ?: return
+        if (opened.edits.saving || toolProgress == ToolProgress.Running) return
+        if (opened.edits.unsaved) {
+            save(then = { prepareMultiSplit(request, onReady) })
+            return
+        }
+        toolProgress = ToolProgress.Running
+        viewModelScope.launch {
+            try {
+                val parts = withContext(NonCancellable) {
+                    documents.splitPdf(opened.document.copy, null, request.mode)
+                }
+                if (parts.isEmpty()) {
+                    toolProgress = ToolProgress.Failed(null)
+                } else {
+                    onReady(parts)
+                }
+            } catch (e: IOException) {
+                toolProgress = ToolProgress.Failed(e.message)
+            }
+        }
+    }
+
+    /** Writes one part of a multi-file split to [to], closing its temporary [copy] */
+    fun writeSplitPart(copy: Copy, to: Place, onDone: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            try {
+                withContext(NonCancellable) {
+                    try {
+                        documents.write(copy, to)
+                    } finally {
+                        copy.close()
+                    }
+                }
+                onDone(true)
+            } catch (e: IOException) {
+                withContext(NonCancellable) { documents.discard(to) }
+                toolProgress = ToolProgress.Failed(e.message)
+                onDone(false)
+            }
+        }
+    }
+
+    /** Completes or cancels a multi-file split, releasing any unsaved [remaining] copies */
+    fun finishMultiSplit(savedCount: Int, remaining: List<Pair<String, Copy>>, failed: Boolean = false) {
+        remaining.forEach { it.second.close() }
+        if (!failed) toolProgress = null
+        if (savedCount > 0) {
+            viewModelScope.launch {
+                platform.notify(getPluralString(Res.plurals.split_saved_count, savedCount, savedCount))
+            }
+        }
+    }
+
+    /** Analyzes textual differences between the two PDFs in [request] */
+    suspend fun analyzeCompare(request: CompareRequest): CompareResult {
+        val opened = (viewing as? Viewing.Open)?.opened ?: throw IOException("No document open")
+        return withContext(NonCancellable) {
+            val fetched = mutableListOf<Copy>()
+            try {
+                val oldCopy = when (val side = request.old) {
+                    is CompareSide.OpenDocument -> opened.document.copy
+                    is CompareSide.External -> documents.fetch(side.place).also { fetched += it }
+                }
+                val newCopy = when (val side = request.new) {
+                    is CompareSide.OpenDocument -> opened.document.copy
+                    is CompareSide.External -> documents.fetch(side.place).also { fetched += it }
+                }
+                documents.compareAnalyze(oldCopy, request.oldPassword, newCopy, request.newPassword)
+            } finally {
+                fetched.forEach { it.close() }
+            }
+        }
+    }
+
+    /** Generates a side-by-side comparison report PDF at [to] and opens it */
+    fun runCompareReport(request: CompareRequest, to: Place, name: String) {
+        val opened = (viewing as? Viewing.Open)?.opened ?: return
+        if (opened.edits.saving || toolProgress == ToolProgress.Running) return
+        if (request.usesOpenDocument && opened.edits.unsaved) {
+            save(then = { runCompareReport(request, to, name) })
+            return
+        }
+        toolProgress = ToolProgress.Running
+        viewModelScope.launch {
+            try {
+                val written = withContext(NonCancellable) {
+                    val fetched = mutableListOf<Copy>()
+                    try {
+                        val oldCopy = when (val side = request.old) {
+                            is CompareSide.OpenDocument -> opened.document.copy
+                            is CompareSide.External -> documents.fetch(side.place).also { fetched += it }
+                        }
+                        val newCopy = when (val side = request.new) {
+                            is CompareSide.OpenDocument -> opened.document.copy
+                            is CompareSide.External -> documents.fetch(side.place).also { fetched += it }
+                        }
+                        val report = documents.compareReport(oldCopy, request.oldPassword, newCopy, request.newPassword)
+                        try {
+                            documents.writeAsCopy(report, to)
+                        } catch (e: IOException) {
+                            report.close()
+                            throw e
+                        }
+                    } finally {
+                        fetched.forEach { it.close() }
+                    }
+                }
+                toolProgress = null
+                if (platform.savesByDownload) {
+                    written.close()
+                    platform.notify(getString(Res.string.tool_wrote, name))
+                } else {
+                    open(to, copy = written)
+                }
+            } catch (e: IOException) {
+                withContext(NonCancellable) { documents.discard(to) }
+                toolProgress = ToolProgress.Failed(e.message)
+            }
+        }
+    }
+
+    /** Signs the open PDF with a PKCS#12 certificate into [to] and opens the signed copy */
+    fun runSignPdf(request: SignRequest, to: Place, name: String) {
+        val opened = (viewing as? Viewing.Open)?.opened ?: return
+        if (opened.edits.saving || toolProgress == ToolProgress.Running) return
+        if (opened.edits.unsaved) {
+            save(then = { runSignPdf(request, to, name) })
+            return
+        }
+        toolProgress = ToolProgress.Running
+        viewModelScope.launch {
+            try {
+                val written = withContext(NonCancellable) {
+                    val signed = documents.signPdf(
+                        opened.document.copy,
+                        null,
+                        request.certBytes,
+                        request.certPassword,
+                        request.reason,
+                        request.location,
+                    )
+                    try {
+                        documents.writeAsCopy(signed, to)
+                    } catch (e: IOException) {
+                        signed.close()
+                        throw e
+                    }
+                }
+                toolProgress = null
+                if (platform.savesByDownload) {
+                    written.close()
+                    platform.notify(getString(Res.string.tool_wrote, name))
+                } else {
+                    open(to, copy = written)
+                }
+            } catch (e: IOException) {
+                withContext(NonCancellable) { documents.discard(to) }
+                toolProgress = ToolProgress.Failed(e.message)
+            }
+        }
+    }
+
+    /** Removes the latest removable certificate signature into [to] and opens the resulting copy */
+    fun removeLatestSignature(to: Place, name: String) {
+        val opened = (viewing as? Viewing.Open)?.opened ?: return
+        if (opened.edits.saving || toolProgress == ToolProgress.Running) return
+        if (opened.edits.unsaved) {
+            save(then = { removeLatestSignature(to, name) })
+            return
+        }
+        toolProgress = ToolProgress.Running
+        viewModelScope.launch {
+            try {
+                val written = withContext(NonCancellable) {
+                    val unsigned = documents.removeLatestSignature(opened.document.copy, null)
+                    try {
+                        documents.writeAsCopy(unsigned, to)
+                    } catch (e: IOException) {
+                        unsigned.close()
+                        throw e
+                    }
+                }
+                toolProgress = null
+                if (platform.savesByDownload) {
+                    written.close()
+                    platform.notify(getString(Res.string.tool_wrote, name))
+                } else {
+                    open(to, copy = written)
+                }
+            } catch (e: IOException) {
+                withContext(NonCancellable) { documents.discard(to) }
+                toolProgress = ToolProgress.Failed(e.message)
+            }
+        }
+    }
+
+    /** Exports form field values as FDF or XFDF bytes and passes them to [onReady] to save */
+    fun exportFormData(format: FormDataFormat, onReady: (name: String, mimeType: String, bytes: ByteArray) -> Unit) {
+        val opened = (viewing as? Viewing.Open)?.opened ?: return
+        if (!opened.document.isPdf) return
+        viewModelScope.launch {
+            try {
+                val bytes = opened.document.exportFormData(format)
+                val ext = if (format == FormDataFormat.Fdf) "fdf" else "xfdf"
+                val mime = if (format == FormDataFormat.Fdf) "application/vnd.fdf" else "application/vnd.adobe.xfdf"
+                onReady("${opened.document.name}.$ext", mime, bytes)
+            } catch (e: IOException) {
+                platform.notify(e.message ?: getString(Res.string.cant_edit))
+            }
+        }
+    }
+
+    /** Imports form field values from FDF or XFDF bytes into the open PDF */
+    fun importFormData(bytes: ByteArray) {
+        val opened = (viewing as? Viewing.Open)?.opened ?: return
+        if (!opened.document.isPdf) return
+        viewModelScope.launch {
+            try {
+                val count = opened.document.importFormData(bytes)
+                if (count > 0) {
+                    opened.edits.apply(Changed(null))
+                    platform.notify(getPluralString(Res.plurals.form_data_imported, count, count))
+                } else {
+                    platform.notify(getString(Res.string.form_data_none_imported))
+                }
+            } catch (e: IOException) {
+                platform.notify(e.message ?: getString(Res.string.cant_edit))
+            }
+        }
     }
 
     /** Sends the document on as it's saved, saving its changes first */

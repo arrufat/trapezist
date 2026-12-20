@@ -1,0 +1,295 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 7 GTK Tool Group Headings -->
+    <string name="tool_group_export">Export</string>
+    <string name="tool_group_combine_compare">Combine &amp; Compare</string>
+    <string name="tool_group_page_layout">Page Layout</string>
+    <string name="tool_group_marks_numbering">Marks &amp; Numbering</string>
+    <string name="tool_group_text_recognition">Text Recognition</string>
+    <string name="tool_group_optimize_repair">Optimize &amp; Repair</string>
+    <string name="tool_group_security_signing">Security &amp; Signing</string>
+
+    <!-- Tool Titles, Details & Actions -->
+    <string name="tool_export_title">Export…</string>
+    <string name="tool_export_detail">Save pages as PDF, images, text, HTML, DOCX or ODT</string>
+    <string name="tool_export_action">Export…</string>
+
+    <string name="tool_merge_title">Merge PDFs…</string>
+    <string name="tool_merge_detail">Join several PDFs into one file</string>
+    <string name="tool_merge_action">Merge…</string>
+
+    <string name="tool_split_title">Split PDF…</string>
+    <string name="tool_split_detail">Extract a page range or split into separate files</string>
+    <string name="tool_split_action">Split…</string>
+
+    <string name="tool_compare_title">Compare Files…</string>
+    <string name="tool_compare_detail">Find textual differences between two versions</string>
+    <string name="tool_compare_action">Compare</string>
+
+    <string name="tool_crop_title">Crop Margins…</string>
+    <string name="tool_crop_detail">Trim whitespace or edges from pages</string>
+
+    <string name="tool_nup_title">Pages per Sheet…</string>
+    <string name="tool_nup_detail">Arrange several pages on each sheet</string>
+    <string name="tool_nup_action">Arrange…</string>
+
+    <string name="tool_cut_title">Cut Pages…</string>
+    <string name="tool_cut_detail">Split wide pages in half or into a grid</string>
+    <string name="tool_cut_action">Cut…</string>
+
+    <string name="tool_poster_title">Poster…</string>
+    <string name="tool_poster_detail">Tile pages larger across multiple sheets</string>
+    <string name="tool_poster_action">Make…</string>
+
+    <string name="tool_number_pages_title">Number Pages…</string>
+    <string name="tool_number_pages_detail">Set page labels such as i, ii, iii or prefixes</string>
+    <string name="tool_number_pages_action">Number</string>
+
+    <string name="tool_watermark_title">Add Watermark…</string>
+    <string name="tool_watermark_detail">Stamp text across or behind pages</string>
+    <string name="tool_watermark_action">Add…</string>
+
+    <string name="tool_bates_title">Add Bates Numbers…</string>
+    <string name="tool_bates_detail">Add sequential identifiers to page margins</string>
+    <string name="tool_bates_action">Number…</string>
+
+    <string name="tool_recognize_title">Recognize Text…</string>
+    <string name="tool_recognize_detail">Add an invisible searchable text layer to scanned pages</string>
+    <string name="tool_recognize_action">Recognize</string>
+
+    <string name="tool_remove_ocr_title">Remove Recognized Text</string>
+    <string name="tool_remove_ocr_detail">Strip previously recognized invisible text layers</string>
+    <string name="tool_remove_ocr_action">Remove</string>
+
+    <string name="tool_compress_title">Compress…</string>
+    <string name="tool_flatten_title">Flatten…</string>
+    <string name="tool_repair_title">Repair…</string>
+
+    <string name="tool_protect_title">Protect with Password…</string>
+    <string name="tool_remove_password_title">Remove Password…</string>
+
+    <string name="tool_sign_title">Sign with Certificate…</string>
+    <string name="tool_sign_detail">Digitally sign a copy using a PKCS#12 certificate</string>
+    <string name="tool_sign_action">Sign…</string>
+
+    <!-- Shared Page Scope & Paper Sizes -->
+    <string name="tool_pages_scope">Pages</string>
+    <string name="tool_scope_all">All</string>
+    <string name="tool_scope_current">Current</string>
+    <string name="tool_scope_range">Range</string>
+    <string name="tool_range_label">Pages (e.g. 1-3, 7)</string>
+    <string name="tool_range_invalid">Enter valid pages between 1 and %1$d</string>
+    <string name="tool_paper_same">Same as pages</string>
+    <string name="tool_paper_a4">A4</string>
+    <string name="tool_paper_a3">A3</string>
+    <string name="tool_paper_letter">Letter</string>
+    <string name="tool_paper_legal">Legal</string>
+    <string name="tool_sheet_size">Sheet size</string>
+    <string name="tool_percent">%1$d%%</string>
+    <string name="tool_dpi_value">%1$d dpi</string>
+    <string name="tool_decrease">Decrease</string>
+    <string name="tool_increase">Increase</string>
+
+    <!-- Export Tool -->
+    <string name="export_format_pdf">PDF</string>
+    <string name="export_format_pdf_detail">Pages as laid out now</string>
+    <string name="export_format_pdf_own_detail">Pages as they are, with links, forms and annotations</string>
+    <string name="export_format_png">Images (PNG)</string>
+    <string name="export_format_png_detail">One image per page (ZIP archive for multiple pages)</string>
+    <string name="export_format_svg">Vector Images (SVG)</string>
+    <string name="export_format_svg_detail">Scalable vector per page (ZIP archive for multiple pages)</string>
+    <string name="export_format_cbz">Comic Book (CBZ)</string>
+    <string name="export_format_cbz_detail">Page images in one file, for comic readers</string>
+    <string name="export_format_text">Plain Text</string>
+    <string name="export_format_text_detail">Text without the layout</string>
+    <string name="export_format_html">Web Page (HTML)</string>
+    <string name="export_format_html_detail">Text and layout, for browsers</string>
+    <string name="export_format_docx">Word (DOCX)</string>
+    <string name="export_format_docx_detail">Editable, with an approximate layout</string>
+    <string name="export_format_odt">OpenDocument (ODT)</string>
+    <string name="export_format_odt_detail">Editable, with an approximate layout</string>
+    <string name="export_resolution">Resolution</string>
+    <string name="export_resolution_detail">Dots per inch</string>
+
+    <!-- Merge Tool -->
+    <string name="merge_documents">Documents</string>
+    <string name="merge_order_hint">Merged in the order shown below</string>
+    <string name="merge_add_pdfs">Add PDFs…</string>
+    <string name="merge_need_two">Add at least two PDFs to merge</string>
+    <string name="merge_current_doc">Open document</string>
+    <string name="merge_remove_file">Remove</string>
+
+    <!-- Split Tool -->
+    <string name="split_method">Method</string>
+    <string name="split_range">Page range</string>
+    <string name="split_every_n">Every N pages</string>
+    <string name="split_each_page">Each page</string>
+    <string name="split_pages_per_file">Pages per file</string>
+    <string name="split_multi_note">Creates %1$d separate PDF files</string>
+    <plurals name="split_saved_count">
+        <item quantity="one">Saved %1$d file</item>
+        <item quantity="other">Saved %1$d files</item>
+    </plurals>
+
+    <!-- Compare Tool -->
+    <string name="compare_old_version">Old version</string>
+    <string name="compare_new_version">New version</string>
+    <string name="compare_choose">Choose…</string>
+    <string name="compare_no_file">No file chosen</string>
+    <string name="compare_swap">Swap old and new</string>
+    <string name="compare_hint">Deletions appear on the left, insertions on the right</string>
+    <string name="compare_identical">No textual differences found</string>
+    <string name="compare_summary_inserted">%1$d inserted</string>
+    <string name="compare_summary_deleted">%1$d deleted</string>
+    <string name="compare_summary_replaced">%1$d replaced</string>
+    <string name="compare_summary_pages_added">+%1$d pages</string>
+    <string name="compare_summary_pages_removed">-%1$d pages</string>
+    <string name="compare_kind_insert">Inserted</string>
+    <string name="compare_kind_delete">Deleted</string>
+    <string name="compare_kind_replace">Replaced</string>
+    <string name="compare_save_report">Save Comparison Report…</string>
+    <string name="compare_tap_to_jump">Tap a change to jump to its page</string>
+    <string name="compare_old_password">Old version password (optional)</string>
+    <string name="compare_new_password">New version password (optional)</string>
+
+    <!-- Pages per Sheet (N-up) Tool -->
+    <string name="nup_hint">Each page is scaled to fit, in rows from the top left</string>
+    <string name="nup_per_sheet">Pages per sheet</string>
+    <string name="nup_margins_detail">Around and between the pages</string>
+    <string name="nup_borders">Borders</string>
+    <string name="nup_borders_detail">A thin line around each page</string>
+
+    <!-- Cut Pages Tool -->
+    <string name="cut_hint">Each piece becomes a page of its own. In half cuts wide pages down the middle and tall ones across.</string>
+    <string name="cut_mode">Cut</string>
+    <string name="cut_in_half">In half</string>
+    <string name="cut_grid">Into a grid</string>
+    <string name="cut_columns">Columns</string>
+    <string name="cut_rows">Rows</string>
+    <string name="cut_overlap">Overlap</string>
+    <string name="cut_overlap_detail">Kept on both sides of each cut</string>
+    <string name="cut_rtl_detail">The right piece first, as for right-to-left books</string>
+
+    <!-- Poster Tool -->
+    <string name="poster_hint">Each page is enlarged across multiple sheets to trim and join together</string>
+    <string name="poster_sizing">Size by</string>
+    <string name="poster_by_scale">Scale</string>
+    <string name="poster_by_across">Sheets across</string>
+    <string name="poster_by_down">Sheets down</string>
+    <string name="poster_scale">Scale</string>
+    <string name="poster_margins_detail">Left blank for printer margins</string>
+    <string name="poster_overlap_detail">Printed on neighboring sheets for gluing</string>
+    <string name="poster_marks">Cut marks and labels</string>
+    <string name="poster_marks_detail">Where to trim, and each sheet’s position</string>
+    <string name="poster_readout_scale">%1$d × %2$d sheets (%3$d × %4$d mm)</string>
+    <string name="poster_readout_fit">%1$d%%, %2$d × %3$d sheets (%4$d × %5$d mm)</string>
+
+    <!-- Number Pages Tool -->
+    <string name="numbering_hint">Sets page labels from the chosen page until the next numbering range</string>
+    <string name="numbering_from_page">Start on page</string>
+    <string name="numbering_style">Style</string>
+    <string name="numbering_style_decimal">1, 2, 3</string>
+    <string name="numbering_style_roman_lower">i, ii, iii</string>
+    <string name="numbering_style_roman_upper">I, II, III</string>
+    <string name="numbering_style_letters_lower">a, b, c</string>
+    <string name="numbering_style_letters_upper">A, B, C</string>
+    <string name="numbering_style_none">Prefix only</string>
+    <string name="numbering_prefix">Prefix</string>
+    <string name="numbering_start_at">Start at</string>
+    <string name="numbering_preview">Preview: %1$s</string>
+    <string name="numbering_remove">Remove numbering</string>
+    <string name="numbering_applied">Page numbering updated</string>
+    <string name="numbering_removed">Page numbering removed</string>
+
+    <!-- Watermark & Bates Numbers Tools -->
+    <string name="watermark_text">Text</string>
+    <string name="watermark_default_text">DRAFT</string>
+    <string name="mark_position">Position</string>
+    <string name="mark_pos_diagonal">Diagonal</string>
+    <string name="mark_pos_center">Center</string>
+    <string name="mark_pos_top_left">Top left</string>
+    <string name="mark_pos_top_center">Top center</string>
+    <string name="mark_pos_top_right">Top right</string>
+    <string name="mark_pos_bottom_left">Bottom left</string>
+    <string name="mark_pos_bottom_center">Bottom center</string>
+    <string name="mark_pos_bottom_right">Bottom right</string>
+    <string name="mark_font_size">Font size</string>
+    <string name="mark_opacity">Opacity</string>
+    <string name="mark_color">Color</string>
+    <string name="bates_prefix">Prefix</string>
+    <string name="bates_start">Start number</string>
+    <string name="bates_digits">Digits</string>
+    <string name="bates_digits_detail">Leading zeros to pad the number</string>
+    <string name="bates_preview">Sample: %1$s</string>
+
+    <!-- OCR & Remove Recognized Text Tools -->
+    <string name="ocr_hint">Scanned pages receive an invisible searchable text layer (one undo step)</string>
+    <string name="ocr_language">Language</string>
+    <string name="ocr_no_languages">No Tesseract language data found on this system</string>
+    <string name="ocr_skip_text">Skip pages with text</string>
+    <string name="ocr_skip_text_detail">Leave pages that are already searchable</string>
+    <plurals name="ocr_recognized_pages">
+        <item quantity="one">Recognized text on %1$d page</item>
+        <item quantity="other">Recognized text on %1$d pages</item>
+    </plurals>
+    <string name="ocr_nothing_recognized">No pages needed text recognition</string>
+    <string name="remove_ocr_hint">Removes invisible recognized text layers from selected pages (one undo step)</string>
+    <string name="remove_ocr_none_available">No recognized text layers in this PDF</string>
+    <plurals name="remove_ocr_done">
+        <item quantity="one">Removed recognized text from %1$d page</item>
+        <item quantity="other">Removed recognized text from %1$d pages</item>
+    </plurals>
+    <string name="remove_ocr_none_changed">No recognized text found on the chosen pages</string>
+
+    <!-- Compress Custom & Grayscale -->
+    <string name="compress_custom">Custom</string>
+    <string name="compress_custom_detail">Choose each optimization step</string>
+    <string name="compress_grayscale">Grayscale</string>
+    <string name="compress_grayscale_detail">Convert colors to grayscale</string>
+    <string name="compress_garbage">Garbage collection</string>
+    <string name="compress_garbage_0">Keep every object</string>
+    <string name="compress_garbage_1">Remove unused objects</string>
+    <string name="compress_garbage_2">Remove unused and renumber objects</string>
+    <string name="compress_garbage_3">Also merge duplicate objects</string>
+    <string name="compress_garbage_4">Also merge duplicate streams (slowest)</string>
+    <string name="compress_object_streams">Object streams</string>
+    <string name="compress_object_streams_detail">Pack objects into compressed streams</string>
+    <string name="compress_max_effort">Maximum effort</string>
+    <string name="compress_max_effort_detail">Slower, slightly smaller</string>
+    <string name="compress_clean_content">Clean content streams</string>
+    <string name="compress_clean_content_detail">Rewrite page drawing more compactly</string>
+    <string name="compress_sanitize">Remove invisible content</string>
+    <string name="compress_sanitize_detail">Drop drawing that isn’t seen</string>
+    <string name="compress_subset_fonts">Subset fonts</string>
+    <string name="compress_subset_fonts_detail">Keep only the characters used</string>
+    <string name="compress_downsample">Downsample images</string>
+    <string name="compress_downsample_detail">Reduce images to a target resolution</string>
+    <string name="compress_recompress">Recompress as JPEG</string>
+    <string name="compress_recompress_detail">Lossy compression for color and gray images</string>
+    <string name="compress_quality">JPEG quality</string>
+
+    <!-- Repair Diagnostic Status -->
+    <string name="repair_status_damaged">Structural issues detected</string>
+    <string name="repair_status_damaged_detail">Errors were repaired on open; saving a repaired copy helps other apps open it</string>
+    <string name="repair_status_intact">No structural issues detected</string>
+    <string name="repair_status_intact_detail">The PDF structure appears intact</string>
+
+    <!-- Remove Password Unrestricted -->
+    <string name="remove_password_unrestricted">No permissions password is needed for this PDF</string>
+
+    <!-- Sign with Certificate Tool -->
+    <string name="sign_cert_file">Certificate (.p12 / .pfx)</string>
+    <string name="sign_cert_choose">Choose certificate…</string>
+    <string name="sign_cert_none">No certificate chosen</string>
+    <string name="sign_cert_password">Certificate password</string>
+    <string name="sign_reason">Reason (optional)</string>
+    <string name="sign_location">Location (optional)</string>
+
+    <!-- Form Data Import / Export & Signature Removal -->
+    <string name="form_data_exported">Exported form data</string>
+    <plurals name="form_data_imported">
+        <item quantity="one">Imported %1$d form field</item>
+        <item quantity="other">Imported %1$d form fields</item>
+    </plurals>
+    <string name="form_data_none_imported">No matching form fields were updated</string>
+</resources>

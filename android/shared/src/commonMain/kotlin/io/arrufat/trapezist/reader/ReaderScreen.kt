@@ -113,8 +113,8 @@ fun Reader(
     onPagesChanged: (Position, Tool?) -> Unit,
     /** The last tool run's, shown in the tools sheet */
     toolProgress: ToolProgress? = null,
-    /** Writes a copy with a tool, asking where; null where there are none */
-    onRunTool: ((ToolRun) -> Unit)? = null,
+    /** Runs copy-writing, export, merge, split, compare and signing tools; null where unavailable */
+    toolsHost: ToolsHost? = null,
     onToolsClosed: () -> Unit = {},
     /** Text to look for at once, found in the document from Home */
     searchOnOpen: SearchOnOpen? = null,
@@ -275,7 +275,7 @@ fun Reader(
     val cantReadPicture = stringResource(Res.string.cant_read_picture)
     val pickPicture = rememberPickImage { image -> if (image != null) state.placePicture(image) else state.platform.notify(cantReadPicture) }
     SideEffect {
-        state.canRunTools = onRunTool != null
+        state.canRunTools = toolsHost != null
         state.share = onShare
         state.pickPicture = pickPicture
     }
@@ -284,10 +284,30 @@ fun Reader(
     ReaderDialogs(state, settings, panel, window, sheetPanel = !wide && state.panel, onUpdateSettings) { change ->
         onBookLayout(change, positionOf(list, rows) ?: Position())
     }
-    if (state.tools && onRunTool != null) ToolsSheet(state.opened, toolProgress, onRunTool, onDismiss = {
-        state.tools = false
-        onToolsClosed()
-    })
+    if (state.tools && toolsHost != null) {
+        val readerTools = remember(state, settings.ocrLanguage) {
+            ReaderToolsCallbacks(
+                onCropMargins = { state.cropSheet = true },
+                onJump = { page, y -> state.jump(page, y) },
+                onNumberPages = state::setPageNumbering,
+                onRemoveNumbering = state::removePageNumbering,
+                onRecognizeText = state::recognizeText,
+                onRemoveRecognizedText = state::removeRecognizedText,
+                ocrLanguage = settings.ocrLanguage,
+            )
+        }
+        ToolsSheet(
+            opened = state.opened,
+            currentPage = state.currentPage.value,
+            progress = toolProgress,
+            host = toolsHost,
+            reader = readerTools,
+            onDismiss = {
+                state.tools = false
+                onToolsClosed()
+            },
+        )
+    }
 }
 
 /** The bars over the pages, and what floats with them: the note sheet, the back pill */
@@ -728,7 +748,7 @@ private fun menuActions(state: ReaderState, onOpen: () -> Unit, onSaveCopy: () -
         organize = state.organize,
         crop = if (pdf) ({ state.cropSheet = true }) else null,
         print = rememberPrint()?.let { print -> { print(document) } },
-        tools = if (pdf && state.canRunTools) ({ state.tools = true }) else null,
+        tools = if (state.canRunTools) ({ state.tools = true }) else null,
         properties = { state.properties = true },
     )
 }
