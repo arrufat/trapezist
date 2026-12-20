@@ -339,14 +339,8 @@ enum class ExportFormat(val extension: String, val mimeType: String, val drawn: 
     Odt("odt", "application/vnd.oasis.opendocument.text", false, false),
 }
 
-/**
- * [pages] of a document [pageCount] pages long, each exported alone by [export], as one zip
- * whose entries are named [name] and the page's number, padded to the widest
- */
-inline fun ExportFormat.pagesZip(name: String, pageCount: Int, pages: IntArray, export: (page: Int) -> ByteArray): ByteArray {
-    val digits = maxOf(1, pageCount.toString().length)
-    return Zip.write(pages.map { p -> "$name-${(p + 1).toString().padStart(digits, '0')}.$extension" to export(p) })
-}
+/** Whether [pages] pages export as a zip of an image per page, as the core writes them */
+fun ExportFormat.zipped(pages: Int) = perPage && pages > 1
 
 /** How to split a PDF into output files */
 sealed interface SplitMode {

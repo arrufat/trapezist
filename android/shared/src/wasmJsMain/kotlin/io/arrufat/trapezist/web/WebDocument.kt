@@ -30,7 +30,7 @@ import io.arrufat.trapezist.core.Size
 import io.arrufat.trapezist.core.TextBlock
 import io.arrufat.trapezist.core.TextWrap
 import io.arrufat.trapezist.core.channels
-import io.arrufat.trapezist.core.pagesZip
+import io.arrufat.trapezist.core.zipped
 import kotlinx.io.IOException
 import org.khronos.webgl.Float32Array
 import org.khronos.webgl.Int32Array
@@ -451,15 +451,10 @@ internal class WebDocument private constructor(
     }
 
     override suspend fun export(format: ExportFormat, pages: IntArray?, dpi: Int): Copy {
-        val chosen = pages?.takeIf { it.isNotEmpty() } ?: IntArray(pageCount) { it }
-        if (format.perPage && chosen.size > 1) {
-            val zip = format.pagesZip(name, pageCount, chosen) { p ->
-                byteArrayOf(js.invoke("exportMemory", format.ordinal.toJsNumber(), ints(intArrayOf(p)), dpi.toJsNumber()) as Uint8Array)
-            }
-            return MemoryCopy(bytes(zip), "$name.zip", name)
-        }
-        val out = checkNotNull(js.invoke("exportMemory", format.ordinal.toJsNumber(), ints(chosen), dpi.toJsNumber()))
-        return MemoryCopy(out, "$name.${format.extension}", name)
+        val chosen = pages?.takeIf { it.isNotEmpty() }
+        val out = checkNotNull(js.invoke("exportMemory", format.ordinal.toJsNumber(), chosen?.let(::ints), dpi.toJsNumber(), name.toJsString()))
+        val extension = if (format.zipped(chosen?.size ?: pageCount)) "zip" else format.extension
+        return MemoryCopy(out, "$name.$extension", name)
     }
 
     override suspend fun hasRedactions(): Boolean = (js.invoke("hasRedactions") as JsBoolean).toBoolean()

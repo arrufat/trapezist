@@ -1060,9 +1060,9 @@ pub const Export = struct {
     }
 };
 
-/// Export `pages` of `doc` to bytes from malloc (`out` for `std.c.free`). For per-page
-/// formats (PNG, SVG), `pages` must hold one page.
-pub fn exportDocToMemory(fz: *Context, doc: *mc.fz_document, pages: []const usize, to: Files.Conversion, out: *[]u8) mupdf.Error!void {
+/// Export `pages` of `doc` to bytes from malloc (`out` for `std.c.free`). Per-page formats
+/// (PNG, SVG) over several pages are a zip, as `exportImages`
+pub fn exportDocToMemory(fz: *Context, doc: *mc.fz_document, pages: []const usize, to: Files.Conversion, stem: []const u8, out: *[]u8) mupdf.Error!void {
     if (pages.len == 0) return mupdf.fail(fz, "No pages to export");
     if (to.format == .pdf) if (mc.pdf_specifics(fz, doc)) |pdf| {
         const idx = std.heap.c_allocator.alloc(c_int, pages.len) catch return mupdf.fail(fz, "Out of memory");
@@ -1070,35 +1070,14 @@ pub fn exportDocToMemory(fz: *Context, doc: *mc.fz_document, pages: []const usiz
         for (pages, idx) |p, *dst| dst.* = @intCast(p);
         return extractPagesToMemory(fz, pdf, idx, out);
     };
-
-    if (to.format == .png) {
-        if (pages.len != 1) return mupdf.fail(fz, "PNG memory export takes one page");
-        const p = try mupdf.call(fz, .fz_load_page, .{ doc, @as(c_int, @intCast(pages[0])) }) orelse return mupdf.fail(fz, "No such page");
-        defer mc.fz_drop_page(fz, p);
-        const dpi_f: f32 = if (to.dpi > 0) @floatFromInt(to.dpi) else 150;
-        const s = dpi_f / 72.0;
-        const pix = try mupdf.call(fz, .fz_new_pixmap_from_page, .{ p, mc.fz_scale(s, s), mc.fz_device_rgb(fz), @as(c_int, 0) }) orelse return mupdf.fail(fz, "Out of memory");
-        defer mc.fz_drop_pixmap(fz, pix);
-        const dpi_i: c_int = @intFromFloat(dpi_f);
-        mc.fz_set_pixmap_resolution(fz, pix, dpi_i, dpi_i);
-        const buf = try mupdf.call(fz, .fz_new_buffer_from_pixmap_as_png, .{ pix, mc.fz_default_color_params }) orelse return mupdf.fail(fz, "Out of memory");
-        defer mc.fz_drop_buffer(fz, buf);
-        out.* = extractBuffer(fz, buf);
-        return;
-    }
+    if (to.format.perPage()) return exportImages(fz, doc, pages, to, stem, .{ .bytes = out });
 
     const buf = try mupdf.call(fz, .fz_new_buffer, .{@as(usize, 64 * 1024)}) orelse return mupdf.fail(fz, "Out of memory");
     defer mc.fz_drop_buffer(fz, buf);
     const output = try mupdf.call(fz, .fz_new_output_with_buffer, .{buf}) orelse return mupdf.fail(fz, "Out of memory");
     // Ownership of `output` transfers to the writer immediately upon calling *_with_output
     var options_buf: [32]u8 = undefined;
-    const writer = if (to.format == .svg) blk: {
-        if (pages.len != 1) {
-            mc.fz_drop_output(fz, output);
-            return mupdf.fail(fz, "SVG memory export takes one page");
-        }
-        break :blk try mupdf.call(fz, .fz_new_svg_writer_with_output, .{ output, "" });
-    } else try mupdf.call(fz, .fz_new_document_writer_with_output, .{ output, to.writer(), to.options(&options_buf).ptr });
+    const writer = try mupdf.call(fz, .fz_new_document_writer_with_output, .{ output, to.writer(), to.options(&options_buf).ptr });
     defer mc.fz_drop_document_writer(fz, writer);
 
     for (pages) |index| {
@@ -1110,4 +1089,69 @@ pub fn exportDocToMemory(fz: *Context, doc: *mc.fz_document, pages: []const usiz
     }
     try mupdf.call(fz, .fz_close_document_writer, .{writer});
     out.* = extractBuffer(fz, buf);
+}
+
+/// Per-page formats (PNG, SVG) to `dest`: one page as its image, several as a zip of an
+/// image per page, named after `stem` as `Files.Format.pageName` names them, each page
+/// drawn and written before the next
+pub fn exportImages(fz: *Context, doc: *mc.fz_document, pages: []const usize, to: Files.Conversion, stem: []const u8, dest: Dest) mupdf.Error!void {
+    if (pages.len == 0) return mupdf.fail(fz, "No pages to export");
+    const buf: ?*mc.fz_buffer = switch (dest) {
+        .path => null,
+        .bytes => try mupdf.call(fz, .fz_new_buffer, .{@as(usize, 64 * 1024)}) orelse return mupdf.fail(fz, "Out of memory"),
+    };
+    defer if (buf) |b| mc.fz_drop_buffer(fz, b);
+    const output = switch (dest) {
+        .path => |path| try mupdf.call(fz, .fz_new_output_with_path, .{ path, @as(c_int, 0) }),
+        .bytes => try mupdf.call(fz, .fz_new_output_with_buffer, .{buf.?}),
+    } orelse return mupdf.fail(fz, "Out of memory");
+
+    if (pages.len == 1) {
+        defer mc.fz_drop_output(fz, output);
+        const image = try pageImage(fz, doc, pages[0], to);
+        defer mc.fz_drop_buffer(fz, image);
+        try mupdf.call(fz, .fz_write_buffer, .{ output, image });
+        try mupdf.call(fz, .fz_close_output, .{output});
+    } else {
+        // Takes `output`, even on failure
+        const zip = try mupdf.call(fz, .fz_new_zip_writer_with_output, .{output});
+        defer mc.fz_drop_zip_writer(fz, zip);
+        const page_count: usize = @intCast(try mupdf.call(fz, .fz_count_pages, .{doc}));
+        for (pages) |index| {
+            const image = try pageImage(fz, doc, index, to);
+            defer mc.fz_drop_buffer(fz, image);
+            var name_buf: [1024]u8 = undefined;
+            const name = to.format.pageName(&name_buf, stem, page_count, index) catch return mupdf.fail(fz, "Name too long");
+            // MuPDF (1.28) stores every entry as it is: SVG asks for deflate for when it can
+            try mupdf.call(fz, .fz_write_zip_entry, .{ zip, name.ptr, image, @as(c_int, @intFromBool(to.format == .svg)) });
+        }
+        try mupdf.call(fz, .fz_close_zip_writer, .{zip});
+    }
+    if (buf) |b| dest.bytes.* = extractBuffer(fz, b);
+}
+
+/// Page `index` as a PNG drawn at `to.dpi`, or as an SVG, in a buffer to drop
+fn pageImage(fz: *Context, doc: *mc.fz_document, index: usize, to: Files.Conversion) mupdf.Error!*mc.fz_buffer {
+    const p = try mupdf.call(fz, .fz_load_page, .{ doc, @as(c_int, @intCast(index)) }) orelse return mupdf.fail(fz, "No such page");
+    defer mc.fz_drop_page(fz, p);
+    if (to.format == .png) {
+        const dpi_f: f32 = if (to.dpi > 0) @floatFromInt(to.dpi) else 150;
+        const s = dpi_f / 72.0;
+        const pix = try mupdf.call(fz, .fz_new_pixmap_from_page, .{ p, mc.fz_scale(s, s), mc.fz_device_rgb(fz), @as(c_int, 0) }) orelse return mupdf.fail(fz, "Out of memory");
+        defer mc.fz_drop_pixmap(fz, pix);
+        const dpi_i: c_int = @intFromFloat(dpi_f);
+        mc.fz_set_pixmap_resolution(fz, pix, dpi_i, dpi_i);
+        return try mupdf.call(fz, .fz_new_buffer_from_pixmap_as_png, .{ pix, mc.fz_default_color_params }) orelse mupdf.fail(fz, "Out of memory");
+    }
+    const buf = try mupdf.call(fz, .fz_new_buffer, .{@as(usize, 64 * 1024)}) orelse return mupdf.fail(fz, "Out of memory");
+    errdefer mc.fz_drop_buffer(fz, buf);
+    const output = try mupdf.call(fz, .fz_new_output_with_buffer, .{buf}) orelse return mupdf.fail(fz, "Out of memory");
+    // Takes `output`, even on failure
+    const writer = try mupdf.call(fz, .fz_new_svg_writer_with_output, .{ output, "" });
+    defer mc.fz_drop_document_writer(fz, writer);
+    const dev = try mupdf.call(fz, .fz_begin_page, .{ writer, try mupdf.call(fz, .fz_bound_page, .{p}) });
+    try mupdf.call(fz, .fz_run_page, .{ p, dev, mc.fz_identity, null });
+    try mupdf.call(fz, .fz_end_page, .{writer});
+    try mupdf.call(fz, .fz_close_document_writer, .{writer});
+    return buf;
 }

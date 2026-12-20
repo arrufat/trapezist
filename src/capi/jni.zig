@@ -1663,21 +1663,15 @@ const Native = struct {
         return count;
     }
 
-    pub fn exportFile(env: Env, _: Class, doc: c.jlong, format: c.jint, pages: c.jintArray, dpi: c.jint, dst: String) callconv(.c) void {
+    /// Several pages of a per-page format are a zip of images named after `name`
+    pub fn exportFile(env: Env, _: Class, doc: c.jlong, format: c.jint, pages: c.jintArray, dpi: c.jint, name: String, dst: String) callconv(.c) void {
+        const n = utf8(env, name) orelse return;
+        defer free(n);
         const d = utf8(env, dst) orelse return;
         defer free(d);
         const list = Elements(c.jint).get(env, pages) orelse return;
         defer list.release(env);
-        _ = edited(env, capi.tpz_export(handle(Document, doc), format, list.ptr(), list.len(), dpi, d.ptr), doc, "Can't export document");
-    }
-
-    pub fn exportMemory(env: Env, _: Class, doc: c.jlong, format: c.jint, pages: c.jintArray, dpi: c.jint) callconv(.c) c.jbyteArray {
-        const list = Elements(c.jint).get(env, pages) orelse return null;
-        defer list.release(env);
-        var data: ?[*]u8 = null;
-        var len: usize = 0;
-        if (!edited(env, capi.tpz_export_memory(handle(Document, doc), format, list.ptr(), list.len(), dpi, &data, &len), doc, "Can't export document")) return null;
-        return byteArrayOut(env, data, len);
+        _ = edited(env, capi.tpz_export(handle(Document, doc), format, list.ptr(), list.len(), dpi, n.ptr, d.ptr), doc, "Can't export document");
     }
 
     /// A tpz_comparison for freeComparison, kept to write a report from

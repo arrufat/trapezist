@@ -351,8 +351,16 @@ pub const Format = enum {
     /// Images in `folder`, named after `stem` and the page number, zero-padded to sort
     /// among `page_count`: a printf format MuPDF fills in
     pub fn pagePath(f: Format, buf: []u8, folder: []const u8, stem: []const u8, page_count: usize) ![:0]u8 {
-        const digits = std.math.log10_int(@max(page_count, 1)) + 1;
-        return std.fmt.bufPrintSentinel(buf, "{s}/{s}-%0{d}d.{s}", .{ folder, stem, digits, f.extension() }, 0);
+        return std.fmt.bufPrintSentinel(buf, "{s}/{s}-%0{d}d.{s}", .{ folder, stem, pageDigits(page_count), f.extension() }, 0);
+    }
+
+    /// Image of the 0-based `page`, named as `pagePath` names it
+    pub fn pageName(f: Format, buf: []u8, stem: []const u8, page_count: usize, page: usize) ![:0]u8 {
+        return std.fmt.bufPrintSentinel(buf, "{s}-{d:0>[3]}.{s}", .{ stem, page + 1, f.extension(), pageDigits(page_count) }, 0);
+    }
+
+    fn pageDigits(page_count: usize) usize {
+        return std.math.log10_int(@max(page_count, 1)) + 1;
     }
 };
 

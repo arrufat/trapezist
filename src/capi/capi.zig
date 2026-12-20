@@ -2491,29 +2491,35 @@ fn exportFormat(format: i32) ?Document.Files.Format {
     };
 }
 
-pub export fn tpz_export(doc: *Document, format: i32, pages: ?[*]const i32, count: i32, dpi: i32, dst: ?[*:0]const u8) Status {
+/// `name` is the stem of the images' names when several pages of a per-page format go in a
+/// zip; null takes `dst`'s
+pub export fn tpz_export(doc: *Document, format: i32, pages: ?[*]const i32, count: i32, dpi: i32, name: ?[*:0]const u8, dst: ?[*:0]const u8) Status {
     const fmt = exportFormat(format) orelse return .invalid_argument;
     const d = std.mem.span(dst orelse return .invalid_argument);
     const list = allOrGivenPages(doc, pages, count) catch |e| return status(e);
     defer allocator.free(list);
     if (list.len == 0) return .invalid_argument;
-    const res: u16 = if (dpi > 0) @intCast(std.math.clamp(dpi, 36, 1200)) else 150;
-    doc.exportToFile(list, d, .{ .format = fmt, .dpi = res }) catch |e| return failed(e, .save_failed);
+    const stem = if (name) |n| std.mem.span(n) else std.Io.Dir.path.stem(d);
+    doc.exportToFile(list, d, .{ .format = fmt, .dpi = exportDpi(dpi) }, stem) catch |e| return failed(e, .save_failed);
     return .ok;
 }
 
-pub export fn tpz_export_memory(doc: *Document, format: i32, pages: ?[*]const i32, count: i32, dpi: i32, out: *?[*]u8, out_len: *usize) Status {
+/// As `tpz_export`; null `name` names images "page"
+pub export fn tpz_export_memory(doc: *Document, format: i32, pages: ?[*]const i32, count: i32, dpi: i32, name: ?[*:0]const u8, out: *?[*]u8, out_len: *usize) Status {
     out.* = null;
     out_len.* = 0;
     const fmt = exportFormat(format) orelse return .invalid_argument;
     const list = allOrGivenPages(doc, pages, count) catch |e| return status(e);
     defer allocator.free(list);
     if (list.len == 0) return .invalid_argument;
-    if (fmt.perPage() and list.len != 1) return .invalid_argument;
-    const res: u16 = if (dpi > 0) @intCast(std.math.clamp(dpi, 36, 1200)) else 150;
-    const bytes = doc.exportToMemory(list, .{ .format = fmt, .dpi = res }) catch |e| return failed(e, .save_failed);
+    const stem = if (name) |n| std.mem.span(n) else "page";
+    const bytes = doc.exportToMemory(list, .{ .format = fmt, .dpi = exportDpi(dpi) }, stem) catch |e| return failed(e, .save_failed);
     setBytesOut(bytes, out, out_len);
     return .ok;
+}
+
+fn exportDpi(dpi: i32) u16 {
+    return if (dpi > 0) @intCast(std.math.clamp(dpi, 36, 1200)) else 150;
 }
 
 pub const CompareChange = extern struct {
@@ -2758,6 +2764,58 @@ pub export fn tpz_comparison_free(cmp: ?*Comparison) void {
     c.analysis.deinit();
     for (c.sides) |s| s.deinit();
     allocator.destroy(c);
+}
+
+test "C API exports several pages of PNG and SVG as a zip of an image per page" {
+    const tests = @import("core").testing;
+    const tio = std.testing.io;
+    const alloc = std.testing.allocator;
+    const src_path = tests.tmpPath("trapezist_capi_zip_src.pdf");
+    const zip_path = tests.tmpPath("trapezist_capi_zip.zip");
+    const one_path = tests.tmpPath("trapezist_capi_zip_one.png");
+    try tests.writeBlankPdf(tio, src_path, 12);
+    defer std.Io.Dir.deleteFileAbsolute(tio, src_path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(tio, zip_path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(tio, one_path) catch {};
+
+    var doc: ?*Document = null;
+    try std.testing.expectEqual(Status.ok, tpz_open(src_path.ptr, null, &doc, null, 0));
+    defer tpz_close(doc);
+    const d = doc.?;
+
+    const pages = [_]i32{ 0, 10 };
+    const formats = [_]struct { i32, []const u8, []const u8 }{
+        .{ 1, "png", "\x89PNG\r\n\x1a\n" },
+        .{ 2, "svg", "<svg" },
+    };
+    for (formats) |f| {
+        const format, const ext, const magic = f;
+        try std.testing.expectEqual(Status.ok, tpz_export(d, format, &pages, pages.len, 72, "doc", zip_path.ptr));
+        const entries = try tests.readZip(alloc, zip_path);
+        defer tests.freeZip(alloc, entries);
+        try std.testing.expectEqual(@as(usize, 2), entries.len);
+        for (entries, [_][]const u8{ "01", "11" }) |e, number| {
+            var name_buf: [32]u8 = undefined;
+            try std.testing.expectEqualStrings(try std.fmt.bufPrint(&name_buf, "doc-{s}.{s}", .{ number, ext }), e[0]);
+            try std.testing.expect(std.mem.find(u8, e[1], magic) != null);
+        }
+
+        // The same archive in memory
+        var mem: ?[*]u8 = null;
+        var mem_len: usize = 0;
+        try std.testing.expectEqual(Status.ok, tpz_export_memory(d, format, &pages, pages.len, 72, "doc", &mem, &mem_len));
+        defer tpz_free(mem);
+        const file = try std.Io.Dir.cwd().readFileAlloc(tio, zip_path, alloc, .limited(16 << 20));
+        defer alloc.free(file);
+        try std.testing.expectEqualSlices(u8, file, mem.?[0..mem_len]);
+    }
+
+    // One page is its image alone
+    const p0 = [_]i32{3};
+    try std.testing.expectEqual(Status.ok, tpz_export(d, 1, &p0, 1, 72, null, one_path.ptr));
+    const png = try std.Io.Dir.cwd().readFileAlloc(tio, one_path, alloc, .limited(16 << 20));
+    defer alloc.free(png);
+    try std.testing.expectEqualSlices(u8, "\x89PNG\r\n\x1a\n", png[0..8]);
 }
 
 test "C API opens, measures, renders and saves a PDF" {
@@ -3889,7 +3947,7 @@ test "C API capabilities, metadata dates, blank page, numbering, polygon, caret,
     const blank_p = [_]i32{2};
     var empty_txt: ?[*]u8 = null;
     var empty_len: usize = 99;
-    try std.testing.expectEqual(Status.ok, tpz_export_memory(d, 4, &blank_p, 1, 72, &empty_txt, &empty_len));
+    try std.testing.expectEqual(Status.ok, tpz_export_memory(d, 4, &blank_p, 1, 72, null, &empty_txt, &empty_len));
     try std.testing.expectEqual(@as(usize, 0), empty_len);
     try std.testing.expect(empty_txt == null);
     tpz_free(empty_txt);
@@ -4241,23 +4299,23 @@ test "C API rewrite_ex, merge, split, export, compare, text edit" {
     defer tpz_close(doc);
     const d = doc.?;
 
-    try std.testing.expectEqual(Status.ok, tpz_export(d, 4, null, 0, 150, txt_path.ptr));
+    try std.testing.expectEqual(Status.ok, tpz_export(d, 4, null, 0, 150, null, txt_path.ptr));
     var exp_txt: ?[*]u8 = null;
     var exp_txt_len: usize = 0;
-    try std.testing.expectEqual(Status.ok, tpz_export_memory(d, 4, null, 0, 150, &exp_txt, &exp_txt_len));
+    try std.testing.expectEqual(Status.ok, tpz_export_memory(d, 4, null, 0, 150, null, &exp_txt, &exp_txt_len));
     defer tpz_free(exp_txt);
     try std.testing.expect(std.mem.find(u8, exp_txt.?[0..exp_txt_len], "original") != null);
 
     const p0 = [_]i32{0};
     var exp_png: ?[*]u8 = null;
     var exp_png_len: usize = 0;
-    try std.testing.expectEqual(Status.ok, tpz_export_memory(d, 1, &p0, 1, 72, &exp_png, &exp_png_len));
+    try std.testing.expectEqual(Status.ok, tpz_export_memory(d, 1, &p0, 1, 72, null, &exp_png, &exp_png_len));
     defer tpz_free(exp_png);
     try std.testing.expectEqualSlices(u8, "\x89PNG\r\n\x1a\n", exp_png.?[0..8]);
 
     var exp_svg: ?[*]u8 = null;
     var exp_svg_len: usize = 0;
-    try std.testing.expectEqual(Status.ok, tpz_export_memory(d, 2, &p0, 1, 72, &exp_svg, &exp_svg_len));
+    try std.testing.expectEqual(Status.ok, tpz_export_memory(d, 2, &p0, 1, 72, null, &exp_svg, &exp_svg_len));
     defer tpz_free(exp_svg);
     try std.testing.expect(std.mem.find(u8, exp_svg.?[0..exp_svg_len], "<svg") != null);
 

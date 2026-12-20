@@ -4129,19 +4129,21 @@ pub fn exportAbandon(self: *Document, ex: Export) void {
     ex.abandon(self.allocator, mupdf.context(self.root_ctx));
 }
 
-/// Export `pages` of this open document to bytes from malloc (for `std.c.free`). For
-/// per-page formats (PNG, SVG), `pages` must hold one page.
-pub fn exportToMemory(self: *Document, pages: []const usize, to: Files.Conversion) ![]u8 {
+/// Export `pages` of this open document to bytes from malloc (for `std.c.free`). Per-page
+/// formats (PNG, SVG) over several pages are a zip of an image per page named after `stem`
+pub fn exportToMemory(self: *Document, pages: []const usize, to: Files.Conversion, stem: []const u8) ![]u8 {
     self.doc.lock(self.io);
     defer self.doc.unlock(self.io);
     var out: []u8 = &.{};
-    Write.exportDocToMemory(mupdf.context(self.root_ctx), self.doc.fz, pages, to, &out) catch return self.fail(error.ExportFailed);
+    Write.exportDocToMemory(mupdf.context(self.root_ctx), self.doc.fz, pages, to, stem, &out) catch return self.fail(error.ExportFailed);
     return out;
 }
 
 /// Export `pages` of this open document to `dest_path_z` (written beside it then committed
-/// for single-file formats)
-pub fn exportToFile(self: *Document, pages: []const usize, dest_path_z: [:0]const u8, to: Files.Conversion) !void {
+/// for single-file formats). Per-page formats (PNG, SVG) are a file per page where `%d` in
+/// the path is the page number; else one page is its image, several a zip of an image per
+/// page named after `stem`
+pub fn exportToFile(self: *Document, pages: []const usize, dest_path_z: [:0]const u8, to: Files.Conversion, stem: []const u8) !void {
     if (to.format == .pdf and self.isPdf()) {
         return self.extractPages(pages, dest_path_z);
     }
@@ -4154,10 +4156,16 @@ pub fn exportToFile(self: *Document, pages: []const usize, dest_path_z: [:0]cons
     }
     var beside: Files.Beside = try .init(self.io, dest_path_z);
     errdefer beside.abandon(self.io);
-    const ex = try self.exportBegin(beside.path(), to);
-    errdefer self.exportAbandon(ex);
-    for (pages) |p| try self.exportPage(ex, p);
-    try self.exportEnd(ex);
+    if (to.format.perPage()) {
+        self.doc.lock(self.io);
+        defer self.doc.unlock(self.io);
+        Write.exportImages(mupdf.context(self.root_ctx), self.doc.fz, pages, to, stem, .{ .path = beside.path() }) catch return self.fail(error.ExportFailed);
+    } else {
+        const ex = try self.exportBegin(beside.path(), to);
+        errdefer self.exportAbandon(ex);
+        for (pages) |p| try self.exportPage(ex, p);
+        try self.exportEnd(ex);
+    }
     beside.commit(self.io, dest_path_z) catch return error.ExportFailed;
 }
 

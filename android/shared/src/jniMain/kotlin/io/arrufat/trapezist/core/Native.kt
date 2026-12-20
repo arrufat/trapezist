@@ -330,9 +330,8 @@ internal object Native {
 
     @JvmStatic external fun filePageCount(src: String, password: String?): Int
 
-    @JvmStatic external fun exportFile(doc: Long, format: Int, pages: IntArray?, dpi: Int, dst: String)
-
-    @JvmStatic external fun exportMemory(doc: Long, format: Int, pages: IntArray?, dpi: Int): ByteArray
+    /** Several pages of a per-page format are a zip of images named after [name] */
+    @JvmStatic external fun exportFile(doc: Long, format: Int, pages: IntArray?, dpi: Int, name: String, dst: String)
 
     /** A comparison for [freeComparison], kept to write a report from */
     @JvmStatic external fun compareAnalyze(oldPath: String, oldPassword: String?, newPath: String, newPassword: String?): Long

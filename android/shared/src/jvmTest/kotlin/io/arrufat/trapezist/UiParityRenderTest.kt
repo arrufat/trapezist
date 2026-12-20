@@ -56,7 +56,6 @@ import io.arrufat.trapezist.core.Size
 import io.arrufat.trapezist.core.SplitMode
 import io.arrufat.trapezist.core.TextBlock
 import io.arrufat.trapezist.core.TextWrap
-import io.arrufat.trapezist.core.Zip
 import io.arrufat.trapezist.data.JsonStore
 import io.arrufat.trapezist.data.Position
 import io.arrufat.trapezist.data.RecentList
@@ -70,11 +69,8 @@ import io.arrufat.trapezist.reader.Tool
 import io.arrufat.trapezist.reader.ToolsHost
 import io.arrufat.trapezist.reader.ToolsSheet
 import io.arrufat.trapezist.reader.optionsKindFor
-import java.io.ByteArrayInputStream
 import java.io.File
-import java.util.zip.ZipInputStream
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -89,30 +85,6 @@ import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 
 class UiParityRenderTest {
-
-    @Test
-    fun zipWriterRoundTripsThroughStandardJvmZipInputStream() {
-        val entries = listOf(
-            "page-01.png" to ByteArray(64) { (it * 7).toByte() },
-            "sub/résumé.txt" to "Trapezist UTF-8 entry ✓".encodeToByteArray(),
-            "empty.bin" to ByteArray(0),
-        )
-        val zipBytes = Zip.write(entries)
-
-        val decoded = mutableListOf<Pair<String, ByteArray>>()
-        ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
-            while (true) {
-                val entry = zis.nextEntry ?: break
-                decoded += entry.name to zis.readBytes()
-                zis.closeEntry()
-            }
-        }
-        assertEquals(entries.size, decoded.size)
-        for (i in entries.indices) {
-            assertEquals(entries[i].first, decoded[i].first)
-            assertContentEquals(entries[i].second, decoded[i].second)
-        }
-    }
 
     @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Test

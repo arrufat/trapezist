@@ -875,10 +875,13 @@ enum {
     TPZ_EXPORT_ODT = 7,
 };
 
+/* Per-page formats (PNG, SVG): a dst naming pages with %d is a file per page; else one page is
+ * its image and several a zip of an image per page, named after name (NULL: dst's stem, or
+ * "page" in memory), a dash and the page number */
 tpz_status tpz_export(tpz_document *doc, int32_t format, const int32_t *pages, int32_t count,
-                      int32_t dpi, const char *dst);
+                      int32_t dpi, const char *name, const char *dst);
 tpz_status tpz_export_memory(tpz_document *doc, int32_t format, const int32_t *pages, int32_t count,
-                             int32_t dpi, uint8_t **out, size_t *out_len);
+                             int32_t dpi, const char *name, uint8_t **out, size_t *out_len);
 
 /* Compare */
 enum {

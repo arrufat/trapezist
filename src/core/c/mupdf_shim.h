@@ -176,6 +176,12 @@ extern "C" {
     GET(fz_document_writer *, fz_new_document_writer, (fz_context *fz, const char *path, const char *format, const char *options), (fz, path, format, options)) \
     GET(fz_document_writer *, fz_new_document_writer_with_output, (fz_context *fz, fz_output *output, const char *format, const char *options), (fz, output, format, options)) \
     GET(fz_document_writer *, fz_new_svg_writer_with_output, (fz_context *fz, fz_output *output, const char *options), (fz, output, options)) \
+    GET(fz_zip_writer *, fz_new_zip_writer_with_output, (fz_context *fz, fz_output *output), (fz, output)) \
+    DO(fz_write_zip_entry, (fz_context *fz, fz_zip_writer *zip, const char *name, fz_buffer *buf, int compress), (fz, zip, name, buf, compress)) \
+    DO(fz_close_zip_writer, (fz_context *fz, fz_zip_writer *zip), (fz, zip)) \
+    GET(fz_output *, fz_new_output_with_path, (fz_context *fz, const char *filename, int append), (fz, filename, append)) \
+    GET(int, fz_count_archive_entries, (fz_context *fz, fz_archive *arch), (fz, arch)) \
+    GET(const char *, fz_list_archive_entry, (fz_context *fz, fz_archive *arch, int idx), (fz, arch, idx)) \
     GET(fz_device *, fz_begin_page, (fz_context *fz, fz_document_writer *wri, fz_rect mediabox), (fz, wri, mediabox)) \
     DO(pdf_layer_config_ui_info, (fz_context *fz, pdf_document *doc, int ui, pdf_layer_config_ui *info), (fz, doc, ui, info)) \
     DO(pdf_toggle_layer_config_ui, (fz_context *fz, pdf_document *doc, int ui), (fz, doc, ui)) \

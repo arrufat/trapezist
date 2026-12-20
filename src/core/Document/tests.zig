@@ -416,6 +416,39 @@ pub fn writeEpub(io: std.Io, path: []const u8, meta: []const u8, body: []const u
 /// Name and bytes
 pub const ZipEntry = struct { []const u8, []const u8 };
 
+/// The entries of the zip at `path` as MuPDF reads them, in order; free with `freeZip`
+pub fn readZip(allocator: std.mem.Allocator, path: [:0]const u8) ![]ZipEntry {
+    const ctx = Document.Files.newContext(std.testing.io) orelse return error.NoContext;
+    defer ctx.deinit();
+    const fz = mupdf.context(ctx);
+    const zip = try mupdf.call(fz, .fz_open_archive, .{path.ptr});
+    defer mc.fz_drop_archive(fz, zip);
+    const n: usize = @intCast(try mupdf.call(fz, .fz_count_archive_entries, .{zip}));
+    var entries: std.ArrayList(ZipEntry) = .empty;
+    defer entries.deinit(allocator);
+    errdefer for (entries.items) |e| {
+        allocator.free(e[0]);
+        allocator.free(e[1]);
+    };
+    for (0..n) |i| {
+        const name = try mupdf.call(fz, .fz_list_archive_entry, .{ zip, @as(c_int, @intCast(i)) });
+        const owned = try allocator.dupe(u8, std.mem.span(name));
+        errdefer allocator.free(owned);
+        const data = try @import("archive.zig").read(allocator, fz, zip, name) orelse return error.NoEntry;
+        errdefer allocator.free(data);
+        try entries.append(allocator, .{ owned, data });
+    }
+    return entries.toOwnedSlice(allocator);
+}
+
+pub fn freeZip(allocator: std.mem.Allocator, entries: []const ZipEntry) void {
+    for (entries) |e| {
+        allocator.free(e[0]);
+        allocator.free(e[1]);
+    }
+    allocator.free(entries);
+}
+
 /// A zip of `entries`, stored uncompressed
 pub fn writeZip(io: std.Io, path: []const u8, entries: []const ZipEntry) !void {
     var out: [16384]u8 = undefined;

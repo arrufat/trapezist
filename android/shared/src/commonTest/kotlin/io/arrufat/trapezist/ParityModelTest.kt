@@ -5,7 +5,6 @@ import io.arrufat.trapezist.core.FieldKind
 import io.arrufat.trapezist.core.NumberStyle
 import io.arrufat.trapezist.core.PosterOptions
 import io.arrufat.trapezist.core.SearchOptions
-import io.arrufat.trapezist.core.Zip
 import io.arrufat.trapezist.data.AnnotColors
 import io.arrufat.trapezist.data.BookFont
 import io.arrufat.trapezist.data.CoverSize
@@ -33,7 +32,6 @@ import io.arrufat.trapezist.reader.tools.computePosterLayout
 import io.arrufat.trapezist.reader.tools.formatBatesSample
 import io.arrufat.trapezist.reader.tools.formatPageNumberSample
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -338,41 +336,5 @@ class ParityModelTest {
 
         assertEquals("1970-01-01", epochSecondsToIsoDate(0L))
         assertEquals("2024-02-29", epochSecondsToIsoDate(1709164800L))
-    }
-
-    // --- Pure-Kotlin PKZIP & IEEE CRC-32 ---
-
-    @Test
-    fun zipCrc32AndPkzipStructure() {
-        // Standard IEEE 802.3 CRC-32 check value for ASCII "123456789"
-        assertEquals(0xCBF43926.toInt(), Zip.crc32("123456789".encodeToByteArray()))
-        assertEquals(0, Zip.crc32(ByteArray(0)))
-
-        val payload1 = "Hello Trapezist!".encodeToByteArray()
-        val payload2 = ByteArray(256) { it.toByte() }
-        val archive = Zip.write(listOf("page-01.txt" to payload1, "dir/page-02.bin" to payload2))
-
-        fun u16(off: Int): Int = (archive[off].toInt() and 0xFF) or ((archive[off + 1].toInt() and 0xFF) shl 8)
-        fun u32(off: Int): Int =
-            (archive[off].toInt() and 0xFF) or
-                ((archive[off + 1].toInt() and 0xFF) shl 8) or
-                ((archive[off + 2].toInt() and 0xFF) shl 16) or
-                ((archive[off + 3].toInt() and 0xFF) shl 24)
-
-        // Local file header 1
-        assertEquals(0x04034B50, u32(0))
-        assertEquals(Zip.crc32(payload1), u32(14))
-        assertEquals(payload1.size, u32(18))
-        val name1Len = u16(26)
-        assertEquals("page-01.txt", archive.copyOfRange(30, 30 + name1Len).decodeToString())
-        assertContentEquals(payload1, archive.copyOfRange(30 + name1Len, 30 + name1Len + payload1.size))
-
-        // End of central directory at tail (22 bytes, no comment)
-        val eocd = archive.size - 22
-        assertEquals(0x06054B50, u32(eocd))
-        assertEquals(2, u16(eocd + 8))
-        assertEquals(2, u16(eocd + 10))
-        val cdOffset = u32(eocd + 16)
-        assertEquals(0x02014B50, u32(cdOffset))
     }
 }

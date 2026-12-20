@@ -342,21 +342,9 @@ internal class JniDocument private constructor(
     }
 
     override suspend fun export(format: ExportFormat, pages: IntArray?, dpi: Int): Copy = onThread {
-        val chosen = pages?.takeIf { it.isNotEmpty() } ?: IntArray(pageCount) { it }
-        val dir = copy.file.parentFile
-        when {
-            !format.perPage -> tempCopy(dir, "export", ".${format.extension}", name) {
-                Native.exportFile(handle, format.ordinal, pages?.takeIf { it.isNotEmpty() }, dpi, it.path)
-            }
-            chosen.size == 1 -> {
-                val bytes = Native.exportMemory(handle, format.ordinal, chosen, dpi)
-                tempCopy(dir, "export", ".${format.extension}", name) { it.writeBytes(bytes) }
-            }
-            else -> {
-                val zipBytes = format.pagesZip(name, pageCount, chosen) { Native.exportMemory(handle, format.ordinal, intArrayOf(it), dpi) }
-                tempCopy(dir, "export", ".zip", name) { it.writeBytes(zipBytes) }
-            }
-        }
+        val chosen = pages?.takeIf { it.isNotEmpty() }
+        val suffix = if (format.zipped(chosen?.size ?: pageCount)) ".zip" else ".${format.extension}"
+        tempCopy(copy.file.parentFile, "export", suffix, name) { Native.exportFile(handle, format.ordinal, chosen, dpi, name, it.path) }
     }
 
     override suspend fun hasRedactions() = onThread { Native.hasRedactions(handle) }

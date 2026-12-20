@@ -898,14 +898,17 @@ export class Core {
         }));
     }
 
-    exportMemory(handle, format, pages, dpi) {
+    /** Several pages of PNG or SVG are a zip of an image per page named after name */
+    exportMemory(handle, format, pages, dpi, name = null) {
         const s = this.#scratch;
         const list = pages && pages.length > 0 ? pages : null;
-        if (!list) {
-            this.#check(this.#x.tpz_export_memory(handle, format, 0, 0, dpi, s, s + 4), handle);
-        } else {
-            this.#withInts(list, (p) => this.#check(this.#x.tpz_export_memory(handle, format, p, list.length, dpi, s, s + 4), handle));
-        }
+        this.#withString(name, (n) => {
+            if (!list) {
+                this.#check(this.#x.tpz_export_memory(handle, format, 0, 0, dpi, n, s, s + 4), handle);
+            } else {
+                this.#withInts(list, (p) => this.#check(this.#x.tpz_export_memory(handle, format, p, list.length, dpi, n, s, s + 4), handle));
+            }
+        });
         return this.#takeBytes();
     }
 

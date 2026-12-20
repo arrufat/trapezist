@@ -430,6 +430,12 @@ test('extended M1 APIs: capabilities, numbering, polygon, caret, forms, attachme
         assert.deepEqual(Array.from(png.subarray(0, 4)), [0x89, 0x50, 0x4E, 0x47]);
         const svg = new TextDecoder().decode(core.exportMemory(doc.handle, 2, [0], 72));
         assert.ok(svg.includes('<svg'));
+        // Several pages of PNG or SVG: a zip of an image per page
+        for (const [format, ext] of [[1, 'png'], [2, 'svg']]) {
+            const zip = core.exportMemory(doc.handle, format, [0, 2], 72, 'doc');
+            const local = [...new TextDecoder('latin1').decode(zip).matchAll(/PK\x03\x04[^]{26}(doc-\d\.\w+)/g)].map((m) => m[1]);
+            assert.deepEqual(local, [`doc-1.${ext}`, `doc-3.${ext}`]);
+        }
 
         const tb = core.textBlockAt(doc.handle, 0, 100, 84);
         assert.ok(tb && tb.text.includes('Hello'));

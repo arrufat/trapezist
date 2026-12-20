@@ -361,7 +361,7 @@ abstract class Document : AutoCloseable {
 
     /**
      * Exports [pages] (or all pages when null) to [format]. Multi-page PNG/SVG exports are
-     * packaged into a single `.zip` archive via [Zip].
+     * a single `.zip` of an image per page, written by the core.
      */
     @Throws(IOException::class)
     abstract suspend fun export(format: ExportFormat, pages: IntArray?, dpi: Int): Copy
