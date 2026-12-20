@@ -1675,6 +1675,83 @@ test "words are retyped in a font of another page, through its own object, missi
     try std.testing.expectEqual(@as(c_int, 8), mc.pdf_to_num(fz, mc.pdf_dict_gets(fz, used, "TpzText1")));
 }
 
+test "a document's CFF font is rebuilt as OpenType, its glyphs drawn by the characters the PDF gives them" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    var err_buf: [256]u8 = @splat(0);
+    const path = tmpPath("trapezist_document_font_cff_test.pdf");
+    const content = "BT /F1 12 Tf 72 700 Td (AB C) Tj ET";
+    // MuPDF's own Times, a bare CFF program, embedded as a subset of it would be
+    var cff_len: c_int = 0;
+    const cff = mc.fz_lookup_base14_font(null, "Times-Roman", &cff_len) orelse return error.SkipZigTest;
+    const stream = try std.fmt.allocPrint(alloc, "<< /Subtype /Type1C /Length {d} >> stream\n{s}\nendstream", .{ cff_len, cff[0..@intCast(cff_len)] });
+    defer alloc.free(stream);
+    // Widths for "A" to "C" and the space only: other codes it doesn't use
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ content.len, content }),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /ABCDEF+NimbusRoman-Regular /Encoding /WinAnsiEncoding /FirstChar 32 /LastChar 67 /Widths [250 " ++ comptime repeat("0 ", 32) ++ "722 667 667] /FontDescriptor 6 0 R >>",
+        "<< /Type /FontDescriptor /FontName /ABCDEF+NimbusRoman-Regular /Flags 32 /FontBBox [-168 -281 1000 924] /ItalicAngle 0 /Ascent 683 /Descent -217 /CapHeight 662 /StemV 84 /FontFile3 7 0 R >>",
+        stream,
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const fz = mupdf.context(doc.root_ctx);
+
+    const listed = try doc.documentFonts(alloc, true);
+    defer Document.DocumentFont.deinitAll(listed, alloc);
+    try std.testing.expectEqual(@as(usize, 1), listed.len);
+    try std.testing.expect(listed[0].has_file);
+    const file = listed[0].file orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("OTTO", file[0..4]);
+    const again = doc.documentFontFile(alloc, listed[0].id) orelse return error.TestUnexpectedResult;
+    defer alloc.free(again);
+    try std.testing.expectEqualSlices(u8, file, again);
+
+    // Read back as any OpenType font, by FreeType
+    const buf = try mupdf.call(fz, .fz_new_buffer_from_copied_data, .{ file.ptr, file.len }) orelse return error.TestUnexpectedResult;
+    defer mc.fz_drop_buffer(fz, buf);
+    const font = try mupdf.call(fz, .fz_new_font_from_buffer, .{ null, buf, @as(c_int, 0), @as(c_int, 1) }) orelse return error.TestUnexpectedResult;
+    defer mc.fz_drop_font(fz, font);
+    const original = try mupdf.call(fz, .fz_new_font_from_memory, .{ null, cff, cff_len, @as(c_int, 0), @as(c_int, 1) }) orelse return error.TestUnexpectedResult;
+    defer mc.fz_drop_font(fz, original);
+    for ("ABC") |ch| {
+        const gid = try mupdf.call(fz, .fz_encode_character, .{ font, @as(c_int, ch) });
+        try std.testing.expect(gid > 0);
+        try std.testing.expect(try mupdf.hasOutline(fz, font, gid));
+        // The same outline, to the unit
+        const want = try mupdf.call(fz, .fz_bound_glyph, .{ original, try mupdf.call(fz, .fz_encode_character, .{ original, @as(c_int, ch) }), mc.fz_identity });
+        const got = try mupdf.call(fz, .fz_bound_glyph, .{ font, gid, mc.fz_identity });
+        inline for (.{ "x0", "y0", "x1", "y1" }) |side| try std.testing.expectApproxEqAbs(@field(want, side), @field(got, side), 0.002);
+        // As wide as the PDF says
+        const w: f32 = switch (ch) {
+            'A' => 0.722,
+            else => 0.667,
+        };
+        try std.testing.expectApproxEqAbs(w, try mupdf.call(fz, .fz_advance_glyph, .{ font, gid, @as(c_int, 0) }), 0.001);
+    }
+    try std.testing.expect(try mupdf.call(fz, .fz_encode_character, .{ font, @as(c_int, ' ') }) > 0);
+    // Not one the PDF draws: left to fall back on
+    try std.testing.expectEqual(@as(c_int, 0), try mupdf.call(fz, .fz_encode_character, .{ font, @as(c_int, 'a') }));
+}
+
+test "a document's font it doesn't embed has no program to show" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    var err_buf: [256]u8 = @splat(0);
+    const path = try timesPdf("trapezist_document_font_unembedded_test.pdf", "BT /F1 12 Tf 72 700 Td (Hello) Tj ET");
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const listed = try doc.documentFonts(alloc, true);
+    defer Document.DocumentFont.deinitAll(listed, alloc);
+    try std.testing.expect(listed.len > 0);
+    for (listed) |f| try std.testing.expect(!f.has_file and f.file == null);
+}
+
 /// The fonts of page 0's retyped text
 fn textFonts(doc: *Document) !*mc.pdf_obj {
     const fz = mupdf.context(doc.root_ctx);

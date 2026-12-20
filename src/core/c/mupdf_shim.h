@@ -102,8 +102,11 @@ extern "C" {
     DO(fz_show_glyph, (fz_context *fz, fz_text *text, fz_font *font, fz_matrix trm, int glyph, int unicode, int wmode, int bidi, fz_bidi_direction dir, fz_text_language lang), (fz, text, font, trm, glyph, unicode, wmode, bidi, dir, lang)) \
     GET(int, fz_encode_character_with_fallback, (fz_context *fz, fz_font *font, int unicode, int script, int language, fz_font **found), (fz, font, unicode, script, language, found)) \
     GET(fz_rect, fz_bound_glyph, (fz_context *fz, fz_font *font, int glyph, fz_matrix trm), (fz, font, glyph, trm)) \
+    GET(fz_path *, fz_outline_glyph, (fz_context *fz, fz_font *font, int glyph, fz_matrix trm), (fz, font, glyph, trm)) \
+    DO(fz_walk_path, (fz_context *fz, const fz_path *path, const fz_path_walker *walker, void *arg), (fz, path, walker, arg)) \
     GET(pdf_obj *, pdf_add_cid_font, (fz_context *fz, pdf_document *doc, fz_font *font), (fz, doc, font)) \
     GET(fz_buffer *, fz_read_file, (fz_context *fz, const char *path), (fz, path)) \
+    GET(fz_font *, fz_new_font_from_memory, (fz_context *fz, const char *name, const unsigned char *data, int len, int index, int use_glyph_bbox), (fz, name, data, len, index, use_glyph_bbox)) \
     GET(fz_font *, fz_new_font_from_buffer, (fz_context *fz, const char *name, fz_buffer *buffer, int index, int use_glyph_bbox), (fz, name, buffer, index, use_glyph_bbox)) \
     GET(fz_buffer *, fz_subset_ttf_for_gids, (fz_context *fz, fz_buffer *orig, int *gids, int num_gids, int symbolic, int cidfont), (fz, orig, gids, num_gids, symbolic, cidfont)) \
     DO(fz_font_digest, (fz_context *fz, fz_font *font, unsigned char *digest), (fz, font, digest)) \

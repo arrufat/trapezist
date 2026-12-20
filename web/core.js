@@ -832,7 +832,7 @@ export class Core {
         }));
     }
 
-    /** The program of document font id, if TrueType or OpenType, as bytes; else null */
+    /** The program of document font id, TrueType or OpenType (Type 1 and CFF rebuilt), as bytes; else null */
     documentFontFile(handle, id) {
         const s = this.#scratch;
         this.#check(this.#x.tpz_document_font_file(handle, id, s, s + 4), handle);

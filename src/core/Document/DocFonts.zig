@@ -6,6 +6,8 @@ const Allocator = std.mem.Allocator;
 const mc = @import("mupdf_c");
 const mupdf = @import("../mupdf.zig");
 const name = mupdf.pdfName;
+const FontMap = @import("FontMap.zig");
+pub const OpenType = @import("DocFonts/OpenType.zig");
 
 const DocFonts = @This();
 
@@ -27,6 +29,8 @@ pub const Face = struct {
     family: @FieldType(mupdf.Base14.Style, "family"),
     bold: bool,
     italic: bool,
+    /// Whether the PDF has its program, not only its name
+    embedded: bool,
 };
 
 pub fn deinit(self: *DocFonts, fz: *mc.fz_context, allocator: Allocator) void {
@@ -160,7 +164,22 @@ fn add(fz: *mc.fz_context, pdf: *mc.pdf_document, allocator: Allocator, out: *Do
         .family = style.family,
         .bold = style.bold or isUrwMedium(ps_name),
         .italic = style.italic,
+        .embedded = try isEmbedded(fz, obj),
     });
+}
+
+/// Whether font `obj`, or its descendant font, has its program in the file
+fn isEmbedded(fz: *mc.fz_context, obj: *mc.pdf_obj) mupdf.Error!bool {
+    var font = obj;
+    if (try mupdf.get(fz, obj, "Subtype") == name("Type0")) {
+        const kids = try mupdf.get(fz, obj, "DescendantFonts");
+        font = try mupdf.call(fz, .pdf_array_get, .{ kids, @as(c_int, 0) }) orelse return false;
+    }
+    const descriptor = try mupdf.get(fz, font, "FontDescriptor") orelse return false;
+    for ([_]*mc.pdf_obj{ name("FontFile"), name("FontFile2"), name("FontFile3") }) |key| {
+        if (try mupdf.call(fz, .pdf_dict_get, .{ descriptor, key }) != null) return true;
+    }
+    return false;
 }
 
 fn dictLen(fz: *mc.fz_context, dict: ?*mc.pdf_obj) mupdf.Error!usize {
@@ -203,6 +222,130 @@ pub fn displayFamily(allocator: Allocator, ps_name: []const u8, program_family: 
     }
     return allocator.dupeSentinel(u8, key, 0);
 }
+
+/// Whether `program` can give face `f`'s
+pub fn hasProgram(fz: *mc.fz_context, f: *const Face) bool {
+    return sfntProgram(fz, f.font) != null or rebuildable(fz, f);
+}
+
+/// Face `f`'s program as text layout reads it: as the document embeds it if TrueType or
+/// OpenType, else, for Type 1 and bare CFF, its glyphs for the characters the PDF says
+/// they draw, rebuilt as OpenType, with those of the other subsets of the same font the
+/// document embeds. Null if it embeds none, or has no outlines to rebuild. Caller frees.
+pub fn program(self: *const DocFonts, fz: *mc.fz_context, pdf: *mc.pdf_document, allocator: Allocator, f: *const Face) Error!?[]u8 {
+    if (sfntProgram(fz, f.font)) |bytes| return try allocator.dupe(u8, bytes);
+    if (!rebuildable(fz, f)) return null;
+    var otf: OpenType = try .init(allocator);
+    defer otf.deinit(allocator);
+    var chars: std.AutoHashMapUnmanaged(u21, void) = .empty;
+    defer chars.deinit(allocator);
+    var drawn = try addFace(fz, pdf, allocator, &otf, &chars, f);
+    for (self.faces.items) |*other| {
+        if (other == f or !std.mem.eql(u8, other.name, f.name) or !rebuildable(fz, other)) continue;
+        if (sfntProgram(fz, other.font) != null) continue;
+        drawn = try addFace(fz, pdf, allocator, &otf, &chars, other) or drawn;
+    }
+    if (!drawn) return null;
+    return try otf.write(allocator, .{
+        .ps_name = f.name,
+        .family = f.family_name,
+        .bold = f.bold,
+        .italic = f.italic,
+        .ascent = mc.fz_font_ascender(fz, f.font),
+        .descent = mc.fz_font_descender(fz, f.font),
+    });
+}
+
+/// Whether `f`'s glyphs can be rebuilt from its outlines
+fn rebuildable(fz: *mc.fz_context, f: *const Face) bool {
+    return f.embedded and mc.fz_font_ft_face(fz, f.font) != null;
+}
+
+/// Add to `otf` the glyphs face `f` draws characters not in `chars` yet with, from the
+/// codes of its PDF font; whether any has an outline
+fn addFace(fz: *mc.fz_context, pdf: *mc.pdf_document, allocator: Allocator, otf: *OpenType, chars: *std.AutoHashMapUnmanaged(u21, void), f: *const Face) Error!bool {
+    var map = try FontMap.ofObj(fz, pdf, allocator, f.obj) orelse return false;
+    defer map.deinit(fz, allocator);
+    var new: std.ArrayList(u21) = .empty;
+    defer new.deinit(allocator);
+    var keys = map.codes.keyIterator();
+    while (keys.next()) |k| if (!chars.contains(k.*)) try new.append(allocator, k.*);
+    std.mem.sortUnstable(u21, new.items, {}, std.sort.asc(u21));
+
+    // Each of the program's glyphs once, whatever codes draw it
+    var glyph_of: std.AutoHashMapUnmanaged(c_int, u16) = .empty;
+    defer glyph_of.deinit(allocator);
+    var path: Outline = .{ .allocator = allocator };
+    defer path.segments.deinit(allocator);
+    var drawn = false;
+    for (new.items) |char| {
+        const code = map.codes.get(char).?;
+        const at = if (code.gid > 0) try glyph_of.getOrPut(allocator, code.gid) else null;
+        const glyph = if (at != null and at.?.found_existing) at.?.value_ptr.* else glyph: {
+            path.segments.clearRetainingCapacity();
+            if (code.gid > 0) {
+                try path.of(fz, f.font, code.gid);
+                drawn = drawn or path.segments.items.len > 0;
+            }
+            const glyph = otf.addGlyph(allocator, code.advance, path.segments.items) catch |e| switch (e) {
+                error.TooManyGlyphs => break,
+                else => |other| return other,
+            };
+            if (at) |a| a.value_ptr.* = glyph;
+            break :glyph glyph;
+        };
+        try otf.map(allocator, char, glyph);
+        try chars.put(allocator, char, {});
+    }
+    return drawn;
+}
+
+/// A glyph's outline, as MuPDF walks it
+const Outline = struct {
+    allocator: Allocator,
+    segments: std.ArrayList(OpenType.Segment) = .empty,
+    failed: bool = false,
+
+    /// Glyph `gid` of `font`'s outline, in ems; none if it has none
+    fn of(self: *Outline, fz: *mc.fz_context, font: *mc.fz_font, gid: c_int) Error!void {
+        const p = mupdf.call(fz, .fz_outline_glyph, .{ font, gid, mc.fz_identity }) catch return orelse return;
+        defer mc.fz_drop_path(fz, p);
+        const walker: mc.fz_path_walker = .{
+            .moveto = moveTo,
+            .lineto = lineTo,
+            .curveto = curveTo,
+            .closepath = closePath,
+            .quadto = null,
+            .curvetov = null,
+            .curvetoy = null,
+            .rectto = null,
+        };
+        try mupdf.call(fz, .fz_walk_path, .{ p, &walker, @as(?*anyopaque, self) });
+        if (self.failed) return error.OutOfMemory;
+    }
+
+    fn push(arg: ?*anyopaque, seg: OpenType.Segment) void {
+        const self: *Outline = @ptrCast(@alignCast(arg));
+        self.segments.append(self.allocator, seg) catch {
+            self.failed = true;
+        };
+    }
+
+    fn moveTo(_: ?*mc.fz_context, arg: ?*anyopaque, x: f32, y: f32) callconv(.c) void {
+        push(arg, .{ .move = .{ x, y } });
+    }
+
+    fn lineTo(_: ?*mc.fz_context, arg: ?*anyopaque, x: f32, y: f32) callconv(.c) void {
+        push(arg, .{ .line = .{ x, y } });
+    }
+
+    fn curveTo(_: ?*mc.fz_context, arg: ?*anyopaque, x1: f32, y1: f32, x2: f32, y2: f32, x3: f32, y3: f32) callconv(.c) void {
+        push(arg, .{ .curve = .{ x1, y1, x2, y2, x3, y3 } });
+    }
+
+    /// The next move closes a contour, as in a charstring
+    fn closePath(_: ?*mc.fz_context, _: ?*anyopaque) callconv(.c) void {}
+};
 
 /// `font`'s program if it's TrueType or OpenType, which text layout reads; not Type 1 or
 /// bare CFF

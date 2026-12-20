@@ -712,15 +712,16 @@ typedef struct {
     /* TPZ_FONT_*, its closest */
     int32_t family;
     bool bold, italic;
-    /* Whether tpz_document_font_file has its program */
+    /* Whether tpz_document_font_file may have its program: it embeds one */
     bool has_file;
 } tpz_document_font;
 
 /* The fonts the document's pages draw text in, one per font object, in the order the
  * pages first use them; not Type 3 or symbol fonts: *out one block for tpz_free */
 tpz_status tpz_document_fonts(tpz_document *doc, tpz_document_font **out, int32_t *n_out);
-/* The program of the document's font id, if TrueType or OpenType, to show text in:
- * *out for tpz_free, NULL if it has none that text layout can read */
+/* The program of the document's font id, TrueType or OpenType, to show text in: as
+ * embedded, or a Type 1 or CFF one rebuilt as OpenType with the glyphs the document's
+ * subsets of it have, by character. *out for tpz_free, NULL if it embeds none */
 tpz_status tpz_document_font_file(tpz_document *doc, int32_t id, uint8_t **out, size_t *len);
 
 /* Extract structured table at (x, y) as TSV or CSV (*out for tpz_free, NULL if none) */

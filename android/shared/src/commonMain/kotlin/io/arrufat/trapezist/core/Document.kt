@@ -327,7 +327,7 @@ abstract class Document : AutoCloseable {
     /** The fonts the document's pages draw text in, in the order they first do; none if not a PDF */
     open suspend fun documentFonts(): List<DocumentFont> = emptyList()
 
-    /** The program of document font [id], if TrueType or OpenType, to show text in */
+    /** The program of document font [id], TrueType or OpenType (Type 1 and CFF rebuilt as it), to show text in */
     open suspend fun documentFontFile(id: Int): ByteArray? = null
 
     abstract suspend fun tableAt(page: Int, x: Float, y: Float, csv: Boolean): String?

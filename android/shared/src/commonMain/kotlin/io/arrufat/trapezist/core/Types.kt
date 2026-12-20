@@ -502,8 +502,8 @@ data class InstalledFont(val name: String, val path: String)
 /**
  * A font the document's pages draw text in, one of its PDF font objects: [id] to set text in
  * its family, [familyName] as people know it ("Times" for Times-Roman and its clones, say),
- * [family] its closest standard one; [hasFile] whether [Document.documentFontFile] has its
- * program, TrueType or OpenType, to show text in
+ * [family] its closest standard one; [hasFile] whether [Document.documentFontFile] may have
+ * its program, TrueType or OpenType, to show text in
  */
 @Keep
 data class DocumentFont(

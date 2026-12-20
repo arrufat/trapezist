@@ -1892,7 +1892,7 @@ pub const DocumentFont = extern struct {
     family: i32,
     bold: bool,
     italic: bool,
-    /// Whether `tpz_document_font_file` has its program
+    /// Whether `tpz_document_font_file` may have its program: it embeds one
     has_file: bool,
 };
 
@@ -1919,8 +1919,8 @@ pub export fn tpz_document_fonts(doc: *Document, out: *?[*]DocumentFont, n_out: 
     return .ok;
 }
 
-/// The program of the document's font `id`, if TrueType or OpenType: *out for tpz_free,
-/// NULL if it has none text layout can read
+/// The program of the document's font `id`, TrueType or OpenType, as
+/// `Document.documentFontFile` gives it: *out for tpz_free, NULL if it embeds none
 pub export fn tpz_document_font_file(doc: *Document, id: i32, out: *?[*]u8, len: *usize) Status {
     out.* = null;
     len.* = 0;
