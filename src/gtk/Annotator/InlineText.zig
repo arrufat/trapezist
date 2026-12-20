@@ -143,21 +143,12 @@ pub const Run = struct {
     highlight: ?[3]f32 = null,
 };
 
-/// A family to set text in
-pub const Family = union(enum) {
-    standard: Document.FreeTextFont,
-    /// A run's family, or an installed one
-    named: [:0]const u8,
-    /// The family of the document's font of this id
-    document: i32,
-};
-
 pub const Decoration = enum { bold, italic, underline, strikethrough };
 
-/// How text looks: the selection's first character, and the decorations all of it has;
-/// else the text typed next. Named families are valid until the editor closes.
-pub const Look = struct {
-    family: Family,
+/// One character's look, as its tags give it. Named families are valid until the editor
+/// closes.
+pub const CharLook = struct {
+    family: Document.FontFamily,
     size: f32,
     color: [3]f32,
     bold: bool = false,
@@ -165,12 +156,8 @@ pub const Look = struct {
     underline: bool = false,
     strikethrough: bool = false,
     highlight: ?[3]f32 = null,
-    alignment: Alignment = .left,
-    /// In ems
-    spacing: f32 = Document.RETYPED_LINE_EM,
-    list: lists.Kind = .none,
 
-    pub fn decorated(self: Look, d: Decoration) bool {
+    pub fn decorated(self: CharLook, d: Decoration) bool {
         return switch (d) {
             .bold => self.bold,
             .italic => self.italic,
@@ -178,6 +165,16 @@ pub const Look = struct {
             .strikethrough => self.strikethrough,
         };
     }
+};
+
+/// How text looks: the selection's first character, and the decorations all of it has;
+/// else the text typed next
+pub const Look = struct {
+    char: CharLook,
+    alignment: Alignment = .left,
+    /// In ems
+    spacing: f32 = Document.RETYPED_LINE_EM,
+    list: lists.Kind = .none,
 };
 
 /// What a change tag changes; its tag is named "tpz:" ++ kind ++ ":" ++ value
@@ -204,37 +201,19 @@ const Kind = enum(u8) {
 /// Kinds the text typed next can take without a selection, in this order
 const pending_kinds = [_]Kind{ .bold, .italic, .underline, .strikethrough, .highlight };
 
-/// A run's look, as the editor keeps it
-const RunStyle = struct {
-    families: [:0]u8,
-    family_name: [:0]u8,
-    doc_font: i32,
-    family: Document.FreeTextFont,
-    bold: bool,
-    italic: bool,
-    size: f32,
-    color: [3]f32,
-    underline: bool,
-    strikethrough: bool,
-    highlight: ?[3]f32,
-};
-
 canvas: ?*c.GtkWidget = null,
 /// GtkTextView while editing; owned reference
 view: ?*c.GtkWidget = null,
 css: ?*c.GtkCssProvider = null,
 target: Target = undefined,
+/// Pango families of the text without tags: the first run's, if retyping a line in its own
+/// fonts, whose tags change it
 family: [:0]const u8 = undefined,
-/// The first run's families, owned with GLib, when retyping a line in its own fonts
-run_family: ?[*:0]u8 = null,
-/// The first run's weight and slant, the base the runs' tags change
-bold: bool = false,
-italic: bool = false,
 rgb: [3]u8 = .{ 0, 0, 0 },
 /// Page text, retyped with changes to its characters: runs' looks, and changes, in tags
 rich: bool = false,
-/// The runs' looks, `rich` only
-runs: []RunStyle = &.{},
+/// The runs' looks, their names owned, `rich` only
+runs: []Run = &.{},
 /// Colours shown as the dark page draws them
 dark_mode: bool = false,
 /// The document's font families, which text can be set in; the caller's, set after `begin`
@@ -370,7 +349,7 @@ pub fn begin(
     c.gtk_text_buffer_set_text(buffer, initial_text.ptr, @intCast(initial_text.len));
     const font_map = if (runs.len > 0) fonts.editorFontMap() else null;
     if (font_map) |map| c.gtk_widget_set_font_map(view, map);
-    var styles: []RunStyle = &.{};
+    var styles: []Run = &.{};
     if (rich) {
         styles = keepRuns(runs);
         tagRuns(buffer, runs, dark_mode);
@@ -404,16 +383,12 @@ pub fn begin(
         c.GTK_STYLE_PROVIDER_PRIORITY_APPLICATION,
     );
 
-    const first: ?Run = if (styles.len > 0) runs[0] else null;
     self.* = .{
         .canvas = canvas,
         .view = view,
         .css = css,
         .target = target,
-        .family = fonts.standardFamilies(target.font),
-        .run_family = if (first) |r| c.g_strdup(r.families.ptr) else null,
-        .bold = if (first) |r| r.bold else false,
-        .italic = if (first) |r| r.italic else false,
+        .family = if (styles.len > 0) styles[0].families else fonts.standardFamilies(target.font),
         .rgb = .{ toByte(display_rgb[0]), toByte(display_rgb[1]), toByte(display_rgb[2]) },
         .rich = rich,
         .runs = styles,
@@ -423,47 +398,39 @@ pub fn begin(
         .owner = owner,
     };
 
-    if (self.run_family) |f| self.family = std.mem.span(f);
-
     Canvas.setOverlay(canvas, view, place, owner);
     _ = c.gtk_widget_grab_focus(view);
 }
 
-/// The runs' looks, kept for the editor's life; empty if out of memory
-fn keepRuns(runs: []const Run) []RunStyle {
-    const out = gpa.alloc(RunStyle, runs.len) catch return &.{};
-    for (out, runs, 0..) |*o, r, i| {
-        const families = gpa.dupeSentinel(u8, r.families, 0) catch null;
-        const name = gpa.dupeSentinel(u8, r.family_name, 0) catch null;
-        if (families == null or name == null) {
-            if (families) |f| gpa.free(f);
-            if (name) |n| gpa.free(n);
+/// The runs, their names copied for the editor's life; empty if out of memory
+fn keepRuns(runs: []const Run) []Run {
+    const out = gpa.dupe(Run, runs) catch return &.{};
+    for (out, 0..) |*o, i| {
+        o.families = gpa.dupeSentinel(u8, o.families, 0) catch {
             freeRuns(out[0..i]);
             return &.{};
-        }
-        o.* = .{
-            .families = families.?,
-            .family_name = name.?,
-            .doc_font = r.doc_font,
-            .family = r.family,
-            .bold = r.bold,
-            .italic = r.italic,
-            .size = r.size,
-            .color = r.color,
-            .underline = r.underline,
-            .strikethrough = r.strikethrough,
-            .highlight = r.highlight,
+        };
+        o.family_name = gpa.dupeSentinel(u8, o.family_name, 0) catch {
+            gpa.free(o.families);
+            freeRuns(out[0..i]);
+            return &.{};
         };
     }
     return out;
 }
 
-fn freeRuns(runs: []RunStyle) void {
+fn freeRuns(runs: []Run) void {
     for (runs) |r| {
         gpa.free(r.families);
         gpa.free(r.family_name);
     }
     if (runs.len > 0) gpa.free(runs);
+}
+
+/// The first run's weight and slant, the base the runs' tags change
+fn baseStyle(self: *const InlineText) struct { bold: bool, italic: bool } {
+    if (self.runs.len == 0) return .{ .bold = false, .italic = false };
+    return .{ .bold = self.runs[0].bold, .italic = self.runs[0].italic };
 }
 
 /// Tag each run of `buffer`'s text with its look
@@ -643,6 +610,11 @@ pub fn contains(self: *const InlineText, x: f64, y: f64) bool {
 /// Close the editor and return its text; null if not open or out of memory
 pub fn finish(self: *InlineText, allocator: Allocator) ?Committed {
     if (self.view == null) return null;
+    defer self.cancel(true);
+    return self.committed(allocator) catch null;
+}
+
+fn committed(self: *InlineText, allocator: Allocator) Allocator.Error!Committed {
     const buf = self.textBuffer();
     var start: c.GtkTextIter = undefined;
     var end: c.GtkTextIter = undefined;
@@ -653,39 +625,32 @@ pub fn finish(self: *InlineText, allocator: Allocator) ?Committed {
     // CSS px back to page points
     const pt_per_px: f32 = if (self.font_px > 0.0) self.target.font_size / @as(f32, @floatCast(self.font_px)) else 1.0;
     const size = self.textSize();
-    const width_pt = @as(f32, @floatCast(size.w)) * pt_per_px;
-    const height_pt = @as(f32, @floatCast(size.h)) * pt_per_px;
-    const target = self.target;
-    const modified = c.gtk_text_buffer_get_modified(buf) != 0;
-    var names: std.ArrayList([:0]u8) = .empty;
-    const styles = if (self.rich) self.charStyles(allocator, &names) catch null else null;
-    const alignment = self.alignment;
-    const spacing = self.spacing;
-    self.cancel(true);
-
-    const text = allocator.dupeSentinel(u8, std.mem.span(raw), 0) catch {
-        if (styles) |s| allocator.free(s);
-        for (names.items) |n| allocator.free(n);
-        names.deinit(allocator);
-        return null;
+    var out: Committed = .{
+        .target = self.target,
+        .text = try allocator.dupeSentinel(u8, std.mem.span(raw), 0),
+        .modified = c.gtk_text_buffer_get_modified(buf) != 0,
+        .width_pt = @as(f32, @floatCast(size.w)) * pt_per_px,
+        .height_pt = @as(f32, @floatCast(size.h)) * pt_per_px,
+        .alignment = self.alignment,
+        .spacing = self.spacing,
     };
-    return .{
-        .target = target,
-        .text = text,
-        .modified = modified,
-        .width_pt = width_pt,
-        .height_pt = height_pt,
-        .styles = styles,
-        .names = names.toOwnedSlice(allocator) catch &.{},
-        .alignment = alignment,
-        .spacing = spacing,
-    };
+    errdefer out.deinit(allocator);
+    if (self.rich) {
+        var names: std.ArrayList([:0]u8) = .empty;
+        errdefer {
+            for (names.items) |n| allocator.free(n);
+            names.deinit(allocator);
+        }
+        // Without its changes if out of memory
+        out.styles = self.charStyles(allocator, &names) catch null;
+        out.names = try names.toOwnedSlice(allocator);
+    }
+    return out;
 }
 
 /// Pass `detach` false when the canvas is being destroyed
 pub fn cancel(self: *InlineText, detach: bool) void {
     const view = self.view orelse return;
-    if (self.run_family) |f| c.g_free(f);
     freeRuns(self.runs);
     self.steps.deinit(gpa);
     if (self.css) |css| {
@@ -778,7 +743,7 @@ fn isOn(value: []const u8) bool {
     return std.mem.eql(u8, value, "1");
 }
 
-fn parseFamily(value: [:0]const u8) Family {
+fn parseFamily(value: [:0]const u8) Document.FontFamily {
     if (value.len == 2 and value[0] == 's' and value[1] >= '0' and value[1] <= '2') return .{ .standard = @fromBackingInt(@intCast(value[1] - '0')) };
     if (value.len > 1 and value[0] == 'd') if (std.fmt.parseInt(i32, value[1..], 10)) |id| return .{ .document = id } else |_| {};
     return .{ .named = value[@min(1, value.len)..] };
@@ -868,7 +833,7 @@ fn restyleSelectedOrNext(self: *InlineText, kind: Kind, value: []const u8) void 
     self.pending[i] = tag;
 }
 
-pub fn setFamily(self: *InlineText, family: Family) void {
+pub fn setFamily(self: *InlineText, family: Document.FontFamily) void {
     var buf: [200]u8 = undefined;
     const value = switch (family) {
         .standard => |f| std.fmt.bufPrint(&buf, "s{d}", .{@backingInt(f)}) catch return,
@@ -895,7 +860,7 @@ pub fn setDecoration(self: *InlineText, d: Decoration, on: bool) void {
 /// Turn `d` off if the selection, or the text typed next, has it, else on
 pub fn toggleDecoration(self: *InlineText, d: Decoration) void {
     const now = self.look() orelse return;
-    self.setDecoration(d, !now.decorated(d));
+    self.setDecoration(d, !now.char.decorated(d));
 }
 
 /// Null for none
@@ -933,21 +898,29 @@ pub fn setSpacing(self: *InlineText, spacing: f32) void {
 /// Turn the paragraphs the selection or the cursor touches into `kind` items, or back
 pub fn toggleList(self: *InlineText, kind: lists.Kind) void {
     if (!self.isRich()) return;
-    const range = self.selected(false) orelse caret: {
-        const at = self.caret();
-        break :caret [2]c_int{ at, at };
-    };
+    const range = self.selectedOrCaret();
     const text = self.codepoints() orelse return;
     defer gpa.free(text);
     const edits = lists.toggle(gpa, text, @intCast(range[0]), @intCast(range[1]), kind) catch return;
     defer gpa.free(edits);
-    // Markers and numbers, one step
+    self.applyListEdits(edits);
+}
+
+/// Make list `edits`, and renumber the items about them, as one step
+fn applyListEdits(self: *InlineText, edits: []const lists.Replacement) void {
     self.step();
     self.quiet = true;
     defer self.quiet = false;
     self.applyEdits(edits);
     self.renumber();
     self.changed();
+}
+
+/// The selection's characters, else the cursor's place
+fn selectedOrCaret(self: *InlineText) [2]c_int {
+    if (self.selected(false)) |range| return range;
+    const at = self.caret();
+    return .{ at, at };
 }
 
 fn caret(self: *InlineText) c_int {
@@ -958,8 +931,7 @@ fn caret(self: *InlineText) c_int {
 
 /// Renumber the numbered items about the selection or the cursor
 fn renumber(self: *InlineText) void {
-    const at = self.caret();
-    const sel = self.selected(false) orelse [2]c_int{ at, at };
+    const sel = self.selectedOrCaret();
     const text = self.codepoints() orelse return;
     defer gpa.free(text);
     const edits = lists.renumber(gpa, text, @intCast(sel[0]), @intCast(sel[1])) catch return;
@@ -1023,18 +995,6 @@ fn codepointsIn(a: *const c.GtkTextIter, b: *const c.GtkTextIter) ?[]u21 {
     return out;
 }
 
-/// One character's look, as its tags give it
-const CharLook = struct {
-    family: Family,
-    size: f32,
-    color: [3]f32,
-    bold: bool = false,
-    italic: bool = false,
-    underline: bool = false,
-    strikethrough: bool = false,
-    highlight: ?[3]f32 = null,
-};
-
 fn charLook(self: *const InlineText, at: *const c.GtkTextIter) CharLook {
     const t = self.target;
     var l: CharLook = .{ .family = .{ .standard = t.font }, .size = t.font_size, .color = t.color };
@@ -1047,25 +1007,33 @@ fn charLook(self: *const InlineText, at: *const c.GtkTextIter) CharLook {
         const run = @intFromPtr(c.g_object_get_data(ui.cast(*c.GObject, tag), "tpz-run"));
         if (run > 0 and run <= self.runs.len) {
             const r = self.runs[run - 1];
-            const family: Family = if (r.doc_font > 0) .{ .document = r.doc_font } else .{ .named = r.family_name };
+            const family: Document.FontFamily = if (r.doc_font > 0) .{ .document = r.doc_font } else .{ .named = r.family_name };
             l = .{ .family = family, .size = r.size, .color = r.color, .bold = r.bold, .italic = r.italic, .underline = r.underline, .strikethrough = r.strikethrough, .highlight = r.highlight };
             continue;
         }
-        if (changeOf(tag)) |ch| applyChange(&l, ch.kind, ch.value);
+        if (changeOf(tag)) |ch| apply(&l, styleOf(ch.kind, ch.value));
     }
     return l;
 }
 
-fn applyChange(l: *CharLook, kind: Kind, value: [:0]const u8) void {
-    switch (kind) {
-        .family => l.family = parseFamily(value),
-        .size => l.size = std.fmt.parseFloat(f32, value) catch l.size,
-        .color => l.color = parseRgb(value) orelse l.color,
-        .bold => l.bold = isOn(value),
-        .italic => l.italic = isOn(value),
-        .underline => l.underline = isOn(value),
-        .strikethrough => l.strikethrough = isOn(value),
-        .highlight => l.highlight = parseRgb(value),
+/// The change a tag of `kind` and `value` makes, as a style setting that alone
+fn styleOf(kind: Kind, value: [:0]const u8) Document.CharStyle {
+    return switch (kind) {
+        .family => .{ .family = parseFamily(value) },
+        .size => .{ .size = std.fmt.parseFloat(f32, value) catch null },
+        .color => .{ .color = parseRgb(value) },
+        .bold => .{ .bold = isOn(value) },
+        .italic => .{ .italic = isOn(value) },
+        .underline => .{ .underline = isOn(value) },
+        .strikethrough => .{ .strikethrough = isOn(value) },
+        .highlight => .{ .highlight = @as(?[3]f32, parseRgb(value)) },
+    };
+}
+
+/// What `change` sets, set on `to`, a `CharLook` or `Document.CharStyle`
+fn apply(to: anytype, change: Document.CharStyle) void {
+    inline for (@typeInfo(Document.CharStyle).@"struct".field_names) |name| {
+        if (@field(change, name)) |v| @field(to, name) = v;
     }
 }
 
@@ -1095,18 +1063,11 @@ pub fn look(self: *InlineText) ?Look {
         var probe: c.GtkTextIter = undefined;
         c.gtk_text_buffer_get_iter_at_offset(buf, &probe, if (at > 0) at - 1 else 0);
         first = self.charLook(&probe);
-        if (self.pending_at == at) for (self.pending) |tag| if (tag) |t| if (changeOf(t)) |ch| applyChange(&first, ch.kind, ch.value);
+        if (self.pending_at == at) for (self.pending) |tag| if (tag) |t| if (changeOf(t)) |ch| apply(&first, styleOf(ch.kind, ch.value));
     }
     const r = self.target.replaces.?;
     return .{
-        .family = first.family,
-        .size = first.size,
-        .color = first.color,
-        .bold = first.bold,
-        .italic = first.italic,
-        .underline = first.underline,
-        .strikethrough = first.strikethrough,
-        .highlight = first.highlight,
+        .char = first,
         .alignment = self.alignment orelse if (r.wrap) |w| w.alignment else .left,
         .spacing = self.spacing orelse r.spacing,
         .list = self.listKindAt(at),
@@ -1132,21 +1093,12 @@ fn charStyles(self: *InlineText, allocator: Allocator, names: *std.ArrayList([:0
         while (node) |n| : (node = n.*.next) {
             const ch = changeOf(@ptrCast(@alignCast(n.*.data))) orelse continue;
             any = true;
-            switch (ch.kind) {
-                .family => style.family = switch (parseFamily(ch.value)) {
-                    .standard => |f| .{ .standard = f },
-                    .named => |name| .{ .named = try keepName(allocator, names, name) },
-                    .document => |id| .{ .document = id },
-                },
-                .size => style.size = std.fmt.parseFloat(f32, ch.value) catch null,
-                .color => style.color = parseRgb(ch.value),
-                .bold => style.bold = isOn(ch.value),
-                .italic => style.italic = isOn(ch.value),
-                .underline => style.underline = isOn(ch.value),
-                .strikethrough => style.strikethrough = isOn(ch.value),
-                .highlight => style.highlight = @as(?[3]f32, parseRgb(ch.value)),
-            }
+            apply(&style, styleOf(ch.kind, ch.value));
         }
+        // A name the tag keeps, for the caller to keep
+        if (style.family) |f| if (f == .named) {
+            style.family = .{ .named = try keepName(allocator, names, f.named) };
+        };
         const from: usize = @intCast(c.gtk_text_iter_get_offset(&it));
         const to: usize = @intCast(c.gtk_text_iter_get_offset(&next));
         @memset(styles[from..@min(to, count)], style);
@@ -1298,8 +1250,8 @@ fn applyStyle(self: *InlineText, font_px: f64) void {
         self.rgb[2],
         families.buffered(),
         font_px,
-        if (self.bold) "bold" else "normal",
-        if (self.italic) "italic" else "normal",
+        if (self.baseStyle().bold) "bold" else "normal",
+        if (self.baseStyle().italic) "italic" else "normal",
     }, 0) catch return;
     c.gtk_css_provider_load_from_string(css, rule.ptr);
 
@@ -1391,8 +1343,9 @@ fn fontDescription(self: *const InlineText) ?*c.PangoFontDescription {
     const desc = c.pango_font_description_new();
     c.pango_font_description_set_family(desc, self.family.ptr);
     c.pango_font_description_set_absolute_size(desc, self.font_px * c.PANGO_SCALE);
-    if (self.bold) c.pango_font_description_set_weight(desc, c.PANGO_WEIGHT_BOLD);
-    if (self.italic) c.pango_font_description_set_style(desc, c.PANGO_STYLE_ITALIC);
+    const base = self.baseStyle();
+    if (base.bold) c.pango_font_description_set_weight(desc, c.PANGO_WEIGHT_BOLD);
+    if (base.italic) c.pango_font_description_set_style(desc, c.PANGO_STYLE_ITALIC);
     return desc;
 }
 
@@ -1698,47 +1651,38 @@ fn onKeyPressed(
         return 1;
     }
     const shift = (state & c.GDK_SHIFT_MASK) != 0;
-    // The editor's own history, which the document's takes as one step when it closes
-    if (ctrl and (state & c.GDK_ALT_MASK) == 0) switch (c.gdk_keyval_to_lower(keyval)) {
-        c.GDK_KEY_z => {
-            if (shift) self.redo() else self.undo();
-            return 1;
-        },
-        c.GDK_KEY_y => if (!shift) {
-            self.redo();
-            return 1;
-        },
-        else => {},
-    };
-    if (!self.isRich()) return 0;
-    const plain = (state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK | c.GDK_SHIFT_MASK | c.GDK_SUPER_MASK)) == 0;
     if (ctrl and (state & c.GDK_ALT_MASK) == 0) {
         const decoration: ?Decoration = switch (c.gdk_keyval_to_lower(keyval)) {
+            // The editor's own history, which the document's takes as one step when it closes
+            c.GDK_KEY_z => {
+                if (shift) self.redo() else self.undo();
+                return 1;
+            },
+            c.GDK_KEY_y => if (shift) null else {
+                self.redo();
+                return 1;
+            },
             c.GDK_KEY_b => if (shift) null else .bold,
             c.GDK_KEY_i => if (shift) null else .italic,
             c.GDK_KEY_u => if (shift) null else .underline,
             c.GDK_KEY_x => if (shift) .strikethrough else null,
             else => null,
         };
-        if (decoration) |d| {
-            self.toggleDecoration(d);
-            self.notifyLook();
-            return 1;
-        }
-        return 0;
+        const d = decoration orelse return 0;
+        if (!self.isRich()) return 0;
+        self.toggleDecoration(d);
+        self.notifyLook();
+        return 1;
     }
+    if (!self.isRich()) return 0;
+    const plain = (state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK | c.GDK_SHIFT_MASK | c.GDK_SUPER_MASK)) == 0;
     // In a list, Enter starts the next item and Backspace takes the marker off
     if (plain and (enter or keyval == c.GDK_KEY_BackSpace) and self.selected(false) == null) {
         const text = self.codepoints() orelse return 0;
         defer gpa.free(text);
         const at: usize = @intCast(self.caret());
         const edit = (if (enter) lists.enter(text, at) else lists.backspace(text, at)) orelse return 0;
-        self.step();
-        self.quiet = true;
-        self.applyEdits(&.{edit});
-        self.renumber();
-        self.quiet = false;
-        self.changed();
+        self.applyListEdits(&.{edit});
         self.notifyLook();
         return 1;
     }

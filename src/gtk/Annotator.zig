@@ -351,8 +351,8 @@ pub fn syncBar(self: *Annotator) void {
         if (t.replaces) |r| if (r.recognized) return bar.showOptions(.edit_text);
         if (self.inline_text.look()) |look| {
             bar.showTextLook(look);
-            bar.setColor(look.color);
-            bar.setFont(t.font, @round(look.size * 2.0) / 2.0);
+            bar.setColor(look.char.color);
+            bar.setFont(t.font, @round(look.char.size * 2.0) / 2.0);
             return;
         }
         bar.showOptions(.freetext);
@@ -470,7 +470,7 @@ fn restyleWords(self: *Annotator, comptime f: anytype, args: anytype) void {
     self.updateUndoRedoState();
 }
 
-pub fn setTextFamily(self: *Annotator, family: InlineText.Family) void {
+pub fn setTextFamily(self: *Annotator, family: Document.FontFamily) void {
     defer self.refocusAfterToolbar();
     self.restyleWords(InlineText.setFamily, .{family});
 }

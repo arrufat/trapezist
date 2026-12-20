@@ -44,7 +44,7 @@ pub const Event = union(enum) {
     field: Document.FieldKind,
     font: struct { family: FreeTextFont, size: f32 },
     /// Page text being retyped: its selected words, or all; names valid during the call only
-    text_family: InlineText.Family,
+    text_family: Document.FontFamily,
     /// Its selected words, or the words typed next
     decoration: struct { d: InlineText.Decoration, on: bool },
     /// Null for none
@@ -583,11 +583,11 @@ pub fn showTextLook(self: *Bar, look: InlineText.Look) void {
     if (!self.shows_text) self.showOptionsFor(.freetext, true);
     self.updating = true;
     defer self.updating = false;
-    c.gtk_drop_down_set_selected(self.text_family, self.familyPosition(look.family));
+    c.gtk_drop_down_set_selected(self.text_family, self.familyPosition(look.char.family));
     for (self.decoration_btns, std.enums.values(InlineText.Decoration)) |btn, d| {
-        c.gtk_toggle_button_set_active(ui.cast(*c.GtkToggleButton, btn), @intFromBool(look.decorated(d)));
+        c.gtk_toggle_button_set_active(ui.cast(*c.GtkToggleButton, btn), @intFromBool(look.char.decorated(d)));
     }
-    self.highlight = look.highlight;
+    self.highlight = look.char.highlight;
     for (self.highlight_swatches) |dot| c.gtk_widget_queue_draw(dot);
     c.adw_toggle_group_set_active(self.align_group, @backingInt(look.alignment));
     self.showSpacing(look.spacing);
@@ -627,7 +627,7 @@ fn setStrings(list: *c.GtkStringList, strings: []const [:0]const u8) !void {
 }
 
 /// Where `family` is in the font choice; the standard ones first, then the document's
-fn familyPosition(self: *const Bar, family: InlineText.Family) c.guint {
+fn familyPosition(self: *const Bar, family: Document.FontFamily) c.guint {
     const n_standard = c.g_list_model_get_n_items(ui.cast(*c.GListModel, self.family_lists[0]));
     switch (family) {
         .standard => |f| return @backingInt(f),
