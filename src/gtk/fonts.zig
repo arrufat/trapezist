@@ -164,6 +164,12 @@ pub const DocFamily = struct {
     /// Its fonts' ids, which `Document.FontFamily.document` takes, the first a regular face
     /// if it has one
     ids: []i32,
+
+    fn deinit(self: DocFamily, allocator: Allocator) void {
+        allocator.free(self.name);
+        allocator.free(self.families);
+        allocator.free(self.ids);
+    }
 };
 
 /// The document's font families, by name, in the order its pages first use them
@@ -171,11 +177,7 @@ pub const DocFamilies = struct {
     list: []DocFamily = &.{},
 
     pub fn deinit(self: *DocFamilies, allocator: Allocator) void {
-        for (self.list) |f| {
-            allocator.free(f.name);
-            allocator.free(f.families);
-            allocator.free(f.ids);
-        }
+        for (self.list) |f| f.deinit(allocator);
         allocator.free(self.list);
         self.* = .{};
     }
@@ -195,43 +197,38 @@ var doc_family_count: usize = 0;
 /// program, TrueType or OpenType as embedded or rebuilt from Type 1 or CFF. Empty if out of
 /// memory or not a PDF.
 pub fn documentFamilies(allocator: Allocator, io: std.Io, doc: *Document) DocFamilies {
-    const families = doc.documentFamilies(allocator, true) catch return .{};
+    return readDocumentFamilies(allocator, io, doc) catch .{};
+}
+
+fn readDocumentFamilies(allocator: Allocator, io: std.Io, doc: *Document) !DocFamilies {
+    const families = try doc.documentFamilies(allocator, true);
     defer families.deinit(allocator);
-    var out: std.ArrayList(DocFamily) = .empty;
-    var done = false;
-    defer if (!done) {
-        var partial: DocFamilies = .{ .list = out.toOwnedSlice(allocator) catch &.{} };
-        partial.deinit(allocator);
-    };
+    var out: std.ArrayList(DocFamily) = try .initCapacity(allocator, families.list.len);
+    errdefer {
+        for (out.items) |f| f.deinit(allocator);
+        out.deinit(allocator);
+    }
     var names: std.ArrayList(u8) = .empty;
     defer names.deinit(allocator);
     for (families.list) |family| {
         names.clearRetainingCapacity();
         doc_family_count += 1;
         var as_buf: [64]u8 = undefined;
-        const as = std.fmt.bufPrintSentinel(&as_buf, "Tpz Document Font {d}", .{doc_family_count}, 0) catch return .{};
+        const as = try std.fmt.bufPrintSentinel(&as_buf, "Tpz Document Font {d}", .{doc_family_count}, 0);
         for (family.faces) |f| {
             const registered_as = registerFace(io, f.name, f.file, as) orelse continue;
-            if (std.mem.find(u8, names.items, registered_as) == null) names.print(allocator, "{s}, ", .{registered_as}) catch return .{};
+            if (std.mem.find(u8, names.items, registered_as) == null) try names.print(allocator, "{s}, ", .{registered_as});
         }
-        names.appendSlice(allocator, standardFamilies(family.family)) catch return .{};
-        out.ensureUnusedCapacity(allocator, 1) catch return .{};
-        const name = allocator.dupeSentinel(u8, family.name, 0) catch return .{};
-        const pango = allocator.dupeSentinel(u8, names.items, 0) catch {
-            allocator.free(name);
-            return .{};
-        };
-        const ids = allocator.alloc(i32, family.faces.len) catch {
-            allocator.free(name);
-            allocator.free(pango);
-            return .{};
-        };
+        try names.appendSlice(allocator, standardFamilies(family.family));
+        const name = try allocator.dupeSentinel(u8, family.name, 0);
+        errdefer allocator.free(name);
+        const pango = try allocator.dupeSentinel(u8, names.items, 0);
+        errdefer allocator.free(pango);
+        const ids = try allocator.alloc(i32, family.faces.len);
         for (family.faces, ids) |f, *id| id.* = f.id;
         out.appendAssumeCapacity(.{ .name = name, .families = pango, .ids = ids });
     }
-    const list = out.toOwnedSlice(allocator) catch return .{};
-    done = true;
-    return .{ .list = list };
+    return .{ .list = try out.toOwnedSlice(allocator) };
 }
 
 /// The installed families, sorted by name: read the first time, which takes a moment

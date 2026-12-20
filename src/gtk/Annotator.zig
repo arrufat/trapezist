@@ -196,8 +196,10 @@ ink_stroke_width: f32 = 2.0,
 field_editor: FieldEditor = .{},
 /// Text being typed on the page with the Text tool
 inline_text: InlineText = .{},
-/// The font families of the document whose text was last retyped, which it can be set in
+/// The font families of the document whose text was last retyped, which it can be set in,
+/// as its content was when they were read
 doc_families: fonts.DocFamilies = .{},
+doc_families_of: ?struct { doc: *Document, changes: u64 } = null,
 /// Proximity-grouped multi-stroke drawing
 ink: Ink = .{},
 ink_screen_scratch: std.ArrayList(f32) = .empty,
@@ -253,6 +255,8 @@ pub fn reset(self: *Annotator, update_ui: bool) void {
     self.last_edit = null;
     self.menu_markup = null;
     self.pending_file = null;
+    // Read again for the next document, which may come at the same address
+    self.doc_families_of = null;
 }
 
 fn fontOf(a: PageAnnot) Document.FreeTextFont {
@@ -2332,10 +2336,7 @@ fn beginLineEdit(self: *Annotator, x: f64, y: f64) bool {
     defer line.deinit(w.allocator);
     const size = std.math.clamp(@round(line.size * 2.0) / 2.0, MIN_FONT_PT, MAX_FONT_PT);
     // Its fonts, and the document's, as the editor can show them
-    if (!line.recognized) {
-        self.doc_families.deinit(w.allocator);
-        self.doc_families = fonts.documentFamilies(w.allocator, w.io, doc);
-    }
+    if (!line.recognized) self.readDocFamilies(doc);
     const line_fonts = (if (line.recognized) null else doc.lineFonts(w.allocator, hit.page_index, line)) orelse &.{};
     defer Document.LineFont.deinitAll(line_fonts, w.allocator);
     var runs: std.ArrayList(InlineText.Run) = .empty;
@@ -2346,7 +2347,7 @@ fn beginLineEdit(self: *Annotator, x: f64, y: f64) bool {
     for (line_fonts) |f| {
         // In its family of the document's fonts, which Pango picks its face of
         const doc_family = fonts.docFamilyOf(self.doc_families.list, f.id);
-        const families = (if (doc_family) |i| w.allocator.dupeSentinel(u8, self.doc_families.list[i].families, 0) catch null else fonts.editorFamilies(w.allocator, w.io, f)) orelse break;
+        const families = (if (doc_family) |i| w.allocator.dupeSentinel(u8, self.doc_families.list[i].families, 0) catch null else runFamilies(doc, w, f)) orelse break;
         runs.append(w.allocator, .{
             .start = f.start,
             .families = families,
@@ -2380,6 +2381,25 @@ fn beginLineEdit(self: *Annotator, x: f64, y: f64) bool {
     }, line.text, runs.items);
     Canvas.queueDraw(w.canvas);
     return true;
+}
+
+/// The document's font families, read again only once its content changed
+fn readDocFamilies(self: *Annotator, doc: *Document) void {
+    if (self.doc_families_of) |of| if (of.doc == doc and of.changes == doc.content_changes) return;
+    const w = self.window();
+    self.doc_families.deinit(w.allocator);
+    self.doc_families = fonts.documentFamilies(w.allocator, w.io, doc);
+    self.doc_families_of = .{ .doc = doc, .changes = doc.content_changes };
+}
+
+/// The families to show run `f` in, outside the document's families: its document font's
+/// program if it has one, else its own
+fn runFamilies(doc: *Document, w: *Window, f: Document.LineFont) ?[:0]u8 {
+    var run = f;
+    const file = if (f.id != 0) doc.documentFontFile(w.allocator, f.id) else null;
+    defer if (file) |bytes| w.allocator.free(bytes);
+    if (file) |bytes| run.file = bytes;
+    return fonts.editorFamilies(w.allocator, w.io, run);
 }
 
 fn onInlineTextLook(userdata: ?*anyopaque) void {
