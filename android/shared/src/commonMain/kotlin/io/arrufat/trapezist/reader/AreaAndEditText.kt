@@ -26,6 +26,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -161,6 +162,12 @@ internal fun EditTextSheet(
             textStyle = MaterialTheme.typography.bodyLarge.copy(
                 fontFamily = if (block.recognized) MaterialTheme.typography.bodyLarge.fontFamily else font.family(),
                 color = if (block.recognized) MaterialTheme.colorScheme.onSurface else Color(color),
+            ),
+            // The text shows in its page colour, so it sits on paper white, not the sheet's surface
+            colors = if (block.recognized) OutlinedTextFieldDefaults.colors() else OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = Color.White,
+                unfocusedContainerColor = Color.White,
+                cursorColor = Color.Black,
             ),
             minLines = 2,
             maxLines = 8,
