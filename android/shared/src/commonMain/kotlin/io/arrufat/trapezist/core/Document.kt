@@ -317,6 +317,13 @@ abstract class Document : AutoCloseable {
         alignment?.ordinal ?: -1, spacing ?: 0f, styles.orEmpty(),
     )
 
+    /**
+     * Before [replaceText] with [text] and [styles]: the first run set in an installed font
+     * it would add to the document whole, as MuPDF can't reduce some fonts (CID-keyed CFF
+     * ones, as Noto CJK) to the letters used, to ask first; null if none would, as on the web
+     */
+    open suspend fun retypeWholeFont(text: String, styles: List<StyleRun>?): WholeFont? = null
+
     /** The installed font families, sorted by name; none on the web */
     open suspend fun fontFamilies(): List<InstalledFont> = emptyList()
 

@@ -79,6 +79,9 @@
     <string name="edit_text_recognized_hint">Editing invisible recognized text layer</string>
     <string name="edit_text_none_here">No editable text here</string>
     <string name="edit_text_overflows">The text no longer fits on the page</string>
+    <string name="add_whole_font_title">Add Whole Font?</string>
+    <string name="add_whole_font_body">“%1$s” can’t be reduced to the letters used, so the whole font is added to the document, about %2$s.</string>
+    <string name="add_font">Add Font</string>
     <string name="bold">Bold</string>
     <string name="italic">Italic</string>
     <string name="strikethrough">Strikethrough</string>

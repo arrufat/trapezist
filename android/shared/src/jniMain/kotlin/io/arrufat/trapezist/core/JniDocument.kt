@@ -296,6 +296,16 @@ internal class JniDocument private constructor(
         )
     }
 
+    override suspend fun retypeWholeFont(text: String, styles: List<StyleRun>?): WholeFont? {
+        if (styles.isNullOrEmpty()) return null
+        return onThread {
+            val (ints, floats, names) = StyleRun.flatten(styles)
+            Native.retypeWholeFont(handle, text, ints, floats, names)?.let { (run, bytes) ->
+                styles[run.toInt()].familyName?.let { WholeFont(it, bytes) }
+            }
+        }
+    }
+
     override suspend fun fontFamilies(): List<InstalledFont> = onThread {
         Native.fontFamilies().toList().chunked(2) { (name, path) -> InstalledFont(name, path) }
     }

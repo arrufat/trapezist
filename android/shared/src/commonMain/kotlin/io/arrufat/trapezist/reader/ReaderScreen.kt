@@ -464,6 +464,16 @@ fun Reader(
                 onDismiss = { state.editingText = null },
             )
         }
+        state.addingWholeFont?.let { retype ->
+            AddWholeFontDialog(
+                font = retype.font ?: return@let,
+                onAdd = {
+                    state.addingWholeFont = null
+                    state.retypeAddingFont(retype)
+                },
+                onDismiss = { state.addingWholeFont = null },
+            )
+        }
         state.fillingChoice?.let { choice ->
             ChoicePickerSheet(
                 filling = choice,

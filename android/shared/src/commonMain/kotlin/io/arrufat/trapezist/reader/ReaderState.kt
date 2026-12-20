@@ -223,6 +223,9 @@ internal class ReaderState(
     /** PDF page text block being edited via [Tool.EditText] */
     var editingText by mutableStateOf<EditingText?>(null)
 
+    /** Retyped text waiting for the user to agree to add a font whole */
+    var addingWholeFont by mutableStateOf<PendingRetype?>(null)
+
     /** Selected text waiting for a URL in [AddLinkDialog] */
     var linkingSelection by mutableStateOf<Selection?>(null)
 
@@ -479,13 +482,25 @@ internal class ReaderState(
 
     fun delete(page: Int, id: Int) = editPage(page) { document.deleteAnnot(page, id) }
 
-    /** Retype [editing]'s text as [text], saying so if it, and the text it pushes down, no longer fit */
-    fun retype(editing: EditingText, text: String, styles: List<StyleRun>?, alignment: TextWrap.Alignment?, spacing: Float?) =
-        editPage(editing.page) {
-            if (document.replaceText(editing.page, editing.block, text, styles, alignment, spacing)) {
-                platform.notify(getString(Res.string.edit_text_overflows))
-            }
+    /**
+     * Retype [editing]'s text as [text], saying so if it, and the text it pushes down, no longer
+     * fit; first asking through [addingWholeFont] if it would add a font whole
+     */
+    fun retype(editing: EditingText, text: String, styles: List<StyleRun>?, alignment: TextWrap.Alignment?, spacing: Float?) = edit {
+        val retype = PendingRetype(editing, text, styles, alignment, spacing)
+        val font = document.retypeWholeFont(text, styles)
+        if (font != null) addingWholeFont = retype.copy(font = font) else replace(retype)
+    }
+
+    /** [retype] as agreed, adding its font whole */
+    fun retypeAddingFont(retype: PendingRetype) = edit { replace(retype) }
+
+    private suspend fun replace(r: PendingRetype) {
+        if (document.replaceText(r.editing.page, r.editing.block, r.text, r.styles, r.alignment, r.spacing)) {
+            platform.notify(getString(Res.string.edit_text_overflows))
         }
+        opened.edits.apply(Changed(r.editing.page))
+    }
 
     /** Marks [selected] as the marker would; [pick] to show what it can become after */
     fun mark(selected: Selection, pick: Boolean) {

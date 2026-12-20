@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -99,6 +100,7 @@ import io.arrufat.trapezist.core.StyleRun
 import io.arrufat.trapezist.core.TextBlock
 import io.arrufat.trapezist.core.TextFont
 import io.arrufat.trapezist.core.TextWrap
+import io.arrufat.trapezist.core.WholeFont
 import io.arrufat.trapezist.data.MarkupColors
 import io.arrufat.trapezist.data.PenColors
 import io.arrufat.trapezist.resources.*
@@ -115,6 +117,29 @@ import org.jetbrains.compose.resources.stringResource
 
 /** State for editing existing PDF page text via `Document.replaceText` */
 internal class EditingText(val page: Int, val block: TextBlock)
+
+/** A retype of [editing]'s text, waiting to add [font] whole if not null */
+internal data class PendingRetype(
+    val editing: EditingText,
+    val text: String,
+    val styles: List<StyleRun>?,
+    val alignment: TextWrap.Alignment?,
+    val spacing: Float?,
+    val font: WholeFont? = null,
+)
+
+/** Asks before retyped text adds [font] to the document whole, as it can't be reduced to the letters used */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun AddWholeFontDialog(font: WholeFont, onAdd: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(Res.string.add_whole_font_title)) },
+        text = { Text(stringResource(Res.string.add_whole_font_body, font.family, byteSize(font.bytes))) },
+        confirmButton = { Button(onClick = onAdd, shapes = ButtonDefaults.shapes()) { Text(stringResource(Res.string.add_font)) } },
+        dismissButton = { TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text(stringResource(Res.string.cancel)) } },
+    )
+}
 
 /** Line spacings offered, in ems, besides the text's own */
 internal val LineSpacings = listOf(1f, 1.15f, 1.5f, 2f)

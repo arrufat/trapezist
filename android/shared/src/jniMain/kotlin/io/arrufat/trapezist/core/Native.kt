@@ -254,6 +254,9 @@ internal object Native {
 
     @JvmStatic external fun documentFontFile(doc: Long, id: Int): ByteArray?
 
+    /** [run, bytes]: the first of the runs that would add an installed font whole, and about how much; null if none */
+    @JvmStatic external fun retypeWholeFont(doc: Long, text: String, runInts: IntArray, runFloats: FloatArray, runNames: Array<String?>): LongArray?
+
     @JvmStatic external fun replaceText(
         doc: Long,
         page: Int,

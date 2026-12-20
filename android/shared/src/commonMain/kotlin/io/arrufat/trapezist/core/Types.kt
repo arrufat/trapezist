@@ -419,6 +419,9 @@ data class TextWrap(val left: Float, val right: Float, val pitch: Float, val ali
     enum class Alignment { Left, Center, Right, Justify }
 }
 
+/** An installed font retyped text would add to the document whole, about [bytes] long */
+data class WholeFont(val family: String, val bytes: Long)
+
 /**
  * How a run of characters of edited text looks: as a [TextBlock] reports it, each field set,
  * [family] its font's closest, [familyName] its font's family as people know it and
