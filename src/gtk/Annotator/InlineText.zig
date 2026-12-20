@@ -115,6 +115,9 @@ family: [:0]const u8 = undefined,
 run_family: ?[*:0]u8 = null,
 /// Runs' tags in effect: until the line is restyled, which retypes it in one font
 runs_on: bool = false,
+/// The first run's weight and slant, which a restyled line takes, as the page will
+bold: bool = false,
+italic: bool = false,
 rgb: [3]u8 = .{ 0, 0, 0 },
 /// Font size the CSS was built for, its ascent, and line spacing (CSS px)
 font_px: f64 = 0.0,
@@ -225,6 +228,8 @@ pub fn begin(
         .family = fonts.standardFamilies(target.font),
         .run_family = if (font_map != null) c.g_strdup(runs[0].families.ptr) else null,
         .runs_on = font_map != null,
+        .bold = font_map != null and runs[0].bold,
+        .italic = font_map != null and runs[0].italic,
         .rgb = .{ toByte(display_rgb[0]), toByte(display_rgb[1]), toByte(display_rgb[2]) },
         .on_finish = on_finish,
         .owner = owner,
@@ -395,6 +400,7 @@ fn applyStyle(self: *InlineText, font_px: f64) void {
         \\textview.tpz-inline-{0x}, textview.tpz-inline-{0x} > text {{
         \\  color: rgb({1d},{2d},{3d}); caret-color: rgb({1d},{2d},{3d});
         \\  font-family: {4s}; font-size: {5d:.3}px;
+        \\  font-weight: {6s}; font-style: {7s};
         \\}}
     , .{
         @intFromPtr(self),
@@ -403,6 +409,8 @@ fn applyStyle(self: *InlineText, font_px: f64) void {
         self.rgb[2],
         self.family,
         font_px,
+        if (self.bold) "bold" else "normal",
+        if (self.italic) "italic" else "normal",
     }, 0) catch return;
     c.gtk_css_provider_load_from_string(css, rule.ptr);
 
@@ -444,6 +452,8 @@ fn fontDescription(self: *const InlineText) ?*c.PangoFontDescription {
     const desc = c.pango_font_description_new();
     c.pango_font_description_set_family(desc, self.family.ptr);
     c.pango_font_description_set_absolute_size(desc, self.font_px * c.PANGO_SCALE);
+    if (self.bold) c.pango_font_description_set_weight(desc, c.PANGO_WEIGHT_BOLD);
+    if (self.italic) c.pango_font_description_set_style(desc, c.PANGO_STYLE_ITALIC);
     return desc;
 }
 
