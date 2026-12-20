@@ -91,7 +91,7 @@ internal class WebDocument private constructor(
     }
 
     override suspend fun layers(): List<Layer> = list(js.invoke("layers")) {
-        val layer = it as JsLayer
+        val layer = it!!.unsafeCast<JsLayer>()
         Layer(layer.text, layer.depth, layer.kind, layer.shown, layer.locked)
     }
 
@@ -112,7 +112,7 @@ internal class WebDocument private constructor(
     }
 
     override suspend fun pageNumbering(page: Int): PageNumbering? =
-        (js.invoke("pageNumbering", page.toJsNumber()) as JsPageNumbering?)?.let {
+        js.invoke("pageNumbering", page.toJsNumber())?.unsafeCast<JsPageNumbering>()?.let {
             PageNumbering(it.firstPage, it.style, it.prefix, it.start)
         }
 
@@ -203,7 +203,7 @@ internal class WebDocument private constructor(
         int(js.invoke("editBookmark", index.toJsNumber(), edit.ordinal.toJsNumber(), title?.toJsString()))
 
     override suspend fun readOutline(): List<OutlineItem> = list(js.invoke("outline")) {
-        val item = it as JsOutlineItem
+        val item = it!!.unsafeCast<JsOutlineItem>()
         OutlineItem(item.title, item.page, item.y.toFloat(), item.depth)
     }
 
@@ -211,13 +211,13 @@ internal class WebDocument private constructor(
         js.invoke("pageLabels")?.let { labels -> list(labels) { (it as JsString?)?.toString() } }
 
     override suspend fun readLinks(page: Int): List<Link> = list(js.invoke("pageLinks", page.toJsNumber())) {
-        val link = it as JsLink
+        val link = it!!.unsafeCast<JsLink>()
         Link(link.x0.toFloat(), link.y0.toFloat(), link.x1.toFloat(), link.y1.toFloat(), link.page, link.y.toFloat(), link.uri)
     }
 
     override suspend fun search(page: Int, query: String, options: SearchOptions): List<SearchMatch> =
         list(js.invoke("search", page.toJsNumber(), query.toJsString(), options.flags.toJsNumber(), abortable = true)) {
-            val match = it as JsMatch
+            val match = it!!.unsafeCast<JsMatch>()
             SearchMatch(page, rects(match.rects), match.context, match.matchStart, match.matchLen)
         }
 
@@ -238,10 +238,10 @@ internal class WebDocument private constructor(
     override suspend fun wordsFrom(page: Int, y: Float): String? = (js.invoke("wordsFrom", page.toJsNumber(), y.js) as JsString?)?.toString()
 
     override suspend fun findNear(words: String, near: Int): FloatArray? =
-        (js.invoke("findNear", words.toJsString(), near.toJsNumber()) as JsFound?)?.let { floatArrayOf(it.page.toFloat(), it.y.toFloat()) }
+        js.invoke("findNear", words.toJsString(), near.toJsNumber())?.unsafeCast<JsFound>()?.let { floatArrayOf(it.page.toFloat(), it.y.toFloat()) }
 
     override suspend fun annots(page: Int): List<Annot> = list(js.invoke("pageAnnots", page.toJsNumber())) {
-        val a = it as JsAnnot
+        val a = it!!.unsafeCast<JsAnnot>()
         Annot(
             a.id, a.type, a.widget, a.readonly, a.hasColor,
             a.x0.toFloat(), a.y0.toFloat(), a.x1.toFloat(), a.y1.toFloat(),
@@ -342,9 +342,9 @@ internal class WebDocument private constructor(
         int(js.invoke("addField", page.toJsNumber(), kind.toJsNumber(), x0.js, y0.js, x1.js, y1.js, join.toJsNumber()))
 
     override suspend fun fieldProps(page: Int, id: Int): FieldProps {
-        val p = js.invoke("fieldProps", page.toJsNumber(), id.toJsNumber()) as JsFieldProps
+        val p = js.invoke("fieldProps", page.toJsNumber(), id.toJsNumber())!!.unsafeCast<JsFieldProps>()
         val opts = list(p.options) {
-            val o = it as JsChoiceOption
+            val o = it!!.unsafeCast<JsChoiceOption>()
             ChoiceOption(o.label, o.exportValue)
         }
         return FieldProps(p.name, p.tooltip, p.readOnly, p.required, p.multiline, p.value, opts)
@@ -362,7 +362,7 @@ internal class WebDocument private constructor(
     }
 
     override suspend fun textBlockAt(page: Int, x: Float, y: Float): TextBlock? =
-        (js.invoke("textBlockAt", page.toJsNumber(), x.js, y.js) as JsTextBlock?)?.let {
+        js.invoke("textBlockAt", page.toJsNumber(), x.js, y.js)?.unsafeCast<JsTextBlock>()?.let {
             TextBlock(it.x0.toFloat(), it.y0.toFloat(), it.x1.toFloat(), it.y1.toFloat(), it.originX.toFloat(), it.originY.toFloat(), it.text, it.fontSize.toFloat(), it.recognized)
         }
 
@@ -390,7 +390,7 @@ internal class WebDocument private constructor(
         (js.invoke("imageAt", page.toJsNumber(), x.js, y.js) as JsBoolean).toBoolean()
 
     override suspend fun extractImage(page: Int, x: Float, y: Float): ExtractedImage? =
-        (js.invoke("extractImage", page.toJsNumber(), x.js, y.js) as JsExtractedImage?)?.let {
+        js.invoke("extractImage", page.toJsNumber(), x.js, y.js)?.unsafeCast<JsExtractedImage>()?.let {
             ExtractedImage(byteArrayOf(it.bytes), it.isJpeg)
         }
 
@@ -406,12 +406,12 @@ internal class WebDocument private constructor(
         int(js.invoke("importFormData", bytes(bytes)))
 
     override suspend fun fonts(): List<FontInfo> = list(js.invoke("fonts")) {
-        val f = it as JsFontInfo
+        val f = it!!.unsafeCast<JsFontInfo>()
         FontInfo(f.name, f.type, f.embedded, f.subset)
     }
 
     override suspend fun attachments(): List<AttachmentInfo> = list(js.invoke("attachments")) {
-        val a = it as JsAttachment
+        val a = it!!.unsafeCast<JsAttachment>()
         AttachmentInfo(a.name, a.description, a.size.toLong(), a.page, a.indexOrObjNum)
     }
 
@@ -430,7 +430,7 @@ internal class WebDocument private constructor(
     }
 
     override suspend fun signatures(): List<SignatureInfo> = list(js.invoke("signatures")) {
-        val s = it as JsSignature
+        val s = it!!.unsafeCast<JsSignature>()
         SignatureInfo(s.signer, s.date.toLong(), s.reason, s.location, s.page, s.objNum, s.status, s.detail, s.removable)
     }
 
@@ -538,7 +538,7 @@ private class WebRenderer(private val js: JsDocument) : Renderer {
         image(js.invoke("renderThumbnail", page.toJsNumber(), width.toJsNumber(), height.toJsNumber(), dark.toJsBoolean(), abortable = true))
 
     private fun image(result: JsAny?): ImageBitmap {
-        val rendered = result as JsRendered
+        val rendered = result!!.unsafeCast<JsRendered>()
         return imageOf(rendered.width, rendered.height, rendered.pixels)
     }
 
@@ -694,7 +694,7 @@ private fun <T> list(array: JsAny?, item: (JsAny?) -> T): List<T> {
 private fun rects(array: JsArray<*>): FloatArray {
     val flat = FloatArray(array.length * 4)
     for (i in 0 until array.length) {
-        val r = array[i] as JsRect
+        val r = array[i]!!.unsafeCast<JsRect>()
         flat[4 * i] = r.x0.toFloat()
         flat[4 * i + 1] = r.y0.toFloat()
         flat[4 * i + 2] = r.x1.toFloat()
@@ -714,7 +714,7 @@ internal fun bytes(values: ByteArray): Uint8Array = Uint8Array(values.size).also
 internal fun byteArrayOf(array: Uint8Array): ByteArray = ByteArray(array.length) { array[it] }
 
 private fun changed(value: JsAny?): IntArray {
-    val changed = value as JsChanged
+    val changed = value!!.unsafeCast<JsChanged>()
     return intArrayOf(changed.kind, changed.page)
 }
 

@@ -6,12 +6,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -44,7 +47,7 @@ internal class CropChoice(val pages: IntArray, val margin: Float, val toContent:
  * As the desktop's Crop Margins: to the content with a margin around it, or in from the edges, where
  * no margin shows the full page again; on [page] or every page. [busy] while it measures and crops.
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun CropSheet(document: Document, page: Int, busy: Boolean, onCrop: (CropChoice) -> Unit, onDismiss: () -> Unit) {
     var toContent by remember { mutableStateOf(true) }
@@ -92,7 +95,16 @@ internal fun CropSheet(document: Document, page: Int, busy: Boolean, onCrop: (Cr
                 }
                 Text(stringResource(Res.string.size_mm_one, margin.roundToInt()), style = MaterialTheme.typography.labelLarge)
             }
-            Slider(margin, onValueChange = { margin = it.roundToInt().toFloat() }, valueRange = 0f..50f)
+            val marginState = rememberSliderState(margin, 0, 0f..50f)
+            LaunchedEffect(margin) { if (marginState.value != margin) marginState.value = margin }
+            Slider(
+                state = marginState,
+                onValueChange = {
+                    val rounded = it.roundToInt().toFloat()
+                    marginState.value = rounded
+                    margin = rounded
+                },
+            )
         }
         ConnectedChoices(Extents, all) { all = it }
         AnimatedVisibility(toContent && all) {

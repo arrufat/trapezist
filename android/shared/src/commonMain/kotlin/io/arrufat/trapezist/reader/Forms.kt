@@ -17,8 +17,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -54,7 +55,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.core.Annot
@@ -114,9 +114,9 @@ private const val OneLine = 30f
 internal fun BoxScope.FieldEditor(field: Listed, placement: Placement, dark: Boolean, onDone: (String) -> Unit) {
     val annot = field.annot
     val density = LocalDensity.current
-    var value by rememberSaveable(field.page, annot.id, stateSaver = TextFieldValue.Saver) {
+    val textState = rememberSaveable(field.page, annot.id, saver = TextFieldState.Saver) {
         val text = annot.contents.orEmpty()
-        mutableStateOf(TextFieldValue(text, TextRange(text.length)))
+        TextFieldState(text, TextRange(text.length))
     }
     val focus = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
@@ -128,13 +128,12 @@ internal fun BoxScope.FieldEditor(field: Listed, placement: Placement, dark: Boo
     val color = if (dark) DarkInk else Color.Black
     with(density) {
         BasicTextField(
-            value = value,
-            onValueChange = { value = it },
-            singleLine = !multiline,
+            state = textState,
+            lineLimits = if (multiline) TextFieldLineLimits.MultiLine() else TextFieldLineLimits.SingleLine,
             textStyle = TextStyle(color = color, fontSize = (fontPoints * placement.scale).toSp()),
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
             keyboardOptions = KeyboardOptions(imeAction = if (multiline) ImeAction.Default else ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { onDone(value.text) }),
+            onKeyboardAction = { onDone(textState.text.toString()) },
             modifier = Modifier
                 .offset { IntOffset(area.left.roundToInt(), area.top.roundToInt()) }
                 .size(area.width.toDp(), area.height.toDp())
@@ -143,11 +142,11 @@ internal fun BoxScope.FieldEditor(field: Listed, placement: Placement, dark: Boo
                 .padding(horizontal = 4.dp)
                 .focusRequester(focus)
                 .onFocusChanged {
-                    if (focused && !it.isFocused) onDone(value.text)
+                    if (focused && !it.isFocused) onDone(textState.text.toString())
                     focused = it.isFocused
                 },
-            decorationBox = { text ->
-                Box(contentAlignment = if (multiline) Alignment.TopStart else Alignment.CenterStart) { text() }
+            decorator = { innerTextField ->
+                Box(contentAlignment = if (multiline) Alignment.TopStart else Alignment.CenterStart) { innerTextField() }
             },
         )
     }

@@ -65,10 +65,10 @@ internal object Source {
         descriptor.use { fd ->
             FileOutputStream(fd.fileDescriptor).use { out ->
                 // "w" alone doesn't truncate on some versions: never leave the old tail behind
-                runCatching { out.channel.truncate(0) }
+                val _ = runCatching { out.channel.truncate(0) }
                 file.inputStream().use { it.copyTo(out) }
                 out.flush()
-                runCatching { out.fd.sync() }
+                val _ = runCatching { out.fd.sync() }
             }
         }
     }

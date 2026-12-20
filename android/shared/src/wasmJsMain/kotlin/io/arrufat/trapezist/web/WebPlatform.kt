@@ -235,9 +235,9 @@ private object WebDocuments : Documents {
                 "compareAnalyzeMemory",
                 jsArrayOf((oldCopy as MemoryCopy).bytes, oldPassword?.toJsString(), (newCopy as MemoryCopy).bytes, newPassword?.toJsString()),
             )
-        } as JsCompareResult
+        }!!.unsafeCast<JsCompareResult>()
         val changes = List(res.changes.length) { i ->
-            val c = res.changes[i] as JsCompareChange
+            val c = res.changes[i]!!
             CompareChange(c.kind, c.oldPage, c.newPage, c.label, c.y.toFloat())
         }
         return CompareResult(CompareSummary(res.inserted, res.deleted, res.replaced, res.pagesAdded, res.pagesRemoved), changes)
@@ -319,7 +319,7 @@ private class LocalStorageJson<T>(private val key: String, private val serialize
     override suspend fun update(transform: (T) -> T) {
         val value = transform(state.value)
         state.value = value
-        runCatching { localStorage.setItem(key, json.encodeToString(serializer, value)) }
+        val _ = runCatching { localStorage.setItem(key, json.encodeToString(serializer, value)) }
     }
 }
 

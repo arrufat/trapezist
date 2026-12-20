@@ -15,6 +15,10 @@ plugins {
 kotlin {
     jvmToolchain(25)
 
+    compilerOptions {
+        freeCompilerArgs.add("-Xexpect-actual-classes")
+    }
+
     android {
         namespace = "io.arrufat.trapezist.shared"
         compileSdk {
@@ -26,6 +30,7 @@ kotlin {
         androidResources {
             enable = true
         }
+        withHostTest {}
     }
 
     jvm()
@@ -55,7 +60,6 @@ kotlin {
             implementation(libs.jetbrains.lifecycle.viewmodel.compose)
             implementation(libs.jetbrains.lifecycle.runtime.compose)
             implementation(libs.jetbrains.lifecycle.viewmodel.savedstate)
-            implementation(libs.compose.ui.backhandler)
             implementation(libs.jetbrains.navigationevent.compose)
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
@@ -73,10 +77,11 @@ kotlin {
         commonTest.dependencies {
             implementation(kotlin("test"))
         }
-        jvmTest.dependencies {
-            implementation(compose.desktop.currentOs)
-        }
     }
+}
+
+tasks.named<Test>("jvmTest") {
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
 
 compose.resources {

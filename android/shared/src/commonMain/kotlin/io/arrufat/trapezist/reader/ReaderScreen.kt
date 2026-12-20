@@ -52,7 +52,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.backhandler.BackHandler
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -248,9 +250,17 @@ fun Reader(
         search.scan(document, state.currentPage.value) { state.showMatch(it) }
     }
 
-    BackHandler(enabled = state.history.isNotEmpty()) { state.back() }
+    NavigationBackHandler(
+        state = rememberNavigationEventState(NavigationEventInfo.None),
+        isBackEnabled = state.history.isNotEmpty(),
+        onBackCompleted = { state.back() },
+    )
     // Before going back: what's open closes, innermost first
-    BackHandler(enabled = state.canDismiss) { state.dismiss() }
+    NavigationBackHandler(
+        state = rememberNavigationEventState(NavigationEventInfo.None),
+        isBackEnabled = state.canDismiss,
+        onBackCompleted = { state.dismiss() },
+    )
 
     // Keys reach the reader through focus: kept on the pages whenever nothing's typed into
     val keys = remember { FocusRequester() }

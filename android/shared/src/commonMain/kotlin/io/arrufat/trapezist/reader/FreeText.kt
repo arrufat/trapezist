@@ -9,12 +9,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -99,7 +101,7 @@ internal fun TextFont.family() = when (this) {
  * Writing text on the page, or changing it: in the font, size and color it'll show in.
  * [onSave] gets the text and its style; blank text written before deletes it.
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun TextSheet(
     writing: Writing,
@@ -132,10 +134,18 @@ internal fun TextSheet(
                     style = MaterialTheme.typography.labelLarge,
                     modifier = Modifier.fillMaxWidth(0.18f),
                 )
+                val sizeSlider = rememberSliderState(size.coerceIn(FreeTextSizes), 0, FreeTextSizes)
+                LaunchedEffect(size) {
+                    val clamped = size.coerceIn(FreeTextSizes)
+                    if (sizeSlider.value != clamped) sizeSlider.value = clamped
+                }
                 Slider(
-                    value = size.coerceIn(FreeTextSizes),
-                    onValueChange = { size = it.roundToInt().toFloat() },
-                    valueRange = FreeTextSizes,
+                    state = sizeSlider,
+                    onValueChange = {
+                        val rounded = it.roundToInt().toFloat()
+                        sizeSlider.value = rounded
+                        size = rounded
+                    },
                     modifier = Modifier.weight(1f),
                 )
             }

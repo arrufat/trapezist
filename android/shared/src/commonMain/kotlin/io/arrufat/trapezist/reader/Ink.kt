@@ -78,7 +78,7 @@ internal fun DrawScope.drawStrokes(strokes: Strokes, scale: Float, color: Color,
     val style = Stroke(width / scale, cap = StrokeCap.Round, join = StrokeJoin.Round)
     scale(scale, scale, Offset.Zero) {
         // Read snapshot list so Compose observes stroke additions/removals
-        strokes.strokes.size
+        val _ = strokes.strokes.size
         for (path in strokes.cachedPaths) drawPath(path, color, style = style)
         if (strokes.stroke.isNotEmpty()) {
             val active = strokes.activePath

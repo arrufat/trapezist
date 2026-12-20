@@ -72,7 +72,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.backhandler.BackHandler
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -235,7 +237,11 @@ fun Home(
         query = ""
         fullText.clear()
     }
-    BackHandler(enabled = searching, onBack = closeSearch)
+    NavigationBackHandler(
+        state = rememberNavigationEventState(NavigationEventInfo.None),
+        isBackEnabled = searching,
+        onBackCompleted = closeSearch,
+    )
     val title: @Composable () -> Unit = { Text(stringResource(Res.string.app_name)) }
     val subtitle: @Composable () -> Unit = { Text(stringResource(Res.string.recent)) }
     val actions: @Composable RowScope.() -> Unit = {

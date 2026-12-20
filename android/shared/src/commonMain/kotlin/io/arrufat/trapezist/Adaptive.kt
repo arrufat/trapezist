@@ -1,6 +1,6 @@
 package io.arrufat.trapezist
 
-import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -27,7 +27,7 @@ class WindowLayout(
 
 @Composable
 fun rememberWindowLayout(): WindowLayout {
-    val size = currentWindowAdaptiveInfo().windowSizeClass
+    val size = currentWindowAdaptiveInfoV2().windowSizeClass
     val window = LocalWindowInfo.current.containerSize
     val medium = size.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND)
     val tallEnough = size.isHeightAtLeastBreakpoint(WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND)

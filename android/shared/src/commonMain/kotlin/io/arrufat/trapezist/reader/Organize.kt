@@ -69,7 +69,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.Opened
 import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.backhandler.BackHandler
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import io.arrufat.trapezist.core.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import io.arrufat.trapezist.LocalPlatform
@@ -245,7 +247,11 @@ fun OrganizePages(opened: Opened, page: Int, dark: Boolean, onDone: (Int) -> Uni
     val extractName = stringResource(Res.string.extracted_name, document.name)
 
     val done = { onDone(selectedIndices().firstOrNull() ?: page.coerceIn(0, (items.size - 1).coerceAtLeast(0))) }
-    BackHandler { if (selected.isNotEmpty()) selected.clear() else done() }
+    NavigationBackHandler(
+        state = rememberNavigationEventState(NavigationEventInfo.None),
+        isBackEnabled = true,
+        onBackCompleted = { if (selected.isNotEmpty()) selected.clear() else done() },
+    )
 
     val colors = MaterialTheme.colorScheme
     val bar = TopAppBarDefaults.pinnedScrollBehavior()
