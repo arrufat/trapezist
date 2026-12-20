@@ -1625,7 +1625,7 @@ pub const StyleRun = extern struct {
     has_rgb: bool,
     /// 1 to set `highlight`, 0 for none, -1 to keep
     has_highlight: i8,
-    /// Its font's id among `tpz_document_fonts`, 0 if none; to set it in that font's
+    /// Its font's id among `tpz_document_families`', 0 if none; to set it in that font's
     /// family of the document's own fonts, instead of `family` and `family_name`, else 0
     document_font: i32,
 
@@ -1744,6 +1744,8 @@ comptime {
         std.debug.assert(@offsetOf(DocumentFont, "family") == 12);
         std.debug.assert(@offsetOf(DocumentFont, "bold") == 16);
         std.debug.assert(@sizeOf(DocumentFont) == 20);
+        std.debug.assert(@offsetOf(DocumentFamily, "faces") == 8);
+        std.debug.assert(@sizeOf(DocumentFamily) == 16);
         std.debug.assert(@sizeOf(FontFamily) == 12);
         std.debug.assert(@sizeOf(Wrap) == 16);
     }
@@ -1880,7 +1882,7 @@ pub export fn tpz_font_families(out: *?[*]FontFamily, n_out: *i32) Status {
     return .ok;
 }
 
-/// A font the document's pages draw text in, as `tpz_document_fonts` lists them
+/// A font the document's pages draw text in, as `tpz_document_families` lists them
 pub const DocumentFont = extern struct {
     /// Its PDF font object's number, for `StyleRun.document_font`
     id: i32,
@@ -1896,16 +1898,28 @@ pub const DocumentFont = extern struct {
     has_file: bool,
 };
 
-pub export fn tpz_document_fonts(doc: *Document, out: *?[*]DocumentFont, n_out: *i32) Status {
+/// A family of the document's fonts, as `tpz_document_families` lists them
+pub const DocumentFamily = extern struct {
+    /// As people know it
+    name: [*:0]const u8,
+    /// TPZ_FONT_*, its closest
+    family: i32,
+    /// Its fonts, a regular face first if it has one, which text set in the family takes
+    faces: [*]const DocumentFont,
+    n_faces: i32,
+};
+
+pub export fn tpz_document_families(doc: *Document, out: *?[*]DocumentFamily, n_out: *i32) Status {
     out.* = null;
     n_out.* = 0;
-    const fonts = doc.documentFonts(allocator, false) catch |e| return failed(e, .invalid_argument);
-    defer Document.DocumentFont.deinitAll(fonts, allocator);
-    if (fonts.len == 0) return .ok;
+    const families = doc.documentFamilies(allocator, false) catch |e| return failed(e, .invalid_argument);
+    defer families.deinit(allocator);
+    if (families.list.len == 0) return .ok;
     var names_len: usize = 0;
-    for (fonts) |f| names_len += f.name.len + 1 + f.family_name.len + 1;
-    var block = Block(DocumentFont).alloc(fonts.len, names_len) orelse return .out_of_memory;
-    for (fonts, block.items) |f, *o| o.* = .{
+    for (families.fonts) |f| names_len += f.name.len + 1 + f.family_name.len + 1;
+    var block = Block(DocumentFamily).alloc(families.list.len, families.fonts.len * @sizeOf(DocumentFont) + names_len) orelse return .out_of_memory;
+    const faces = block.take(DocumentFont, families.fonts.len);
+    for (families.fonts, faces) |f, *o| o.* = .{
         .id = f.id,
         .name = block.string(f.name),
         .family_name = block.string(f.family_name),
@@ -1914,8 +1928,13 @@ pub export fn tpz_document_fonts(doc: *Document, out: *?[*]DocumentFont, n_out: 
         .italic = f.italic,
         .has_file = f.has_file,
     };
+    var at: usize = 0;
+    for (families.list, block.items) |f, *o| {
+        o.* = .{ .name = faces[at].family_name, .family = @backingInt(f.family), .faces = faces[at..].ptr, .n_faces = @intCast(f.faces.len) };
+        at += f.faces.len;
+    }
     out.* = block.items.ptr;
-    n_out.* = @intCast(fonts.len);
+    n_out.* = @intCast(families.list.len);
     return .ok;
 }
 
@@ -4361,18 +4380,21 @@ test "C API lists the document's fonts by family, and sets words in one" {
     defer tpz_close(doc);
     const d = doc.?;
 
-    var fonts: ?[*]DocumentFont = null;
+    var families: ?[*]DocumentFamily = null;
     var n: i32 = 0;
-    try std.testing.expectEqual(Status.ok, tpz_document_fonts(d, &fonts, &n));
-    defer tpz_free(fonts);
+    try std.testing.expectEqual(Status.ok, tpz_document_families(d, &families, &n));
+    defer tpz_free(families);
     try std.testing.expectEqual(@as(i32, 2), n);
-    try std.testing.expectEqual(@as(i32, 5), fonts.?[0].id);
-    try std.testing.expectEqualStrings("Helvetica", std.mem.span(fonts.?[0].family_name));
-    try std.testing.expectEqual(@as(i32, 6), fonts.?[1].id);
+    const helvetica = families.?[0];
+    try std.testing.expectEqualStrings("Helvetica", std.mem.span(helvetica.name));
+    try std.testing.expectEqual(@as(i32, 1), helvetica.n_faces);
+    try std.testing.expectEqual(@as(i32, 5), helvetica.faces[0].id);
+    const times = families.?[1];
+    try std.testing.expectEqualStrings("Times", std.mem.span(times.name));
+    try std.testing.expectEqual(@as(i32, @backingInt(Document.FreeTextFont.serif)), times.family);
+    try std.testing.expectEqual(@as(i32, 6), times.faces[0].id);
     // Without the subset's prefix, by the standard font it clones
-    try std.testing.expectEqualStrings("NimbusRomNo9L-Regu", std.mem.span(fonts.?[1].name));
-    try std.testing.expectEqualStrings("Times", std.mem.span(fonts.?[1].family_name));
-    try std.testing.expectEqual(@as(i32, @backingInt(Document.FreeTextFont.serif)), fonts.?[1].family);
+    try std.testing.expectEqualStrings("NimbusRomNo9L-Regu", std.mem.span(times.faces[0].name));
     // Not embedded: no program to show
     var file: ?[*]u8 = null;
     var len: usize = 0;

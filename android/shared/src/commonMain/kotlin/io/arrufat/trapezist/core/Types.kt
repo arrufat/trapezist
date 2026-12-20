@@ -422,7 +422,7 @@ data class TextWrap(val left: Float, val right: Float, val pitch: Float, val ali
 /**
  * How a run of characters of edited text looks: as a [TextBlock] reports it, each field set,
  * [family] its font's closest, [familyName] its font's family as people know it and
- * [documentFont] its font's id among [Document.documentFonts], if it is one; or how it is to,
+ * [documentFont] its font's id among [Document.documentFamilies], if it is one; or how it is to,
  * as [Document.replaceText] takes it, null keeping each character's, but [highlight]: null
  * for none. [familyName], when sent, names a family of the line's fonts or an installed one;
  * [documentFont], instead, the family of that document font, set in the document's own fonts.
@@ -517,6 +517,19 @@ data class DocumentFont(
 ) {
     constructor(id: Int, name: String, familyName: String, family: Int, bold: Boolean, italic: Boolean, hasFile: Boolean) :
         this(id, name, familyName, TextFont.entries.getOrNull(family), bold, italic, hasFile)
+}
+
+/**
+ * A family of the document's fonts, by name whatever its case: [name] as people know it,
+ * [family] its closest standard one, [faces] its fonts, a regular one first if it has one
+ */
+@Keep
+data class DocumentFamily(val name: String, val family: TextFont?, val faces: List<DocumentFont>) {
+    constructor(name: String, family: Int, faces: Array<DocumentFont>) :
+        this(name, TextFont.entries.getOrNull(family), faces.asList())
+
+    /** The font text set in the family takes */
+    val id: Int get() = faces.first().id
 }
 
 /** What a paragraph of edited text is, as its text starts */

@@ -1,5 +1,6 @@
 package io.arrufat.trapezist.reader
 
+import io.arrufat.trapezist.core.DocumentFamily
 import io.arrufat.trapezist.core.ListKind
 import io.arrufat.trapezist.core.StyleRun
 import io.arrufat.trapezist.core.TextBlock
@@ -35,7 +36,7 @@ internal data class Look(
         copy(family = family, familyName = name, documentFont = null, familyChanged = true)
 
     /** In [family] of the document's fonts, its faces as the document embeds them */
-    fun withDocumentFamily(family: DocFamily) =
+    fun withDocumentFamily(family: DocumentFamily) =
         copy(family = family.family, familyName = family.name, documentFont = family.id, familyChanged = true)
 
     fun withSize(size: Float) = copy(size = size, sizeChanged = true)

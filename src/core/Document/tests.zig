@@ -1759,6 +1759,42 @@ test "a document's font it doesn't embed has no program to show" {
     for (listed) |f| try std.testing.expect(!f.has_file and f.file == null);
 }
 
+test "the document's fonts are grouped by family, in the order they come, a regular face first" {
+    const font = struct {
+        fn f(id: i32, family_name: [:0]const u8, family: Document.FreeTextFont, bold: bool, italic: bool) Document.DocumentFont {
+            return .{ .id = id, .name = @constCast("PS"), .family_name = @constCast(family_name), .family = family, .bold = bold, .italic = italic, .has_file = false };
+        }
+    }.f;
+    var fonts = [_]Document.DocumentFont{
+        font(9, "Times", .serif, true, false),
+        font(4, "Helvetica", .sans, false, false),
+        font(7, "Times", .serif, false, false),
+        font(12, "times", .serif, false, true),
+        font(3, "Courier", .mono, false, false),
+        font(5, "Optima", .sans, false, true),
+        font(6, "Optima", .sans, true, false),
+    };
+    const families = try Document.DocumentFamily.group(std.testing.allocator, &fonts);
+    defer std.testing.allocator.free(families);
+    try std.testing.expectEqual(@as(usize, 4), families.len);
+    const names = [_][]const u8{ "Times", "Helvetica", "Courier", "Optima" };
+    const standard = [_]Document.FreeTextFont{ .serif, .sans, .mono, .sans };
+    for (families, names, standard) |f, n, st| {
+        try std.testing.expectEqualStrings(n, f.name);
+        try std.testing.expectEqual(st, f.family);
+    }
+    // The regular face first, which text set in the family takes; else the first
+    const ids = struct {
+        fn of(f: Document.DocumentFamily) [3]i32 {
+            var out: [3]i32 = @splat(0);
+            for (f.faces, 0..) |face, i| out[i] = face.id;
+            return out;
+        }
+    }.of;
+    try std.testing.expectEqual([3]i32{ 7, 9, 12 }, ids(families[0]));
+    try std.testing.expectEqual([3]i32{ 5, 6, 0 }, ids(families[3]));
+}
+
 test "the document's fonts are listed again after text is set in a new one, and after undo" {
     const alloc = std.testing.allocator;
     const io = std.testing.io;

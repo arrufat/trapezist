@@ -639,7 +639,7 @@ typedef struct {
     bool has_rgb;
     /* 1 to set highlight, 0 for none, -1 to keep */
     int8_t has_highlight;
-    /* Its font's id among tpz_document_fonts, 0 if none; to set it in that font's family
+    /* Its font's id among tpz_document_families', 0 if none; to set it in that font's family
      * of the document's own fonts instead of family and family_name, else 0 */
     int32_t document_font;
 } tpz_style_run;
@@ -716,9 +716,21 @@ typedef struct {
     bool has_file;
 } tpz_document_font;
 
-/* The fonts the document's pages draw text in, one per font object, in the order the
- * pages first use them; not Type 3 or symbol fonts: *out one block for tpz_free */
-tpz_status tpz_document_fonts(tpz_document *doc, tpz_document_font **out, int32_t *n_out);
+/* A family of the document's fonts, by name whatever its case */
+typedef struct {
+    /* As people know it */
+    const char *name;
+    /* TPZ_FONT_*, its closest */
+    int32_t family;
+    /* Its fonts, a regular face first if it has one, which text set in the family takes */
+    const tpz_document_font *faces;
+    int32_t n_faces;
+} tpz_document_family;
+
+/* The families of the fonts the document's pages draw text in, one font per font object,
+ * in the order the pages first use them; not Type 3 or symbol fonts: *out one block for
+ * tpz_free */
+tpz_status tpz_document_families(tpz_document *doc, tpz_document_family **out, int32_t *n_out);
 /* The program of the document's font id, TrueType or OpenType, to show text in: as
  * embedded, or a Type 1 or CFF one rebuilt as OpenType with the glyphs the document's
  * subsets of it have, by character. *out for tpz_free, NULL if it embeds none */

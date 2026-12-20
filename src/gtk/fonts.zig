@@ -195,56 +195,39 @@ var doc_family_count: usize = 0;
 /// program, TrueType or OpenType as embedded or rebuilt from Type 1 or CFF. Empty if out of
 /// memory or not a PDF.
 pub fn documentFamilies(allocator: Allocator, io: std.Io, doc: *Document) DocFamilies {
-    const faces = doc.documentFonts(allocator, true) catch return .{};
-    defer Document.DocumentFont.deinitAll(faces, allocator);
+    const families = doc.documentFamilies(allocator, true) catch return .{};
+    defer families.deinit(allocator);
     var out: std.ArrayList(DocFamily) = .empty;
     var done = false;
     defer if (!done) {
         var partial: DocFamilies = .{ .list = out.toOwnedSlice(allocator) catch &.{} };
         partial.deinit(allocator);
     };
-    var taken = allocator.alloc(bool, faces.len) catch return .{};
-    defer allocator.free(taken);
-    @memset(taken, false);
-    var ids: std.ArrayList(i32) = .empty;
-    defer ids.deinit(allocator);
     var names: std.ArrayList(u8) = .empty;
     defer names.deinit(allocator);
-    for (faces, 0..) |first, i| {
-        if (taken[i]) continue;
-        ids.clearRetainingCapacity();
+    for (families.list) |family| {
         names.clearRetainingCapacity();
         doc_family_count += 1;
         var as_buf: [64]u8 = undefined;
         const as = std.fmt.bufPrintSentinel(&as_buf, "Tpz Document Font {d}", .{doc_family_count}, 0) catch return .{};
-        // A regular face first, which a family is shown in by default
-        var regular: ?usize = null;
-        for (faces[i..], i..) |f, k| {
-            if (taken[k] or !std.ascii.eqlIgnoreCase(f.family_name, first.family_name)) continue;
-            taken[k] = true;
-            if (regular == null and !f.bold and !f.italic) regular = ids.items.len;
-            ids.append(allocator, f.id) catch return .{};
-            const family = registerFace(io, f.name, f.file, as) orelse continue;
-            if (std.mem.find(u8, names.items, family) == null) names.print(allocator, "{s}, ", .{family}) catch return .{};
+        for (family.faces) |f| {
+            const registered_as = registerFace(io, f.name, f.file, as) orelse continue;
+            if (std.mem.find(u8, names.items, registered_as) == null) names.print(allocator, "{s}, ", .{registered_as}) catch return .{};
         }
-        if (regular) |r| std.mem.swap(i32, &ids.items[0], &ids.items[r]);
-        names.appendSlice(allocator, standardFamilies(first.family)) catch return .{};
-        const name = allocator.dupeSentinel(u8, first.family_name, 0) catch return .{};
-        const families = allocator.dupeSentinel(u8, names.items, 0) catch {
+        names.appendSlice(allocator, standardFamilies(family.family)) catch return .{};
+        out.ensureUnusedCapacity(allocator, 1) catch return .{};
+        const name = allocator.dupeSentinel(u8, family.name, 0) catch return .{};
+        const pango = allocator.dupeSentinel(u8, names.items, 0) catch {
             allocator.free(name);
             return .{};
         };
-        const owned_ids = allocator.dupe(i32, ids.items) catch {
+        const ids = allocator.alloc(i32, family.faces.len) catch {
             allocator.free(name);
-            allocator.free(families);
+            allocator.free(pango);
             return .{};
         };
-        out.append(allocator, .{ .name = name, .families = families, .ids = owned_ids }) catch {
-            allocator.free(name);
-            allocator.free(families);
-            allocator.free(owned_ids);
-            return .{};
-        };
+        for (family.faces, ids) |f, *id| id.* = f.id;
+        out.appendAssumeCapacity(.{ .name = name, .families = pango, .ids = ids });
     }
     const list = out.toOwnedSlice(allocator) catch return .{};
     done = true;

@@ -305,7 +305,10 @@ test('retypes a paragraph wrapping as it did', () => {
         assert.ok(quick && quick.bold && quick.underline && quick.highlight);
         assert.deepEqual(core.fontFamilies(), []);
         // Its Helvetica, and the bold one embedded for "quick", by the name people know them
-        const fonts = core.documentFonts(doc.handle);
+        const families = core.documentFamilies(doc.handle);
+        assert.equal(families.length, 1);
+        assert.equal(families[0].name, 'Helvetica');
+        const fonts = families[0].faces;
         assert.equal(fonts[0].id, 6);
         assert.equal(fonts[0].hasFile, false);
         assert.ok(fonts.every((f) => f.familyName === 'Helvetica'));

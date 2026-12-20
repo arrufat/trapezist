@@ -250,7 +250,7 @@ internal object Native {
     /** Each installed family's name, then its regular face's file */
     @JvmStatic external fun fontFamilies(): Array<String>
 
-    @JvmStatic external fun documentFonts(doc: Long): Array<DocumentFont>
+    @JvmStatic external fun documentFamilies(doc: Long): Array<DocumentFamily>
 
     @JvmStatic external fun documentFontFile(doc: Long, id: Int): ByteArray?
 

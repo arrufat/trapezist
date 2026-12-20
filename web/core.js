@@ -768,7 +768,7 @@ export class Core {
      * alignment: as wrap's, -1 to keep; spacing: in ems, 0 to keep. runs: [{ start, length,
      * family, familyName, size, rgb, highlight, bold, italic, underline, strikethrough,
      * documentFont }], each left out or null to keep, but highlight: null for none,
-     * undefined to keep; documentFont, an id of documentFonts', sets them in its family.
+     * undefined to keep; documentFont, a face id of documentFamilies', sets them in its family.
      * Text below moves down as far as it grows; returns whether it no longer fits the page.
      */
     replaceText(handle, page, remove, text, originX, originY, font, size, rgb, wrap, recognized, alignment = -1, spacing = 0, runs = null) {
@@ -819,9 +819,12 @@ export class Core {
             (v, p) => ({ name: this.#string(v.getUint32(p, true)), path: this.#string(v.getUint32(p + 4, true)) }));
     }
 
-    /** The fonts the document's pages draw text in, as { id, name, familyName, family, bold, italic, hasFile } */
-    documentFonts(handle) {
-        return this.#list(handle, (out, count) => this.#x.tpz_document_fonts(handle, out, count), 20, (v, p) => ({
+    /**
+     * The families of the fonts the document's pages draw text in, as { name, family, faces },
+     * faces as { id, name, familyName, family, bold, italic, hasFile }, a regular one first
+     */
+    documentFamilies(handle) {
+        const face = (v, p) => ({
             id: v.getInt32(p, true),
             name: this.#string(v.getUint32(p + 4, true)),
             familyName: this.#string(v.getUint32(p + 8, true)),
@@ -829,7 +832,15 @@ export class Core {
             bold: !!v.getUint8(p + 16),
             italic: !!v.getUint8(p + 17),
             hasFile: !!v.getUint8(p + 18),
-        }));
+        });
+        return this.#list(handle, (out, count) => this.#x.tpz_document_families(handle, out, count), 16, (v, p) => {
+            const faces = v.getUint32(p + 8, true);
+            return {
+                name: this.#string(v.getUint32(p, true)),
+                family: v.getInt32(p + 4, true),
+                faces: Array.from({ length: v.getInt32(p + 12, true) }, (_, i) => face(v, faces + i * 20)),
+            };
+        });
     }
 
     /** The program of document font id, TrueType or OpenType (Type 1 and CFF rebuilt), as bytes; else null */

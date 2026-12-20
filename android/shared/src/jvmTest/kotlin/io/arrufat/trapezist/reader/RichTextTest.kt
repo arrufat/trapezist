@@ -1,5 +1,7 @@
 package io.arrufat.trapezist.reader
 
+import io.arrufat.trapezist.core.DocumentFamily
+import io.arrufat.trapezist.core.DocumentFont
 import io.arrufat.trapezist.core.ListKind
 import io.arrufat.trapezist.core.StyleRun
 import io.arrufat.trapezist.core.TextBlock
@@ -145,5 +147,20 @@ class RichTextTest {
         val t = rich("1. one\n2. two\n3. x\n4. y", 10).edited("1. one\n2.two\n3. x\n4. y", 9, 9)
         assertEquals("1. one\ntwo\n3. x\n4. y", t.text)
         assertEquals(7, t.start)
+    }
+
+    @Test
+    fun textSetInADocumentFamilySendsItsFontAndNoName() {
+        val sans = Look(TextFont.Sans, "Helvetica", 12f, black)
+        val face = { id: Int, bold: Boolean -> DocumentFont(id, "PS$id", "Times", TextFont.Serif, bold, false, hasFile = false) }
+        val times = DocumentFamily("Times", TextFont.Serif, listOf(face(7, false), face(9, true)))
+        val run = RichText("ab", List(2) { sans }).restyled { it.withDocumentFamily(times) }.runs().single()
+        assertEquals(7, run.documentFont)
+        assertEquals(null, run.familyName)
+        assertEquals(null, run.family)
+        // Another family after it drops the document's font
+        val named = RichText("ab", List(2) { sans.withDocumentFamily(times) }).restyled { it.withFamilyName("DejaVu Sans", null) }.runs().single()
+        assertEquals(null, named.documentFont)
+        assertEquals("DejaVu Sans", named.familyName)
     }
 }

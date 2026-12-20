@@ -570,7 +570,7 @@ class CoreParityTest {
             assertEquals(false, styled.styles.first().bold)
             assertTrue(doc.fontFamilies().all { it.name.isNotBlank() && it.path.isNotBlank() })
             // The document's own fonts, by family, as the runs name them
-            val documentFonts = doc.documentFonts()
+            val documentFonts = doc.documentFamilies().flatMap { it.faces }
             assertTrue(documentFonts.isNotEmpty() && documentFonts.all { it.familyName.isNotBlank() })
             val ids = documentFonts.map { it.id }.toSet()
             assertTrue(styled.styles.all { it.documentFont in ids })
@@ -579,10 +579,10 @@ class CoreParityTest {
             doc.replaceText(0, styled, styled.text, null, null, null, listOf(StyleRun(15, 7, documentFont = first)))
             val again = assertNotNull(doc.textBlockAt(0, cx, cy))
             val settled = assertNotNull(again.styles.lastOrNull { it.start <= 15 })
-            assertEquals(documentFonts.first { it.id == first }.familyName, doc.documentFonts().first { it.id == settled.documentFont }.familyName)
+            assertEquals(documentFonts.first { it.id == first }.familyName, doc.documentFamilies().single { family -> family.faces.any { it.id == settled.documentFont } }.name)
             // Retyped in Times, it embeds MuPDF's bare CFF program, which comes back rebuilt as
             // OpenType that Skia shows the text's letters in
-            val programs = doc.documentFonts().filter { it.hasFile }.mapNotNull { doc.documentFontFile(it.id) }
+            val programs = doc.documentFamilies().flatMap { it.faces }.filter { it.hasFile }.mapNotNull { doc.documentFontFile(it.id) }
             val rebuilt = assertNotNull(programs.firstOrNull { it.decodeToString(0, 4) == "OTTO" })
             val typeface = assertNotNull(FontMgr.default.makeFromData(Data.makeFromBytes(rebuilt)))
             assertTrue("Receipt".all { typeface.getUTF32Glyph(it.code) != 0.toShort() })

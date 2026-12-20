@@ -303,7 +303,7 @@ internal class JniDocument private constructor(
         Native.fontFamilies().toList().chunked(2) { (name, path) -> InstalledFont(name, path) }
     }
 
-    override suspend fun documentFonts(): List<DocumentFont> = onThread { Native.documentFonts(handle).asList() }
+    override suspend fun documentFamilies(): List<DocumentFamily> = onThread { Native.documentFamilies(handle).asList() }
 
     override suspend fun documentFontFile(id: Int): ByteArray? = onThread { Native.documentFontFile(handle, id) }
 

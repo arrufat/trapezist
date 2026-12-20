@@ -89,6 +89,8 @@ var J: struct {
     font_info_new: c.jmethodID,
     document_font: Class,
     document_font_new: c.jmethodID,
+    document_family: Class,
+    document_family_new: c.jmethodID,
     attachment_info: Class,
     attachment_info_new: c.jmethodID,
     extracted_image: Class,
@@ -141,6 +143,7 @@ fn load(env: Env) !void {
     J.text_block = try globalClass(env, core ++ "TextBlock");
     J.font_info = try globalClass(env, core ++ "FontInfo");
     J.document_font = try globalClass(env, core ++ "DocumentFont");
+    J.document_family = try globalClass(env, core ++ "DocumentFamily");
     J.attachment_info = try globalClass(env, core ++ "AttachmentInfo");
     J.extracted_image = try globalClass(env, core ++ "ExtractedImage");
     J.signature_info = try globalClass(env, core ++ "SignatureInfo");
@@ -157,6 +160,7 @@ fn load(env: Env) !void {
     J.text_block_new = try method(env, J.text_block, "<init>", "(FFFFFFLjava/lang/String;FZFFFFZFFFIIFFFZZ[I[F[Ljava/lang/String;FI)V");
     J.font_info_new = try method(env, J.font_info, "<init>", "(Ljava/lang/String;Ljava/lang/String;ZZ)V");
     J.document_font_new = try method(env, J.document_font, "<init>", "(ILjava/lang/String;Ljava/lang/String;IZZZ)V");
+    J.document_family_new = try method(env, J.document_family, "<init>", "(Ljava/lang/String;I[Lio/arrufat/trapezist/core/DocumentFont;)V");
     J.attachment_info_new = try method(env, J.attachment_info, "<init>", "(Ljava/lang/String;Ljava/lang/String;JII)V");
     J.extracted_image_new = try method(env, J.extracted_image, "<init>", "([BZ)V");
     J.signature_info_new = try method(env, J.signature_info, "<init>", "(Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;IIIIIJLjava/lang/String;IJIZ)V");
@@ -1466,13 +1470,21 @@ const Native = struct {
         }.make);
     }
 
-    pub fn documentFonts(env: Env, _: Class, doc: c.jlong) callconv(.c) c.jobjectArray {
-        var list: ?[*]capi.DocumentFont = null;
+    pub fn documentFamilies(env: Env, _: Class, doc: c.jlong) callconv(.c) c.jobjectArray {
+        var list: ?[*]capi.DocumentFamily = null;
         var n: i32 = 0;
-        if (!read(env, capi.tpz_document_fonts(handle(Document, doc), &list, &n), "Can't list the document's fonts")) return null;
+        if (!read(env, capi.tpz_document_families(handle(Document, doc), &list, &n), "Can't list the document's fonts")) return null;
         defer release(list);
-        return objects(env, J.document_font, cSlice(list, n), struct {
-            fn make(e: Env, f: capi.DocumentFont) !Object {
+        return objects(env, J.document_family, cSlice(list, n), struct {
+            fn make(e: Env, f: capi.DocumentFamily) !Object {
+                const name = try stringOrFail(e, f.name);
+                defer dropLocal(e, name);
+                const faces = objects(e, J.document_font, f.faces[0..@intCast(f.n_faces)], face) orelse return error.Failed;
+                defer dropLocal(e, faces);
+                return new(e, J.document_family, J.document_family_new, .{ name, f.family, faces }) orelse error.Failed;
+            }
+
+            fn face(e: Env, f: capi.DocumentFont) !Object {
                 const name = try stringOrFail(e, f.name);
                 defer dropLocal(e, name);
                 const family_name = try stringOrFail(e, f.family_name);

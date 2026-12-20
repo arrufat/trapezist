@@ -80,6 +80,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import io.arrufat.trapezist.Tooltip
 import io.arrufat.trapezist.core.InstalledFont
+import io.arrufat.trapezist.core.DocumentFamily
 import io.arrufat.trapezist.core.ListKind
 import io.arrufat.trapezist.core.StyleRun
 import io.arrufat.trapezist.core.TextBlock
@@ -579,11 +580,11 @@ private fun SpacingButton(spacing: Float, own: Float, onSpacing: (Float) -> Unit
 @Composable
 private fun FontMenu(
     label: String,
-    document: List<DocFamily>,
+    document: List<DocumentFamily>,
     own: List<Pair<String, TextFont?>>,
     installed: List<InstalledFont>,
     modifier: Modifier = Modifier,
-    onDocumentFamily: (DocFamily) -> Unit,
+    onDocumentFamily: (DocumentFamily) -> Unit,
     onFamily: (name: String, family: TextFont?) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }

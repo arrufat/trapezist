@@ -324,8 +324,8 @@ abstract class Document : AutoCloseable {
     /** The installed font families, sorted by name; none on the web */
     open suspend fun fontFamilies(): List<InstalledFont> = emptyList()
 
-    /** The fonts the document's pages draw text in, in the order they first do; none if not a PDF */
-    open suspend fun documentFonts(): List<DocumentFont> = emptyList()
+    /** The families of the fonts the document's pages draw text in, in the order they first do; none if not a PDF */
+    open suspend fun documentFamilies(): List<DocumentFamily> = emptyList()
 
     /** The program of document font [id], TrueType or OpenType (Type 1 and CFF rebuilt as it), to show text in */
     open suspend fun documentFontFile(id: Int): ByteArray? = null

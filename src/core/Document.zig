@@ -2410,6 +2410,65 @@ pub const DocumentFont = struct {
     }
 };
 
+/// A family of the document's fonts, by name whatever its case
+pub const DocumentFamily = struct {
+    /// As people know it, as its first face names it
+    name: [:0]const u8,
+    /// The standard family closest to it
+    family: FreeTextFont,
+    /// Its fonts, a regular face first if it has one, which text set in it takes
+    faces: []const DocumentFont,
+
+    /// `faces`' families, in the order they first come; reorders `faces`, which the
+    /// families' are slices of, so each family's are together
+    pub fn group(allocator: Allocator, faces: []DocumentFont) Allocator.Error![]DocumentFamily {
+        const order = try allocator.alloc(DocumentFont, faces.len);
+        defer allocator.free(order);
+        const taken = try allocator.alloc(bool, faces.len);
+        defer allocator.free(taken);
+        @memset(taken, false);
+        var families: std.ArrayList(DocumentFamily) = .empty;
+        errdefer families.deinit(allocator);
+        var n: usize = 0;
+        for (faces, 0..) |first, i| {
+            if (taken[i]) continue;
+            const start = n;
+            var regular: ?usize = null;
+            for (faces[i..], taken[i..]) |f, *t| {
+                if (t.* or !std.ascii.eqlIgnoreCase(f.family_name, first.family_name)) continue;
+                t.* = true;
+                if (regular == null and !f.bold and !f.italic) regular = n;
+                order[n] = f;
+                n += 1;
+            }
+            // The regular face first, the others in the order they come
+            if (regular) |r| std.mem.rotate(DocumentFont, order[start .. r + 1], r - start);
+            try families.append(allocator, .{ .name = order[start].family_name, .family = first.family, .faces = faces[start..n] });
+        }
+        @memcpy(faces, order);
+        return families.toOwnedSlice(allocator);
+    }
+};
+
+/// The document's font families, as `DocumentFamily.group` gives them, of `documentFonts`
+pub const DocumentFamilies = struct {
+    /// The families' faces, each family's together
+    fonts: []DocumentFont = &.{},
+    list: []DocumentFamily = &.{},
+
+    pub fn deinit(self: DocumentFamilies, allocator: Allocator) void {
+        DocumentFont.deinitAll(self.fonts, allocator);
+        allocator.free(self.list);
+    }
+};
+
+/// The families of the fonts `documentFonts` gives, in the order the pages first use them
+pub fn documentFamilies(self: *Document, allocator: Allocator, with_files: bool) !DocumentFamilies {
+    const all = try self.documentFonts(allocator, with_files);
+    errdefer DocumentFont.deinitAll(all, allocator);
+    return .{ .fonts = all, .list = try DocumentFamily.group(allocator, all) };
+}
+
 /// The fonts the document's pages draw text in, one for each of its font objects, in the
 /// order the pages first use them; not Type 3 or symbol fonts; with their programs
 /// `documentFontFile` gives, if `with_files`. Free with `DocumentFont.deinitAll`.

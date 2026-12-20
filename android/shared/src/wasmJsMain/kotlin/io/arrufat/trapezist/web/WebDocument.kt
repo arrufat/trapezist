@@ -10,6 +10,7 @@ import io.arrufat.trapezist.core.BookmarkEdit
 import io.arrufat.trapezist.core.ChoiceOption
 import io.arrufat.trapezist.core.Copy
 import io.arrufat.trapezist.core.Document
+import io.arrufat.trapezist.core.DocumentFamily
 import io.arrufat.trapezist.core.DocumentFont
 import io.arrufat.trapezist.core.ExportFormat
 import io.arrufat.trapezist.core.ExtractedImage
@@ -439,9 +440,16 @@ internal class WebDocument private constructor(
     override suspend fun importFormData(bytes: ByteArray): Int =
         int(js.invoke("importFormData", bytes(bytes)))
 
-    override suspend fun documentFonts(): List<DocumentFont> = list(js.invoke("documentFonts")) {
-        val f = it!!.unsafeCast<JsDocumentFont>()
-        DocumentFont(f.id, f.name, f.familyName, f.family, f.bold, f.italic, f.hasFile)
+    override suspend fun documentFamilies(): List<DocumentFamily> = list(js.invoke("documentFamilies")) {
+        val family = it!!.unsafeCast<JsDocumentFamily>()
+        DocumentFamily(
+            family.name,
+            TextFont.entries.getOrNull(family.family),
+            list(family.faces) { face ->
+                val f = face!!.unsafeCast<JsDocumentFont>()
+                DocumentFont(f.id, f.name, f.familyName, f.family, f.bold, f.italic, f.hasFile)
+            },
+        )
     }
 
     override suspend fun documentFontFile(id: Int): ByteArray? =
@@ -704,6 +712,12 @@ private external interface JsStyleRun : JsAny {
     val underline: Boolean
     val strikethrough: Boolean
     val documentFont: Int?
+}
+
+private external interface JsDocumentFamily : JsAny {
+    val name: String
+    val family: Int
+    val faces: JsArray<JsAny>
 }
 
 private external interface JsDocumentFont : JsAny {
