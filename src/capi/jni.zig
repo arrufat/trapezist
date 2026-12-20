@@ -1637,30 +1637,35 @@ const Native = struct {
         _ = err.check(env, st, "Can't merge PDFs");
     }
 
-    pub fn splitPages(env: Env, _: Class, src: String, password: String, pages: c.jintArray, dst: String) callconv(.c) void {
-        const s = utf8(env, src) orelse return;
+    /// A tpz_split for splitPart, kept open until splitClose
+    pub fn splitOpen(env: Env, _: Class, src: String, password: String) callconv(.c) c.jlong {
+        const s = utf8(env, src) orelse return 0;
         defer free(s);
-        const pw = optUtf8(env, password) catch return;
+        const pw = optUtf8(env, password) catch return 0;
         defer freeSecret(pw);
+        var split: ?*capi.Split = null;
+        var err: ErrBuf = .{};
+        const st = capi.tpz_split_open(s.ptr, ptr(pw), &split, &err.bytes, err.bytes.len);
+        if (!err.check(env, st, "Can't open PDF")) return 0;
+        return toHandle(split.?);
+    }
+
+    pub fn splitPageCount(_: Env, _: Class, split: c.jlong) callconv(.c) c.jint {
+        return capi.tpz_split_page_count(handle(capi.Split, split));
+    }
+
+    pub fn splitPart(env: Env, _: Class, split: c.jlong, pages: c.jintArray, dst: String) callconv(.c) void {
         const d = utf8(env, dst) orelse return;
         defer free(d);
         const list = Elements(c.jint).get(env, pages) orelse return;
         defer list.release(env);
         var err: ErrBuf = .{};
-        const st = capi.tpz_split_pages(s.ptr, ptr(pw), list.ptr(), list.len(), d.ptr, &err.bytes, err.bytes.len);
+        const st = capi.tpz_split_part(handle(capi.Split, split), list.ptr(), list.len(), d.ptr, &err.bytes, err.bytes.len);
         _ = err.check(env, st, "Can't split PDF");
     }
 
-    pub fn filePageCount(env: Env, _: Class, src: String, password: String) callconv(.c) c.jint {
-        const s = utf8(env, src) orelse return 0;
-        defer free(s);
-        const pw = optUtf8(env, password) catch return 0;
-        defer freeSecret(pw);
-        var count: i32 = 0;
-        var err: ErrBuf = .{};
-        const st = capi.tpz_file_page_count(s.ptr, ptr(pw), &count, &err.bytes, err.bytes.len);
-        if (!err.check(env, st, "Can't open PDF")) return 0;
-        return count;
+    pub fn splitClose(_: Env, _: Class, split: c.jlong) callconv(.c) void {
+        capi.tpz_split_close(handle(capi.Split, split));
     }
 
     /// Several pages of a per-page format are a zip of images named after `name`

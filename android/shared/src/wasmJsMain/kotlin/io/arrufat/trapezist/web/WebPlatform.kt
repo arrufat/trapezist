@@ -224,12 +224,17 @@ private object WebDocuments : Documents {
 
     override suspend fun splitPdf(copy: Copy, password: String?, mode: SplitMode): List<Pair<String, Copy>> {
         val bridge = Bridge.get()
-        val src = (copy as MemoryCopy).bytes
-        val pw = password?.toJsString()
-        val parts = mode.parts(copy.name) { (call { bridge.call("memoryPageCount", jsArrayOf(src, pw)) } as JsNumber).toInt() }
-        return parts.map { part ->
-            val out = checkNotNull(call { bridge.call("splitPagesMemory", jsArrayOf(src, pw, ints(part.pages))) })
-            "${part.name}.pdf" to MemoryCopy(out, "${part.name}.pdf", part.name)
+        // Sent to the worker and parsed once for all the parts
+        val split = checkNotNull(call { bridge.call("openSplitMemory", jsArrayOf((copy as MemoryCopy).bytes, password?.toJsString())) })
+            .unsafeCast<JsSplit>()
+        try {
+            return mode.parts(copy.name) { split.pageCount }.map { part ->
+                val out = checkNotNull(call { bridge.call("splitPartMemory", jsArrayOf(split.handle, ints(part.pages))) })
+                "${part.name}.pdf" to MemoryCopy(out, "${part.name}.pdf", part.name)
+            }
+        } finally {
+            // Calls run in order in the worker, so this comes after the last part
+            bridge.call("closeSplit", jsArrayOf(split.handle))
         }
     }
 
@@ -273,6 +278,12 @@ private external interface JsCompareChange : JsAny {
     val newPage: Int
     val label: String
     val y: Double
+}
+
+/** A PDF opened in the worker for its parts, until closeSplit */
+private external interface JsSplit : JsAny {
+    val handle: JsNumber
+    val pageCount: Int
 }
 
 private external interface JsCompareResult : JsAny {

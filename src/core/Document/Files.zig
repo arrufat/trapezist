@@ -271,43 +271,59 @@ pub fn mergeMemory(ctx: *mupdf.Ctx, sources: []const MemorySource) ![]u8 {
     return out;
 }
 
-/// Extract 0-based `pages` from `src_path_z` into a new PDF at `dest_path_z`, written beside
-/// it, then moved over it; on any thread
-pub fn extractPages(
-    allocator: Allocator,
-    io: Io,
+/// A PDF opened once, to write any number of parts of it, each some of its pages, without
+/// parsing it again for each. Calls on one come from one thread at a time
+pub const Splitter = struct {
     ctx: *mupdf.Ctx,
-    src_path_z: [:0]const u8,
-    password_z: ?[:0]const u8,
-    pages: []const usize,
-    dest_path_z: [:0]const u8,
-) !void {
-    const idx = try allocator.alloc(c_int, pages.len);
-    defer allocator.free(idx);
-    for (pages, idx) |p, *i| i.* = @intCast(p);
-    const pw = cPassword(password_z);
-    var beside: Beside = try .init(io, dest_path_z);
-    errdefer beside.abandon(io);
-    const tmp = beside.path();
-    Write.extractPagesFromFile(mupdf.context(ctx), src_path_z.ptr, pw, idx, tmp.ptr) catch return error.ExtractFailed;
-    beside.commit(io, dest_path_z) catch return error.ExtractFailed;
-}
+    pdf: *mc.pdf_document,
+    page_count: usize,
 
-/// Extract 0-based `pages` from PDF bytes `src` into bytes from malloc; on any thread
-pub fn extractPagesMemory(
-    allocator: Allocator,
-    ctx: *mupdf.Ctx,
-    src: []const u8,
-    password_z: ?[:0]const u8,
-    pages: []const usize,
-) ![]u8 {
-    const idx = try allocator.alloc(c_int, pages.len);
-    defer allocator.free(idx);
-    for (pages, idx) |p, *i| i.* = @intCast(p);
-    var out: []u8 = &.{};
-    Write.extractPagesFromMemory(mupdf.context(ctx), src, cPassword(password_z), idx, &out) catch return error.ExtractFailed;
-    return out;
-}
+    /// A path, or bytes that stay the caller's until `deinit`
+    pub const From = Write.Source;
+
+    pub fn open(ctx: *mupdf.Ctx, src: From, password_z: ?[:0]const u8) !Splitter {
+        const fz = mupdf.context(ctx);
+        const pdf = Write.openSourceUnlocked(fz, src, cPassword(password_z)) catch return error.OpenFailed;
+        errdefer mc.pdf_drop_document(fz, pdf);
+        const count = mupdf.call(fz, .pdf_count_pages, .{pdf}) catch return error.OpenFailed;
+        return .{ .ctx = ctx, .pdf = pdf, .page_count = @intCast(count) };
+    }
+
+    pub fn deinit(s: *const Splitter) void {
+        mc.pdf_drop_document(mupdf.context(s.ctx), s.pdf);
+    }
+
+    /// 0-based `pages` into a new PDF at `dest_path_z`, written beside it, then moved over it
+    pub fn write(s: *const Splitter, allocator: Allocator, io: Io, pages: []const usize, dest_path_z: [:0]const u8) !void {
+        const idx = try s.indices(allocator, pages);
+        defer allocator.free(idx);
+        var beside: Beside = try .init(io, dest_path_z);
+        errdefer beside.abandon(io);
+        const tmp = beside.path();
+        Write.extractPages(mupdf.context(s.ctx), s.pdf, idx, tmp.ptr) catch return error.ExtractFailed;
+        beside.commit(io, dest_path_z) catch return error.ExtractFailed;
+    }
+
+    /// 0-based `pages` into a new PDF's bytes, from malloc
+    pub fn writeMemory(s: *const Splitter, allocator: Allocator, pages: []const usize) ![]u8 {
+        const idx = try s.indices(allocator, pages);
+        defer allocator.free(idx);
+        var out: []u8 = &.{};
+        Write.extractPagesToMemory(mupdf.context(s.ctx), s.pdf, idx, &out) catch return error.ExtractFailed;
+        return out;
+    }
+
+    fn indices(s: *const Splitter, allocator: Allocator, pages: []const usize) ![]c_int {
+        if (pages.len == 0) return error.InvalidPage;
+        const idx = try allocator.alloc(c_int, pages.len);
+        errdefer allocator.free(idx);
+        for (pages, idx) |p, *i| {
+            if (p >= s.page_count) return error.InvalidPage;
+            i.* = @intCast(p);
+        }
+        return idx;
+    }
+};
 
 /// Page count of the PDF at `src_path_z`; on any thread
 pub fn pageCount(ctx: *mupdf.Ctx, src_path_z: [:0]const u8, password_z: ?[:0]const u8) !usize {
@@ -522,13 +538,19 @@ pub const Split = union(enum) {
     each_page,
 };
 
-/// `src`, of `page_count` pages, split as `how`: into `dest`, or for parts into the folder
-/// `dest`, named after `src` and numbered to sort
-pub fn split(allocator: Allocator, io: Io, ctx: *mupdf.Ctx, src: [:0]const u8, password_z: ?[:0]const u8, page_count: usize, how: Split, dest: [:0]const u8) Outcome {
+/// `src` split as `how`, opened once: into `dest`, or for parts into the folder `dest`,
+/// named after `src` and numbered to sort
+pub fn split(allocator: Allocator, io: Io, ctx: *mupdf.Ctx, src: [:0]const u8, password_z: ?[:0]const u8, how: Split, dest: [:0]const u8) Outcome {
     var out: Outcome = .{};
+    const splitter = Splitter.open(ctx, .{ .path = src.ptr }, password_z) catch {
+        out.failed += 1;
+        return out;
+    };
+    defer splitter.deinit();
+    const page_count = splitter.page_count;
     const step: usize, const label = switch (how) {
         .pages => |pages| {
-            out.count(extractPages(allocator, io, ctx, src, password_z, pages, dest));
+            out.count(splitter.write(allocator, io, pages, dest));
             return out;
         },
         .every => |n| .{ @max(n, 1), "part" },
@@ -550,7 +572,7 @@ pub fn split(allocator: Allocator, io: Io, ctx: *mupdf.Ctx, src: [:0]const u8, p
             out.failed += 1;
             continue;
         };
-        out.count(extractPages(allocator, io, ctx, src, password_z, pages, path));
+        out.count(splitter.write(allocator, io, pages, path));
     }
     return out;
 }

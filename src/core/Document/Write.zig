@@ -74,20 +74,6 @@ fn pagesOf(fz: *Context, pdf: *Pdf, pages: []const c_int) mupdf.Error!*Pdf {
     return dst;
 }
 
-/// Write a new PDF at `dest` holding copies of `pages` of the PDF at `src`
-pub fn extractPagesFromFile(fz: *Context, src: [*:0]const u8, password: ?[*:0]const u8, pages: []const c_int, dest: [*:0]const u8) mupdf.Error!void {
-    const doc = try openUnlocked(fz, src, password);
-    defer mc.pdf_drop_document(fz, doc);
-    try extractPages(fz, doc, pages, dest);
-}
-
-/// As `extractPagesFromFile`, from and to bytes in memory (out for `std.c.free`)
-pub fn extractPagesFromMemory(fz: *Context, src: []const u8, password: ?[*:0]const u8, pages: []const c_int, out: *[]u8) mupdf.Error!void {
-    const doc = try openSourceUnlocked(fz, .{ .bytes = src }, password);
-    defer mc.pdf_drop_document(fz, doc);
-    try extractPagesToMemory(fz, doc, pages, out);
-}
-
 /// Merge all pages of `sources`, in order, into a new PDF at `dest`, opening any protected
 /// ones with `password`
 pub fn mergeFiles(fz: *Context, sources: []const Files.Source, dest: [*:0]const u8) mupdf.Error!void {

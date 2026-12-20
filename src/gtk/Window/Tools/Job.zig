@@ -249,7 +249,7 @@ fn runSplit(job: *Job, opts: tools.split.Options, page_count: usize) void {
         .every_n => .{ .every = opts.every_n },
         .each_page => .each_page,
     };
-    job.tally(Document.Files.split(job.allocator, job.io, job.ctx, job.sources[0], job.password(0), page_count, how, job.dest));
+    job.tally(Document.Files.split(job.allocator, job.io, job.ctx, job.sources[0], job.password(0), how, job.dest));
 }
 
 fn runCompare(job: *Job, labels: Document.Files.CompareLabels) void {

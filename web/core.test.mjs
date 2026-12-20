@@ -451,8 +451,16 @@ test('extended M1 APIs: capabilities, numbering, polygon, caret, forms, attachme
     const v2 = new TextEncoder().encode(new TextDecoder().decode(v1).replace('Hello trapezist world', 'Hello updated   world'));
     const merged = core.mergeMemory([v1, v1]);
     assert.equal(core.memoryPageCount(merged), 4);
-    const split = core.splitPagesMemory(merged, null, [0, 3]);
-    assert.equal(core.memoryPageCount(split), 2);
+    const split = core.openSplitMemory(merged);
+    try {
+        assert.equal(split.pageCount, 4);
+        assert.equal(core.memoryPageCount(core.splitPartMemory(split.handle, [0, 3])), 2);
+        assert.equal(core.memoryPageCount(core.splitPartMemory(split.handle, [2])), 1);
+        assert.throws(() => core.splitPartMemory(split.handle, [4]), { status: 'out_of_range' });
+    } finally {
+        core.closeSplit(split.handle);
+    }
+    assert.throws(() => core.openSplitMemory(new TextEncoder().encode('junk')), { status: 'open_failed' });
     const nup = core.rewriteExMemory(v1, null, { hasNUp: true, nUpPerSheet: 2, nUpBorders: true });
     assert.equal(core.memoryPageCount(nup), 1);
     assert.equal(core.isUnrestrictedMemory(v1), true);

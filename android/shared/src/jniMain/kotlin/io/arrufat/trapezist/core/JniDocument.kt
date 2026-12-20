@@ -524,15 +524,18 @@ internal abstract class JniDocuments(protected val copies: File) : Documents {
 
     override suspend fun splitPdf(copy: Copy, password: String?, mode: SplitMode): List<Pair<String, Copy>> = withContext(Dispatchers.IO) {
         copies.mkdirs()
-        val src = (copy as FileCopy).file.path
+        // Opened and parsed once for all the parts
+        val split = Native.splitOpen((copy as FileCopy).file.path, password)
         val results = mutableListOf<Pair<String, Copy>>()
         try {
-            for (part in mode.parts(copy.name) { Native.filePageCount(src, password) }) {
-                results += "${part.name}.pdf" to tempCopy(copies, "split", ".pdf", part.name) { Native.splitPages(src, password, part.pages, it.path) }
+            for (part in mode.parts(copy.name) { Native.splitPageCount(split) }) {
+                results += "${part.name}.pdf" to tempCopy(copies, "split", ".pdf", part.name) { Native.splitPart(split, part.pages, it.path) }
             }
         } catch (e: Exception) {
             results.forEach { it.second.close() }
             throw e
+        } finally {
+            Native.splitClose(split)
         }
         results
     }

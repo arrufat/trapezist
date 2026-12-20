@@ -2010,7 +2010,7 @@ test "pages are extracted to a new PDF, leaving the document as it was" {
     try std.testing.expect(out.textAt(1, 80, 85));
 }
 
-test "Files.merge and Files.extractPages operate on PDFs on disk" {
+test "Files.merge and Files.Splitter operate on PDFs on disk" {
     const alloc = std.testing.allocator;
     const io = std.testing.io;
     var err_buf: [256]u8 = @splat(0);
@@ -2029,14 +2029,22 @@ test "Files.merge and Files.extractPages operate on PDFs on disk" {
     defer Document.freeContext(ctx);
 
     try std.testing.expectEqual(@as(usize, 4), try Document.Files.pageCount(ctx, src_a, null));
-    try Document.Files.extractPages(alloc, io, ctx, src_a, null, &.{ 0, 3 }, src_b);
+    {
+        const a = try Document.Files.Splitter.open(ctx, .{ .path = src_a.ptr }, null);
+        defer a.deinit();
+        try std.testing.expectEqual(@as(usize, 4), a.page_count);
+        try a.write(alloc, io, &.{ 0, 3 }, src_b);
+        try std.testing.expectError(error.InvalidPage, a.write(alloc, io, &.{4}, src_b));
+    }
     try Document.Files.merge(io, ctx, &.{ .{ .path = src_b }, .{ .path = src_a } }, merged);
 
     const out = try Document.open(alloc, io, merged, null, &err_buf);
     defer out.deinit();
     try expectWidths(out, &.{ 100, 400, 100, 200, 300, 400 });
 
-    try Document.Files.extractPages(alloc, io, ctx, merged, null, &.{ 1, 2 }, split);
+    const m = try Document.Files.Splitter.open(ctx, .{ .path = merged.ptr }, null);
+    defer m.deinit();
+    try m.write(alloc, io, &.{ 1, 2 }, split);
     const split_doc = try Document.open(alloc, io, split, null, &err_buf);
     defer split_doc.deinit();
     try expectWidths(split_doc, &.{ 400, 100 });
@@ -2094,7 +2102,7 @@ test "Files.split writes parts named to sort into a folder" {
     defer Document.freeContext(ctx);
     const dest = try alloc.dupeSentinel(u8, folder, 0);
     defer alloc.free(dest);
-    const out = Document.Files.split(alloc, io, ctx, src, null, 4, .{ .every = 3 }, dest);
+    const out = Document.Files.split(alloc, io, ctx, src, null, .{ .every = 3 }, dest);
     try std.testing.expectEqual(Document.Files.Outcome{ .succeeded = 2 }, out);
 
     const a = try Document.open(alloc, io, first, null, &err_buf);

@@ -853,11 +853,23 @@ tpz_status tpz_merge(const char *const *paths, const char *const *passwords, int
 tpz_status tpz_merge_memory(const uint8_t *const *datas, const size_t *lens,
                             const char *const *passwords, int32_t count,
                             uint8_t **out, size_t *out_len, char *err, size_t err_len);
-tpz_status tpz_split_pages(const char *src, const char *password, const int32_t *pages,
-                           int32_t count, const char *dst, char *err, size_t err_len);
-tpz_status tpz_split_pages_memory(const uint8_t *data, size_t len, const char *password,
-                                  const int32_t *pages, int32_t count,
-                                  uint8_t **out, size_t *out_len, char *err, size_t err_len);
+/* A PDF opened, unlocked and parsed once, to write any number of parts of it, each some of
+ * its pages. Calls on one come from one thread at a time; close it with tpz_split_close. */
+typedef struct tpz_split tpz_split;
+/* By path: the file must stay as it is until closed */
+tpz_status tpz_split_open(const char *src, const char *password, tpz_split **out,
+                          char *err, size_t err_len);
+/* In memory: data comes from malloc and is the split's in every case, failure included */
+tpz_status tpz_split_open_memory(uint8_t *data, size_t len, const char *password, tpz_split **out,
+                                 char *err, size_t err_len);
+int32_t tpz_split_page_count(const tpz_split *split);
+/* 0-based pages, in this order, into a new PDF at dst; TPZ_OUT_OF_RANGE for a page past the end */
+tpz_status tpz_split_part(tpz_split *split, const int32_t *pages, int32_t count, const char *dst,
+                          char *err, size_t err_len);
+/* The same into *out, for tpz_free */
+tpz_status tpz_split_part_memory(tpz_split *split, const int32_t *pages, int32_t count,
+                                 uint8_t **out, size_t *out_len, char *err, size_t err_len);
+void tpz_split_close(tpz_split *split);
 tpz_status tpz_file_page_count(const char *src, const char *password, int32_t *count,
                                char *err, size_t err_len);
 tpz_status tpz_memory_page_count(const uint8_t *data, size_t len, const char *password,

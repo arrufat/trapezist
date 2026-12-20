@@ -2413,43 +2413,94 @@ pub export fn tpz_merge_memory(
     return .ok;
 }
 
-pub export fn tpz_split_pages(src: ?[*:0]const u8, password: ?[*:0]const u8, pages: ?[*]const i32, count: i32, dst: ?[*:0]const u8, err: ?[*]u8, err_len: usize) Status {
-    const buf = errBuf(err, err_len);
-    const s = std.mem.span(src orelse return .invalid_argument);
-    const d = std.mem.span(dst orelse return .invalid_argument);
-    const idx = pageIndices(pages, count) catch |e| return status(e);
-    defer allocator.free(idx);
-    const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
-    defer ctx.deinit();
-    const pw = optSpan(password);
-    Document.Files.extractPages(allocator, io(), ctx, s, pw, idx, d) catch return caughtFailed(ctx, buf, .save_failed);
+/// A PDF opened once to split into parts. Mirrors the opaque `tpz_split`.
+pub const Split = struct {
+    ctx: *mupdf.Ctx,
+    splitter: Document.Files.Splitter,
+    /// The bytes from malloc it was opened from, if any
+    data: ?[]u8,
+};
+
+pub export fn tpz_split_open(src: ?[*:0]const u8, password: ?[*:0]const u8, out: *?*Split, err: ?[*]u8, err_len: usize) Status {
+    out.* = null;
+    const s = src orelse return .invalid_argument;
+    return splitOpen(.{ .path = s }, null, password, out, errBuf(err, err_len));
+}
+
+pub export fn tpz_split_open_memory(data: ?[*]u8, len: usize, password: ?[*:0]const u8, out: *?*Split, err: ?[*]u8, err_len: usize) Status {
+    out.* = null;
+    const d = data orelse return .invalid_argument;
+    if (len == 0) {
+        std.c.free(d);
+        return .invalid_argument;
+    }
+    return splitOpen(.{ .bytes = d[0..len] }, d[0..len], password, out, errBuf(err, err_len));
+}
+
+/// Takes `data`, from malloc, in every case
+fn splitOpen(src: Document.Files.Splitter.From, data: ?[]u8, password: ?[*:0]const u8, out: *?*Split, buf: []u8) Status {
+    const s = allocator.create(Split) catch {
+        if (data) |d| std.c.free(d.ptr);
+        return .out_of_memory;
+    };
+    const ctx = Document.Files.newContext(io()) orelse {
+        if (data) |d| std.c.free(d.ptr);
+        allocator.destroy(s);
+        return .out_of_memory;
+    };
+    const splitter = Document.Files.Splitter.open(ctx, src, optSpan(password)) catch {
+        const st = caughtFailed(ctx, buf, .open_failed);
+        ctx.deinit();
+        if (data) |d| std.c.free(d.ptr);
+        allocator.destroy(s);
+        return st;
+    };
+    s.* = .{ .ctx = ctx, .splitter = splitter, .data = data };
+    out.* = s;
     return .ok;
 }
 
-pub export fn tpz_split_pages_memory(
-    data: ?[*]const u8,
-    len: usize,
-    password: ?[*:0]const u8,
-    pages: ?[*]const i32,
-    count: i32,
-    out: *?[*]u8,
-    out_len: *usize,
-    err: ?[*]u8,
-    err_len: usize,
-) Status {
+pub export fn tpz_split_page_count(split: ?*const Split) i32 {
+    const s = split orelse return 0;
+    return @intCast(s.splitter.page_count);
+}
+
+pub export fn tpz_split_part(split: ?*Split, pages: ?[*]const i32, count: i32, dst: ?[*:0]const u8, err: ?[*]u8, err_len: usize) Status {
+    const buf = errBuf(err, err_len);
+    const s = split orelse return .invalid_argument;
+    const d = std.mem.span(dst orelse return .invalid_argument);
+    const idx = pageIndices(pages, count) catch |e| return status(e);
+    defer allocator.free(idx);
+    s.splitter.write(allocator, io(), idx, d) catch |e| return splitFailed(s, e, buf);
+    return .ok;
+}
+
+pub export fn tpz_split_part_memory(split: ?*Split, pages: ?[*]const i32, count: i32, out: *?[*]u8, out_len: *usize, err: ?[*]u8, err_len: usize) Status {
     out.* = null;
     out_len.* = 0;
     const buf = errBuf(err, err_len);
-    const d = data orelse return .invalid_argument;
-    if (len == 0) return .invalid_argument;
+    const s = split orelse return .invalid_argument;
     const idx = pageIndices(pages, count) catch |e| return status(e);
     defer allocator.free(idx);
-    const ctx = Document.Files.newContext(io()) orelse return .out_of_memory;
-    defer ctx.deinit();
-    const pw = optSpan(password);
-    const bytes = Document.Files.extractPagesMemory(allocator, ctx, d[0..len], pw, idx) catch return caughtFailed(ctx, buf, .save_failed);
+    const bytes = s.splitter.writeMemory(allocator, idx) catch |e| return splitFailed(s, e, buf);
     setBytesOut(bytes, out, out_len);
     return .ok;
+}
+
+fn splitFailed(s: *const Split, e: anyerror, buf: []u8) Status {
+    return switch (e) {
+        error.InvalidPage => .out_of_range,
+        error.OutOfMemory => .out_of_memory,
+        else => caughtFailed(s.ctx, buf, .save_failed),
+    };
+}
+
+pub export fn tpz_split_close(split: ?*Split) void {
+    const s = split orelse return;
+    s.splitter.deinit();
+    s.ctx.deinit();
+    if (s.data) |d| std.c.free(d.ptr);
+    allocator.destroy(s);
 }
 
 pub export fn tpz_file_page_count(src: ?[*:0]const u8, password: ?[*:0]const u8, count: *i32, err: ?[*]u8, err_len: usize) Status {
@@ -4207,17 +4258,35 @@ test "C API rewrite_ex, merge, split, export, compare, text edit" {
     try std.testing.expectEqual(Status.ok, tpz_memory_page_count(merged_mem, merged_len, null, &pc, &err, err.len));
     try std.testing.expectEqual(@as(i32, 4), pc);
 
-    // Split (file + memory)
+    // Split (file + memory): opened once, any number of parts
     const split_idx = [_]i32{ 0, 2 };
-    try std.testing.expectEqual(Status.ok, tpz_split_pages(merged_path.ptr, null, &split_idx, 2, split_path.ptr, &err, err.len));
+    var split: ?*Split = null;
+    try std.testing.expectEqual(Status.ok, tpz_split_open(merged_path.ptr, null, &split, &err, err.len));
+    try std.testing.expectEqual(@as(i32, 4), tpz_split_page_count(split));
+    try std.testing.expectEqual(Status.ok, tpz_split_part(split, &split_idx, 2, split_path.ptr, &err, err.len));
     try std.testing.expectEqual(Status.ok, tpz_file_page_count(split_path.ptr, null, &pc, &err, err.len));
     try std.testing.expectEqual(@as(i32, 2), pc);
-    var split_mem: ?[*]u8 = null;
-    var split_len: usize = 0;
-    try std.testing.expectEqual(Status.ok, tpz_split_pages_memory(merged_mem, merged_len, null, &split_idx, 2, &split_mem, &split_len, &err, err.len));
-    defer tpz_free(split_mem);
-    try std.testing.expectEqual(Status.ok, tpz_memory_page_count(split_mem, split_len, null, &pc, &err, err.len));
-    try std.testing.expectEqual(@as(i32, 2), pc);
+    const past = [_]i32{4};
+    try std.testing.expectEqual(Status.out_of_range, tpz_split_part(split, &past, 1, split_path.ptr, &err, err.len));
+    tpz_split_close(split);
+
+    const merged_copy: [*]u8 = @ptrCast(std.c.malloc(merged_len) orelse return error.OutOfMemory);
+    @memcpy(merged_copy[0..merged_len], merged_mem.?[0..merged_len]);
+    try std.testing.expectEqual(Status.ok, tpz_split_open_memory(merged_copy, merged_len, null, &split, &err, err.len));
+    defer tpz_split_close(split);
+    for ([_][]const i32{ &split_idx, &.{3} }) |part| {
+        var split_mem: ?[*]u8 = null;
+        var split_len: usize = 0;
+        try std.testing.expectEqual(Status.ok, tpz_split_part_memory(split, part.ptr, @intCast(part.len), &split_mem, &split_len, &err, err.len));
+        defer tpz_free(split_mem);
+        try std.testing.expectEqual(Status.ok, tpz_memory_page_count(split_mem, split_len, null, &pc, &err, err.len));
+        try std.testing.expectEqual(@as(i32, @intCast(part.len)), pc);
+    }
+    var none: ?*Split = null;
+    const junk: [*]u8 = @ptrCast(std.c.malloc(4) orelse return error.OutOfMemory);
+    @memcpy(junk[0..4], "junk");
+    try std.testing.expectEqual(Status.open_failed, tpz_split_open_memory(junk, 4, null, &none, &err, err.len));
+    try std.testing.expect(none == null);
 
     // RewriteEx: N-up (2-up turns 2 pages into 1), Cut (half turns 2 pages into 4), Poster, Watermark, Bates, Custom compress
     var nup_out: ?[*]u8 = null;

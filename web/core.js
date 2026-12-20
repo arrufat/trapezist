@@ -1026,12 +1026,34 @@ export class Core {
         }
     }
 
-    splitPagesMemory(bytes, password, pages) {
-        return this.#withBytes(bytes, (d) => this.#withSecret(password, (pw) => this.#withInts(pages, (p) => {
+    /**
+     * A PDF opened, unlocked and parsed once for splitPartMemory, kept until closeSplit.
+     * Returns { handle, pageCount }.
+     */
+    openSplitMemory(bytes, password = null) {
+        return this.#withSecret(password, (pw) => {
+            this.#withErr((err, len) => {
+                // tpz_split_open_memory takes the copy whatever happens
+                const data = this.#malloc(bytes.length);
+                this.#bytes().set(bytes, data);
+                return this.#x.tpz_split_open_memory(data, bytes.length, pw, this.#scratch, err, len);
+            });
+            const handle = this.#view().getUint32(this.#scratch, true);
+            return { handle, pageCount: this.#x.tpz_split_page_count(handle) };
+        });
+    }
+
+    /** A new PDF of 0-based pages of openSplitMemory's PDF, in this order */
+    splitPartMemory(handle, pages) {
+        return this.#withInts(pages, (p) => {
             const s = this.#scratch;
-            this.#withErr((err, len) => this.#x.tpz_split_pages_memory(d, bytes.length, pw, p, pages.length, s, s + 4, err, len));
+            this.#withErr((err, len) => this.#x.tpz_split_part_memory(handle, p, pages.length, s, s + 4, err, len));
             return this.#takeBytes();
-        })));
+        });
+    }
+
+    closeSplit(handle) {
+        this.#x.tpz_split_close(handle);
     }
 
     memoryPageCount(bytes, password = null) {

@@ -326,9 +326,14 @@ internal object Native {
 
     @JvmStatic external fun merge(paths: Array<String>, passwords: Array<String?>, dst: String)
 
-    @JvmStatic external fun splitPages(src: String, password: String?, pages: IntArray, dst: String)
+    /** A PDF opened once for [splitPart], kept until [splitClose] */
+    @JvmStatic external fun splitOpen(src: String, password: String?): Long
 
-    @JvmStatic external fun filePageCount(src: String, password: String?): Int
+    @JvmStatic external fun splitPageCount(split: Long): Int
+
+    @JvmStatic external fun splitPart(split: Long, pages: IntArray, dst: String)
+
+    @JvmStatic external fun splitClose(split: Long)
 
     /** Several pages of a per-page format are a zip of images named after [name] */
     @JvmStatic external fun exportFile(doc: Long, format: Int, pages: IntArray?, dpi: Int, name: String, dst: String)
