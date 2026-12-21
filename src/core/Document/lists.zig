@@ -246,8 +246,6 @@ fn encode(out: []u8, chars: []const u21) usize {
     return len;
 }
 
-// ---------------- Unit Tests ----------------
-
 const testing = std.testing;
 
 /// `text` with `edits` applied, as UTF-8

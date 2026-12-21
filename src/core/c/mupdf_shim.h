@@ -105,6 +105,7 @@ extern "C" {
     GET(fz_path *, fz_outline_glyph, (fz_context *fz, fz_font *font, int glyph, fz_matrix trm), (fz, font, glyph, trm)) \
     DO(fz_walk_path, (fz_context *fz, const fz_path *path, const fz_path_walker *walker, void *arg), (fz, path, walker, arg)) \
     GET(pdf_obj *, pdf_add_cid_font, (fz_context *fz, pdf_document *doc, fz_font *font), (fz, doc, font)) \
+    GET(pdf_obj *, pdf_add_simple_font, (fz_context *fz, pdf_document *doc, fz_font *font, int encoding), (fz, doc, font, encoding)) \
     GET(fz_buffer *, fz_read_file, (fz_context *fz, const char *path), (fz, path)) \
     GET(fz_font *, fz_new_font_from_memory, (fz_context *fz, const char *name, const unsigned char *data, int len, int index, int use_glyph_bbox), (fz, name, data, len, index, use_glyph_bbox)) \
     GET(fz_font *, fz_new_font_from_buffer, (fz_context *fz, const char *name, fz_buffer *buffer, int index, int use_glyph_bbox), (fz, name, buffer, index, use_glyph_bbox)) \
@@ -117,9 +118,9 @@ extern "C" {
     GET(pdf_obj *, pdf_new_xobject, (fz_context *fz, pdf_document *doc, fz_rect bbox, fz_matrix matrix, pdf_obj *res, fz_buffer *contents), (fz, doc, bbox, matrix, res, contents)) \
     GET(fz_buffer *, pdf_load_stream, (fz_context *fz, pdf_obj *ref), (fz, ref)) \
     GET(fz_archive *, fz_open_archive, (fz_context *fz, const char *path), (fz, path)) \
-    GET(fz_buffer *, fz_read_archive_entry, (fz_context *fz, fz_archive *arch, const char *name), (fz, arch, name)) \
+    GET(fz_buffer *, fz_try_read_archive_entry, (fz_context *fz, fz_archive *arch, const char *name), (fz, arch, name)) \
+    GET(fz_xml *, fz_try_parse_xml_archive_entry, (fz_context *fz, fz_archive *dir, const char *filename, int preserve_white), (fz, dir, filename, preserve_white)) \
     GET(fz_xml *, fz_parse_xml, (fz_context *fz, fz_buffer *buf, int preserve_white), (fz, buf, preserve_white)) \
-    GET(int, fz_has_archive_entry, (fz_context *fz, fz_archive *arch, const char *name), (fz, arch, name)) \
     GET(char *, fz_format_link_uri, (fz_context *fz, fz_document *doc, fz_link_dest dest), (fz, doc, dest)) \
     GET(pdf_obj *, pdf_new_dest_from_link, (fz_context *fz, pdf_document *doc, const char *uri, int is_remote), (fz, doc, uri, is_remote)) \
     GET(fz_stream *, pdf_open_contents_stream, (fz_context *fz, pdf_document *doc, pdf_obj *obj), (fz, doc, obj)) \

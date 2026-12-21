@@ -1,5 +1,4 @@
-//! Text recognition: Tesseract, through MuPDF's OCR device, reads the words a page shows,
-//! to be laid over it as invisible text
+//! OCR via MuPDF's Tesseract device, producing word boxes laid over pages as invisible text.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -11,27 +10,25 @@ const http = @import("http.zig");
 
 pub const Rect = mc.fz_rect;
 
-/// Whether this build of MuPDF links the OCR device at all
+/// False in builds against MuPDF's Android AAR, which omits the OCR device.
 pub const built_in = @hasDecl(mc, "tpz_fz_new_ocr_device");
 
-/// Pages are read at this resolution, Tesseract's best, ...
 const dpi: f32 = 300;
-/// ... unless their longer side would take more pixels than this
 const max_side: f32 = 10000;
 
-/// A word read, in points on the page as shown, y down
+/// Recognized word with bounding box in PDF points (y-down) and Unicode codepoints.
 pub const Word = struct {
     box: Rect,
     text: []const u21,
 };
 
-/// Words read on one line, left to right
+/// Horizontal line of recognized words in reading order.
 pub const Line = struct {
     box: Rect,
     words: []const Word,
 };
 
-/// The text read on a page
+/// Arena-owned OCR output for one page; free with `deinit`.
 pub const Page = struct {
     arena: std.heap.ArenaAllocator,
     lines: []const Line,
@@ -41,22 +38,17 @@ pub const Page = struct {
     }
 };
 
+/// OCR execution options; `area` restricts recognition in PDF points when non-null.
 pub const Options = struct {
-    /// Tesseract's name for it, as "eng", or several joined by "+"
     language: [:0]const u8,
-    /// Where `language`.traineddata is
     data_dir: [:0]const u8,
-    /// Set from another thread to stop
     cancel: ?*const std.atomic.Value(bool) = null,
-    /// Only what shows inside, in points on the page as shown
     area: ?Rect = null,
 };
 
-/// `probeEngine`'s answer: -1 not asked yet, 0 no, 1 yes
 var engine_state: std.atomic.Value(i8) = .init(-1);
 
-/// Whether MuPDF was built with Tesseract: without, it has the device but it fails. Probed
-/// once, then kept
+/// Returns whether MuPDF's Tesseract OCR device is compiled in and operational (cached).
 pub fn engineAvailable() bool {
     if (comptime !built_in) return false;
     var state = engine_state.load(.acquire);
@@ -67,27 +59,23 @@ pub fn engineAvailable() bool {
     return state == 1;
 }
 
-/// `engineAvailable`, asked in a bare context, without a store, locks or document handlers
 fn probeEngine() bool {
     const fz = mc.fz_new_context_imp(null, null, 1, mupdf.version) orelse return false;
     defer mc.fz_drop_context(fz);
-    // Dropping the unread OCR device drops its inner device unclosed, which MuPDF warns of
     mc.fz_set_warning_callback(fz, mupdf.Ctx.quiet, null);
     const target = mupdf.call(fz, .fz_new_device_of_size, .{@as(c_int, @sizeOf(mc.fz_device))}) catch return false;
     defer mc.fz_drop_device(fz, target);
     const area: Rect = .{ .x0 = 0, .y0 = 0, .x1 = 1, .y1 = 1 };
     const dev = mupdf.call(fz, .fz_new_ocr_device, .{ target, mc.fz_identity, area, 0, null, null, null, null }) catch return false;
-    // Closing it would read the empty page
+    // Skip close_device so dropping does not run OCR on the empty 1x1 page.
     dev.*.close_device = null;
     mc.fz_drop_device(fz, dev);
     return true;
 }
 
-/// Upper bound for a downloaded Tesseract model (`tessdata_best` models are ~15–60 MB)
 pub const max_model_bytes: usize = 128 * 1024 * 1024;
 pub const best_url_prefix = "https://github.com/tesseract-ocr/tessdata_best/raw/main/";
 
-/// Known system directories where Tesseract language data may be installed
 const system_dirs: []const [:0]const u8 = if (builtin.os.tag == .windows) &.{
     "C:\\Program Files\\Tesseract-OCR\\tessdata",
     "C:\\Program Files (x86)\\Tesseract-OCR\\tessdata",
@@ -98,7 +86,7 @@ const system_dirs: []const [:0]const u8 = if (builtin.os.tag == .windows) &.{
     "/usr/local/share/tessdata",
 };
 
-/// Where Tesseract's language data is: $TESSDATA_PREFIX, else where distributions put it
+/// Returns the first tessdata directory (`TESSDATA_PREFIX` or system paths) containing at least one language model.
 pub fn dataDir(io: Io) ?[:0]const u8 {
     if (std.c.getenv("TESSDATA_PREFIX")) |env| {
         const dir = std.mem.span(env);
@@ -108,8 +96,7 @@ pub fn dataDir(io: Io) ?[:0]const u8 {
     return null;
 }
 
-/// Returns the first directory containing `code.traineddata`, preferring $TESSDATA_PREFIX
-/// and system directories over `cache_dir`.
+/// Returns the first directory (`TESSDATA_PREFIX`, system dirs, or `cache_dir`) containing `<code >.traineddata`.
 pub fn findLanguageDir(io: Io, code: []const u8, cache_dir: ?[:0]const u8) ?[:0]const u8 {
     if (!isValidLanguageCode(code)) return null;
     if (std.c.getenv("TESSDATA_PREFIX")) |env| {
@@ -123,8 +110,7 @@ pub fn findLanguageDir(io: Io, code: []const u8, cache_dir: ?[:0]const u8) ?[:0]
     return null;
 }
 
-/// True if `dir` directly contains `code.traineddata`
-pub fn hasLanguage(io: Io, dir: []const u8, code: []const u8) bool {
+fn hasLanguage(io: Io, dir: []const u8, code: []const u8) bool {
     if (!isValidLanguageCode(code)) return false;
     var buf: [Io.Dir.max_path_bytes]u8 = undefined;
     const path = std.fmt.bufPrint(&buf, "{s}/{s}.traineddata", .{ dir, code }) catch return false;
@@ -132,8 +118,7 @@ pub fn hasLanguage(io: Io, dir: []const u8, code: []const u8) bool {
     return true;
 }
 
-/// Safe Tesseract language code: non-empty ASCII lowercase letters, digits, or underscore
-pub fn isValidLanguageCode(code: []const u8) bool {
+fn isValidLanguageCode(code: []const u8) bool {
     if (code.len == 0 or code.len > 31) return false;
     if (std.mem.eql(u8, code, "osd") or std.mem.eql(u8, code, "equ")) return false;
     for (code) |ch| {
@@ -144,12 +129,7 @@ pub fn isValidLanguageCode(code: []const u8) bool {
 
 pub const Progress = http.Progress;
 
-/// Downloads `code.traineddata` from `tessdata_best` into `dest_dir` atomically
-pub fn downloadLanguage(allocator: Allocator, io: Io, code: []const u8, dest_dir: []const u8) !void {
-    return downloadLanguageWithProgress(allocator, io, code, dest_dir, null);
-}
-
-/// Downloads `code.traineddata` from `tessdata_best` into `dest_dir` atomically, updating `progress`
+/// Downloads `<code>.traineddata` from `tessdata_best` and atomically writes it into `dest_dir`.
 pub fn downloadLanguageWithProgress(allocator: Allocator, io: Io, code: []const u8, dest_dir: []const u8, progress_opt: ?*Progress) !void {
     if (!isValidLanguageCode(code)) return error.InvalidLanguage;
     var url_buf: [256]u8 = undefined;
@@ -162,17 +142,15 @@ pub fn downloadLanguageWithProgress(allocator: Allocator, io: Io, code: []const 
     var dir = try Io.Dir.openDirAbsolute(io, dest_dir, .{});
     defer dir.close(io);
 
-    var tmp_name_buf: [64]u8 = undefined;
     var final_name_buf: [64]u8 = undefined;
-    const tmp_name = try std.fmt.bufPrint(&tmp_name_buf, "{s}.traineddata.tmp", .{code});
     const final_name = try std.fmt.bufPrint(&final_name_buf, "{s}.traineddata", .{code});
-    errdefer dir.deleteFile(io, tmp_name) catch {};
-
-    try dir.writeFile(io, .{ .sub_path = tmp_name, .data = bytes });
-    try Io.Dir.rename(dir, tmp_name, dir, final_name, io);
+    var atomic = try dir.createFileAtomic(io, final_name, .{ .replace = true });
+    defer atomic.deinit(io);
+    try atomic.file.writeStreamingAll(io, bytes);
+    try atomic.replace(io);
 }
 
-/// Deletes `code.traineddata` from `dir_path` if present
+/// Deletes `<code>.traineddata` from `dir_path` if present.
 pub fn deleteLanguage(io: Io, dir_path: []const u8, code: []const u8) void {
     if (!isValidLanguageCode(code)) return;
     var dir = Io.Dir.openDirAbsolute(io, dir_path, .{}) catch return;
@@ -190,14 +168,13 @@ fn isDataDir(io: Io, path: []const u8) bool {
     return false;
 }
 
-/// "eng" for "eng.traineddata"; null for other files, and orientation data
 fn languageOf(file: []const u8) ?[]const u8 {
     const lang = std.mem.cutSuffix(u8, file, ".traineddata") orelse return null;
     if (lang.len == 0 or std.mem.eql(u8, lang, "osd") or std.mem.eql(u8, lang, "equ")) return null;
     return lang;
 }
 
-/// The languages with data in `data_dir`, sorted; caller frees each and the slice
+/// Returns sorted available language codes in `data_dir` (excluding `osd` and `equ`); caller frees strings and slice.
 pub fn languages(allocator: Allocator, io: Io, data_dir: []const u8) ![][:0]u8 {
     var list: std.ArrayList([:0]u8) = .empty;
     errdefer {
@@ -220,10 +197,10 @@ pub fn languages(allocator: Allocator, io: Io, data_dir: []const u8) ![][:0]u8 {
     return list.toOwnedSlice(allocator);
 }
 
-/// MuPDF's Tesseract hands Leptonica one allocator for the whole process
+/// MuPDF's Tesseract binding installs a process-global Leptonica allocator.
 var one_at_a_time: Io.Mutex = .init;
 
-/// Read the text `dl` shows, on a worker's context; waits for any other page being read
+/// Runs Tesseract OCR on display list `dl` at 300 dpi (clamped to `max_side` px); thread-safe (serialized internally).
 pub fn recognize(allocator: Allocator, io: Io, ctx: *mupdf.Ctx, dl: *mc.fz_display_list, opts: Options) !Page {
     if (comptime !built_in) return error.Unsupported;
     if (opts.cancel) |flag| if (flag.load(.monotonic)) return error.Canceled;
@@ -234,7 +211,6 @@ pub fn recognize(allocator: Allocator, io: Io, ctx: *mupdf.Ctx, dl: *mc.fz_displ
     const side = @max(area.x1 - area.x0, area.y1 - area.y0);
     const s = @min(dpi / 72.0, max_side / @max(side, 1));
     const ctm = mc.fz_scale(s, s);
-    // As the OCR device sizes its pixmap, whose corner Tesseract measures from
     const pixels = mc.fz_round_rect(mc.fz_transform_rect(area, ctm));
 
     var page: Page = .{ .arena = .init(allocator), .lines = &.{} };
@@ -269,7 +245,6 @@ pub fn recognize(allocator: Allocator, io: Io, ctx: *mupdf.Ctx, dl: *mc.fz_displ
 
 fn runDevice(fz: *mupdf.Context, dl: *mc.fz_display_list, dev: *mc.fz_device, target: *mc.fz_device, ctm: mc.fz_matrix, scissor: Rect) !void {
     try mupdf.call(fz, .fz_run_display_list, .{ dl, dev, ctm, scissor, null });
-    // Reads the page, then shows the words to `target`
     try mupdf.call(fz, .fz_close_device, .{dev});
     try mupdf.call(fz, .fz_close_device, .{target});
 }
@@ -279,9 +254,8 @@ fn progress(_: ?*mc.fz_context, arg: ?*anyopaque, _: c_int) callconv(.c) c_int {
     return @intFromBool(cancel.load(.monotonic));
 }
 
-/// Takes the words the OCR device shows: each as one text, its characters spread evenly
-/// over the word's box, each glyph scaled to 10/6 of its share (see flush_word in
-/// MuPDF's ocr-device.c). Rounding makes some shares differ, which starts new spans
+/// MuPDF's `flush_word` scales each glyph to 10/6 of its cell share (ocr-device.c), so
+/// `trm.a * 0.6` and `trm.d * 0.6` recover the glyph cell extent.
 const WordReader = struct {
     arena: Allocator,
     origin: mupdf.Point,
@@ -289,7 +263,6 @@ const WordReader = struct {
     words: std.ArrayList(Word) = .empty,
     failed: bool = false,
 
-    /// MuPDF allocates it, `super` first
     const Device = extern struct {
         super: mc.fz_device,
         reader: *WordReader,
@@ -347,9 +320,7 @@ const WordReader = struct {
     }
 };
 
-/// Words in reading order, as Tesseract gives them, grouped into lines: a word goes on
-/// the line before if it is level with it and further right
-pub fn lineUp(allocator: Allocator, words: []const Word) Allocator.Error![]const Line {
+fn lineUp(allocator: Allocator, words: []const Word) Allocator.Error![]const Line {
     var lines: std.ArrayList(Line) = .empty;
     errdefer lines.deinit(allocator);
     var start: usize = 0;

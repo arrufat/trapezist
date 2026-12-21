@@ -392,8 +392,6 @@ fn cleanup(allocator: Allocator, runs: []const Run) Allocator.Error![]Run {
     return out.toOwnedSlice(allocator);
 }
 
-// ---- Pages ----
-
 pub const Sheet = struct {
     old: ?usize,
     new: ?usize,
@@ -515,8 +513,6 @@ const SheetBuilder = struct {
     }
 };
 
-// ---- Tests ----
-
 fn verifyPatch(a: []const u64, b: []const u64, runs: []const Run) !void {
     var ai: usize = 0;
     var bi: usize = 0;
@@ -588,7 +584,6 @@ test "replacement in the middle with prefix and suffix trimming" {
 }
 
 test "short-equality cleanup absorbs <3-word bridge but keeps >=3-word bridge" {
-    // A 2-word bridge is absorbed
     const a1 = [_]u64{ 1, 2, 3, 100, 10, 11, 200, 4, 5, 6 };
     const b1 = [_]u64{ 1, 2, 3, 101, 10, 11, 201, 4, 5, 6 };
     const runs1 = try diff(std.testing.allocator, &a1, &b1, null);
@@ -598,7 +593,6 @@ test "short-equality cleanup absorbs <3-word bridge but keeps >=3-word bridge" {
     try std.testing.expectEqual(Run{ .op = .delete, .a = 3, .b = 3, .len = 4 }, runs1[1]);
     try std.testing.expectEqual(Run{ .op = .insert, .a = 7, .b = 3, .len = 4 }, runs1[2]);
 
-    // A 3-word bridge is kept
     const a2 = [_]u64{ 1, 2, 3, 100, 10, 11, 12, 200, 4, 5, 6 };
     const b2 = [_]u64{ 1, 2, 3, 101, 10, 11, 12, 201, 4, 5, 6 };
     const runs2 = try diff(std.testing.allocator, &a2, &b2, null);
@@ -607,7 +601,6 @@ test "short-equality cleanup absorbs <3-word bridge but keeps >=3-word bridge" {
     try std.testing.expectEqual(7, runs2.len);
     try std.testing.expectEqual(Run{ .op = .equal, .a = 4, .b = 4, .len = 3 }, runs2[3]);
 
-    // As is one at most half as long as the changes on both sides of it
     const a3 = [_]u64{ 1, 2, 3, 100, 101, 102, 103, 104, 105, 10, 11, 12, 200, 201, 202, 203, 204, 205, 4, 5, 6 };
     const b3 = [_]u64{ 1, 2, 3, 110, 111, 112, 113, 114, 115, 10, 11, 12, 210, 211, 212, 213, 214, 215, 4, 5, 6 };
     const runs3 = try diff(std.testing.allocator, &a3, &b3, null);
@@ -618,8 +611,6 @@ test "short-equality cleanup absorbs <3-word bridge but keeps >=3-word bridge" {
 
 test "words found once in each keep repetitive text paired as written" {
     const allocator = std.testing.allocator;
-    // Numbered sections of lines drawn from the same few words; the new version inserts
-    // a section of them, and drops lines from the one after it
     const vocab = "the parties agree that the supplier shall deliver the goods within thirty days of the order and the buyer shall pay the invoice within sixty days of delivery unless otherwise agreed in writing";
     var words: std.ArrayList(u64) = .empty;
     defer words.deinit(allocator);
@@ -648,7 +639,6 @@ test "words found once in each keep repetitive text paired as written" {
     const runs = try diff(allocator, a.items, b.items, null);
     defer allocator.free(runs);
     try verifyPatch(a.items, b.items, runs);
-    // The third heading's number stays paired with itself
     const third_a = 2 * (2 + 40 * 9) + 1;
     var paired = false;
     for (runs) |r| if (r.op == .equal and r.a <= third_a and third_a < r.a + r.len) {
@@ -668,7 +658,6 @@ test "edit distance cap returns TooDifferent" {
 }
 
 test "unrelated input is rejected before diffing" {
-    // Same length, no word in common: the length difference alone wouldn't tell
     var a: [20]u64 = undefined;
     var b: [20]u64 = undefined;
     for (&a, &b, 0..) |*x, *y, i| {
@@ -709,7 +698,6 @@ test "pure large append or removal is not rejected by d_limit" {
 }
 
 test "pairPages handles inserted cover page and ignores footer-only matches" {
-    // A new cover page sharing only a 2-word footer with old page 1
     const old_pages = [_]u32{ 0, 0, 0, 0, 0, 1, 1, 1, 1, 1 };
     const new_pages = [_]u32{ 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2 };
     const runs = [_]Run{
@@ -728,7 +716,6 @@ test "pairPages handles inserted cover page and ignores footer-only matches" {
 }
 
 test "pairPages zips completely rewritten pages in a gap side by side" {
-    // Page 1 rewritten
     const old_pages = [_]u32{ 0, 0, 0, 1, 1, 1, 2, 2, 2 };
     const new_pages = [_]u32{ 0, 0, 0, 1, 1, 1, 2, 2, 2 };
     const runs = [_]Run{

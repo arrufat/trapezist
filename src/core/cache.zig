@@ -203,8 +203,6 @@ pub fn PageCache(comptime Handle: type, comptime releaseFn: fn (Handle) void) ty
     };
 }
 
-// ---------------- Unit Tests ----------------
-
 var test_freed_count: usize = 0;
 fn mockRelease(h: usize) void {
     _ = h;
@@ -219,17 +217,14 @@ test "PageCache LRU eviction and fallback selection" {
 
     try cache.put(.{ .page_index = 0, .scale_key = 1000 }, 1, 40);
     try cache.put(.{ .page_index = 1, .scale_key = 1000 }, 2, 40);
-    // Touch page 0 so page 1 becomes LRU
     try std.testing.expectEqual(@as(?usize, 1), cache.get(.{ .page_index = 0, .scale_key = 1000 }));
 
-    // Adding 40 bytes exceeds 100 -> page 1 (LRU) must be evicted
     try cache.put(.{ .page_index = 0, .scale_key = 2000 }, 3, 40);
     try std.testing.expectEqual(@as(usize, 1), test_freed_count);
     try std.testing.expectEqual(@as(?usize, null), cache.get(.{ .page_index = 1, .scale_key = 1000 }));
     try std.testing.expectEqual(@as(?usize, 1), cache.get(.{ .page_index = 0, .scale_key = 1000 }));
     try std.testing.expectEqual(@as(?usize, 3), cache.get(.{ .page_index = 0, .scale_key = 2000 }));
 
-    // Fallback for page 0 at target 1600 should pick 2000 (higher res, dist 400 vs 900)
     const fb = cache.getBestFallback(.{ .page_index = 0, .scale_key = 1600 }).?;
     try std.testing.expectEqual(@as(usize, 3), fb.handle);
     try std.testing.expectEqual(@as(u32, 2000), fb.scale_key);
@@ -249,7 +244,6 @@ test "PageCache invalidatePage keeps stale renderings drawable until replaced" {
     try cache.put(p1, 3, 40);
 
     cache.invalidatePage(0);
-    // Page 0 needs re-rendering but still draws; page 1 is untouched
     try std.testing.expect(!cache.hasFresh(p0));
     try std.testing.expect(!cache.hasFresh(p0_tile));
     try std.testing.expect(cache.hasFresh(p1));
@@ -258,7 +252,6 @@ test "PageCache invalidatePage keeps stale renderings drawable until replaced" {
     try std.testing.expectEqual(@as(usize, 1), cache.getBestFallback(p0).?.handle);
     try std.testing.expectEqual(@as(usize, 0), test_freed_count);
 
-    // A fresh rendering replaces the stale one
     try cache.put(p0, 4, 50);
     try std.testing.expect(cache.hasFresh(p0));
     try std.testing.expectEqual(@as(?usize, 4), cache.get(p0));
@@ -287,10 +280,8 @@ test "PageCache keys include rotation and dark mode" {
     try std.testing.expectEqual(@as(?usize, 1), cache.get(light));
     try std.testing.expectEqual(@as(?usize, 2), cache.get(dark));
     try std.testing.expectEqual(@as(?usize, null), cache.get(rotated));
-    // Fallbacks never mix looks
     try std.testing.expectEqual(@as(?Cache.FallbackResult, null), cache.getBestFallback(rotated));
     try std.testing.expectEqual(@as(usize, 2), cache.getBestFallback(.{ .page_index = 0, .scale_key = 500, .dark = true }).?.handle);
-    // Tiles are separate entries and never used as fallbacks
     try cache.put(rotated.tile(1, 2), 3, 10);
     try std.testing.expectEqual(@as(?usize, 3), cache.get(rotated.tile(1, 2)));
     try std.testing.expectEqual(@as(?Cache.FallbackResult, null), cache.getBestFallback(rotated));
@@ -305,7 +296,6 @@ test "PageCache remapPages moves renderings with their pages, stale, and drops t
     try cache.put(.{ .page_index = 1, .scale_key = 1000 }, 11, 10);
     try cache.put(.{ .page_index = 2, .scale_key = 1000 }, 12, 10);
 
-    // Page 0 goes last, page 1 is deleted, page 2 goes first
     cache.remapPages(&.{ 1, null, 0 });
     try std.testing.expectEqual(@as(usize, 1), test_freed_count);
     try std.testing.expectEqual(@as(usize, 20), cache.used_bytes);

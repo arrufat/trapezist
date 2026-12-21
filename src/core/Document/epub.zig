@@ -1,5 +1,5 @@
-//! EPUB details from the package file; MuPDF's title drops non-ASCII letters, and it reads
-//! neither subjects nor dates
+//! EPUB metadata reading and writing from the OPF package file (MuPDF drops non-ASCII
+//! letters from titles and omits subjects/dates).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -10,21 +10,18 @@ const archive = @import("archive.zig");
 const xml_edit = @import("xml_edit.zig");
 const xml = @import("../xml.zig");
 
-/// <dc:title> from the package file named in META-INF/container.xml; null if missing
+/// Reads the OPF `<dc:title>` from the EPUB at `path`; caller frees. Returns null if unreadable or absent.
 pub fn title(allocator: Allocator, fz: *mupdf.Context, path: [:0]const u8) ?[:0]u8 {
     var package = Package.open(fz, path) orelse return null;
     defer package.close(fz);
     return xml.joined(allocator, package.metadata(), "title", "") catch null;
 }
 
-/// What a library lists of a book; each null if missing
+/// Parsed OPF Dublin Core metadata; free with `deinit`.
 pub const Info = struct {
     title: ?[:0]u8 = null,
-    /// Every <dc:creator>, comma-separated
     author: ?[:0]u8 = null,
-    /// Every <dc:subject>, comma-separated
     subject: ?[:0]u8 = null,
-    /// <dc:date>, as written: "2019", "2019-05-04"…
     date: ?[:0]u8 = null,
     description: ?[:0]u8 = null,
 
@@ -33,6 +30,7 @@ pub const Info = struct {
     }
 };
 
+/// Reads Dublin Core metadata from the EPUB at `path`; returns empty `Info` if unreadable.
 pub fn info(allocator: Allocator, fz: *mupdf.Context, path: [:0]const u8) Allocator.Error!Info {
     var package = Package.open(fz, path) orelse return .{};
     defer package.close(fz);
@@ -47,15 +45,11 @@ pub fn info(allocator: Allocator, fz: *mupdf.Context, path: [:0]const u8) Alloca
     return result;
 }
 
-/// What to write into a book's package; null leaves a field as it is, empty removes it
+/// Fields to update in the EPUB's OPF metadata; null leaves unchanged, empty removes.
 pub const Written = struct {
-    /// <dc:title>
     title: ?[]const u8 = null,
-    /// One <dc:creator>, in place of all
     author: ?[]const u8 = null,
-    /// <dc:description>
     description: ?[]const u8 = null,
-    /// A <dc:subject> each, comma- or semicolon-separated
     subjects: ?[]const u8 = null,
 };
 
@@ -63,11 +57,10 @@ const dc_namespace = "http://purl.org/dc/elements/1.1/";
 
 pub const WriteError = archive.Error || xml_edit.Error;
 
-/// `values` into the package of the book at `path`, the rest of it kept as it was
+/// Updates Dublin Core elements in the EPUB's OPF package file in place via passthrough ZIP rewrite.
 pub fn write(allocator: Allocator, io: std.Io, fz: *mupdf.Context, path: [:0]const u8, values: Written) WriteError!void {
     var entry_name: [std.Io.Dir.max_path_bytes]u8 = undefined;
     var opf_name: [:0]const u8 = undefined;
-    // Read, and the archive closed before it's written again
     var opf = read: {
         const zip = mupdf.call(fz, .fz_open_archive, .{path.ptr}) catch return error.OpenFailed;
         defer mc.fz_drop_archive(fz, zip);
@@ -77,14 +70,12 @@ pub fn write(allocator: Allocator, io: std.Io, fz: *mupdf.Context, path: [:0]con
     defer allocator.free(opf);
 
     var name_buf: [64]u8 = undefined;
-    // Copied, as each edit frees the text it was found in. Not declared, the elements would
-    // have to be written in a namespace of their own
     var prefix_buf: [32]u8 = undefined;
-    const found = xml_edit.prefixFor(opf, dc_namespace) orelse return error.NoContainer;
+    const found = xml.prefixFor(opf, dc_namespace) orelse return error.NoContainer;
     if (found.len > prefix_buf.len) return error.NoContainer;
     const prefix = prefix_buf[0..found.len];
     @memcpy(prefix, found);
-    // What the book says now, to know its names whole, commas and all
+
     var arena: std.heap.ArenaAllocator = .init(allocator);
     defer arena.deinit();
     const parsed = mupdf.parseXml(fz, opf, false) catch return error.OpenFailed;
@@ -112,7 +103,6 @@ pub fn write(allocator: Allocator, io: std.Io, fz: *mupdf.Context, path: [:0]con
     try archive.rewrite(allocator, io, path, &.{.{ .name = opf_name, .data = opf }});
 }
 
-/// The trimmed text of each element `tag` under `parent`, those empty left out
 fn texts(arena: Allocator, parent: ?*mc.fz_xml, tag: [*:0]const u8) Allocator.Error![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     var element = mc.fz_xml_find_dfs(parent, tag, null, null);
@@ -125,8 +115,7 @@ fn texts(arena: Allocator, parent: ?*mc.fz_xml, tag: [*:0]const u8) Allocator.Er
     return out.items;
 }
 
-/// `list`'s entries, separated by commas or semicolons, into `out`; how many. Those `known`
-/// are taken whole, so that "Müller, Anna" stays one name
+/// Splits on commas/semicolons while preserving existing `known` entries intact (e.g. "Last, First").
 fn splitList(list: []const u8, known: []const []const u8, out: [][]const u8) usize {
     var n: usize = 0;
     var rest = list;
@@ -156,7 +145,6 @@ test "a list splits at commas and semicolons, but for the entries known" {
     try std.testing.expectEqual(@as(usize, 2), splitList("Müller, Annabel", &.{"Müller, Anna"}, &out));
 }
 
-/// The package file's entry name, as META-INF/container.xml gives it, copied into `buf`
 fn packageName(fz: *mupdf.Context, zip: *mc.fz_archive, buf: []u8) ?[:0]const u8 {
     const container = xml.parseEntry(fz, zip, "META-INF/container.xml") orelse return null;
     defer mc.fz_drop_xml(fz, container);
@@ -165,7 +153,6 @@ fn packageName(fz: *mupdf.Context, zip: *mc.fz_archive, buf: []u8) ?[:0]const u8
     return std.fmt.bufPrintSentinel(buf, "{s}", .{full_path}, 0) catch null;
 }
 
-/// The package file, parsed
 const Package = struct {
     zip: *mc.fz_archive,
     opf: *mc.fz_xml,
@@ -184,7 +171,6 @@ const Package = struct {
         mc.fz_drop_archive(fz, self.zip);
     }
 
-    /// <metadata>, or the whole package if it has none, as some books put it elsewhere
     fn metadata(self: Package) ?*mc.fz_xml {
         const root = mc.fz_xml_root(self.opf);
         return mc.fz_xml_find_dfs(root, "metadata", null, null) orelse root;

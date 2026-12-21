@@ -48,14 +48,14 @@ fn sourceOf(id: Identifier) Identifier {
     return id;
 }
 
-/// `base` then `id`, percent-encoded but for its slashes
+fn isUnreservedOrSlash(ch: u8) bool {
+    return std.ascii.isAlphanumeric(ch) or std.mem.findScalar(u8, "-._~/", ch) != null;
+}
+
 fn urlFor(buf: []u8, base: []const u8, id: []const u8, suffix: []const u8) ?[]const u8 {
     var w: std.Io.Writer = .fixed(buf);
     w.writeAll(base) catch return null;
-    for (id) |ch| {
-        const plain = std.ascii.isAlphanumeric(ch) or std.mem.findScalar(u8, "-._~/", ch) != null;
-        if (plain) w.writeByte(ch) catch return null else w.print("%{X:0>2}", .{ch}) catch return null;
-    }
+    std.Uri.Component.percentEncode(&w, id, isUnreservedOrSlash) catch return null;
     w.writeAll(suffix) catch return null;
     return w.buffered();
 }

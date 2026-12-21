@@ -488,9 +488,7 @@ fn dupeZ(allocator: Allocator, text: ?[]const u8) Allocator.Error!?[:0]u8 {
     return try allocator.dupeSentinel(u8, t, 0);
 }
 
-// ---- File names from details ----
-
-/// The pattern file names are made from by default
+/// Default filename template for `suggestedName`.
 pub const default_name_pattern = "{author} - {year} - {title}";
 
 /// The longest name made, in bytes, less its extension: within every file system's 255
@@ -554,7 +552,7 @@ pub fn fileName(allocator: Allocator, pattern: []const u8, details: Details, ext
     try appendSanitized(allocator, &out, after_last);
 
     var name = std.mem.trim(u8, out.items, " .");
-    name = name[0..utf8Prefix(name, name_max)];
+    name = mupdf.utf8Prefix(name, name_max);
     name = std.mem.trimEnd(u8, name, " .");
     if (name.len == 0) return null;
     const reserved = isReservedName(name);
@@ -577,14 +575,6 @@ fn appendSanitized(allocator: Allocator, out: *std.ArrayList(u8), text: []const 
             try out.append(allocator, m);
         }
     }
-}
-
-/// The longest start of `text` of at most `max` bytes that doesn't split a character
-fn utf8Prefix(text: []const u8, max: usize) usize {
-    if (text.len <= max) return text.len;
-    var end = max;
-    while (end > 0 and (text[end] & 0xC0) == 0x80) end -= 1;
-    return end;
 }
 
 /// Names Windows keeps for devices, whatever their extension

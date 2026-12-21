@@ -72,7 +72,7 @@ pub fn fetch(io: std.Io, allocator: Allocator, url: []const u8, post: ?Post) any
     return fetchToLimit(io, allocator, url, post, max_bytes);
 }
 
-pub fn fetchToLimit(io: std.Io, allocator: Allocator, url: []const u8, post: ?Post, limit: usize) anyerror![]u8 {
+fn fetchToLimit(io: std.Io, allocator: Allocator, url: []const u8, post: ?Post, limit: usize) anyerror![]u8 {
     return fetchToLimitWithProgress(io, allocator, url, post, limit, null);
 }
 

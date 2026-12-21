@@ -26,13 +26,16 @@ pub const PageAnnot = annot_types.PageAnnot;
 pub const freePageAnnots = annot_types.freePageAnnots;
 pub const AnnotRef = annot_types.AnnotRef;
 const Edit = @import("Document/Edit.zig");
+const FormEdit = @import("Document/FormEdit.zig");
+const OcrLayer = @import("Document/OcrLayer.zig");
+const Sign = @import("Document/Sign.zig");
+const TextEdit = @import("Document/TextEdit.zig");
 const Read = @import("Document/Read.zig");
 pub const ocr = @import("ocr.zig");
 const Write = @import("Document/Write.zig");
 const Tables = @import("Document/Tables.zig");
-const FontMap = @import("Document/FontMap.zig");
 pub const DocFonts = @import("Document/DocFonts.zig");
-/// List items in edited text
+/// List item marker helpers for edited text.
 pub const lists = @import("Document/lists.zig");
 const installed_fonts = @import("installed_fonts.zig");
 pub const FormData = @import("Document/FormData.zig");
@@ -175,7 +178,7 @@ pub const SelectionRect = geometry.RectPt;
 
 pub const Matrix = mupdf.Matrix;
 
-// These types must share MuPDF's layout
+// SelectionRect/fz_rect and PointPt/fz_point must share layout for slice @ptrCast.
 comptime {
     for ([_][2]type{ .{ SelectionRect, mc.fz_rect }, .{ geometry.PointPt, mc.fz_point } }) |pair| {
         const Z, const C = pair;
@@ -184,11 +187,6 @@ comptime {
             if (@offsetOf(Z, name) != @offsetOf(C, name)) @compileError(@typeName(Z) ++ " layout mismatch");
         }
     }
-}
-
-/// Reinterpret `value` as T of the same layout
-fn as(comptime T: type, value: anytype) T {
-    return @as(*const T, @ptrCast(&value)).*;
 }
 
 pub const PageLink = struct {
@@ -510,16 +508,15 @@ const PageTables = struct {
     }
 };
 
-/// The document and its lock
 const Doc = struct {
     fz: *mc.fz_document,
     mutex: Io.Mutex = .init,
 
-    fn lock(d: *Doc, io: Io) void {
+    pub fn lock(d: *Doc, io: Io) void {
         d.mutex.lockUncancelable(io);
     }
 
-    fn unlock(d: *Doc, io: Io) void {
+    pub fn unlock(d: *Doc, io: Io) void {
         d.mutex.unlock(io);
     }
 
@@ -692,14 +689,14 @@ pub fn clearError(self: *Document) void {
     self.last_error[0] = 0;
 }
 
-/// Keep MuPDF's message for `lastError` and return `err`
-fn fail(self: *Document, err: anytype) @TypeOf(err) {
+/// Records the latest MuPDF error message in `last_error` and returns `err`.
+pub fn fail(self: *Document, err: anytype) @TypeOf(err) {
     copyZ(&self.last_error, mupdf.caughtMessage(self.root_ctx));
     return err;
 }
 
-/// Run `f` as undo step `name`, or merged into the last one; abandoned on failure
-fn editStep(self: *Document, name: [*:0]const u8, merge: bool, err: anytype, comptime f: anytype, args: anytype) (@TypeOf(err) || error{NotPdf})!EditResult(f) {
+/// Executes `f(ed, args...)` inside a PDF journal undo step (merged when `merge` is true); abandons on error.
+pub fn editStep(self: *Document, name: [*:0]const u8, merge: bool, err: anytype, comptime f: anytype, args: anytype) (@TypeOf(err) || error{NotPdf})!EditResult(f) {
     self.doc.lock(self.io);
     defer self.doc.unlock(self.io);
     const fz = mupdf.context(self.root_ctx);
@@ -707,7 +704,7 @@ fn editStep(self: *Document, name: [*:0]const u8, merge: bool, err: anytype, com
     const pdf = ed.pdf;
     beginStep(fz, pdf, name, merge) catch return self.fail(err);
     const result = @call(.auto, f, .{ed} ++ args) catch |e| {
-        // Copy before abandoning the operation overwrites it
+        // Capture message before pdf_abandon_operation overwrites MuPDF's error buffer.
         copyZ(&self.last_error, if (e == error.OutOfMemory) "Out of memory" else mupdf.caughtMessage(self.root_ctx));
         mupdf.call(fz, .pdf_abandon_operation, .{pdf}) catch {};
         mupdf.forgetAddedResources(fz, pdf);
@@ -726,13 +723,11 @@ fn beginStep(fz: *mc.fz_context, pdf: *mc.pdf_document, name: [*:0]const u8, mer
     }
 }
 
-/// Requires the document lock
-fn needPdf(self: *Document) error{NotPdf}!*mc.pdf_document {
+/// Returns the underlying PDF document handle; requires `doc` lock.
+pub fn needPdf(self: *Document) error{NotPdf}!*mc.pdf_document {
     return self.doc.pdf(self.root_ctx.fz) orelse error.NotPdf;
 }
 
-/// `f(fz, pdf, args...)` under the document lock; on failure, keeps the message and
-/// returns `err`
 fn withPdf(self: *Document, err: anytype, comptime f: anytype, args: anytype) (@TypeOf(err) || error{NotPdf})!void {
     self.doc.lock(self.io);
     defer self.doc.unlock(self.io);
@@ -740,7 +735,6 @@ fn withPdf(self: *Document, err: anytype, comptime f: anytype, args: anytype) (@
     @call(.auto, f, .{ mupdf.context(self.root_ctx), pdf } ++ args) catch return self.fail(err);
 }
 
-/// `editStep` that first unhides the annotation being edited, since its page may go
 fn pagesStep(self: *Document, name: [*:0]const u8, err: anytype, comptime f: anytype, args: anytype) (@TypeOf(err) || error{NotPdf})!EditResult(f) {
     self.hideAnnot(null);
     return self.editStep(name, false, err, f, args);
@@ -750,7 +744,6 @@ fn EditResult(comptime f: anytype) type {
     return @typeInfo(@typeInfo(@TypeOf(f)).@"fn".return_type.?).error_union.payload;
 }
 
-/// Requires the document lock
 fn reader(self: *Document, ctx: *mupdf.Ctx) Read {
     return readerOf(ctx, self.doc.fz);
 }
@@ -759,16 +752,15 @@ fn readerOf(ctx: *mupdf.Ctx, doc: *mc.fz_document) Read {
     return .{ .fz = ctx.fz, .doc = doc, .pdf = mc.pdf_specifics(ctx.fz, doc) };
 }
 
-/// `f(reader, args...)` under the document lock
-fn read(self: *Document, ctx: *mupdf.Ctx, comptime f: anytype, args: anytype) @typeInfo(@TypeOf(f)).@"fn".return_type.? {
+/// Executes `f(reader, args...)` under `doc` lock.
+pub fn read(self: *Document, ctx: *mupdf.Ctx, comptime f: anytype, args: anytype) @typeInfo(@TypeOf(f)).@"fn".return_type.? {
     self.doc.lock(self.io);
     defer self.doc.unlock(self.io);
     return @call(.auto, f, .{self.reader(ctx)} ++ args);
 }
 
-/// Must be a PDF. Requires the document lock.
-/// Requires the document lock
-fn editor(self: *Document) error{NotPdf}!Edit {
+/// Constructs an `Edit` handle for PDF mutations; requires `doc` lock.
+pub fn editor(self: *Document) error{NotPdf}!Edit {
     return .{
         .fz = mupdf.context(self.root_ctx),
         .pdf = try self.needPdf(),
@@ -804,7 +796,7 @@ pub const ChangeListener = struct {
     func: *const fn (context: *anyopaque, change: Change) void,
 };
 
-fn notify(self: *Document, change: Change) void {
+pub fn notify(self: *Document, change: Change) void {
     switch (change) {
         .pages, .all_pages, .layout => self.content_changes +%= 1,
         .drawing, .metadata, .outline, .labels, .attachments => {},
@@ -994,11 +986,9 @@ fn readOutline(self: *Document) (mupdf.Error || Allocator.Error)![]OutlineItem {
                 objs[depth] = try mupdf.call(fz, .pdf_dict_get, .{ objs[depth - 1], mupdf.pdfName("First") });
                 continue;
             },
-            // Childless item: step back up
             mc.FZ_OUTLINE_ITERATOR_AT_EMPTY => _ = try mupdf.call(fz, .fz_outline_iterator_up, .{it}),
             else => {},
         };
-        // Next sibling, else climb to an ancestor's next sibling
         while (true) {
             const at = try mupdf.call(fz, .fz_outline_iterator_next, .{it});
             objs[depth] = try mupdf.call(fz, .pdf_dict_get, .{ objs[depth], mupdf.pdfName("Next") });
@@ -1109,116 +1099,56 @@ pub fn batesNumber(allocator: Allocator, prefix: []const u8, n: u64, digits: u8)
     return out;
 }
 
-/// Text read on a page, to lay over it
-pub const TextLayer = Edit.TextLayer;
+/// Recognized text layer data for one page.
+pub const TextLayer = OcrLayer.TextLayer;
 
-/// Lay each layer's text over its page, invisible but there to search, select and copy;
-/// one undo step
+/// Adds invisible searchable text layers to the specified pages in one undo step.
 pub fn addTextLayers(self: *Document, texts: []const TextLayer) !void {
-    if (texts.len == 0) return error.InvalidArgument;
-    for (texts) |l| if (l.page_index >= self.pageCount()) return error.InvalidArgument;
-    try self.editStep("Recognize Text", false, error.MarkFailed, Edit.addTextLayers, .{texts});
-    self.has_text_layer = true;
-    for (texts) |l| self.invalidatePage(l.page_index);
-    self.noteStep(.any, null, &.{});
-    self.notify(.all_pages);
+    return OcrLayer.addTextLayersDoc(self, texts);
 }
 
-/// Read the text page `page_index` shows, with Tesseract; thread-safe, on a worker's
-/// context, one page at a time in the whole process
+/// Runs OCR on `page_index` using `worker_ctx`; thread-safe (serialized internally by Tesseract).
 pub fn recognizePage(self: *Document, allocator: Allocator, worker_ctx: *mupdf.Ctx, page_index: usize, opts: ocr.Options) !ocr.Page {
-    const dl = self.acquireDisplayList(worker_ctx, page_index) orelse return error.RenderFailed;
-    defer mupdf.dropDisplayList(worker_ctx, dl);
-    return ocr.recognize(allocator, self.io, worker_ctx, dl, opts);
+    return OcrLayer.recognizePage(self, allocator, worker_ctx, page_index, opts);
 }
 
-/// Read the text each of `pages` shows into `texts` (as long, all null), leaving those with
-/// text already null if `skip_text`; `done` counts the pages done. error.Canceled once
-/// `opts.cancel` is set, the pages read until then kept in `texts`; on failure, the page that
-/// failed is `pages[done]`. Thread-safe, on a worker's context
+/// Runs OCR over `pages` into `texts` (same length, initially null), incrementing `done` per page.
+/// Skips pages with existing text when `skip_text` is true; returns `error.Canceled` if `opts.cancel` is set.
 pub fn recognizePages(self: *Document, allocator: Allocator, worker_ctx: *mupdf.Ctx, pages: []const usize, texts: []?ocr.Page, opts: ocr.Options, skip_text: bool, done: *std.atomic.Value(usize)) !void {
-    std.debug.assert(texts.len == pages.len);
-    for (pages, texts, 0..) |page, *r, i| {
-        if (opts.cancel) |flag| if (flag.load(.monotonic)) return error.Canceled;
-        if (!(skip_text and self.pageHasText(worker_ctx, page))) r.* = try self.recognizePage(allocator, worker_ctx, page, opts);
-        done.store(i + 1, .release);
-    }
+    return OcrLayer.recognizePages(self, allocator, worker_ctx, pages, texts, opts, skip_text, done);
 }
 
-/// The text `recognizePages` read, as layers for `addTextLayers`, only inside `area` if set;
-/// pages it found no text on left out. Caller frees the list; the lines stay `texts`'
+/// Builds `TextLayer` slices referencing `texts`, omitting empty pages; caller frees returned slice.
 pub fn recognizedLayers(allocator: Allocator, pages: []const usize, texts: []const ?ocr.Page, area: ?SelectionRect) ![]TextLayer {
-    var list: std.ArrayList(TextLayer) = .empty;
-    errdefer list.deinit(allocator);
-    for (pages, texts) |page, r| {
-        const p = r orelse continue;
-        if (p.lines.len == 0) continue;
-        try list.append(allocator, .{ .page_index = page, .lines = p.lines, .area = area });
-    }
-    return list.toOwnedSlice(allocator);
+    return OcrLayer.recognizedLayers(allocator, pages, texts, area);
 }
 
-/// Take the text Recognize Text laid over `pages` off them; one undo step, if any had
-/// some. How many pages had
+/// Removes OCR text layers from `pages` in one undo step; returns the number of pages modified.
 pub fn removeTextLayers(self: *Document, pages: []const usize) !usize {
-    for (pages) |p| if (p >= self.pageCount()) return error.InvalidArgument;
-    if (!try self.hasTextLayers(pages)) return 0;
-    const n = try self.editStep("Remove Recognized Text", false, error.MarkFailed, Edit.removeTextLayers, .{pages});
-    self.has_text_layer = null;
-    for (pages) |p| self.invalidatePage(p);
-    self.noteStep(.any, null, &.{});
-    self.notify(.all_pages);
-    return n;
+    return OcrLayer.removeTextLayersDoc(self, pages);
 }
 
-/// Whether Recognize Text laid text over any of `pages`
+/// Returns whether any of `pages` contains an OCR text layer.
 pub fn hasTextLayers(self: *Document, pages: []const usize) !bool {
-    self.doc.lock(self.io);
-    defer self.doc.unlock(self.io);
-    const ed = try self.editor();
-    for (pages) |p| if (ed.hasTextLayer(p) catch return self.fail(error.PagesFailed)) return true;
-    return false;
+    return OcrLayer.hasTextLayers(self, pages);
 }
 
-/// Take the text Recognize Text laid over page `page` off it inside `area`, in points as
-/// shown; one undo step, if there was any
+/// Removes OCR text inside `area` (PDF points) on `page` in one undo step; returns whether any was removed.
 pub fn removeTextLayerIn(self: *Document, page: usize, area: SelectionRect) !bool {
-    if (page >= self.pageCount()) return error.InvalidArgument;
-    if (!try self.hasTextLayerIn(page, area)) return false;
-    _ = try self.editStep("Remove Recognized Text", false, error.MarkFailed, Edit.removeTextLayerIn, .{ page, area });
-    self.has_text_layer = null;
-    self.invalidatePage(page);
-    self.noteStep(.any, null, &.{});
-    self.notify(.all_pages);
-    return true;
+    return OcrLayer.removeTextLayerInDoc(self, page, area);
 }
 
-/// Whether text Recognize Text laid over page `page` shows inside `area`
+/// Returns whether `page` has OCR text inside `area` (PDF points).
 pub fn hasTextLayerIn(self: *Document, page: usize, area: SelectionRect) !bool {
-    if (!self.isPdf() or page >= self.pageCount()) return false;
-    self.doc.lock(self.io);
-    defer self.doc.unlock(self.io);
-    const ed = try self.editor();
-    return ed.hasTextLayerIn(page, area) catch return self.fail(error.PagesFailed);
+    return OcrLayer.hasTextLayerInDoc(self, page, area);
 }
 
-/// Whether any page has text Recognize Text laid over it
+/// Returns whether any page in the document contains an OCR text layer (cached).
 pub fn hasAnyTextLayer(self: *Document) !bool {
-    if (!self.isPdf()) return false;
-    if (self.has_text_layer) |cached| return cached;
-    self.doc.lock(self.io);
-    defer self.doc.unlock(self.io);
-    const ed = try self.editor();
-    for (0..self.pageCount()) |p| if (ed.hasTextLayer(p) catch return self.fail(error.PagesFailed)) {
-        self.has_text_layer = true;
-        return true;
-    };
-    self.has_text_layer = false;
-    return false;
+    return OcrLayer.hasAnyTextLayer(self);
 }
 
-/// The PDF `src_path_z` written to `dest_path_z` without the text Recognize Text laid
-/// over its pages; on any thread. How many pages had some
+/// Strips OCR text layers from `src_path_z` and writes the result to `dest_path_z`; returns modified page count.
 pub fn removeTextLayersFile(
     allocator: Allocator,
     io: Io,
@@ -1226,21 +1156,10 @@ pub fn removeTextLayersFile(
     dest_path_z: [:0]const u8,
     password_z: ?[:0]const u8,
 ) !usize {
-    var err_buf: [256]u8 = @splat(0);
-    const doc = try open(allocator, io, src_path_z, password_z, &err_buf);
-    defer doc.deinit();
-    if (!doc.isPdf()) return error.NotPdf;
-    const pages = try allocator.alloc(usize, doc.pageCount());
-    defer allocator.free(pages);
-    for (pages, 0..) |*p, i| p.* = i;
-    const n = try doc.removeTextLayers(pages);
-    try doc.save(dest_path_z, false);
-    return n;
+    return OcrLayer.removeTextLayersFile(allocator, io, src_path_z, dest_path_z, password_z);
 }
 
-/// The PDF `src_path_z`, opened with `password_z`, signed with `cert` through `signer`
-/// (from `prepareSigner`) and shown on no page, to `dest_path_z`; a document signed
-/// already keeps its signatures. Off a UI's thread, as `signWithCertificate`.
+/// Signs `src_path_z` with an invisible signature using `cert` and `signer` and writes to `dest_path_z`.
 pub fn signFile(
     allocator: Allocator,
     io: Io,
@@ -1251,117 +1170,19 @@ pub fn signFile(
     signer: signing.Prepared,
     opts: SignOptions,
 ) !SignResult {
-    var err_buf: [256]u8 = @splat(0);
-    const doc = try open(allocator, io, src_path_z, password_z, &err_buf);
-    defer doc.deinit();
-    if (!doc.isPdf()) return error.NotPdf;
-    return doc.signWithSigner(0, .invisible, cert, signer, opts, dest_path_z);
+    return Sign.signFile(allocator, io, src_path_z, dest_path_z, password_z, cert, signer, opts);
 }
 
-pub const RemoveSignatureError = error{
-    /// No signature is `Signature.removable`
-    NotRemovable,
-    /// The version before it couldn't be told apart in the file
-    NoVersionBefore,
-    NotPdf,
-    SaveFailed,
-    OutOfMemory,
-} || OpenError;
+pub const RemoveSignatureError = Sign.RemoveSignatureError;
 
-/// `pdf` unlocked with `password_z` if it needs it, to read without loading its pages
-fn authPdf(fz: *mc.fz_context, pdf: *mc.pdf_document, password_z: ?[:0]const u8) OpenError!Read {
-    if ((mupdf.call(fz, .pdf_needs_password, .{pdf}) catch return error.OpenFailed) != 0) {
-        const ok = if (Files.cPassword(password_z)) |p|
-            (mupdf.call(fz, .pdf_authenticate_password, .{ pdf, p }) catch return error.OpenFailed) != 0
-        else
-            false;
-        if (!ok) return error.NeedsPassword;
-    }
-    return .{ .fz = fz, .doc = &pdf.super, .pdf = pdf };
-}
-
-/// `src` without its latest signature, as `Signature.removable` says, written to `dest`,
-/// which may be the same file: the file as it was before it was signed, byte for byte, so
-/// the other signatures hold as they did. A file is read with `allocator`; paths are
-/// absolute.
+/// Reverts `src` to the byte-exact PDF revision prior to its latest removable signature and writes to `dest`.
 pub fn removeLatestSignature(allocator: Allocator, io: Io, src: Files.Source, dest: Files.Dest) RemoveSignatureError!void {
-    const bytes = switch (src.from) {
-        .bytes => |b| b,
-        .path => |p| Io.Dir.cwd().readFileAlloc(io, p, allocator, .unlimited) catch |e| return switch (e) {
-            error.OutOfMemory => error.OutOfMemory,
-            else => error.OpenFailed,
-        },
-    };
-    defer if (src.from == .path) allocator.free(bytes);
-    const trimmed = bytes[0..try beforeLatestSignature(io, bytes, src.password)];
-    switch (dest) {
-        .bytes => |out| out.* = try std.heap.c_allocator.dupe(u8, trimmed),
-        .path => |p| {
-            const work = Files.Beside.init(io, p) catch return error.SaveFailed;
-            errdefer work.abandon(io);
-            Io.Dir.cwd().writeFile(io, .{ .sub_path = work.path(), .data = trimmed }) catch return error.SaveFailed;
-            work.commit(io, p) catch return error.SaveFailed;
-        },
-    }
+    return Sign.removeLatestSignature(allocator, io, src, dest);
 }
 
-/// Where the version of `bytes` before its latest signature, as `Signature.removable`
-/// says, ends
-fn beforeLatestSignature(io: Io, bytes: []const u8, password_z: ?[:0]const u8) RemoveSignatureError!usize {
-    const ctx = mupdf.Ctx.init(io, 0) orelse return error.ContextInitFailed;
-    defer ctx.deinit();
-    const fz = mupdf.context(ctx);
+pub const RecognizeFileOptions = OcrLayer.RecognizeFileOptions;
 
-    const latest = blk: {
-        const stm = (mupdf.call(fz, .fz_open_memory, .{ bytes.ptr, bytes.len }) catch return error.OpenFailed) orelse return error.OpenFailed;
-        defer mc.fz_drop_stream(fz, stm);
-        const pdf = (mupdf.call(fz, .pdf_open_document_with_stream, .{stm}) catch return error.OpenFailed) orelse return error.OpenFailed;
-        defer mc.pdf_drop_document(fz, pdf);
-        const r = try authPdf(fz, pdf, password_z);
-        break :blk (r.removableSignature() catch return error.NotRemovable) orelse return error.NotRemovable;
-    };
-
-    return versionBefore(fz, bytes[0..@min(latest.start, bytes.len)], password_z, latest.prior) orelse error.NoVersionBefore;
-}
-
-/// Where the version of the file before `head`, all of it up to a signature's value,
-/// ends: after the last end-of-file marker in it that ends a file MuPDF opens whole with
-/// `signed` signatures. A marker may be in a stream's bytes, so a few are tried.
-fn versionBefore(fz: *mc.fz_context, head: []const u8, password_z: ?[:0]const u8, signed: usize) ?usize {
-    const marker = "%%EOF";
-    var tries: usize = 0;
-    var before = head.len;
-    while (tries < 8) : (tries += 1) {
-        const at = std.mem.findLast(u8, head[0..before], marker) orelse return null;
-        before = at;
-        var end = at + marker.len;
-        // Its line's end is the version's
-        if (end < head.len and head[end] == '\r') end += 1;
-        if (end < head.len and head[end] == '\n') end += 1;
-        if (opensWith(fz, head[0..end], password_z, signed)) return end;
-    }
-    return null;
-}
-
-/// Whether `bytes` open as a PDF without repair, with `signed` signatures
-fn opensWith(fz: *mc.fz_context, bytes: []const u8, password_z: ?[:0]const u8, signed: usize) bool {
-    const stm = (mupdf.call(fz, .fz_open_memory, .{ bytes.ptr, bytes.len }) catch return false) orelse return false;
-    defer mc.fz_drop_stream(fz, stm);
-    const pdf = (mupdf.call(fz, .pdf_open_document_with_stream, .{stm}) catch return false) orelse return false;
-    defer mc.pdf_drop_document(fz, pdf);
-    const r = authPdf(fz, pdf, password_z) catch return false;
-    const count = r.signedCount() catch return false;
-    return count == signed and !r.wasRepaired();
-}
-
-pub const RecognizeFileOptions = struct {
-    ocr: ocr.Options,
-    /// Leave pages that have text already
-    skip_text: bool = true,
-};
-
-/// The PDF `src_path_z` written to `dest_path_z` with the text read on its pages laid over
-/// them; on any thread. How many pages got text
+/// Runs OCR on `src_path_z`, adds invisible text layers, and saves to `dest_path_z`; returns recognized page count.
 pub fn recognizeFile(
     allocator: Allocator,
     io: Io,
@@ -1370,39 +1191,12 @@ pub fn recognizeFile(
     password_z: ?[:0]const u8,
     opts: RecognizeFileOptions,
 ) !usize {
-    var err_buf: [256]u8 = @splat(0);
-    const doc = try open(allocator, io, src_path_z, password_z, &err_buf);
-    defer doc.deinit();
-    if (!doc.isPdf()) return error.NotPdf;
-
-    var pages_read: std.ArrayList(ocr.Page) = .empty;
-    defer {
-        for (pages_read.items) |*p| p.deinit();
-        pages_read.deinit(allocator);
-    }
-    var text_layers: std.ArrayList(TextLayer) = .empty;
-    defer text_layers.deinit(allocator);
-    for (0..doc.pageCount()) |page| {
-        if (opts.ocr.cancel) |cancel| if (cancel.load(.monotonic)) return error.Canceled;
-        if (opts.skip_text and doc.pageHasText(doc.root_ctx, page)) continue;
-        try pages_read.ensureUnusedCapacity(allocator, 1);
-        pages_read.appendAssumeCapacity(try doc.recognizePage(allocator, doc.root_ctx, page, opts.ocr));
-        const lines = pages_read.items[pages_read.items.len - 1].lines;
-        if (lines.len > 0) try text_layers.append(allocator, .{ .page_index = page, .lines = lines });
-    }
-    if (text_layers.items.len > 0) try doc.addTextLayers(text_layers.items);
-    try doc.save(dest_path_z, false);
-    return text_layers.items.len;
+    return OcrLayer.recognizeFile(allocator, io, src_path_z, dest_path_z, password_z, opts);
 }
 
-/// Whether page `page_index` has any text to search and select, seen or not;
-/// thread-safe, on a worker's context
+/// Returns whether `page_index` contains any searchable text; thread-safe using `worker_ctx`.
 pub fn pageHasText(self: *Document, worker_ctx: *mupdf.Ctx, page_index: usize) bool {
-    const dl = self.acquireDisplayList(worker_ctx, page_index) orelse return false;
-    defer mupdf.dropDisplayList(worker_ctx, dl);
-    const stext = (mupdf.call(mupdf.context(worker_ctx), .fz_new_stext_page_from_display_list, .{ dl, null }) catch return false) orelse return false;
-    defer mupdf.dropStext(worker_ctx, stext);
-    return mupdf.hasText(stext);
+    return OcrLayer.pageHasText(self, worker_ctx, page_index);
 }
 
 fn markPages(self: *Document, step: [*:0]const u8, pages: []const usize, texts: []const [:0]const u8, mark: TextMark) !void {
@@ -1464,171 +1258,42 @@ pub fn attachmentData(self: *Document, allocator: Allocator, place: Attachment.P
     };
 }
 
-/// What a signature says of itself. Its certificate and digest are not checked.
-pub const Signature = struct {
-    /// The signature field's name
-    field: ?[:0]u8 = null,
-    /// As the signer gave it
-    signer: ?[:0]u8 = null,
-    /// Unix seconds
-    date: ?i64 = null,
-    reason: ?[:0]u8 = null,
-    location: ?[:0]u8 = null,
-    /// The file was saved again after signing; null if that can't be told
-    changed: ?bool,
-    /// Its field's widget, by object number, and the page that shows it; null if none
-    widget: ?i32 = null,
-    page: ?usize = null,
-    /// Whether it holds and whom it's by; null in builds that can't check, or if it isn't
-    /// a signature one can
-    check: ?signing.Check = null,
-    /// It's the latest, and the file was saved before it was signed: removing it goes back
-    /// to that version, all the others as they were. Changes after it go too, as `changed`.
-    removable: bool = false,
+pub const Signature = Sign.Signature;
 
-    pub fn deinit(self: Signature, allocator: Allocator) void {
-        inline for (.{ self.field, self.signer, self.reason, self.location }) |s| if (s) |t| allocator.free(t);
-        if (self.check) |c| c.deinit(allocator);
-    }
-
-    /// The certificate's name, else the one the signature gives, else its field's; null if
-    /// none has one
-    pub fn signerName(self: Signature) ?[:0]const u8 {
-        if (self.check) |ch| if (ch.signer) |s| {
-            if (s.display_name.len > 0) return s.display_name;
-            if (s.name.len > 0) return s.name;
-        };
-        if (self.signer) |s| if (s.len > 0) return s;
-        if (self.field) |f| if (f.len > 0) return f;
-        return null;
-    }
-
-    /// Whether it holds: altered, revoked, else how far its certificate is trusted
-    pub const Verdict = enum { unchecked, broken, revoked, trusted, untrusted, self_signed, expired, not_yet_valid, invalid };
-
-    pub fn verdict(self: Signature) Verdict {
-        const ch = self.check orelse return .unchecked;
-        if (!ch.intact) return .broken;
-        if (ch.revoked()) return .revoked;
-        return switch (ch.trust) {
-            inline else => |t| @field(Verdict, @tagName(t)),
-        };
-    }
-
-    /// How much to worry: `none` if unchecked and unchanged
-    pub const Severity = enum { none, good, warning, bad };
-
-    /// Bad if broken or revoked, a warning if not fully trusted or changed since, else good
-    pub fn severity(self: Signature) Severity {
-        const changed = self.changed orelse false;
-        return switch (self.verdict()) {
-            .unchecked => if (changed) .warning else .none,
-            .broken, .revoked => .bad,
-            .trusted => if (changed) .warning else .good,
-            .untrusted, .self_signed, .expired, .not_yet_valid, .invalid => .warning,
-        };
-    }
-
-    /// What its issuers said of revocation, beside the verdict
-    pub const RevocationNote = enum {
-        /// Revoked after it signed, at `signing.Revocation.revoked_at`
-        revoked_after,
-        /// Not revoked when it signed, as the file keeps, so it checks later too
-        stored,
-        /// Not revoked, as its issuer said
-        good,
-        unknown,
-        unchecked,
-    };
-
-    /// Null when the verdict says it's revoked, or no certificate is trusted to ask about
-    pub fn revocationNote(self: Signature) ?RevocationNote {
-        const ch = self.check orelse return null;
-        if (ch.trust != .trusted and ch.trust != .expired) return null;
-        const r = ch.revocation;
-        return switch (r.status) {
-            .revoked => null,
-            .good => if (r.revoked_at != null) .revoked_after else if (r.stored) .stored else .good,
-            .unknown => .unknown,
-            .unchecked => .unchecked,
-        };
-    }
-
-    /// Whether to say the file was saved again since, or not; null if that can't be told,
-    /// or broken and unchanged, where that would read as untouched
-    pub fn changeNote(self: Signature) ?bool {
-        const changed = self.changed orelse return null;
-        if (!changed and self.verdict() == .broken) return null;
-        return changed;
-    }
-};
-
-/// The document's signed signatures, each checked offline; empty if none or not a PDF.
-/// Free with `freeSignatures`. Checking reads all the file each covers: `listSignatures`,
-/// then `checkedSignaturesOf` on another thread, keep that off a UI's.
+/// Returns all signed signatures verified offline; empty if none or not a PDF. Free with `freeSignatures`.
 pub fn signatures(self: *Document, allocator: Allocator) ![]Signature {
-    return self.readSignatures(allocator, .{});
+    return Sign.readSignatures(self, allocator, .{});
 }
 
-/// As `signatures`, none checked
+/// Returns all signed signatures without cryptographic verification; free with `freeSignatures`.
 pub fn listSignatures(self: *Document, allocator: Allocator) ![]Signature {
-    return self.readSignatures(allocator, null);
+    return Sign.readSignatures(self, allocator, null);
 }
 
-/// Null for none checked; the file's own DSS is read for `checking.stored`
-fn readSignatures(self: *Document, allocator: Allocator, checking: ?signing.CheckOptions) ![]Signature {
-    return self.read(self.root_ctx, Read.signatures, .{ allocator, checking }) catch |e| switch (e) {
-        error.OutOfMemory => e,
-        error.MuPdf => self.fail(error.SignaturesFailed),
-    };
-}
-
-/// The signatures of the file at `path_z`, opened with `password_z`, each checked, as
-/// `signatures` but asking issuers `online` if set; on a thread of its own, the file
-/// opened apart from any other
+/// Opens `path_z` independently and checks its signatures (with network revocation checks when `online` is true).
 pub fn checkedSignaturesOf(allocator: Allocator, io: Io, path_z: [:0]const u8, password_z: ?[:0]const u8, online: bool) ![]Signature {
-    return checkSignaturesOf(allocator, io, path_z, password_z, if (online) .{ .online = .{ .io = io } } else .{});
+    return Sign.checkSignaturesOf(allocator, io, path_z, password_z, if (online) .{ .online = .{ .io = io } } else .{});
 }
 
-/// As `checkedSignaturesOf`, never asking issuers online
+/// Opens `path_z` independently and checks its signatures offline.
 pub fn offlineCheckedSignaturesOf(allocator: Allocator, io: Io, path_z: [:0]const u8, password_z: ?[:0]const u8) ![]Signature {
-    return checkSignaturesOf(allocator, io, path_z, password_z, .{});
+    return Sign.checkSignaturesOf(allocator, io, path_z, password_z, .{});
 }
 
-fn checkSignaturesOf(allocator: Allocator, io: Io, path_z: [:0]const u8, password_z: ?[:0]const u8, checking: signing.CheckOptions) ![]Signature {
-    var err_buf: [256]u8 = @splat(0);
-    const doc = try open(allocator, io, path_z, password_z, &err_buf);
-    defer doc.deinit();
-    return doc.readSignatures(allocator, checking);
-}
+pub const SignedBefore = Sign.SignedBefore;
 
-/// When a certificate signed a document before
-pub const SignedBefore = struct {
-    /// Unix seconds, as the signature says; null if it doesn't
-    date: ?i64,
-};
-
-/// When `cert` signed this document, the latest if more than once; null if it didn't.
-/// Signatures aren't checked, only whom they name.
+/// Returns the latest signature timestamp by `cert` in this document, or null if absent (unverified).
 pub fn signedBy(self: *Document, cert: signing.Certificate) ?SignedBefore {
-    return self.read(self.root_ctx, Read.signedBy, .{cert}) catch null;
+    return Sign.signedBy(self, cert);
 }
 
-/// `signedBy` of the document at `path_z`, not open
+/// Returns `signedBy` for the unopened PDF at `path_z`.
 pub fn signedByFile(allocator: Allocator, io: Io, path_z: [:0]const u8, password_z: ?[:0]const u8, cert: signing.Certificate) OpenError!?SignedBefore {
-    _ = allocator;
-    const ctx = mupdf.Ctx.init(io, 0) orelse return error.ContextInitFailed;
-    defer ctx.deinit();
-    const fz = mupdf.context(ctx);
-    const pdf = (mupdf.call(fz, .pdf_open_document, .{path_z.ptr}) catch return error.OpenFailed) orelse return error.OpenFailed;
-    defer mc.pdf_drop_document(fz, pdf);
-    const r = try authPdf(fz, pdf, password_z);
-    return r.signedBy(cert) catch null;
+    return Sign.signedByFile(allocator, io, path_z, password_z, cert);
 }
 
 pub fn freeSignatures(allocator: Allocator, items: []const Signature) void {
-    for (items) |s| s.deinit(allocator);
-    allocator.free(items);
+    Sign.freeSignatures(allocator, items);
 }
 
 /// As clicking its check box; only rendering changes
@@ -1686,17 +1351,15 @@ pub fn searchNeedleValid(self: *Document, needle_z: [:0]const u8, options: Searc
     return true;
 }
 
-/// One rectangle per line the match spans
 fn searchMatch(allocator: Allocator, page_index: usize, m: *const mc.fz_search_match) Allocator.Error!SearchMatch {
     const quads = m.quads[0..@intCast(m.num_quads)];
     const more = try allocator.alloc(SelectionRect, quads.len - 1);
     errdefer allocator.free(more);
-    for (quads[1..], more) |q, *r| r.* = as(SelectionRect, mc.fz_rect_from_quad(q.quad));
-    // Context is optional
+    for (quads[1..], more) |q, *r| r.* = mupdf.rectPt(mc.fz_rect_from_quad(q.quad));
     const context: ?mupdf.MatchContext = mupdf.matchContext(allocator, m.begin.line, m.begin.ch, m.end.line, m.end.ch) catch null;
     return .{
         .page_index = page_index,
-        .rect = as(SelectionRect, mc.fz_rect_from_quad(quads[0].quad)),
+        .rect = mupdf.rectPt(mc.fz_rect_from_quad(quads[0].quad)),
         .more = more,
         .context = if (context) |cx| cx.text else null,
         .match_start = if (context) |cx| cx.start else 0,
@@ -1843,7 +1506,7 @@ pub fn highlightSelection(
     const stext = self.stextFor(page_index) orelse return &.{};
     const rects = switch (shape) {
         .flow => try mupdf.highlightSelection(allocator, self.root_ctx, stext, .{ .x = ax, .y = ay }, .{ .x = bx, .y = by }),
-        .block => try mupdf.highlightArea(allocator, stext, as(mupdf.Rect, SelectionRect.spanning(.{ .x = ax, .y = ay }, .{ .x = bx, .y = by }))),
+        .block => try mupdf.highlightArea(allocator, stext, mupdf.fzRect(SelectionRect.spanning(.{ .x = ax, .y = ay }, .{ .x = bx, .y = by }))),
     };
     return @ptrCast(rects);
 }
@@ -1863,7 +1526,7 @@ pub fn copySelection(
     const fz = mupdf.context(self.root_ctx);
     const text = switch (shape) {
         .flow => mupdf.call(fz, .fz_copy_selection, .{ stext, mupdf.Point{ .x = ax, .y = ay }, mupdf.Point{ .x = bx, .y = by }, @as(c_int, 0) }),
-        .block => mupdf.call(fz, .fz_copy_rectangle, .{ stext, as(mupdf.Rect, SelectionRect.spanning(.{ .x = ax, .y = ay }, .{ .x = bx, .y = by })), @as(c_int, 0) }),
+        .block => mupdf.call(fz, .fz_copy_rectangle, .{ stext, mupdf.fzRect(SelectionRect.spanning(.{ .x = ax, .y = ay }, .{ .x = bx, .y = by })), @as(c_int, 0) }),
     } catch return error.OutOfMemory;
     return mupdf.takeString(self.root_ctx.fz, allocator, text);
 }
@@ -1885,10 +1548,9 @@ pub fn tableIn(self: *Document, allocator: Allocator, page_index: usize, area: S
     const fz = mupdf.context(self.root_ctx);
     var hunt: mc.fz_table_hunt_options = undefined;
     mc.fz_init_table_hunt_options(fz, &hunt);
-    _ = mupdf.call(fz, .fz_find_table_within_bounds, .{ stext, as(mupdf.Rect, area), &hunt }) catch return null;
+    _ = mupdf.call(fz, .fz_find_table_within_bounds, .{ stext, mupdf.fzRect(area), &hunt }) catch return null;
     const tables = try Tables.collect(allocator, stext.*.first_block);
     defer allocator.free(tables);
-    // The one most inside the area
     var best: ?usize = null;
     var best_overlap: f32 = 0;
     for (tables, 0..) |t, i| {
@@ -1963,7 +1625,6 @@ pub fn findNear(self: *Document, allocator: Allocator, words: [:0]const u8, near
     defer allocator.free(buf);
     const radius = @max(PLACE_RADIUS.pages, self.pageCount() / PLACE_RADIUS.divisor);
     for (0..radius + 1) |d| {
-        // `near`, then alternately after and before
         for ([_]?usize{ near + d, if (d > 0 and d <= near) near - d else null }) |maybe| {
             const page = maybe orelse continue;
             if (page >= self.pageCount()) continue;
@@ -1989,394 +1650,35 @@ pub fn findNear(self: *Document, allocator: Allocator, words: [:0]const u8, near
     return null;
 }
 
-/// A line of page text, or a paragraph of them, styled as its first character
-pub const TextLine = struct {
-    rect: SelectionRect,
-    /// Baseline origin of the first character
-    origin: geometry.PointPt,
-    /// The last line's baseline
-    last_y: f32,
-    size: f32,
-    color: [3]f32,
-    family: FreeTextFont,
-    bold: bool = false,
-    italic: bool = false,
-    /// A paragraph's lines are joined with spaces, words hyphenated over them rejoined
-    text: [:0]u8,
-    /// How a paragraph of more than one line wraps
-    wrap: ?Wrap = null,
-    /// Laid over the page unseen by Recognize Text: retyped there, unseen still, to put
-    /// right what it misread
-    recognized: bool = false,
+pub const TextLine = TextEdit.TextLine;
+pub const RETYPED_LINE_EM = TextEdit.RETYPED_LINE_EM;
+pub const FontFamily = TextEdit.FontFamily;
+pub const CharStyle = TextEdit.CharStyle;
+pub const Wrap = TextEdit.Wrap;
+pub const LineFont = TextEdit.LineFont;
+pub const DocumentFont = TextEdit.DocumentFont;
+pub const DocumentFamily = TextEdit.DocumentFamily;
+pub const DocumentFamilies = TextEdit.DocumentFamilies;
 
-    /// From the first line's baseline to the last's x-height, which neighbouring lines
-    /// don't reach, so erasing text there removes only these lines
-    /// From one baseline to the next, in ems: a paragraph's pitch over its size, else as
-    /// retyped lines are
-    pub fn spacing(self: TextLine) f32 {
-        return if (self.wrap) |w| w.pitch / self.size else RETYPED_LINE_EM;
-    }
-
-    pub fn band(self: TextLine) SelectionRect {
-        return .{
-            .x0 = self.rect.x0,
-            .y0 = self.origin.y - self.size * 0.45,
-            .x1 = self.rect.x1,
-            .y1 = self.last_y - self.size * 0.15,
-        };
-    }
-
-    pub fn deinit(self: TextLine, allocator: Allocator) void {
-        allocator.free(self.text);
-    }
-};
-
-pub const RETYPED_LINE_EM = Edit.RETYPED_LINE_EM;
-
-/// A family of fonts for retyped text
-pub const FontFamily = union(enum) {
-    /// The standard fonts'
-    standard: FreeTextFont,
-    /// A family of the line's fonts, or installed, by name
-    named: []const u8,
-    /// The family of the document's font of this id, as `documentFonts` lists them:
-    /// in the document's own fonts of it
-    document: i32,
-};
-
-/// How a character of retyped text is to look; null keeps what the character, or the
-/// one it follows, has
-pub const CharStyle = struct {
-    /// In a font of this family, else in its own
-    family: ?FontFamily = null,
-    size: ?f32 = null,
-    color: ?[3]f32 = null,
-    bold: ?bool = null,
-    italic: ?bool = null,
-    underline: ?bool = null,
-    strikethrough: ?bool = null,
-    /// Its background colour; null within for none
-    highlight: ??[3]f32 = null,
-};
-
-/// A font's style, as the standard fonts tell apart
-const TextStyle = struct {
-    family: FreeTextFont,
-    bold: bool,
-    italic: bool,
-
-    fn of(fz: *mupdf.Context, font: *mc.fz_font) TextStyle {
-        const style: mupdf.Base14.Style = .of(fz, font, null);
-        return .{ .family = @fromBackingInt(@intCast(@backingInt(style.family))), .bold = style.bold, .italic = style.italic };
-    }
-};
-
-/// Horizontal text line at the point, unless unseen and not laid by Recognize Text: in
-/// its font, as other tools lay text over scans, it would show as boxes. Caller frees
-/// with `deinit`.
+/// Returns the horizontal text line at `(x_pt, y_pt)` on `page_index`, or null if none or non-editable.
+/// Caller frees with `TextLine.deinit`.
 pub fn lineAt(self: *Document, allocator: Allocator, page_index: usize, x_pt: f32, y_pt: f32) ?TextLine {
-    const stext = self.stextFor(page_index) orelse return null;
-    const line = mupdf.lineAt(stext, .{ .x = x_pt, .y = y_pt }) orelse return null;
-    // Only horizontal left-to-right text can be retyped in place
-    const first: *const mupdf.StextChar = line.first_char orelse return null;
-    if (line.wmode != 0 or line.dir.x < 0.99) return null;
-    const recognized = first.flags & (mc.FZ_STEXT_FILLED | mc.FZ_STEXT_STROKED) == 0;
-    if (recognized and !(self.hasTextLayerIn(page_index, as(SelectionRect, line.bbox)) catch false)) return null;
-    const text = mupdf.lineText(allocator, line) catch return null;
-    defer allocator.free(text);
-    const style: TextStyle = .of(mupdf.context(self.root_ctx), first.font);
-    return .{
-        .rect = as(SelectionRect, line.bbox),
-        .origin = as(geometry.PointPt, first.origin),
-        .last_y = first.origin.y,
-        .size = first.size,
-        .color = .{
-            @as(f32, @floatFromInt((first.argb >> 16) & 0xff)) / 255.0,
-            @as(f32, @floatFromInt((first.argb >> 8) & 0xff)) / 255.0,
-            @as(f32, @floatFromInt(first.argb & 0xff)) / 255.0,
-        },
-        // Its font has no letters to show while typing
-        .family = if (recognized) .sans else style.family,
-        .bold = !recognized and style.bold,
-        .italic = !recognized and style.italic,
-        .text = allocator.dupeSentinel(u8, std.mem.trimEnd(u8, text, " \t"), 0) catch return null,
-        .recognized = recognized,
-    };
+    return TextEdit.lineAt(self, allocator, page_index, x_pt, y_pt);
 }
 
-/// How a paragraph's lines wrap, on the page as shown, y down
-pub const Wrap = struct {
-    /// Where lines start, but for the first of each paragraph, which starts at the
-    /// origin, indented or not
-    left: f32,
-    /// Where lines end
-    right: f32,
-    /// From one baseline to the next
-    pitch: f32,
-    alignment: Alignment,
-
-    pub const Alignment = enum { left, center, right, justify };
-
-    /// How the horizontal lines of `block`, one under another, are set; null if fewer
-    /// than two, or not so
-    fn of(block: *const mc.fz_stext_block, size: f32) ?Wrap {
-        var first: ?Edges = null;
-        var last: Edges = undefined;
-        var n: usize = 0;
-        // Where lines after the first start, and where any starts and ends
-        var left = std.math.inf(f32);
-        var any_left = std.math.inf(f32);
-        var right = -std.math.inf(f32);
-        var rows: Rows = .{ .line = block.u.t.first_line, .size = size };
-        while (rows.next()) |row| {
-            const ln = row orelse return null;
-            if (n > 0 and ln.base < last.base + size * 0.5) return null;
-            if (first == null) first = ln else left = @min(left, ln.start);
-            any_left = @min(any_left, ln.start);
-            right = @max(right, ln.end);
-            last = ln;
-            n += 1;
-        }
-        if (n < 2) return null;
-        const f = first.?;
-        // Lines line up within a third of an em
-        const tol = @max(1, size * 0.3);
-        var flush_left = n >= 3 or @abs(f.start - left) <= tol;
-        var flush_right = true;
-        var full = true;
-        var centred = true;
-        const middle = (any_left + right) / 2;
-        rows = .{ .line = block.u.t.first_line, .size = size };
-        var i: usize = 0;
-        while (rows.next()) |row| : (i += 1) {
-            const ln = row.?;
-            if (i > 0 and @abs(ln.start - left) > tol) flush_left = false;
-            if (@abs(ln.end - right) > tol) {
-                flush_right = false;
-                if (i + 1 < n) full = false;
-            }
-            if (@abs((ln.start + ln.end) / 2 - middle) > tol) centred = false;
-        }
-        const alignment: Alignment = if (flush_left and full and n >= 3)
-            .justify
-        else if (flush_left)
-            .left
-        else if (flush_right)
-            .right
-        else if (centred)
-            .center
-        else
-            .left;
-        return .{
-            .left = if (alignment == .left or alignment == .justify) left else any_left,
-            .right = right,
-            .pitch = (last.base - f.base) / @as(f32, @floatFromInt(n - 1)),
-            .alignment = alignment,
-        };
-    }
-
-    /// Where a horizontal line starts and its last letter ends, and its baseline
-    const Edges = struct { start: f32, end: f32, base: f32 };
-
-    /// The lines as the page shows them: MuPDF splits a justified line's widely spaced
-    /// words into lines of their own, on the same baseline
-    const Rows = struct {
-        line: ?*const mc.fz_stext_line,
-        size: f32,
-
-        /// The next row's edges, null within if not horizontal
-        fn next(self: *Rows) ??Edges {
-            const l = self.line orelse return null;
-            var row = edges(l) orelse return @as(?Edges, null);
-            self.line = l.next;
-            while (self.line) |more| {
-                const e = edges(more) orelse break;
-                if (!sameRow(row.base, e.base, self.size)) break;
-                row.end = @max(row.end, e.end);
-                self.line = more.next;
-            }
-            return row;
-        }
-    };
-
-    fn edges(line: *const mc.fz_stext_line) ?Edges {
-        if (line.wmode != 0 or line.dir.x < 0.99) return null;
-        const first: *const mc.fz_stext_char = line.first_char orelse return null;
-        var end = first.origin.x;
-        var ch: ?*const mc.fz_stext_char = first;
-        while (ch) |c| : (ch = c.next) {
-            if (!FontMap.isSpace(std.math.cast(u21, c.c) orelse 0)) end = @max(end, mc.fz_rect_from_quad(c.quad).x1);
-        }
-        return .{ .start = first.origin.x, .end = end, .base = first.origin.y };
-    }
-};
-
-/// The paragraph at the point: the line there, with the lines of its text block if
-/// they are set one under another, which wrap as they did. Caller frees with `deinit`.
+/// Returns the multi-line paragraph at `(x_pt, y_pt)` if lines stack vertically, else the single line.
+/// Caller frees with `TextLine.deinit`.
 pub fn paragraphAt(self: *Document, allocator: Allocator, page_index: usize, x_pt: f32, y_pt: f32) ?TextLine {
-    var line = self.lineAt(allocator, page_index, x_pt, y_pt) orelse return null;
-    // Recognized lines are retyped one at a time
-    if (line.recognized) return line;
-    const stext = self.stextFor(page_index) orelse return line;
-    const hit = mupdf.textAt(stext, .{ .x = x_pt, .y = y_pt }) orelse return line;
-    const wrap = Wrap.of(hit.block, line.size) orelse return line;
-    // From the first line on
-    const first = hit.block.u.t.first_line.*.first_char orelse return line;
-    var last_line: *const mc.fz_stext_line = hit.block.u.t.first_line;
-    while (last_line.next) |l| last_line = l;
-    const origin = as(geometry.PointPt, first.*.origin);
-    const fz = mupdf.context(self.root_ctx);
-    var chars: std.ArrayList(Edit.LineChar) = .empty;
-    defer {
-        for (chars.items) |ch| mc.fz_drop_font(fz, ch.font);
-        chars.deinit(self.allocator);
-    }
-    self.lineChars(page_index, origin, true, &chars, null) catch return line;
-    if (chars.items.len == 0) return line;
-    const joined = joinLines(allocator, chars.items) catch return line;
-    allocator.free(joined.at);
-    line.deinit(allocator);
-    const lead = chars.items[0];
-    const style: TextStyle = .of(fz, lead.font);
-    line = .{
-        .rect = as(SelectionRect, hit.block.bbox),
-        .origin = origin,
-        .last_y = last_line.first_char.*.origin.y,
-        .size = lead.size,
-        .color = lead.rgb,
-        .family = style.family,
-        .bold = style.bold,
-        .italic = style.italic,
-        .text = joined.text,
-        .wrap = wrap,
-    };
-    return line;
+    return TextEdit.paragraphAt(self, allocator, page_index, x_pt, y_pt);
 }
 
-/// The text of `chars`, its lines joined with a space, or with none after a hyphen
-/// breaking a word, and trailing spaces left out; and where each character is in it,
-/// counted in characters, null for those left out
-fn joinLines(allocator: Allocator, chars: []const Edit.LineChar) Allocator.Error!struct { text: [:0]u8, at: []?usize } {
-    const at = try allocator.alloc(?usize, chars.len);
-    errdefer allocator.free(at);
-    @memset(at, null);
-    var text: std.ArrayList(u8) = .empty;
-    errdefer text.deinit(allocator);
-    // Characters in the text, and the last of `chars` put there
-    var count: usize = 0;
-    var prev: ?usize = null;
-    for (chars, 0..) |ch, i| {
-        if (prev) |p| if (ch.line != chars[p].line) {
-            const c = chars[p].char;
-            // A list item starts a paragraph of its own
-            var head: [8]u21 = undefined;
-            var n_head: usize = 0;
-            while (n_head < head.len and i + n_head < chars.len and chars[i + n_head].line == ch.line) : (n_head += 1) head[n_head] = chars[i + n_head].char;
-            if (lists.marker(head[0..n_head]) != null) {
-                if (FontMap.isSpace(c)) {
-                    text.items.len -= std.unicode.utf8CodepointSequenceLength(c) catch 1;
-                    at[p] = null;
-                    count -= 1;
-                }
-                try text.append(allocator, '\n');
-                count += 1;
-            } else {
-                const soft = c == 0xAD;
-                const hyphen = c == '-' and p > 0 and isLetter(chars[p - 1].char) and isLetter(ch.char) and !(ch.char < 128 and std.ascii.isUpper(@intCast(ch.char)));
-                if (soft or hyphen) {
-                    text.items.len -= std.unicode.utf8CodepointSequenceLength(c) catch 1;
-                    at[p] = null;
-                    count -= 1;
-                } else if (!FontMap.isSpace(c)) {
-                    try text.append(allocator, ' ');
-                    count += 1;
-                }
-            }
-        };
-        var buf: [4]u8 = undefined;
-        const n = std.unicode.utf8Encode(ch.char, &buf) catch std.unicode.utf8Encode(std.unicode.replacement_character, &buf) catch unreachable;
-        try text.appendSlice(allocator, buf[0..n]);
-        at[i] = count;
-        count += 1;
-        prev = i;
-    }
-    // Trailing spaces
-    var i = chars.len;
-    while (i > 0 and at[i - 1] != null and FontMap.isSpace(chars[i - 1].char)) {
-        i -= 1;
-        at[i] = null;
-        text.items.len -= std.unicode.utf8CodepointSequenceLength(chars[i].char) catch 1;
-    }
-    return .{ .text = try text.toOwnedSliceSentinel(allocator, 0), .at = at };
-}
-
-/// Whether baselines `a` and `b` of text `size` points are one line's
-fn sameRow(a: f32, b: f32, size: f32) bool {
-    return @abs(a - b) < size * 0.2;
-}
-
-fn isLetter(char: u21) bool {
-    return if (char < 128) std.ascii.isAlphabetic(@intCast(char)) else !FontMap.isSpace(char);
-}
-
-/// A run of a page line in one font, size, case, colour and decoration
-pub const LineFont = struct {
-    /// Its first character's index in `TextLine.text`, counted in characters
-    start: usize,
-    /// The font's PostScript name, without a subset's prefix
-    name: [:0]u8,
-    /// Its family's name, as people know it; see `DocFonts.displayFamily`
-    family_name: [:0]u8,
-    /// Its font's id among `documentFonts`, 0 if none
-    id: i32 = 0,
-    /// If it has no id, its embedded program if text layout reads it; else
-    /// `documentFontFile` gives its program
-    file: ?[]u8,
-    /// Its size over the line's first character's
-    scale: f32,
-    family: FreeTextFont,
-    bold: bool,
-    italic: bool,
-    /// Capitals drawn as small capitals
-    small_caps: bool,
-    size: f32 = 0,
-    color: [3]f32 = .{ 0, 0, 0 },
-    /// Lines drawn under or through it, and its background, as MuPDF finds them
-    underline: bool = false,
-    strikethrough: bool = false,
-    highlight: ?[3]f32 = null,
-
-    pub fn deinitAll(runs: []const LineFont, allocator: Allocator) void {
-        for (runs) |r| {
-            allocator.free(r.name);
-            allocator.free(r.family_name);
-            if (r.file) |f| allocator.free(f);
-        }
-        allocator.free(runs);
-    }
-};
-
-/// The runs of `line`'s text, each in one font, size, case, colour and decoration; free with
-/// `LineFont.deinitAll`
+/// Returns styled character runs covering `line` on `page_index`; free with `LineFont.deinitAll`.
 pub fn lineFonts(self: *Document, allocator: Allocator, page_index: usize, line: TextLine) ?[]LineFont {
-    const fz = mupdf.context(self.root_ctx);
-    var chars: std.ArrayList(Edit.LineChar) = .empty;
-    defer {
-        for (chars.items) |ch| mc.fz_drop_font(fz, ch.font);
-        chars.deinit(self.allocator);
-    }
-    self.lineChars(page_index, line.origin, line.wrap != null, &chars, null) catch return null;
-    const joined = joinLines(self.allocator, chars.items) catch return null;
-    defer self.allocator.free(joined.text);
-    defer self.allocator.free(joined.at);
-    self.doc.lock(self.io);
-    defer self.doc.unlock(self.io);
-    return lineRuns(fz, allocator, chars.items, joined.at, self.docFonts() catch null) catch null;
+    return TextEdit.lineFonts(self, allocator, page_index, line);
 }
 
-/// The document's fonts, as `DocFonts.list` finds them, listed again after a change; none
-/// if not a PDF. Requires the document lock.
-fn docFonts(self: *Document) DocFonts.Error!*DocFonts {
+/// Lists and caches PDF document fonts (re-scanned after `content_changes`); requires `doc` lock.
+pub fn docFonts(self: *Document) DocFonts.Error!*DocFonts {
     if (self.doc_fonts) |*f| {
         if (self.doc_fonts_at == self.content_changes) return f;
         self.dropFonts();
@@ -2386,214 +1688,24 @@ fn docFonts(self: *Document) DocFonts.Error!*DocFonts {
     return &self.doc_fonts.?;
 }
 
-/// Requires the document lock
 fn dropFonts(self: *Document) void {
     if (self.doc_fonts) |*f| f.deinit(mupdf.context(self.root_ctx), self.allocator);
     self.doc_fonts = null;
 }
 
-/// A font the document's pages draw text in
-pub const DocumentFont = struct {
-    /// Its PDF font object's number, to set text in with `FontFamily.document`
-    id: i32,
-    /// Its PostScript name, without a subset's prefix
-    name: [:0]u8,
-    /// Its family, as people know it: "Times" for Times-Roman and its clones, say
-    family_name: [:0]u8,
-    family: FreeTextFont,
-    bold: bool,
-    italic: bool,
-    /// Whether `documentFontFile` may have its program
-    has_file: bool,
-    /// That program, if asked for and there is one
-    file: ?[]u8 = null,
-
-    fn deinit(f: DocumentFont, allocator: Allocator) void {
-        allocator.free(f.name);
-        allocator.free(f.family_name);
-        if (f.file) |bytes| allocator.free(bytes);
-    }
-
-    pub fn deinitAll(list: []const DocumentFont, allocator: Allocator) void {
-        for (list) |f| f.deinit(allocator);
-        allocator.free(list);
-    }
-};
-
-/// A family of the document's fonts, by name whatever its case
-pub const DocumentFamily = struct {
-    /// As people know it, as its first face names it
-    name: [:0]const u8,
-    /// The standard family closest to it
-    family: FreeTextFont,
-    /// Its fonts, a regular face first if it has one, which text set in it takes
-    faces: []const DocumentFont,
-
-    /// `faces`' families, in the order they first come; reorders `faces`, which the
-    /// families' are slices of, so each family's are together
-    pub fn group(allocator: Allocator, faces: []DocumentFont) Allocator.Error![]DocumentFamily {
-        const order = try allocator.alloc(DocumentFont, faces.len);
-        defer allocator.free(order);
-        const taken = try allocator.alloc(bool, faces.len);
-        defer allocator.free(taken);
-        @memset(taken, false);
-        var families: std.ArrayList(DocumentFamily) = .empty;
-        errdefer families.deinit(allocator);
-        var n: usize = 0;
-        for (faces, 0..) |first, i| {
-            if (taken[i]) continue;
-            const start = n;
-            var regular: ?usize = null;
-            for (faces[i..], taken[i..]) |f, *t| {
-                if (t.* or !std.ascii.eqlIgnoreCase(f.family_name, first.family_name)) continue;
-                t.* = true;
-                if (regular == null and !f.bold and !f.italic) regular = n;
-                order[n] = f;
-                n += 1;
-            }
-            // The regular face first, the others in the order they come
-            if (regular) |r| std.mem.rotate(DocumentFont, order[start .. r + 1], r - start);
-            try families.append(allocator, .{ .name = order[start].family_name, .family = first.family, .faces = faces[start..n] });
-        }
-        @memcpy(faces, order);
-        return families.toOwnedSlice(allocator);
-    }
-};
-
-/// The document's font families, as `DocumentFamily.group` gives them, of `documentFonts`
-pub const DocumentFamilies = struct {
-    /// The families' faces, each family's together
-    fonts: []DocumentFont = &.{},
-    list: []DocumentFamily = &.{},
-
-    pub fn deinit(self: DocumentFamilies, allocator: Allocator) void {
-        DocumentFont.deinitAll(self.fonts, allocator);
-        allocator.free(self.list);
-    }
-};
-
-/// The families of the fonts `documentFonts` gives, in the order the pages first use them
+/// Returns document fonts grouped by family in first-use order; free with `DocumentFamilies.deinit`.
 pub fn documentFamilies(self: *Document, allocator: Allocator, with_files: bool) !DocumentFamilies {
-    const all = try self.documentFonts(allocator, with_files);
-    errdefer DocumentFont.deinitAll(all, allocator);
-    return .{ .fonts = all, .list = try DocumentFamily.group(allocator, all) };
+    return TextEdit.documentFamilies(self, allocator, with_files);
 }
 
-/// The fonts the document's pages draw text in, one for each of its font objects, in the
-/// order the pages first use them; not Type 3 or symbol fonts; with their programs
-/// `documentFontFile` gives, if `with_files`. Free with `DocumentFont.deinitAll`.
+/// Returns embedded/referenced document fonts in first-use order; free with `DocumentFont.deinitAll`.
 pub fn documentFonts(self: *Document, allocator: Allocator, with_files: bool) ![]DocumentFont {
-    const fz = mupdf.context(self.root_ctx);
-    self.doc.lock(self.io);
-    defer self.doc.unlock(self.io);
-    const list = try self.docFonts();
-    var out: std.ArrayList(DocumentFont) = .empty;
-    errdefer {
-        for (out.items) |f| f.deinit(allocator);
-        out.deinit(allocator);
-    }
-    try out.ensureTotalCapacity(allocator, list.faces.items.len);
-    for (list.faces.items) |*f| {
-        const name_z = try allocator.dupeSentinel(u8, f.name, 0);
-        errdefer allocator.free(name_z);
-        const family_z = try allocator.dupeSentinel(u8, f.family_name, 0);
-        errdefer allocator.free(family_z);
-        const has_file = DocFonts.hasProgram(fz, f);
-        const file = if (with_files and has_file) try self.fontProgram(allocator, list, f) else null;
-        errdefer if (file) |bytes| allocator.free(bytes);
-        out.appendAssumeCapacity(.{
-            .id = f.id,
-            .name = name_z,
-            .family_name = family_z,
-            .family = @fromBackingInt(@intCast(@backingInt(f.family))),
-            .bold = f.bold,
-            .italic = f.italic,
-            .has_file = has_file,
-            .file = file,
-        });
-    }
-    return out.toOwnedSlice(allocator);
+    return TextEdit.documentFonts(self, allocator, with_files);
 }
 
-/// The program of the document's font `id` as text layout reads it, TrueType or OpenType,
-/// as `DocFonts.program` gives it; null if it embeds none, or no such font. Caller frees.
+/// Returns the TrueType/OpenType font program bytes for document font `id`, or null; caller frees.
 pub fn documentFontFile(self: *Document, allocator: Allocator, id: i32) ?[]u8 {
-    self.doc.lock(self.io);
-    defer self.doc.unlock(self.io);
-    const list = self.docFonts() catch return null;
-    const face = list.byId(id) orelse return null;
-    return self.fontProgram(allocator, list, face) catch null;
-}
-
-/// A copy of `face`'s program, of `list`'s, as `DocFonts.program` gives it; null if none
-/// or it can't be read. Requires the document lock.
-fn fontProgram(self: *Document, allocator: Allocator, list: *DocFonts, face: *const DocFonts.Face) Allocator.Error!?[]u8 {
-    const pdf = self.needPdf() catch return null;
-    const bytes = list.program(mupdf.context(self.root_ctx), pdf, self.allocator, face) catch |e| switch (e) {
-        error.OutOfMemory => return error.OutOfMemory,
-        else => return null,
-    } orelse return null;
-    return try allocator.dupe(u8, bytes);
-}
-
-/// `at` gives where each of `chars` is in the text, null if left out
-fn lineRuns(fz: *mupdf.Context, allocator: Allocator, chars: []const Edit.LineChar, at: []const ?usize, doc_fonts: ?*const DocFonts) Allocator.Error![]LineFont {
-    var runs: std.ArrayList(LineFont) = .empty;
-    errdefer {
-        for (runs.items) |r| {
-            allocator.free(r.name);
-            allocator.free(r.family_name);
-            if (r.file) |f| allocator.free(f);
-        }
-        runs.deinit(allocator);
-    }
-    if (chars.len == 0) return &.{};
-    // The run's first character, in `chars`
-    var first: usize = 0;
-    for (chars, at, 0..) |ch, where, i| {
-        const start = where orelse continue;
-        // Drawn with another glyph than the font's own for it: small capitals, as a rule
-        const plain = mupdf.call(fz, .fz_encode_character, .{ ch.font, @as(c_int, ch.char) }) catch 0;
-        const small_caps = ch.gid > 0 and plain > 0 and plain != ch.gid and std.ascii.isUpper(std.math.cast(u8, ch.char) orelse 0);
-        if (runs.items.len > 0) {
-            const last = runs.items[runs.items.len - 1];
-            if (chars[first].font == ch.font and chars[first].size == ch.size and last.small_caps == small_caps and
-                std.mem.eql(f32, &last.color, &ch.rgb) and last.underline == ch.underline and
-                last.strikethrough == ch.strikethrough and std.meta.eql(last.highlight, ch.highlight)) continue;
-        }
-        first = i;
-        const style: mupdf.Base14.Style = .of(fz, ch.font, null);
-        try runs.ensureUnusedCapacity(allocator, 1);
-        const name = try allocator.dupeSentinel(u8, mupdf.withoutSubsetPrefix(std.mem.span(mc.fz_font_name(fz, ch.font))), 0);
-        errdefer allocator.free(name);
-        const face = if (doc_fonts) |d| d.of(fz, ch.font) else null;
-        const family_name = if (face) |f|
-            try allocator.dupeSentinel(u8, f.family_name, 0)
-        else
-            try DocFonts.displayFamily(allocator, name, mupdf.withoutSubsetPrefix(std.mem.span(mc.tpz_font_family(ch.font))));
-        errdefer allocator.free(family_name);
-        // A document face's program is `documentFontFile`'s; else its own, if text layout
-        // reads it
-        const file = if (face != null) null else if (DocFonts.sfntProgram(fz, ch.font)) |f| try allocator.dupe(u8, f) else null;
-        runs.appendAssumeCapacity(.{
-            .start = start,
-            .name = name,
-            .family_name = family_name,
-            .id = if (face) |f| f.id else 0,
-            .file = file,
-            .scale = if (chars[0].size > 0) ch.size / chars[0].size else 1,
-            .family = @fromBackingInt(@intCast(@backingInt(style.family))),
-            .bold = style.bold,
-            .italic = style.italic,
-            .small_caps = small_caps,
-            .size = ch.size,
-            .color = ch.rgb,
-            .underline = ch.underline,
-            .strikethrough = ch.strikethrough,
-            .highlight = ch.highlight,
-        });
-    }
-    return runs.toOwnedSlice(allocator);
+    return TextEdit.documentFontFile(self, allocator, id);
 }
 
 pub fn pageCount(self: *const Document) usize {
@@ -2641,8 +1753,8 @@ fn dropCachedAnnots(self: *Document, page_index: usize) void {
     self.page_annots[page_index] = null;
 }
 
-/// From the display list, cached LRU
-fn stextFor(self: *Document, page_index: usize) ?*mc.fz_stext_page {
+/// Returns the LRU-cached stext page for `page_index`, building it from the display list if needed.
+pub fn stextFor(self: *Document, page_index: usize) ?*mc.fz_stext_page {
     if (self.cachedStext(page_index)) |stext| return stext;
     const stext = self.newStext(page_index, true) orelse return null;
     var slot = &self.stext_cache[0];
@@ -2761,7 +1873,6 @@ pub const Changed = union(enum) {
     attachments,
 
     fn join(a: Changed, b: Changed) Changed {
-        // Nothing to reread
         if (a == .attachments) return b;
         if (b == .attachments) return a;
         if (a == .outline and b == .outline) return .outline;
@@ -2784,7 +1895,6 @@ const Step = struct {
 /// On page changes, sizes and count are already updated and `page_map` is set
 pub fn undo(self: *Document) !Changed {
     const step = self.stepAt(self.undoState().current - 1);
-    // Inverse of the step's map
     const map: ?[]?usize = if (step.changed == .pages) invertPageMap(self.allocator, step.page_map, self.pageCount()) else null;
     return self.replay(step, map, false);
 }
@@ -2877,22 +1987,20 @@ fn setPageMap(self: *Document, map: ?[]?usize, turned: []const usize) void {
     };
 }
 
-/// Invalidate the page, record it on the undo step and notify
-/// After an edit that may change any page
-fn editedAll(self: *Document) void {
+pub fn editedAll(self: *Document) void {
     self.invalidateAllPages();
     self.noteStep(.any, null, &.{});
     self.notify(.all_pages);
 }
 
-fn edited(self: *Document, page_index: usize) void {
+pub fn edited(self: *Document, page_index: usize) void {
     self.invalidatePage(page_index);
     self.noteStep(.{ .page = page_index }, null, &.{});
     self.notify(.{ .pages = &.{page_index} });
 }
 
-/// Record a change on its new or joined undo step; takes `page_map` and `turned`
-fn noteStep(self: *Document, changed: Changed, page_map: ?[]?usize, turned: []usize) void {
+/// Records `changed` on the current undo step (taking ownership of `page_map` and `turned`).
+pub fn noteStep(self: *Document, changed: Changed, page_map: ?[]?usize, turned: []usize) void {
     const pos = self.undoState().current;
     const joined = pos == self.undo_pos and pos > 0;
     self.undo_pos = pos;
@@ -2909,7 +2017,6 @@ fn noteStep(self: *Document, changed: Changed, page_map: ?[]?usize, turned: []us
         freeStep(self.allocator, .{ .changed = changed, .page_map = page_map, .turned = turned });
         return;
     }
-    // New step, discarding redoable ones
     const step: Step = .{ .changed = changed, .page_map = page_map, .turned = turned };
     if (n == 0) return freeStep(self.allocator, step);
     self.dropSteps(@min(self.steps.items.len, n - 1));
@@ -2932,7 +2039,6 @@ fn freeStep(allocator: Allocator, step: Step) void {
 /// `map`.
 fn refreshPages(self: *Document, map: ?[]?usize, turned: []const usize) Allocator.Error!void {
     self.setPageMap(map, turned);
-    // The hidden annotation is shown again
     if (self.hidden_annot) |h| self.dropDrawing(h.page_index);
     self.hidden_annot = null;
     self.hideAnnot(null);
@@ -3224,7 +2330,7 @@ pub fn contentBox(self: *Document, page: usize) !?geometry.RectPt {
     const dl = self.displayList(self.root_ctx, page, false) orelse return self.fail(error.PagesFailed);
     defer mupdf.dropDisplayList(self.root_ctx, dl);
     const box = Edit.contentIn(fz, dl, area) catch return self.fail(error.PagesFailed);
-    return if (box) |b| as(geometry.RectPt, b) else null;
+    return if (box) |b| mupdf.rectPt(b) else null;
 }
 
 /// `at` may be the page count. One undo step.
@@ -3487,7 +2593,7 @@ pub fn addCaret(self: *Document, page_index: usize, rect: SelectionRect, rgb: [3
 pub fn addCaretWithText(self: *Document, page_index: usize, rect: SelectionRect, rgb: [3]f32, text: ?[:0]const u8) !i32 {
     return self.addAnnot(page_index, "Mark Insertion", false, .{
         .type = mc.PDF_ANNOT_CARET,
-        .rect = as(mc.fz_rect, rect),
+        .rect = mupdf.fzRect(rect),
         .rgb = rgb,
         .contents = if (text) |t| (if (t.len > 0) t.ptr else null) else null,
     });
@@ -3567,555 +2673,29 @@ fn addMarkup(self: *Document, page_index: usize, annot_type: Edit.AnnotType, ste
     return self.addAnnot(page_index, step, false, .{ .type = annot_type, .quads = @ptrCast(rects), .rgb = rgb, .opacity = opacity });
 }
 
-/// A page line typed anew
-pub const Retype = struct {
-    text: [:0]const u8,
-    /// The line's first baseline starts here
-    origin: geometry.PointPt,
-    /// Null to keep each character's size, else this one for all
-    size: ?f32 = null,
-    /// Null to keep each character's colour, else this one for all
-    rgb: ?[3]f32 = null,
-    /// Null for the line's own fonts, else the standard font of this family for all
-    family: ?FreeTextFont = null,
-    /// Null to keep each character's style, else one for each character of `text`
-    styles: ?[]const CharStyle = null,
-    /// Null to keep a paragraph's, or set a line flush left
-    alignment: ?Wrap.Alignment = null,
-    /// From one baseline to the next, in ems of the line's largest text; null to keep
-    spacing: ?f32 = null,
-    /// A paragraph's, as `paragraphAt` found it: its lines are retyped as one text
-    wrap: ?Wrap = null,
-    /// A recognized line's, retyped unseen in its place: style and place are ignored
-    recognized: bool = false,
-};
+pub const Retype = TextEdit.Retype;
+pub const Fit = TextEdit.Fit;
+pub const WholeFont = TextEdit.WholeFont;
 
-/// Whether retyped text, and the text it pushed down, still fit on the page
-pub const Fit = Edit.Fit;
-
-/// One undo step: erase text overlapping `remove`, keeping graphics but the line's
-/// underlines and strikethroughs, then draw `line` in the page's content, unless empty.
-/// Text under it in its column, to the page's bottom margin, moves down as far as it
-/// grows, looking the same; graphics and images stay. It overflows if there isn't room.
-/// Characters kept from the line at `line.origin`, or its paragraph, keep its fonts,
-/// sizes, colours, places and decorations, as far as the text didn't change before them
-/// and `line.styles` doesn't restyle them.
+/// Erases text overlapping `remove` and draws `line` into page content in one undo step, reflowing text below in the column.
 pub fn replaceText(self: *Document, page_index: usize, remove: SelectionRect, line: Retype) !Fit {
-    if (line.recognized) {
-        try self.editStep("Edit Text", false, error.AnnotFailed, Edit.retypeTextLayer, .{ page_index, remove, line.text, as(mc.fz_point, line.origin), line.size orelse default_font_size });
-        self.invalidatePage(page_index);
-        self.noteStep(.any, null, &.{});
-        self.notify(.all_pages);
-        return .fits;
-    }
-    const fz = mupdf.context(self.root_ctx);
-    var was: std.ArrayList(Edit.LineChar) = .empty;
-    defer {
-        for (was.items) |ch| mc.fz_drop_font(fz, ch.font);
-        was.deinit(self.allocator);
-    }
-    var marks: std.ArrayList(mc.fz_rect) = .empty;
-    defer marks.deinit(self.allocator);
-    try self.lineChars(page_index, line.origin, line.wrap != null, &was, &marks);
-    // The text under it, to push down as it grows
-    var below: BelowText = .{};
-    defer below.deinit(fz, self.allocator);
-    const column: [2]f32 = if (line.wrap) |w| .{ @min(w.left, line.origin.x, remove.x0), @max(w.right, remove.x1) } else .{ remove.x0, remove.x1 };
-    try self.textBelow(page_index, column, was.items, &below);
-    // For text where there was none
-    const font = mupdf.call(fz, .fz_new_base14_font, .{mupdf.Base14.styled(if (line.family) |f| @backingInt(f) else 0, false, false)}) catch null orelse return error.AnnotFailed;
-    defer mc.fz_drop_font(fz, font);
-    // A family, size or colour for all is each character's
-    var styles: ?[]Document.CharStyle = null;
-    defer if (styles) |st| self.allocator.free(st);
-    if (line.family != null or line.size != null or line.rgb != null) {
-        const n = std.unicode.utf8CountCodepoints(line.text) catch return error.InvalidArgument;
-        const st = try self.allocator.alloc(Document.CharStyle, n);
-        styles = st;
-        if (line.styles) |given| {
-            if (given.len != n) return error.InvalidArgument;
-            @memcpy(st, given);
-        } else @memset(st, .{});
-        for (st) |*c| {
-            if (line.family) |f| c.family = .{ .standard = f };
-            if (line.size) |size| c.size = size;
-            if (line.rgb) |rgb| c.color = rgb;
-        }
-    }
-    var wrap = line.wrap;
-    if (wrap) |*w| if (line.alignment) |a| {
-        w.alignment = a;
-    };
-    var families: []const installed_fonts.Family = &.{};
-    var in_doc_fonts = false;
-    for (styles orelse line.styles orelse &.{}) |c| if (c.family) |f| switch (f) {
-        .named => if (families.len == 0) {
-            families = installed_fonts.families(self.io);
-        },
-        .document => in_doc_fonts = true,
-        .standard => {},
-    };
-    const fit = try self.editStep("Edit Text", false, error.AnnotFailed, retype, .{ self, in_doc_fonts, page_index, as(mc.fz_rect, remove), Edit.RetypedLine{
-        .text = line.text,
-        .origin = as(mc.fz_point, line.origin),
-        .was = was.items,
-        .marks = marks.items,
-        .styles = styles orelse line.styles,
-        .installed = families,
-        .font = font,
-        .size = if (was.items.len > 0) was.items[0].size else default_font_size,
-        .wrap = wrap,
-        .alignment = line.alignment,
-        .right = remove.x1,
-        .spacing = line.spacing,
-        .below = below.edit(),
-        .added_whole = &self.added_whole,
-    } });
-    self.edited(page_index);
-    return fit;
+    return TextEdit.replaceTextDoc(self, page_index, remove, line);
 }
 
-/// An installed font retyped text would add to the document whole
-pub const WholeFont = struct {
-    family: []const u8,
-    /// About how much it adds to the file
-    bytes: usize,
-};
-
-/// The first family `line.styles` sets text in whose installed face `replaceText` would
-/// add to the document whole, as MuPDF can't reduce some fonts (CID-keyed CFF ones, as
-/// Noto CJK) to the letters used, to ask first; null if none would, or the document has
-/// it whole already. A style keeping a character's bold or italic counts either.
+/// Returns the first installed family in `line.styles` that must be embedded whole (unsubsettable by MuPDF), or null.
 pub fn retypeWholeFont(self: *Document, line: Retype) !?WholeFont {
-    const styles = line.styles orelse return null;
-    if (line.recognized) return null;
-    // Each face, and the characters set in it
-    const Uses = struct { key: installed_fonts.FaceKey, family: []const u8, chars: std.ArrayList(u21) = .empty };
-    var uses: std.ArrayList(Uses) = .empty;
-    defer {
-        for (uses.items) |*u| u.chars.deinit(self.allocator);
-        uses.deinit(self.allocator);
-    }
-    const families = installed_fonts.families(self.io);
-    var it = (std.unicode.Utf8View.init(line.text) catch return error.InvalidArgument).iterator();
-    var i: usize = 0;
-    while (it.nextCodepoint()) |char| : (i += 1) {
-        if (i >= styles.len) return error.InvalidArgument;
-        const st = styles[i];
-        const f = st.family orelse continue;
-        if (f != .named) continue;
-        const fam = installed_fonts.find(families, f.named) orelse continue;
-        for ([_]bool{ false, true }) |b| {
-            if (st.bold) |want| if (want != b) continue;
-            for ([_]bool{ false, true }) |slant| {
-                if (st.italic) |want| if (want != slant) continue;
-                const key: installed_fonts.FaceKey = .of(fam.face(b, slant).face);
-                const use = for (uses.items) |*u| {
-                    if (std.meta.eql(u.key, key)) break u;
-                } else blk: {
-                    try uses.append(self.allocator, .{ .key = key, .family = f.named });
-                    break :blk &uses.items[uses.items.len - 1];
-                };
-                try use.chars.append(self.allocator, char);
-            }
-        }
-    }
-    for (uses.items) |u| {
-        if (self.faceWholeSize(u.key, u.chars.items)) |bytes| return .{ .family = u.family, .bytes = bytes };
-    }
-    return null;
+    return TextEdit.retypeWholeFont(self, line);
 }
 
-/// Installed face `face`'s size in bytes if text of `chars` in it would add it whole,
-/// and the document hasn't it whole already; else null
+/// Returns byte size of `face` if drawing `chars` requires embedding it whole and it is not already embedded whole, else null.
 pub fn faceWholeSize(self: *Document, face: installed_fonts.FaceKey, chars: []const u21) ?usize {
-    self.doc.lock(self.io);
-    defer self.doc.unlock(self.io);
-    for (self.added_whole.items) |added| if (std.meta.eql(added, face)) return null;
-    const edit = self.editor() catch return null;
-    return edit.wholeFontSize(face, chars) catch null;
-}
-
-/// `Edit.replaceText`, in the document's fonts if `in_doc_fonts`; under the document lock
-fn retype(ed: Edit, self: *Document, in_doc_fonts: bool, page_index: usize, remove: mc.fz_rect, line: Edit.RetypedLine) Edit.Error!Edit.Fit {
-    var l = line;
-    if (in_doc_fonts) l.fonts = try self.docFonts();
-    return ed.replaceText(page_index, remove, l);
-}
-
-/// Text under retyped text, as `textBelow` finds it
-const BelowText = struct {
-    chars: std.ArrayList(Edit.LineChar) = .empty,
-    marks: std.ArrayList(mc.fz_rect) = .empty,
-    bands: std.ArrayList(mc.fz_rect) = .empty,
-    /// Highlights, underlines and the like on it
-    annots: std.ArrayList(i32) = .empty,
-    limit: f32 = std.math.inf(f32),
-
-    fn deinit(self: *BelowText, fz: *mupdf.Context, allocator: Allocator) void {
-        for (self.chars.items) |ch| mc.fz_drop_font(fz, ch.font);
-        self.chars.deinit(allocator);
-        self.marks.deinit(allocator);
-        self.bands.deinit(allocator);
-        self.annots.deinit(allocator);
-    }
-
-    fn edit(self: *const BelowText) Edit.Below {
-        return .{ .chars = self.chars.items, .marks = self.marks.items, .bands = self.bands.items, .annots = self.annots.items, .limit = self.limit };
-    }
-};
-
-/// The text under `was`, retyped in `column`, to push down as it grows: the horizontal
-/// lines starting lower in the column, but in the page's bottom margin, and those from
-/// one reaching past a column with text beside it on, which spans columns; with the text
-/// markup on them. How low text may go is the top of a footer, else the bottom margin,
-/// as wide as the top one; or the lowest of that text if lower.
-fn textBelow(self: *Document, page_index: usize, column: [2]f32, was: []const Edit.LineChar, out: *BelowText) !void {
-    if (was.len == 0) return;
-    const stext = self.stextFor(page_index) orelse return;
-    const fz = mupdf.context(self.root_ctx);
-    var last_base = -std.math.inf(f32);
-    var top = std.math.inf(f32);
-    for (was) |ch| {
-        last_base = @max(last_base, ch.base);
-        top = @min(top, ch.origin.y - ch.size);
-    }
-    const bottom = Edit.bottomOf(fz, was);
-    // Annotations' text, which isn't the page's, stays
-    const annots = try self.listPageAnnots(self.allocator, page_index);
-    defer freePageAnnots(self.allocator, annots);
-    // Whether the middle of `r` is in `area`
-    const inside = struct {
-        fn f(r: mc.fz_rect, area: mc.fz_rect) bool {
-            return mc.fz_is_point_inside_rect(.{ .x = (r.x0 + r.x1) / 2, .y = (r.y0 + r.y1) / 2 }, area) != 0;
-        }
-    }.f;
-    const Line = struct { line: *const mupdf.StextLine, block: *const mc.fz_stext_block, base: f32, size: f32 };
-    var under: std.ArrayList(Line) = .empty;
-    defer under.deinit(self.allocator);
-    // Text beside it, as in another column
-    var beside = false;
-    var text_top = std.math.inf(f32);
-    var blocks: mupdf.Blocks = .init(stext);
-    while (blocks.next()) |block| {
-        if (block.type != mc.FZ_STEXT_BLOCK_TEXT) continue;
-        var line: ?*const mupdf.StextLine = block.u.t.first_line;
-        lines: while (line) |l| : (line = l.next) {
-            const first: *const mupdf.StextChar = l.first_char orelse continue;
-            text_top = @min(text_top, l.bbox.y0);
-            const across = l.bbox.x1 > column[0] + 0.5 and l.bbox.x0 < column[1] - 0.5;
-            if (!across and l.bbox.y1 > top and l.bbox.y0 < bottom) beside = true;
-            if (!across or l.wmode != 0 or l.dir.x < 0.99) continue;
-            if (first.origin.y <= last_base + first.size * 0.5) continue;
-            // Unseen, as Recognize Text lays it, it would show retyped
-            if (first.flags & (mc.FZ_STEXT_FILLED | mc.FZ_STEXT_STROKED) == 0) continue;
-            for (annots) |a| if (Markup.of(a.annot_type) == null and inside(l.bbox, as(mc.fz_rect, a.rect))) continue :lines;
-            try under.append(self.allocator, .{ .line = l, .block = block, .base = first.origin.y, .size = first.size });
-        }
-    }
-    const Order = struct {
-        fn lessThan(_: void, a: Line, b: Line) bool {
-            return a.base < b.base;
-        }
-    };
-    std.mem.sort(Line, under.items, {}, Order.lessThan);
-    const page = stext.mediabox;
-    const margin = if (text_top < page.y1) @max(0, text_top - page.y0) else 0;
-    out.limit = @max(page.y1 - margin, bottom);
-    var lines: std.ArrayList(*const mupdf.StextLine) = .empty;
-    defer lines.deinit(self.allocator);
-    var prev_bottom = bottom;
-    for (under.items, 0..) |u, i| {
-        const box = u.line.bbox;
-        const tol = @max(2, u.size);
-        if (beside and (box.x0 < column[0] - tol or box.x1 > column[1] + tol)) break;
-        // A footer, well apart in the bottom margin, stays: text may go down to it. A page
-        // starting lower, as a chapter's first, has a wider top margin than its bottom one
-        if (box.y0 >= page.y1 - margin and box.y0 - prev_bottom > u.size) {
-            out.limit = @max(out.limit, box.y0);
-            break;
-        }
-        prev_bottom = @max(prev_bottom, box.y1);
-        out.limit = @max(out.limit, box.y1);
-        try lines.append(self.allocator, u.line);
-        // One band for each run of a block's lines
-        const band: mc.fz_rect = .{ .x0 = box.x0, .y0 = u.base - u.size * 0.45, .x1 = box.x1, .y1 = u.base - u.size * 0.15 };
-        if (i > 0 and under.items[i - 1].block == u.block) {
-            const b = &out.bands.items[out.bands.items.len - 1];
-            b.* = mc.fz_union_rect(b.*, band);
-        } else try out.bands.append(self.allocator, band);
-    }
-    for (annots) |a| if (Markup.of(a.annot_type) != null) for (lines.items) |l| {
-        if (!inside(as(mc.fz_rect, a.rect), mc.fz_expand_rect(l.bbox, 1))) continue;
-        try out.annots.append(self.allocator, a.obj_num);
-        break;
-    };
-    const from = out.chars.items.len;
-    try self.charsOfLines(page_index, lines.items, &out.chars, &out.marks);
-    settleSpaces(out.chars.items[from..]);
-}
-
-/// The glyph of `glyphs` drawing `c`: in its font, for its character, at its origin, or
-/// for a ligature's later characters (-1), which MuPDF puts within the ligature, before
-/// it; 0 if none
-fn glyphOf(glyphs: []const mc.tpz_glyph, used: []bool, c: *const mupdf.StextChar) c_int {
-    var best: ?usize = null;
-    var best_d: f32 = std.math.inf(f32);
-    for (glyphs, 0..) |g, i| {
-        if (used[i] or g.font != c.font or (g.ucs != c.c and ligatureHead(g.ucs) != c.c) or @abs(g.origin.y - c.origin.y) > c.size * 0.2) continue;
-        const d = @abs(g.origin.x - c.origin.x);
-        const reach: f32 = if (g.gid == -1) c.size * 2 else c.size * 0.6;
-        if (d < reach and d < best_d) {
-            best = i;
-            best_d = d;
-        }
-    }
-    const i = best orelse return 0;
-    used[i] = true;
-    return glyphs[i].gid;
-}
-
-/// The first letter of presentation-form ligature `ucs` (ﬀ, ﬁ, ﬂ, ﬃ, ﬄ, ﬅ, ﬆ), which
-/// the text gives as its letters; 0 if not one
-fn ligatureHead(ucs: c_int) c_int {
-    return switch (ucs) {
-        0xFB00...0xFB04 => 'f',
-        0xFB05, 0xFB06 => 's',
-        else => 0,
-    };
-}
-
-/// The characters of the line whose first baseline starts at `origin`, or of all lines
-/// of its text block if `paragraph`, their fonts kept
-/// With `marks`, the lines and fills drawing their underlines, strikethroughs and
-/// highlights too.
-fn lineChars(self: *Document, page_index: usize, origin: geometry.PointPt, paragraph: bool, out: *std.ArrayList(Edit.LineChar), marks: ?*std.ArrayList(mc.fz_rect)) !void {
-    const stext = self.stextFor(page_index) orelse return;
-    // Just above the baseline, inside the first character
-    const hit = mupdf.textAt(stext, .{ .x = origin.x + 0.5, .y = origin.y - 1 }) orelse return;
-    var lines: std.ArrayList(*const mupdf.StextLine) = .empty;
-    defer lines.deinit(self.allocator);
-    var line: ?*const mupdf.StextLine = if (paragraph) hit.block.u.t.first_line else hit.line;
-    while (line) |l| : (line = if (paragraph) l.next else null) try lines.append(self.allocator, l);
-    const from = out.items.len;
-    try self.charsOfLines(page_index, lines.items, out, marks);
-    settleSpaces(out.items[from..]);
-}
-
-/// A space a line under or through a word reaches into is decorated only within a run
-fn settleSpaces(chars: []Edit.LineChar) void {
-    for (chars, 0..) |*ch, i| if (FontMap.isSpace(ch.char)) {
-        // Between two characters of its line, else not decorated
-        if (i == 0 or i + 1 == chars.len or chars[i - 1].line != ch.line or chars[i + 1].line != ch.line) {
-            ch.underline = false;
-            ch.strikethrough = false;
-            ch.highlight = null;
-            continue;
-        }
-        const prev = chars[i - 1];
-        const next = chars[i + 1];
-        ch.underline = ch.underline and prev.underline and next.underline;
-        ch.strikethrough = ch.strikethrough and prev.strikethrough and next.strikethrough;
-        if (prev.highlight == null or next.highlight == null) ch.highlight = null;
-    };
-}
-
-/// The characters of `lines` of the page's text, their fonts kept, as `lineChars` gives them
-fn charsOfLines(self: *Document, page_index: usize, lines: []const *const mupdf.StextLine, out: *std.ArrayList(Edit.LineChar), marks: ?*std.ArrayList(mc.fz_rect)) !void {
-    if (lines.len == 0) return;
-    const fz = mupdf.context(self.root_ctx);
-    // The glyphs drawing them, which the text doesn't tell
-    var area = mc.fz_empty_rect;
-    var n_chars: usize = 0;
-    for (lines) |l| {
-        area = mc.fz_union_rect(area, l.bbox);
-        var ch: ?*const mupdf.StextChar = l.first_char;
-        while (ch) |c| : (ch = c.next) n_chars += 1;
-    }
-    // Room for other text drawn there too
-    const glyphs = try self.allocator.alloc(mc.tpz_glyph, n_chars * 2 + 64);
-    defer self.allocator.free(glyphs);
-    var count: c_int = 0;
-    const dl = self.acquireDisplayList(self.root_ctx, page_index);
-    defer if (dl) |d| mupdf.dropDisplayList(self.root_ctx, d);
-    if (dl) |d| if (mc.tpz_glyphs_in(fz, d, mc.fz_expand_rect(area, 1), glyphs.ptr, @intCast(glyphs.len), &count) != 0) {
-        count = 0;
-    };
-    const decorated: Decorations = if (dl) |d| try .find(fz, self.allocator, d, area) else .empty;
-    defer decorated.deinit(self.allocator);
-    // Where each character is, to tell the lines and fills drawn for it
-    var boxes: std.ArrayList(mc.fz_rect) = .empty;
-    defer boxes.deinit(self.allocator);
-    const from = out.items.len;
-    defer settleDecorations(self.allocator, decorated.rects, out.items[from..], boxes.items, marks) catch {};
-    const used = try self.allocator.alloc(bool, glyphs.len);
-    defer self.allocator.free(used);
-    @memset(used, false);
-    // Lines on one baseline are one, as `Wrap.Rows` takes them
-    var index: u32 = 0;
-    var base: ?f32 = null;
-    for (lines) |l| {
-        const c0 = l.first_char orelse continue;
-        if (base) |b| {
-            if (!sameRow(b, c0.*.origin.y, c0.*.size)) {
-                index += 1;
-                base = c0.*.origin.y;
-            }
-        } else base = c0.*.origin.y;
-        var ch: ?*const mupdf.StextChar = l.first_char;
-        while (ch) |c| : (ch = c.next) {
-            const font = c.font orelse continue;
-            // No width of its own, after another: drawn by it, as a ligature's later
-            // letters are, before a glyph further on is taken for it
-            const char = std.math.cast(u21, c.c) orelse std.unicode.replacement_character;
-            const drawn = c != l.first_char and c.quad.ur.x - c.quad.ul.x < 0.01 and !FontMap.isSpace(char);
-            const gid = if (drawn) -1 else glyphOf(glyphs[0..@intCast(count)], used, c);
-            const decor = decorated.of(c.c, c.origin);
-            const flags: u16 = if (decor) |d| d.flags else 0;
-            try boxes.append(self.allocator, mc.fz_rect_from_quad(c.quad));
-            try out.append(self.allocator, .{
-                .underline = flags & mc.FZ_STEXT_UNDERLINE != 0,
-                .strikethrough = flags & mc.FZ_STEXT_STRIKEOUT != 0,
-                .highlight = if (decor) |d| d.highlight else null,
-                .gid = gid,
-                .char = char,
-                .font = mc.fz_keep_font(fz, font).?,
-                .size = c.size,
-                .origin = c.origin,
-                .rgb = rgbOf(c.argb),
-                .line = index,
-                .base = base.?,
-            });
-        }
-    }
-}
-
-/// Keep the decorations of `chars` drawn by lines and fills of `rects` only for those
-/// under, through or behind them alone, which `marks` takes; others, such as a table's
-/// rules or a box's background, are no decorations of theirs
-fn settleDecorations(allocator: Allocator, rects: []const Decorations.Mark, chars: []Edit.LineChar, boxes: []const mc.fz_rect, marks: ?*std.ArrayList(mc.fz_rect)) !void {
-    for (rects) |m| {
-        const r = m.rect;
-        var reach = mc.fz_empty_rect;
-        var size: f32 = 0;
-        for (chars, boxes) |ch, box| {
-            if (!decoratedBy(ch, m.flags) or !touches(r, box, ch.size)) continue;
-            reach = mc.fz_union_rect(reach, box);
-            size = @max(size, ch.size);
-        }
-        if (mc.fz_is_empty_rect(reach) != 0) continue;
-        const tight = r.x0 >= reach.x0 - size * 0.6 and r.x1 <= reach.x1 + size * 0.6 and r.y1 - r.y0 <= size * 2;
-        if (tight) {
-            if (marks) |list| try list.append(allocator, r);
-            continue;
-        }
-        for (chars, boxes) |*ch, box| {
-            if (!touches(r, box, ch.size)) continue;
-            if (m.flags & mc.FZ_STEXT_VECTOR_IS_UNDERLINE != 0) ch.underline = false;
-            if (m.flags & mc.FZ_STEXT_VECTOR_IS_STRIKEOUT != 0) ch.strikethrough = false;
-            if (m.flags & mc.FZ_STEXT_VECTOR_IS_HIGHLIGHT != 0) ch.highlight = null;
-        }
-    }
-}
-
-/// Whether `r` reaches `box`, a character of `size` points's, or within half its size
-/// above or below
-fn touches(r: mc.fz_rect, box: mc.fz_rect, size: f32) bool {
-    return box.x0 <= r.x1 and box.x1 >= r.x0 and box.y0 - size * 0.5 <= r.y1 and box.y1 + size * 0.5 >= r.y0;
-}
-
-fn decoratedBy(ch: Edit.LineChar, flags: u32) bool {
-    return (flags & mc.FZ_STEXT_VECTOR_IS_UNDERLINE != 0 and ch.underline) or
-        (flags & mc.FZ_STEXT_VECTOR_IS_STRIKEOUT != 0 and ch.strikethrough) or
-        (flags & mc.FZ_STEXT_VECTOR_IS_HIGHLIGHT != 0 and ch.highlight != null);
-}
-
-/// Underlines, strikethroughs and highlights found on a page, and where
-const Decorations = struct {
-    chars: []const Char,
-    /// The lines and fills drawing them
-    rects: []const Mark,
-
-    const Mark = struct { rect: mc.fz_rect, flags: u32 };
-
-    const Char = struct { char: c_int, origin: mc.fz_point, flags: u16, highlight: ?[3]f32 };
-
-    const empty: Decorations = .{ .chars = &.{}, .rects = &.{} };
-
-    fn deinit(self: Decorations, allocator: Allocator) void {
-        allocator.free(self.chars);
-        allocator.free(self.rects);
-    }
-
-    /// Those of the characters in `area`, as MuPDF finds lines under, through and fills
-    /// behind them
-    fn find(fz: *mupdf.Context, allocator: Allocator, dl: *mc.fz_display_list, area: mc.fz_rect) !Decorations {
-        var chars: std.ArrayList(Char) = .empty;
-        errdefer chars.deinit(allocator);
-        var rects: std.ArrayList(Mark) = .empty;
-        errdefer rects.deinit(allocator);
-        // Looking for them takes all the page's graphics, so only here, not for every page
-        const opts: mc.fz_stext_options = .{ .flags = mc.FZ_STEXT_COLLECT_STYLES | mc.FZ_STEXT_COLLECT_VECTORS };
-        const stext = mupdf.call(fz, .fz_new_stext_page_from_display_list, .{ dl, &opts }) catch null orelse return .empty;
-        defer mc.fz_drop_stext_page(fz, stext);
-        const within = mc.fz_expand_rect(area, 1);
-        const kinds = mc.FZ_STEXT_VECTOR_IS_UNDERLINE | mc.FZ_STEXT_VECTOR_IS_STRIKEOUT | mc.FZ_STEXT_VECTOR_IS_HIGHLIGHT;
-        var block = stext.*.first_block;
-        while (block) |b| : (block = b.*.next) {
-            if (mc.fz_is_empty_rect(mc.fz_intersect_rect(b.*.bbox, within)) != 0) continue;
-            if (b.*.type == mc.FZ_STEXT_BLOCK_VECTOR and b.*.u.v.flags & kinds != 0) try rects.append(allocator, .{ .rect = b.*.bbox, .flags = b.*.u.v.flags });
-        }
-        block = stext.*.first_block;
-        while (block) |b| : (block = b.*.next) {
-            if (b.*.type != mc.FZ_STEXT_BLOCK_TEXT or mc.fz_is_empty_rect(mc.fz_intersect_rect(b.*.bbox, within)) != 0) continue;
-            var line = b.*.u.t.first_line;
-            while (line) |l| : (line = l.*.next) {
-                var ch = l.*.first_char;
-                while (ch) |c| : (ch = c.*.next) {
-                    const flags = c.*.flags & (mc.FZ_STEXT_UNDERLINE | mc.FZ_STEXT_STRIKEOUT | mc.FZ_STEXT_HIGHLIGHT);
-                    if (flags == 0) continue;
-                    try chars.append(allocator, .{
-                        .char = c.*.c,
-                        .origin = c.*.origin,
-                        .flags = @intCast(flags),
-                        .highlight = if (flags & mc.FZ_STEXT_HIGHLIGHT != 0) highlightOf(stext, mc.fz_rect_from_quad(c.*.quad)) else null,
-                    });
-                }
-            }
-        }
-        return .{ .chars = try chars.toOwnedSlice(allocator), .rects = try rects.toOwnedSlice(allocator) };
-    }
-
-    /// The colour of the highlight behind `box`
-    fn highlightOf(stext: *mc.fz_stext_page, box: mc.fz_rect) [3]f32 {
-        const mid: mc.fz_point = .{ .x = (box.x0 + box.x1) / 2, .y = (box.y0 + box.y1) / 2 };
-        var block = stext.first_block;
-        while (block) |b| : (block = b.*.next) {
-            if (b.*.type != mc.FZ_STEXT_BLOCK_VECTOR or b.*.u.v.flags & mc.FZ_STEXT_VECTOR_IS_HIGHLIGHT == 0) continue;
-            if (mc.fz_is_point_inside_rect(mid, b.*.bbox) != 0) return rgbOf(b.*.u.v.argb);
-        }
-        return .{ 1, 1, 0 };
-    }
-
-    /// Those of `chars`, a character of `ch` at `origin`
-    fn of(self: Decorations, char: c_int, origin: mc.fz_point) ?Char {
-        for (self.chars) |d| if (d.char == char and @abs(d.origin.x - origin.x) < 0.01 and @abs(d.origin.y - origin.y) < 0.01) return d;
-        return null;
-    }
-};
-
-fn rgbOf(argb: u32) [3]f32 {
-    return .{
-        @as(f32, @floatFromInt((argb >> 16) & 0xff)) / 255.0,
-        @as(f32, @floatFromInt((argb >> 8) & 0xff)) / 255.0,
-        @as(f32, @floatFromInt(argb & 0xff)) / 255.0,
-    };
+    return TextEdit.faceWholeSize(self, face, chars);
 }
 
 fn freeTextSpec(rect: SelectionRect, text: [:0]const u8, font: FreeTextFont, font_size: f32, rgb: [3]f32) Edit.AnnotSpec {
     return .{
         .type = mc.PDF_ANNOT_FREE_TEXT,
-        .rect = as(mc.fz_rect, rect),
+        .rect = mupdf.fzRect(rect),
         .contents = text.ptr,
         .font = .{ .name = font.pdfName(), .size = if (font_size > 1) font_size else default_font_size },
         .rgb = rgb,
@@ -4166,8 +2746,7 @@ pub fn freeTextRect(x_pt: f32, y_pt: f32, width_pt: f32, height_pt: f32, font_si
     };
 }
 
-/// Rectangle `text` needs at (x_pt, y_pt), measured by MuPDF in the font it draws with
-pub fn fitFreeText(self: *Document, text: []const u8, x_pt: f32, y_pt: f32, font: FreeTextFont, font_size: f32) SelectionRect {
+fn fitFreeText(self: *Document, text: []const u8, x_pt: f32, y_pt: f32, font: FreeTextFont, font_size: f32) SelectionRect {
     const size = self.freeTextSize(text, font);
     const lines: f32 = @floatFromInt(size.lines);
     return freeTextRect(x_pt, y_pt, size.width_em * font_size, lines * font_size * FREE_TEXT_LINE_EM, font_size);
@@ -4204,7 +2783,6 @@ pub fn freeTextSize(self: *Document, text: []const u8, family: FreeTextFont) str
     var width: f32 = 0;
     var lines: usize = 0;
     var rest = text;
-    // Lines end at "\n", "\r" or "\r\n"
     while (rest.len > 0) : (lines += 1) {
         const end = std.mem.findAny(u8, rest, "\r\n") orelse rest.len;
         if (font) |f| if (self.allocator.dupeSentinel(u8, rest[0..end], 0)) |line| {
@@ -4404,16 +2982,15 @@ pub fn exportFormData(self: *Document, allocator: Allocator, format: FormData.Fo
     return self.withForm(Read.formData, .{ allocator, format, pdf_name });
 }
 
-/// Fill the form from FDF or XFDF `bytes`, as one undo step
+/// Imports form field values from FDF or XFDF `bytes` in one undo step.
 pub fn importFormData(self: *Document, bytes: []const u8) !FormData.Filled {
     const entries = try self.withForm(Read.parseFormData, .{ self.allocator, bytes });
     defer FormData.freeEntries(self.allocator, entries);
-    const result = try self.editStep("Import Form Data", false, error.FieldFailed, Edit.fillForm, .{entries});
+    const result = try self.editStep("Import Form Data", false, error.FieldFailed, FormEdit.fillForm, .{entries});
     if (result.filled > 0) self.editedAll();
     return result;
 }
 
-/// Read `f` for a form, its MuPDF failures as FieldFailed
 fn withForm(self: *Document, comptime f: anytype, args: anytype) (error{ OutOfMemory, FieldFailed })!EditResult(f) {
     return self.read(self.root_ctx, f, args) catch |e| switch (e) {
         error.OutOfMemory => error.OutOfMemory,
@@ -4429,30 +3006,27 @@ pub fn toggleWidget(
     try self.editFieldValue(page_index, obj_num, "Toggle Field", .{ .toggle = true }, .{});
 }
 
-/// A field with several widgets, a radio group or a field repeated on several pages,
-/// shows its value in each, so every page may change
 fn editFieldValue(self: *Document, page_index: usize, obj_num: i32, step: [*:0]const u8, fields: Edit.Fields, spec: Edit.AnnotSpec) !void {
-    const shared = try self.editStep(step, false, error.AnnotFailed, Edit.editFieldValue, .{ page_index, obj_num, fields, spec });
+    const shared = try self.editStep(step, false, error.AnnotFailed, FormEdit.editFieldValue, .{ page_index, obj_num, fields, spec });
     if (shared) self.editedAll() else self.edited(page_index);
 }
 
-/// A new form field of `kind` filling `rect` (points); a radio button joins the group of
-/// radio button `join` on the page. Returns its object number.
+/// Creates a form field of `kind` covering `rect` (PDF points); radio buttons optionally join group of `join`.
+/// Returns the new widget's object number.
 pub fn addField(self: *Document, page_index: usize, kind: FieldKind, rect: geometry.RectPt, join: ?i32) !i32 {
     if (!(rect.x1 > rect.x0 and rect.y1 > rect.y0)) return error.AnnotFailed;
-    const obj = try self.editStep("Add Field", false, error.AnnotFailed, Edit.addField, .{ page_index, kind, mc.fz_rect{ .x0 = rect.x0, .y0 = rect.y0, .x1 = rect.x1, .y1 = rect.y1 }, join });
+    const obj = try self.editStep("Add Field", false, error.AnnotFailed, FormEdit.addField, .{ page_index, kind, mupdf.fzRect(rect), join });
     self.edited(page_index);
     return obj;
 }
 
-/// Field `obj_num`'s name, tooltip and flags, and a choice field's entries unless
-/// `options` is null, in one step
+/// Updates field `obj_num`'s name, tooltip, flags, and optional choice options in one undo step.
 pub fn setFieldProps(self: *Document, page_index: usize, obj_num: i32, props: FieldProps, options: ?[]const ChoiceOption) !void {
-    const shared = try self.editStep("Edit Field Properties", false, error.AnnotFailed, Edit.setFieldProps, .{ page_index, obj_num, props, options });
+    const shared = try self.editStep("Edit Field Properties", false, error.AnnotFailed, FormEdit.setFieldProps, .{ page_index, obj_num, props, options });
     if (shared) self.editedAll() else self.edited(page_index);
 }
 
-/// A text field's text, or the value of a choice field's entry
+/// Sets a text or choice widget's value in one undo step.
 pub fn setTextWidgetValue(
     self: *Document,
     page_index: usize,
@@ -4462,13 +3036,12 @@ pub fn setTextWidgetValue(
     try self.editFieldValue(page_index, obj_num, "Edit Field", .{ .value = true }, .{ .contents = text_z.ptr });
 }
 
-/// How a signature by `shown` will look in a box `size` points across, drawn at `scale`
-/// over white and turned `rotation_deg` clockwise, as the page is shown, as signing draws it
+/// Renders a preview of a certificate signature appearance in a box of `size` points at `scale` and `rotation_deg`.
 pub fn signaturePreview(self: *Document, size: geometry.PointPt, opts: SignOptions, shown: [:0]const u8, scale: f32, rotation_deg: i32) ?RenderedPixmap {
     if (!(size.x > 0 and size.y > 0 and scale > 0)) return null;
     const fz = mupdf.context(self.root_ctx);
     const image = if (opts.image_path) |p| self.previewedImage(p, opts.ink) orelse return null else null;
-    const dl = Edit.appearanceWith(fz, .{ .x0 = 0, .y0 = 0, .x1 = size.x, .y1 = size.y }, image, opts, shown) catch return null;
+    const dl = Sign.appearanceWith(fz, .{ .x0 = 0, .y0 = 0, .x1 = size.x, .y1 = size.y }, image, opts, shown) catch return null;
     defer mupdf.dropDisplayList(self.root_ctx, dl);
     const ctm = pageTransform(scale, rotation_deg);
     const bbox = mupdf.roundRect(mupdf.transformRect(.{ .x0 = 0, .y0 = 0, .x1 = size.x, .y1 = size.y }, ctm));
@@ -4476,13 +3049,11 @@ pub fn signaturePreview(self: *Document, size: geometry.PointPt, opts: SignOptio
     return RenderedPixmap.draw(self.root_ctx, dl, ctm, bbox, .{});
 }
 
-/// The handwritten signature at `path` in `ink`, kept for the next preview; null if it
-/// can't be read
 fn previewedImage(self: *Document, path: [:0]const u8, ink: ?[3]u8) ?*mc.fz_image {
     if (self.previewed_image) |p| if (std.mem.eql(u8, p.path, path) and std.meta.eql(p.ink, ink)) return p.image;
     self.dropPreviewedImage();
     const fz = mupdf.context(self.root_ctx);
-    const image = Edit.signatureImage(fz, path, ink) catch return null;
+    const image = Sign.signatureImage(fz, path, ink) catch return null;
     const copy = self.allocator.dupe(u8, path) catch {
         mc.fz_drop_image(fz, image);
         return null;
@@ -4498,213 +3069,31 @@ fn dropPreviewedImage(self: *Document) void {
     self.previewed_image = null;
 }
 
-pub const SignTarget = Edit.SignTarget;
+pub const SignTarget = Sign.SignTarget;
+pub const SignOptions = Sign.SignOptions;
+pub const SignResult = Sign.SignResult;
+pub const SignError = Sign.SignError;
+pub const PendingSignature = Sign.PendingSignature;
+pub const SignatureSlot = Sign.SignatureSlot;
 
-/// How a certificate signature shows, and what it says of itself
-pub const SignOptions = struct {
-    /// On the left: a handwritten signature's image file, else with `show_name`, the
-    /// holder's name written large
-    image_path: ?[:0]const u8 = null,
-    show_name: bool = true,
-    /// The handwritten signature in this colour, keeping its transparency
-    ink: ?[3]u8 = null,
-    /// On the right: lines of text, such as the holder and the date, in the reader's
-    /// language; MuPDF's own are in English
-    text: ?[:0]const u8 = null,
-    reason: ?[:0]const u8 = null,
-    location: ?[:0]const u8 = null,
-    /// Make the other form fields read-only, as Acrobat's "Lock document after signing"
-    lock_fields: bool = false,
-    /// The RFC 3161 server to timestamp the signature; none without
-    timestamp_url: ?[:0]const u8 = null,
-    /// Set to stop: `signWithCertificate` then writes nothing, even once signed
-    stop: ?*signing.Stop = null,
-    /// Not if the certificate signed the document before: `error.SignedAlready`
-    once: bool = false,
-};
-
-/// A certificate signature made
-pub const SignResult = struct {
-    /// Its field's object number
-    obj: i32,
-    /// Where it sits in the file saved
-    slot: SignatureSlot = .{ .start = 0, .end = 0, .tail_end = 0 },
-    /// Made without the timestamp asked for, as the server failed
-    timestamp_failed: bool,
-    /// Made without its certificates' revocation status, as an issuer couldn't be reached
-    revocation_failed: bool,
-};
-
-pub const SignError = error{
-    SignFailed,
-    /// The certificate's issuer says it was revoked
-    Revoked,
-    SaveFailed,
-    /// The document can only be written whole, which would break the signatures it has
-    WouldBreakSignatures,
-    /// The certificate signed it before, and `SignOptions.once` was set
-    SignedAlready,
-    NotPdf,
-    OutOfMemory,
-};
-
-/// Sign `target` on page `page_index` with `cert` and save the signed document at
-/// `dest_path_z`, which may be the document's own file. Earlier signatures stay valid:
-/// the document is saved incrementally where it can be, else whole if it has none.
-/// Saved beside it first, it's moved into place once signed, so a card or a server that
-/// fails, or `opts.stop`, leaves no file. Afterwards, open `dest_path_z` for more changes;
-/// if it failed, reopen the document, as it holds a signature that wasn't made. Asks the
-/// card and the network, so keep this off a UI's thread.
+/// Signs `target` on `page_index` with `cert` and writes the signed PDF atomically to `dest_path_z`.
 pub fn signWithCertificate(self: *Document, page_index: usize, target: SignTarget, cert: signing.Certificate, opts: SignOptions, dest_path_z: [:0]const u8) SignError!SignResult {
-    const signer = try prepareSigner(self.io, cert);
-    defer signing.releaseSigner(signer);
-    return self.signWithSigner(page_index, target, cert, signer, opts, dest_path_z);
+    return Sign.signWithCertificate(self, page_index, target, cert, opts, dest_path_z);
 }
 
-/// As `signWithCertificate`, with `signer` from `prepareSigner`, as for signing many
-/// documents having asked the issuers once
-pub fn signWithSigner(self: *Document, page_index: usize, target: SignTarget, cert: signing.Certificate, signer: signing.Prepared, opts: SignOptions, dest_path_z: [:0]const u8) SignError!SignResult {
-    var pending: PendingSignature = try .save(self, page_index, target, cert, signer, opts, dest_path_z);
-    pending.complete(self.allocator, .{ .io = self.io }, signer, opts.timestamp_url) catch |e| {
-        pending.abandon(self.io);
-        return e;
-    };
-    try pending.commit(self.io, dest_path_z, opts.stop);
-    return pending.result;
-}
-
-/// `signWithSigner`'s steps, for a UI to take on different threads: saved beside where
-/// it goes with a placeholder, then signed, then moved into place
-pub const PendingSignature = struct {
-    work: Files.Beside,
-    result: SignResult,
-
-    /// `doc` signed as `signWithSigner` says, with a placeholder, saved beside
-    /// `dest_path_z`; on the document's thread. Failing, `doc` holds a signature that
-    /// wasn't made.
-    pub fn save(doc: *Document, page_index: usize, target: SignTarget, cert: signing.Certificate, signer: signing.Prepared, opts: SignOptions, dest_path_z: [:0]const u8) SignError!PendingSignature {
-        const work = Files.Beside.init(doc.io, dest_path_z) catch return error.SaveFailed;
-        errdefer work.abandon(doc.io);
-        return .{ .work = work, .result = try doc.signPrepared(page_index, target, cert, signer, opts, work.path()) };
-    }
-
-    /// The placeholder signed by `signer` and timestamped by `url`'s server if given; on
-    /// any thread, as it asks the card and the network
-    pub fn complete(self: *PendingSignature, allocator: Allocator, online: signing.Online, signer: signing.Prepared, url: ?[:0]const u8) SignError!void {
-        self.result.timestamp_failed = try completeSignatureFile(allocator, online, self.work.path(), self.result.slot, signer, url);
-    }
-
-    /// Moved to `dest_path_z`, unless `stop` is set first; else, or failing, removed
-    pub fn commit(self: *const PendingSignature, io: Io, dest_path_z: [:0]const u8, stop: ?*signing.Stop) SignError!void {
-        errdefer self.abandon(io);
-        if (stop) |s| if (!s.hold()) return error.SignFailed;
-        defer if (stop) |s| s.release();
-        self.work.commit(io, dest_path_z) catch return error.SaveFailed;
-    }
-
-    pub fn abandon(self: *const PendingSignature, io: Io) void {
-        self.work.abandon(io);
-    }
-};
-
-/// A signer for `signPrepared`, having asked `cert`'s issuers whether it was revoked; it
-/// saves a placeholder, which `completeSignatureFile` signs. On the network, on any
-/// thread. Free with `signing.releaseSigner`.
+/// Checks revocation status for `cert` and builds a placeholder signer; release with `signing.releaseSigner`.
 pub fn prepareSigner(io: Io, cert: signing.Certificate) SignError!signing.Prepared {
-    return cert.signer(.{ .online = .{ .io = io } }) catch |e| signerError(e);
+    return Sign.prepareSigner(io, cert);
 }
 
-fn signerError(e: signing.SignerError) SignError {
-    return switch (e) {
-        error.Revoked => error.Revoked,
-        else => keepOom(e, error.SignFailed),
-    };
-}
-
-/// As `signWithCertificate`, signing with `signer`, from `cert`
+/// Saves a placeholder signature for `target` on `page_index` using `signer` to `dest_path_z`.
 pub fn signPrepared(self: *Document, page_index: usize, target: SignTarget, cert: signing.Certificate, signer: signing.Prepared, opts: SignOptions, dest_path_z: [:0]const u8) SignError!SignResult {
-    if (opts.once and self.signedBy(cert) != null) return error.SignedAlready;
-    const incremental = self.canSaveIncrementally();
-    if (!incremental and (self.read(self.root_ctx, Read.isSigned, .{}) catch return error.SignFailed)) return error.WouldBreakSignatures;
-    const info = cert.info(self.allocator) catch |e| return keepOom(e, error.SignFailed);
-    defer info.deinit(self.allocator);
-
-    if (target == .rect and !(target.rect.x1 > target.rect.x0 and target.rect.y1 > target.rect.y0)) return error.SignFailed;
-    const obj = try self.editStep("Sign", false, error.SignFailed, Edit.signField, .{ page_index, target, signer, opts, info.name, info.display_name });
-    // The signature locks fields on other pages too
-    if (opts.lock_fields) self.editedAll() else self.edited(page_index);
-    defer {
-        self.doc.lock(self.io);
-        defer self.doc.unlock(self.io);
-        if (self.needPdf()) |pdf| pdf.disallow_new_increments = 0 else |_| {}
-    }
-    self.save(dest_path_z, incremental) catch |e| return keepOom(e, error.SaveFailed);
-    // Saving wrote the byte range it signs into the field
-    const slot = (self.read(self.root_ctx, Read.signatureSlot, .{obj}) catch |e| return keepOom(e, error.SignFailed)) orelse return error.SignFailed;
-    return .{ .obj = obj, .slot = slot, .timestamp_failed = false, .revocation_failed = signing.revocationFailed(signer) };
+    return Sign.signPrepared(self, page_index, target, cert, signer, opts, dest_path_z);
 }
 
-/// `e`, if out of memory, else `other`
-fn keepOom(e: anyerror, other: SignError) SignError {
-    return if (e == error.OutOfMemory) error.OutOfMemory else other;
-}
-
-/// Where a signature's value sits in its file, its hex string '<' to '>' from `start`
-/// to `end`, and the bytes it covers: those before, and those from `end` to `tail_end`
-pub const SignatureSlot = struct {
-    start: u64,
-    end: u64,
-    tail_end: u64,
-};
-
-/// Sign the PDF at `path_z`, saved by `signPrepared` with `signer`'s placeholder at
-/// `slot`: the signature, timestamped by `url`'s server if given, goes over the
-/// placeholder. Whether the timestamp failed. Asks the card and the network, so a UI
-/// keeps it off its thread: MuPDF signs as it saves, on the document's. Drop this when
-/// MuPDF can sign a saved file.
+/// Signs the placeholder at `slot` in `path_z` with `signer` and optional TSA `url`; returns true if timestamping failed.
 pub fn completeSignatureFile(allocator: Allocator, online: signing.Online, path_z: [:0]const u8, slot: SignatureSlot, signer: signing.Prepared, url: ?[:0]const u8) SignError!bool {
-    const io = online.io;
-    if (slot.end < slot.start + 2 or slot.tail_end < slot.end) return error.SignFailed;
-    const file = Io.Dir.openFileAbsolute(io, path_z, .{ .mode = .read_write }) catch return error.SaveFailed;
-    defer file.close(io);
-
-    const Covered = struct {
-        io: Io,
-        file: Io.File,
-        ranges: [2][2]u64,
-        i: usize = 0,
-
-        pub fn next(self: *@This(), buf: []u8) !usize {
-            while (self.i < self.ranges.len) {
-                const r = &self.ranges[self.i];
-                if (r[0] == r[1]) {
-                    self.i += 1;
-                    continue;
-                }
-                const want: usize = @intCast(@min(buf.len, r[1] - r[0]));
-                const n = try self.file.readPositionalAll(self.io, buf[0..want], r[0]);
-                if (n == 0) return error.EndOfStream;
-                r[0] += n;
-                return n;
-            }
-            return 0;
-        }
-    };
-    var covered: Covered = .{ .io = io, .file = file, .ranges = .{ .{ 0, slot.start }, .{ slot.end, slot.tail_end } } };
-    const signed = signing.signLater(allocator, signer, online, url, &covered) catch |e| return keepOom(e, error.SignFailed);
-    defer allocator.free(signed.der);
-
-    if (signed.der.len * 2 > slot.end - slot.start - 2) return error.SignFailed;
-    const hex = try std.fmt.allocPrint(allocator, "{x}", .{signed.der});
-    defer allocator.free(hex);
-    var marks: [2]u8 = undefined;
-    if ((file.readPositionalAll(io, marks[0..1], slot.start) catch return error.SaveFailed) != 1 or
-        (file.readPositionalAll(io, marks[1..2], slot.end - 1) catch return error.SaveFailed) != 1 or
-        marks[0] != '<' or marks[1] != '>') return error.SignFailed;
-    // The rest of the placeholder stays zeros
-    file.writePositionalAll(io, hex, slot.start + 1) catch return error.SaveFailed;
-    file.sync(io) catch return error.SaveFailed;
-    return signed.timestamp_failed;
+    return Sign.completeSignatureFile(allocator, online, path_z, slot, signer, url);
 }
 
 pub fn save(
@@ -4876,8 +3265,8 @@ fn displayList(self: *Document, worker_ctx: *mupdf.Ctx, page_index: usize, keep:
     return self.display_lists.get(worker_ctx, page_index) orelse self.newDisplayList(worker_ctx, page_index);
 }
 
-/// Thread-safe; caller drops with `mupdf.dropDisplayList(worker_ctx, dl)`
-fn acquireDisplayList(self: *Document, worker_ctx: *mupdf.Ctx, page_index: usize) ?*mc.fz_display_list {
+/// Thread-safe display list acquisition; caller drops with `mupdf.dropDisplayList(worker_ctx, dl)`.
+pub fn acquireDisplayList(self: *Document, worker_ctx: *mupdf.Ctx, page_index: usize) ?*mc.fz_display_list {
     return self.display_lists.acquire(worker_ctx, page_index, struct {
         doc: *Document,
         pub fn build(b: @This(), ctx: *mupdf.Ctx, page: usize) ?*mc.fz_display_list {
@@ -4927,7 +3316,7 @@ pub fn renderArea(self: *Document, page_index: usize, area: SelectionRect, scale
     if (scale <= 0) return null;
     const ctm = pageTransform(scale, 0);
     const page = mupdf.roundRect(mupdf.transformRect(mupdf.boundDisplayList(self.root_ctx, dl), ctm));
-    const bbox = mupdf.intersectIRect(mupdf.roundRect(mupdf.transformRect(as(mupdf.Rect, area), ctm)), page);
+    const bbox = mupdf.intersectIRect(mupdf.roundRect(mupdf.transformRect(mupdf.fzRect(area), ctm)), page);
     if (mupdf.isEmptyIRect(bbox) != 0) return null;
     return .draw(self.root_ctx, dl, ctm, bbox, .{});
 }
@@ -4966,4 +3355,8 @@ pub fn renderPage(
 
     const at = placePage(worker_ctx, dl, scale, rotation_deg, clip) orelse return null;
     return .draw(worker_ctx, dl, at.ctm, at.bbox, .{ .dark = recolor_dark });
+}
+
+test {
+    _ = TextEdit;
 }

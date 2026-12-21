@@ -374,12 +374,10 @@ pub const Marks = struct {
     /// Bates numbers from `start`, zero-padded to `digits`; null for a watermark
     bates: ?struct { start: u64, digits: u8 } = null,
 
-    /// Cut to the buffer, at a character's start
     pub fn setText(self: *Marks, value: []const u8) void {
-        var n = @min(value.len, self.text_buf.len);
-        while (n < value.len and n > 0 and value[n] & 0xC0 == 0x80) n -= 1;
-        @memcpy(self.text_buf[0..n], value[0..n]);
-        self.text_len = @intCast(n);
+        const prefix = mupdf.utf8Prefix(value, self.text_buf.len);
+        @memcpy(self.text_buf[0..prefix.len], prefix);
+        self.text_len = @intCast(prefix.len);
     }
 
     pub fn text(self: *const Marks) []const u8 {
@@ -419,7 +417,7 @@ pub fn rewrite(fz: *Context, src: Files.Source, dest: Dest, rw: Rewrite, write: 
     if (write.do_encrypt != mc.PDF_ENCRYPT_KEEP and !unrestricted(fz, doc))
         return mupdf.fail(fz, "Changing the password needs the permissions password");
 
-    if (rw.redraw_widgets) try redrawWidgets(fz, doc);
+    if (rw.redraw_widgets) try mupdf.redrawWidgets(fz, doc, null, true);
     if (rw.bake_annots or rw.bake_widgets) try mupdf.call(fz, .pdf_bake_document, .{ doc, @as(c_int, @intFromBool(rw.bake_annots)), @as(c_int, @intFromBool(rw.bake_widgets)) });
     const count: usize = @intCast(try mupdf.call(fz, .pdf_count_pages, .{doc}));
     if (rw.page_count) |out| out.* = count;
@@ -571,16 +569,10 @@ fn poster(fz: *Context, doc: *Pdf, opts: Poster) mupdf.Error!*Pdf {
     errdefer mc.pdf_drop_document(fz, sd.dst);
     const dst = sd.dst;
 
-    const helv = try mupdf.call(fz, .pdf_new_dict, .{ dst, @as(c_int, 3) }) orelse return mupdf.fail(fz, "Out of memory");
-    defer mc.pdf_drop_obj(fz, helv);
-    try mupdf.call(fz, .pdf_dict_put, .{ helv, mupdf.pdfName("Type"), mupdf.pdfName("Font") });
-    try mupdf.call(fz, .pdf_dict_put, .{ helv, mupdf.pdfName("Subtype"), mupdf.pdfName("Type1") });
-    try mupdf.call(fz, .pdf_dict_put_name, .{ helv, mupdf.pdfName("BaseFont"), "Helvetica" });
-    const font_obj = try mupdf.call(fz, .pdf_add_object, .{ dst, helv }) orelse return mupdf.fail(fz, "Out of memory");
-    defer mc.pdf_drop_obj(fz, font_obj);
-    // To measure the labels
     const font = try mupdf.call(fz, .fz_new_base14_font, .{"Helvetica"}) orelse return mupdf.fail(fz, "No font");
     defer mc.fz_drop_font(fz, font);
+    const font_obj = try mupdf.call(fz, .pdf_add_simple_font, .{ dst, font, @as(c_int, mc.PDF_SIMPLE_ENCODING_LATIN) }) orelse return mupdf.fail(fz, "Out of memory");
+    defer mc.pdf_drop_obj(fz, font_obj);
 
     for (0..sd.count) |i| {
         // One form, and resources holding it, for all its sheets
@@ -923,21 +915,6 @@ fn extractBuffer(fz: *Context, buf: *mc.fz_buffer) []u8 {
         return &.{};
     }
     return if (data) |d| d[0..len] else &.{};
-}
-
-/// Some programs set a field's value without updating its appearance, which then shows
-/// blank in viewers that only draw appearances
-fn redrawWidgets(fz: *Context, doc: *Pdf) mupdf.Error!void {
-    const pages = try mupdf.call(fz, .pdf_count_pages, .{doc});
-    for (0..@intCast(pages)) |i| {
-        const page = try mupdf.call(fz, .pdf_load_page, .{ doc, @as(c_int, @intCast(i)) }) orelse continue;
-        defer mc.pdf_drop_page(fz, page);
-        var w = mc.pdf_first_widget(fz, page);
-        while (w) |widget| : (w = mc.pdf_next_widget(fz, widget)) {
-            mc.pdf_annot_request_resynthesis(fz, widget);
-            try mupdf.call(fz, .pdf_update_annot, .{widget});
-        }
-    }
 }
 
 /// Page-by-page export. PNG is written by hand to name files by page number, since

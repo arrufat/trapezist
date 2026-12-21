@@ -9,6 +9,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const mc = @import("mupdf_c");
 const mupdf = @import("../mupdf.zig");
+const xml_util = @import("../xml.zig");
 
 pub const Error = mupdf.Error || Allocator.Error;
 
@@ -97,10 +98,7 @@ fn holdsData(t: c_int) ?bool {
     };
 }
 
-// ---------------- Reading a form ----------------
-
-/// Every text, choice, checkbox and radio button field of `pdf`, in form order.
-/// Free with `freeEntries`.
+/// Collects text, choice, checkbox, and radio fields in form order; free with `freeEntries`.
 pub fn collect(fz: *mc.fz_context, pdf: *mc.pdf_document, allocator: Allocator) Error![]Entry {
     var b: Builder = .{ .allocator = allocator };
     errdefer b.deinit();
@@ -130,9 +128,7 @@ fn collectField(fz: *mc.fz_context, b: *Builder, field: ?*mupdf.Obj, depth: usiz
     try b.addNamed(std.mem.span(full_name), if (button and text.len == 0) "Off" else text, button);
 }
 
-// ---------------- Writing ----------------
-
-/// `entries` as `format`, naming `pdf_name` as the document they came from
+/// Serializes `entries` as `format` (FDF or XFDF), referencing `pdf_name`; caller frees.
 pub fn write(fz: *mc.fz_context, allocator: Allocator, entries: []const Entry, format: Format, pdf_name: []const u8) Error![]u8 {
     // Grouped by name parts, as both formats nest a parent's fields in it
     const sorted = try allocator.dupe(Entry, entries);
@@ -251,14 +247,7 @@ const Writer = struct {
     }
 
     fn xml(w: Writer, s: []const u8) WriteError!void {
-        for (s) |ch| switch (ch) {
-            '&' => try w.out.writeAll("&amp;"),
-            '<' => try w.out.writeAll("&lt;"),
-            '>' => try w.out.writeAll("&gt;"),
-            '"' => try w.out.writeAll("&quot;"),
-            '\r' => try w.out.writeAll("&#13;"),
-            else => try w.out.writeByte(ch),
-        };
+        try xml_util.writeEscaped(w.out, s, .{ .quote = true, .cr = true });
     }
 };
 
@@ -282,9 +271,7 @@ fn lessByParts(_: void, a: Entry, b: Entry) bool {
     }
 }
 
-// ---------------- Reading a file ----------------
-
-/// The values in FDF or XFDF `bytes`, whichever they are. Free with `freeEntries`.
+/// Parses FDF or XFDF form field values from `bytes`; free with `freeEntries`.
 pub fn parse(fz: *mc.fz_context, allocator: Allocator, bytes: []const u8) Error![]Entry {
     var b: Builder = .{ .allocator = allocator };
     errdefer b.deinit();
@@ -350,8 +337,6 @@ fn parseXfdfFields(b: *Builder, parent: *mc.fz_xml, depth: usize) Error!void {
     }
 }
 
-// ---------------- Filling a form ----------------
-
 pub const Filled = struct {
     /// Values given to fields
     filled: usize = 0,
@@ -366,7 +351,7 @@ pub fn fill(fz: *mc.fz_context, pdf: *mc.pdf_document, entries: []const Entry) m
     for (entries) |e| {
         if (try fillField(fz, pdf, fields, e)) result.filled += 1 else result.skipped += 1;
     }
-    if (result.filled > 0) try mupdf.redrawWidgets(fz, pdf, null);
+    if (result.filled > 0) try mupdf.redrawWidgets(fz, pdf, null, false);
     return result;
 }
 

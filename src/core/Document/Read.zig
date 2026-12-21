@@ -58,8 +58,6 @@ const PageObjs = struct {
     }
 };
 
-// ---- Drawing ----
-
 pub const Recording = enum { display_list, text };
 
 /// The width of `text` in Helvetica at `size` points, as marks are drawn
@@ -134,9 +132,6 @@ pub fn loadPage(self: Read, index: usize) mupdf.Error!*mc.pdf_page {
     return try self.call(.pdf_load_page, .{ try self.needPdf(), @as(c_int, @intCast(index)) }) orelse mupdf.fail(self.fz, "No such page");
 }
 
-// ---- Annotations ----
-
-/// Object number of the annotation `annot` replies to; 0 if none
 fn replyParent(self: Read, annot: *mc.pdf_annot) mupdf.Error!i32 {
     return mc.pdf_to_num(self.fz, try mupdf.get(self.fz, mc.pdf_annot_obj(self.fz, annot), "IRT"));
 }
@@ -265,9 +260,9 @@ pub fn fieldProps(self: Read, allocator: Allocator, index: usize, obj_num: i32) 
         .name = field_name,
         .tooltip = tooltip,
         .value = try allocator.dupeSentinel(u8, on, 0),
-        .read_only = ff & mupdf.ff_read_only != 0,
-        .required = ff & mupdf.ff_required != 0,
-        .multiline = ff & mupdf.ff_multiline != 0,
+        .read_only = ff & mc.PDF_FIELD_IS_READ_ONLY != 0,
+        .required = ff & mc.PDF_FIELD_IS_REQUIRED != 0,
+        .multiline = ff & mc.PDF_TX_FIELD_IS_MULTILINE != 0,
     };
 }
 
@@ -393,9 +388,7 @@ pub fn annotationCount(self: Read) mupdf.Error!u32 {
     return count;
 }
 
-// ---- Metadata ----
-
-/// `key` is "format", "encryption", "info:Author"…; null if absent
+/// Reads document metadata for `key` ("format", "encryption", "info:Author", …) into `buf`; null if absent.
 pub fn metadata(self: Read, key: [*:0]const u8, buf: []u8) mupdf.Error!?[:0]const u8 {
     if (buf.len == 0) return null;
     buf[0] = 0;
@@ -423,12 +416,10 @@ pub fn overlayText(self: Read, index: usize, obj_num: i32, buf: []u8) mupdf.Erro
     const obj = try self.call(.pdf_dict_gets, .{ mc.pdf_annot_obj(fz, annot), "OverlayText" }) orelse return null;
     const text = std.mem.span(try self.call(.pdf_to_text_string, .{obj}));
     if (text.len == 0) return null;
-    // Whole UTF-8 sequences only
-    var n = @min(text.len, buf.len - 1);
-    if (n < text.len) while (n > 0 and text[n] & 0xC0 == 0x80) : (n -= 1) {};
-    @memcpy(buf[0..n], text[0..n]);
-    buf[n] = 0;
-    return buf[0..n :0];
+    const prefix = mupdf.utf8Prefix(text, buf.len - 1);
+    @memcpy(buf[0..prefix.len], prefix);
+    buf[prefix.len] = 0;
+    return buf[0..prefix.len :0];
 }
 
 /// Fills at most as many entries of `out` as there are pages
@@ -560,10 +551,7 @@ pub fn layers(self: Read, allocator: Allocator) Error![]Document.Layer {
     return list.toOwnedSlice(allocator);
 }
 
-// ---- Attachments ----
-
-/// Files embedded in the document, then those of file attachment annotations, page by
-/// page; empty if not a PDF. Free with `Document.freeAttachments`.
+/// Lists document-level embedded files followed by page FileAttachment annotations; empty if not a PDF. Free with `Document.freeAttachments`.
 pub fn attachments(self: Read, allocator: Allocator) Error![]Document.Attachment {
     const fz = self.fz;
     const pdf = self.pdf orelse return &.{};
@@ -637,9 +625,7 @@ fn embeddedFile(self: Read, fs: ?*mupdf.Obj) mupdf.Error!*mc.fz_buffer {
     return try self.call(.pdf_load_embedded_file_contents, .{fs}) orelse mupdf.fail(self.fz, "No embedded file");
 }
 
-// ---- Signatures ----
-
-/// Whether the form has any fields
+/// Returns whether the PDF contains any AcroForm fields.
 pub fn hasFormFields(self: Read) Error!bool {
     const pdf = self.pdf orelse return false;
     return try mupdf.arrayLen(self.fz, try mupdf.formFields(self.fz, pdf)) > 0;

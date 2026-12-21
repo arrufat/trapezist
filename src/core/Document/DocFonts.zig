@@ -214,10 +214,10 @@ pub fn familyKey(ps_name: []const u8) []const u8 {
 pub fn displayFamily(allocator: Allocator, ps_name: []const u8, program_family: []const u8) Allocator.Error![:0]u8 {
     const key = familyKey(ps_name);
     const standard = [_]struct { []const u8, []const u8 }{
-        .{ "Times", "Times" },          .{ "NimbusRomNo9L", "Times" },  .{ "NimbusRoman", "Times" },
-        .{ "TeXGyreTermes", "Times" },  .{ "Helvetica", "Helvetica" },  .{ "NimbusSanL", "Helvetica" },
+        .{ "Times", "Times" },          .{ "NimbusRomNo9L", "Times" },    .{ "NimbusRoman", "Times" },
+        .{ "TeXGyreTermes", "Times" },  .{ "Helvetica", "Helvetica" },    .{ "NimbusSanL", "Helvetica" },
         .{ "NimbusSans", "Helvetica" }, .{ "TeXGyreHeros", "Helvetica" }, .{ "Courier", "Courier" },
-        .{ "NimbusMonL", "Courier" },   .{ "NimbusMono", "Courier" },   .{ "TeXGyreCursor", "Courier" },
+        .{ "NimbusMonL", "Courier" },   .{ "NimbusMono", "Courier" },     .{ "TeXGyreCursor", "Courier" },
     };
     for (standard) |s| if (std.ascii.eqlIgnoreCase(key, s[0])) return allocator.dupeSentinel(u8, s[1], 0);
     // Not as MuPDF names a substitute's family, from the font's name with its style

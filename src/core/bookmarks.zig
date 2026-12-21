@@ -17,8 +17,7 @@ pub const Edit = union(enum) {
     rename: [:0]const u8,
 };
 
-/// First index after item `i`'s subtree
-pub fn subtreeEnd(items: []const Item, i: usize) usize {
+fn subtreeEnd(items: []const Item, i: usize) usize {
     var e = i + 1;
     while (e < items.len and items[e].depth > items[i].depth) e += 1;
     return e;

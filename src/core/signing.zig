@@ -1,7 +1,5 @@
-//! Certificate signing and checking over OpenSSL, with a PKCS#12 file or a smart card.
-//! Signatures are PAdES baseline: detached CMS with ESS signing-certificate-v2 and no
-//! signing time, which goes in /M. MuPDF's own OpenSSL signer uses SHA-1 and leaves the
-//! issuers out, which validators refuse.
+//! PAdES baseline certificate signing and verification over OpenSSL (PKCS#12 and PKCS#11).
+//! MuPDF's built-in OpenSSL signer uses SHA-1 and omits issuer chains, which validators reject.
 
 const std = @import("std");
 const http = @import("http.zig");
@@ -11,39 +9,42 @@ const ssl = @import("openssl_c");
 const mupdf = @import("mupdf.zig");
 pub const pkcs11 = @import("signing/pkcs11.zig");
 pub const trusted_lists = @import("signing/trusted_lists.zig");
+const revocation = @import("signing/revocation.zig");
+const signing_tests = @import("signing/tests.zig");
 
-/// Whether this build links OpenSSL; without, nothing here works
+pub const Revocation = revocation.Revocation;
+pub const Stored = revocation.Stored;
+
+pub const TestPki = signing_tests.TestPki;
+pub const TestNet = signing_tests.TestNet;
+pub const verifyDetached = signing_tests.verifyDetached;
+pub const trustForTesting = signing_tests.trustForTesting;
+pub const testDer = signing_tests.testDer;
+
 pub const available = @hasDecl(ssl, "CMS_sign");
 
 pub const Error = error{
-    /// Built without OpenSSL
     Unavailable,
-    /// Not a PKCS#12 file
     NotPkcs12,
     WrongPassword,
-    /// A PKCS#12 file this OpenSSL can't decrypt or read
     Unreadable,
-    /// A PKCS#12 file with certificates but no private key
     NoKey,
     NoCertificate,
     SigningFailed,
-    /// Bytes that aren't a CMS signature
     NotSignature,
     OutOfMemory,
 };
 
-/// The timestamp server couldn't be reached or gave no token for the signature
 pub const StampError = error{ TimestampFailed, OutOfMemory };
 
-/// A deferred signer's signature, from `signLater`
+/// Result of `signLater`: DER-encoded CMS signature and whether optional TSA timestamping failed.
 pub const Later = struct {
-    /// DER-encoded; caller frees
     der: []u8,
     timestamp_failed: bool,
 };
 
-/// `signer`'s signature over what `source.next(buf)` reads until 0, timestamped by `url`
-/// if given and reachable. Blocks on the card and the network: on any thread.
+/// Signs bytes streamed from `source` (`fn next(*Self, []u8) !usize`) using `signer` and optional RFC 3161 TSA `url`.
+/// Caller frees `Later.der`.
 pub fn signLater(allocator: Allocator, signer: Prepared, online: Online, url: ?[:0]const u8, source: anytype) Error!Later {
     if (comptime !available) return error.Unavailable;
     defer ssl.ERR_clear_error();
@@ -63,22 +64,19 @@ pub fn signLater(allocator: Allocator, signer: Prepared, online: Online, url: ?[
     return .{ .der = der, .timestamp_failed = if (stamp) |st| st.failed else false };
 }
 
-const Key = if (available) ssl.EVP_PKEY else anyopaque;
-const X509 = if (available) ssl.X509 else anyopaque;
-const X509Stack = if (available) ssl.struct_stack_st_X509 else anyopaque;
-const OcspResponse = if (available) ssl.OCSP_BASICRESP else anyopaque;
-const Crl = if (available) ssl.X509_CRL else anyopaque;
+pub const Key = if (available) ssl.EVP_PKEY else anyopaque;
+pub const X509 = if (available) ssl.X509 else anyopaque;
+pub const X509Stack = if (available) ssl.struct_stack_st_X509 else anyopaque;
 
-/// Placeholder room past a dry run's signature, for a timestamp token and its certificates
+/// Extra placeholder space beyond a dry-run signature for a timestamp token and its chain.
 const spare_room: usize = 16 * 1024;
 
-/// The network, for timestamp servers and certificates' issuers
+/// Network context for OCSP, CRL, TSA, and EU Trusted List fetches.
 pub const Online = struct {
     io: std.Io,
-    /// GET `url`, or POST `post` to it, giving the 200 answer's body
     fetch: http.Fetch = http.fetch,
 
-    /// As `fetch`; null if the network or the server failed
+    /// Fetches `url` (GET or POST); returns null on network/HTTP errors, propagating only `OutOfMemory`.
     pub fn ask(online: Online, allocator: Allocator, url: []const u8, post: ?Post) error{OutOfMemory}!?[]u8 {
         return online.fetch(online.io, allocator, url, post) catch |e|
             if (e == error.OutOfMemory) error.OutOfMemory else null;
@@ -87,7 +85,7 @@ pub const Online = struct {
 
 pub const Post = http.Post;
 
-/// Stopping work on another thread: what it waits on from the network is canceled
+/// Cooperative cancellation token for off-thread signing/verification network waits.
 pub const Stop = struct {
     io: std.Io,
     event: std.Io.Event = .unset,
@@ -95,9 +93,7 @@ pub const Stop = struct {
 
     const State = enum(u8) {
         running,
-        /// Between `hold` and `release`
         held,
-        /// Set while held: stopped on `release`
         due,
         stopped,
     };
@@ -106,7 +102,6 @@ pub const Stop = struct {
         return .{ .io = io };
     }
 
-    /// From any thread: stopped now, else, while held, once released; whether now
     pub fn set(stop: *Stop) bool {
         var cur = stop.state.load(.acquire);
         while (true) switch (cur) {
@@ -127,21 +122,16 @@ pub const Stop = struct {
         return stop.state.load(.acquire) == .stopped;
     }
 
-    /// Not to stop until `release`, so the work is either kept or stopped, never both;
-    /// false if stopped already
     pub fn hold(stop: *Stop) bool {
         return stop.state.cmpxchgStrong(.running, .held, .acq_rel, .acquire) == null;
     }
 
     pub fn release(stop: *Stop) void {
         if (stop.state.cmpxchgStrong(.held, .running, .acq_rel, .acquire) == null) return;
-        // Set meanwhile
         stop.state.store(.stopped, .release);
         stop.event.set(stop.io);
     }
 
-    /// `function(args)`, its network waits failing with `error.Canceled` once set; a card's
-    /// call runs on. Blocks, so a UI calls it on another thread.
     pub fn run(stop: *Stop, function: anytype, args: std.meta.ArgsTuple(@TypeOf(function))) @typeInfo(@TypeOf(function)).@"fn".return_type.? {
         const Result = @typeInfo(@TypeOf(function)).@"fn".return_type.?;
         const Either = union(enum) { done: Result, stopped: std.Io.Cancelable!void };
@@ -149,7 +139,6 @@ pub const Stop = struct {
         var select: std.Io.Select(Either) = .init(stop.io, &buf);
         select.concurrent(.done, function, args) catch return @call(.auto, function, args);
         select.concurrent(.stopped, std.Io.Event.wait, .{ &stop.event, stop.io }) catch {};
-        // A thread of the caller's own, never canceled
         switch (select.await() catch unreachable) {
             .done => |r| {
                 select.cancelDiscard();
@@ -163,26 +152,23 @@ pub const Stop = struct {
     }
 };
 
-/// What a signer asks the network for
 pub const SignerOptions = struct {
-    /// Asks the issuers for revocation status to keep; none without
     online: ?Online = null,
 };
 
-/// A signer from `Certificate.signer`, for MuPDF; free with `releaseSigner`
+/// MuPDF signer handle prepared by `Certificate.signer`; release with `releaseSigner`.
 pub const Prepared = *mc.pdf_pkcs7_signer;
 
+/// Releases a signer handle returned by `Certificate.signer`.
 pub fn releaseSigner(signer: Prepared) void {
     if (comptime !available) return;
     Signer.drop(null, signer);
 }
 
-/// Signing with a certificate its issuer says was revoked
 pub const SignerError = Error || error{Revoked};
-
 pub const CardError = Error || pkcs11.Error;
 
-/// The signing certificates on the cards present, through `module`, else the default one
+/// Lists end-entity certificates from PKCS#11 `module` (or system default), attaching CA issuers from the same slot.
 pub fn cardCertificates(allocator: Allocator, io: std.Io, module: ?[]const u8) CardError![]pkcs11.Found {
     if (comptime !available) return error.Unavailable;
     return cardCertificatesOf(allocator, try pkcs11.load(io, module));
@@ -192,7 +178,6 @@ fn cardCertificatesOf(allocator: Allocator, module: *pkcs11.Module) CardError![]
     defer ssl.ERR_clear_error();
     const all = try pkcs11.certificates(allocator, module);
     errdefer allocator.free(all);
-    // Authorities first, kept by what they issued on their card
     var cas: std.ArrayList(pkcs11.Found) = .empty;
     defer {
         for (cas.items) |f| f.deinit(allocator);
@@ -240,12 +225,11 @@ fn cardCertificatesOf(allocator: Allocator, module: *pkcs11.Module) CardError![]
     return allocator.realloc(all, n);
 }
 
-/// Its key may sign documents (non-repudiation), not only log in
 fn forDocuments(x: *X509) bool {
     return ssl.X509_get_key_usage(x) & ssl.KU_NON_REPUDIATION != 0;
 }
 
-/// What `found`'s certificate says of its holder and itself, before logging in
+/// Extracts subject/issuer/validity metadata from a PKCS#11 certificate; free with `Info.deinit`.
 pub fn cardInfo(allocator: Allocator, found: *const pkcs11.Found) Error!Info {
     if (comptime !available) return error.Unavailable;
     const x = parseX509(found.der) orelse return error.NoCertificate;
@@ -253,7 +237,7 @@ pub fn cardInfo(allocator: Allocator, found: *const pkcs11.Found) Error!Info {
     return certInfo(allocator, x);
 }
 
-/// A RFC 7512 URI naming `found`, to find it again
+/// Formats an RFC 7512 `pkcs11:serial=...;id=...` URI for `found` into `buf`.
 pub fn cardUri(found: *const pkcs11.Found, buf: []u8) ?[:0]const u8 {
     var w: std.Io.Writer = .fixed(buf);
     w.print("pkcs11:serial={s};id=", .{found.serial}) catch return null;
@@ -267,27 +251,23 @@ fn parseX509(der: []const u8) ?*X509 {
     return ssl.d2i_X509(null, &p, std.math.cast(c_long, der.len) orelse return null);
 }
 
-/// A CMS signature, read up to its own length: the rest may be padding
 fn parseCms(der: []const u8) ?*ssl.CMS_ContentInfo {
     var p: [*c]const u8 = der.ptr;
     return ssl.d2i_CMS_ContentInfo(null, &p, std.math.cast(c_long, der.len) orelse return null);
 }
 
-/// A private key, its certificate and the issuers' certificates that came with it
-/// Where a certificate's private key is
 const PrivateKey = union(enum) {
     file: *Key,
     card: *pkcs11.Key,
 };
 
+/// Signing certificate paired with a PKCS#12 or PKCS#11 private key; release with `deinit`.
 pub const Certificate = struct {
     key: PrivateKey,
     leaf: *X509,
-    /// Issuers, as the file holds them; null if none
     chain: ?*X509Stack,
 
-    /// From the bytes of a PKCS#12 file; an empty `password` also tries none at all, as
-    /// files exported without one may have either
+    /// Parses a PKCS#12 (`.p12`/`.pfx`) bundle using `password`.
     pub fn open(bytes: []const u8, password: [:0]const u8) Error!Certificate {
         if (comptime !available) return error.Unavailable;
         defer ssl.ERR_clear_error();
@@ -307,7 +287,7 @@ pub const Certificate = struct {
         var leaf: ?*X509 = null;
         var chain: ?*X509Stack = null;
         if (ssl.PKCS12_parse(p12, pass, &key, &leaf, &chain) != 1) {
-            // Older exports encrypt with RC2 or single DES, which only the legacy provider has
+            // Older PKCS#12 exports use RC2/DES, requiring OpenSSL's legacy provider.
             if (!loadLegacy() or ssl.PKCS12_parse(p12, pass, &key, &leaf, &chain) != 1) return error.Unreadable;
         }
         errdefer if (key) |k| ssl.EVP_PKEY_free(k);
@@ -322,8 +302,7 @@ pub const Certificate = struct {
         return .{ .key = .{ .file = k }, .leaf = l, .chain = chain };
     }
 
-    /// `found`'s certificate, its key on the card, logged in to with `pin`, null for the
-    /// reader's keypad or none; the authorities' certificates on the same card are its chain
+    /// Opens a smartcard/token signing key for `found` via PKCS#11, authenticating with `pin` if needed.
     pub fn openCard(io: std.Io, found: *const pkcs11.Found, pin: ?[]const u8) CardError!Certificate {
         if (comptime !available) return error.Unavailable;
         defer ssl.ERR_clear_error();
@@ -334,7 +313,6 @@ pub const Certificate = struct {
             ssl.EVP_PKEY_EC => .ecdsa,
             else => return error.NoKey,
         };
-        // The authorities on the card, as found with it
         var chain: ?*X509Stack = null;
         errdefer freeChain(chain);
         for (found.issuers) |der| if (parseX509(der)) |x| try stack.pushNew(&chain, x);
@@ -352,7 +330,7 @@ pub const Certificate = struct {
         freeChain(self.chain);
     }
 
-    /// Another reference to the same key and certificates; `deinit` both
+    /// Returns a reference-counted handle sharing the underlying key and X.509 objects.
     pub fn share(self: Certificate) Error!Certificate {
         const chain = if (self.chain) |ch| ssl.X509_chain_up_ref(ch) orelse return error.OutOfMemory else null;
         switch (self.key) {
@@ -363,15 +341,13 @@ pub const Certificate = struct {
         return .{ .key = self.key, .leaf = self.leaf, .chain = chain };
     }
 
-    /// What the certificate says of its holder and itself
+    /// Extracts subject/issuer/validity metadata from the leaf certificate; free with `Info.deinit`.
     pub fn info(self: Certificate, allocator: Allocator) Error!Info {
         if (comptime !available) return error.Unavailable;
         return certInfo(allocator, self.leaf);
     }
 
-    /// A signer for MuPDF's `pdf_sign_signature`, holding its own reference to the key and
-    /// certificates, asking the issuers now. MuPDF saves a placeholder with it, which
-    /// `signLater` signs off the thread saving. Free with `pdf_drop_signer`.
+    /// Builds a MuPDF PAdES placeholder signer, optionally querying OCSP/CRL revocation status online; release with `releaseSigner`.
     pub fn signer(self: Certificate, opts: SignerOptions) SignerError!*mc.pdf_pkcs7_signer {
         if (comptime !available) return error.Unavailable;
         const gpa = std.heap.c_allocator;
@@ -380,12 +356,11 @@ pub const Certificate = struct {
         s.* = .{ .cert = try self.share(), .max_size = 0 };
         errdefer s.cert.deinit();
         if (opts.online) |online| {
-            const kept = try keepRevocation(gpa, online, &s.cert);
+            const kept = try revocation.keepRevocation(gpa, online, try trustStore(), &s.cert);
             s.revocation = kept.archive;
             s.revocation_failed = kept.failed;
         }
         errdefer if (s.revocation) |r| gpa.free(r);
-        // A signature's size doesn't depend on what it signs
         var dry: Cms = try .begin(s.cert, s.revocation);
         const empty = try dry.finish(gpa, null, .dry);
         defer gpa.free(empty);
@@ -394,13 +369,12 @@ pub const Certificate = struct {
     }
 };
 
-/// Whether `signer` signs without revocation status, as an issuer couldn't be reached
+/// Returns whether online revocation fetching failed when `signer` was prepared.
 pub fn revocationFailed(signer: *mc.pdf_pkcs7_signer) bool {
     if (comptime !available) return false;
     return Signer.from(signer).revocation_failed;
 }
 
-/// What certificate `leaf` says of its holder and itself
 fn certInfo(allocator: Allocator, leaf: *X509) Error!Info {
     const subject = ssl.X509_get_subject_name(leaf);
     const issuer = ssl.X509_get_issuer_name(leaf);
@@ -423,20 +397,14 @@ fn certInfo(allocator: Allocator, leaf: *X509) Error!Info {
     };
 }
 
-/// What a certificate says of its holder and itself
+/// X.509 certificate metadata; validity bounds are Unix seconds. Free with `deinit`.
 pub const Info = struct {
-    /// The holder's common name; FNMT's, for one, as "SURNAMES NAME - ID NUMBER"
     name: [:0]u8,
-    /// The holder as a page shows them, without the ID number some common names carry
     display_name: [:0]u8,
-    /// The issuer's common name, else its organization
     issuer: [:0]u8,
-    /// Valid from and until, seconds since 1970
     not_before: i64,
     not_after: i64,
-    /// Whether its key usage allows signing: certificates only for encryption don't
     for_signing: bool,
-    /// For signing documents (non-repudiation), not only for logging in
     for_documents: bool,
 
     pub fn deinit(self: Info, allocator: Allocator) void {
@@ -446,19 +414,7 @@ pub const Info = struct {
     }
 };
 
-/// Whether detached CMS `der` signs `data` with the certificate it carries; its issuer
-/// isn't checked
-pub fn verifyDetached(der: []const u8, data: []const u8) Error!bool {
-    if (comptime !available) return error.Unavailable;
-    defer ssl.ERR_clear_error();
-    const cms = parseCms(der) orelse return false;
-    defer ssl.CMS_ContentInfo_free(cms);
-    const bio = ssl.BIO_new_mem_buf(data.ptr, std.math.cast(c_int, data.len) orelse return error.OutOfMemory) orelse return error.OutOfMemory;
-    defer _ = ssl.BIO_free(bio);
-    return ssl.CMS_verify(cms, null, null, bio, null, ssl.CMS_BINARY | ssl.CMS_NO_SIGNER_CERT_VERIFY) == 1;
-}
-
-/// Whether CMS `der` names `cert` as its signer; whether it holds isn't checked
+/// Returns whether the detached CMS signature in `der` names `cert`'s leaf certificate (does not verify digest).
 pub fn signedBy(der: []const u8, cert: Certificate) bool {
     if (comptime !available) return false;
     defer ssl.ERR_clear_error();
@@ -468,33 +424,24 @@ pub fn signedBy(der: []const u8, cert: Certificate) bool {
     return ssl.CMS_SignerInfo_cert_cmp(si, cert.leaf) == 0;
 }
 
-/// How far a signature's certificate can be trusted, now
+/// Certificate chain verification status against the trust store.
 pub const Trust = enum {
-    /// It leads to a root the system trusts
     trusted,
-    /// It leads to no root the system trusts
     untrusted,
-    /// It is its own issuer
     self_signed,
     expired,
     not_yet_valid,
-    /// Its chain doesn't hold: a certificate in it is damaged or used for what it may not
     invalid,
 };
 
-/// What checking a signature found
+/// Cryptographic verification result for a detached CMS signature; free with `deinit`.
 pub const Check = struct {
-    /// The signed bytes are as they were signed
     intact: bool,
-    /// At its timestamp if that holds, else now
     trust: Trust,
-    /// The signer's certificate; null if the signature carries none
     signer: ?Info,
-    /// Null if it has none
     timestamp: ?Timestamp = null,
     revocation: Revocation = .{},
 
-    /// Its certificate was revoked before it signed, as far as can be told
     pub fn revoked(self: Check) bool {
         return self.revocation.status == .revoked;
     }
@@ -505,99 +452,23 @@ pub const Check = struct {
     }
 };
 
-/// A timestamp server's word on when a signature was made
+/// Verified RFC 3161 timestamp token attached to a signature; `time` is Unix seconds.
 pub const Timestamp = struct {
-    /// Seconds since 1970
     time: i64,
-    /// The server's certificate's common name, else empty
     server: [:0]u8,
-    /// Its token is intact over the signature and its server trusted
     holds: bool,
 };
 
-/// Whether a signature's certificates were revoked, as their issuers said
-pub const Revocation = struct {
-    status: Status = .unchecked,
-    /// When one was revoked: with `good`, after the signature was made
-    revoked_at: ?i64 = null,
-    /// All of it came in the file, so it checks offline, after the certificates expire
-    stored: bool = false,
-
-    pub const Status = enum {
-        /// None was revoked when it signed
-        good,
-        revoked,
-        /// An issuer couldn't be asked, or said nothing
-        unknown,
-        /// Not asked: nothing came in the file, and checking wasn't to go online
-        unchecked,
-    };
-};
-
-/// What checking a signature may use besides it
+/// Verification options: optional DSS `stored` certificates/revocation data and `online` fetcher.
 pub const CheckOptions = struct {
-    /// The file's DSS, borrowed
     stored: ?*const Stored = null,
-    /// Ask the issuers when the file doesn't say
     online: ?Online = null,
 };
 
-/// Certificates and revocation answers, decoded once: a file's DSS or a signature's own
-pub const Stored = struct {
-    certs: std.ArrayList(*X509) = .empty,
-    ocsps: std.ArrayList(*OcspResponse) = .empty,
-    crls: std.ArrayList(*Crl) = .empty,
-
-    pub const Kind = enum { cert, ocsp, crl };
-
-    /// `der` decoded and kept, unless it's not a `kind`
-    pub fn add(self: *Stored, allocator: Allocator, kind: Kind, der: []const u8) error{OutOfMemory}!void {
-        if (comptime !available) return;
-        defer ssl.ERR_clear_error();
-        switch (kind) {
-            .cert => {
-                const x = parseX509(der) orelse return;
-                errdefer ssl.X509_free(x);
-                try self.certs.append(allocator, x);
-            },
-            .ocsp => {
-                const basic = ocspBasic(der) orelse return;
-                errdefer ssl.OCSP_BASICRESP_free(basic);
-                try self.ocsps.append(allocator, basic);
-            },
-            .crl => {
-                const crl = parseCrl(der) orelse return;
-                errdefer ssl.X509_CRL_free(crl);
-                try self.crls.append(allocator, crl);
-            },
-        }
-    }
-
-    pub fn deinit(self: *Stored, allocator: Allocator) void {
-        if (comptime available) {
-            for (self.certs.items) |x| ssl.X509_free(x);
-            for (self.ocsps.items) |b| ssl.OCSP_BASICRESP_free(b);
-            for (self.crls.items) |crl| ssl.X509_CRL_free(crl);
-        }
-        self.certs.deinit(allocator);
-        self.ocsps.deinit(allocator);
-        self.crls.deinit(allocator);
-    }
-
-    /// What any answer says of `c`, issued by `issuer`
-    fn about(self: *const Stored, c: *X509, issuer: *X509) ?Said {
-        for (self.ocsps.items) |b| if (ocspSays(b, c, issuer)) |s| return s;
-        for (self.crls.items) |crl| if (crlSays(crl, c, issuer)) |s| return s;
-        return null;
-    }
-};
-
-/// Check `der`, a detached CMS signature, against what `in` reads: MuPDF's stream over a
-/// signature's byte range, read through, not into memory
+/// Verifies detached CMS signature `der` over byte stream `in` (integrity, chain trust, timestamp, revocation).
 pub fn check(allocator: Allocator, fz: *mc.fz_context, der: []const u8, in: *mc.fz_stream, opts: CheckOptions) Error!Check {
     if (comptime !available) return error.Unavailable;
     defer ssl.ERR_clear_error();
-    // Read up to its own length: the rest of the field is padding
     const cms = parseCms(der) orelse return error.NotSignature;
     defer ssl.CMS_ContentInfo_free(cms);
 
@@ -635,12 +506,11 @@ pub fn check(allocator: Allocator, fz: *mc.fz_context, der: []const u8, in: *mc.
             chain = rechecked.chain;
         };
     };
-    // Asked only of chains to a trusted root
-    const revocation: Revocation = if ((trust == .trusted or trust == .expired) and chain != null)
-        try revocationOf(allocator, si, chain.?, at, opts)
+    const rev: Revocation = if ((trust == .trusted or trust == .expired) and chain != null)
+        try revocation.revocationOf(allocator, si, chain.?, at, opts)
     else
         .{};
-    return .{ .intact = intact, .trust = trust, .signer = info, .timestamp = stamp, .revocation = revocation };
+    return .{ .intact = intact, .trust = trust, .signer = info, .timestamp = stamp, .revocation = rev };
 }
 
 fn firstSignerInfo(cms: *ssl.CMS_ContentInfo) ?*ssl.CMS_SignerInfo {
@@ -649,14 +519,12 @@ fn firstSignerInfo(cms: *ssl.CMS_ContentInfo) ?*ssl.CMS_SignerInfo {
     return @ptrCast(@alignCast(ssl.OPENSSL_sk_value(@ptrCast(infos), 0) orelse return null));
 }
 
-/// The bytes of `s`
 fn octets(s: ?*const ssl.ASN1_STRING) []const u8 {
     const data = ssl.ASN1_STRING_get0_data(s) orelse return &.{};
     const n = if (comptime @hasDecl(ssl, "ASN1_STRING_get_length")) ssl.ASN1_STRING_get_length(s) else ssl.ASN1_STRING_length(s);
     return data[0..@intCast(@max(0, n))];
 }
 
-/// The certificate `cms`'s first signer signed with, among `certs`
 fn signerCert(cms: *ssl.CMS_ContentInfo, certs: ?*X509Stack) ?*X509 {
     const si = firstSignerInfo(cms) orelse return null;
     const cs = certs orelse return null;
@@ -667,11 +535,8 @@ fn signerCert(cms: *ssl.CMS_ContentInfo, certs: ?*X509Stack) ?*X509 {
     return null;
 }
 
-/// How far a certificate is trusted, and the chain built to tell; caller frees `chain`
 const TrustCheck = struct { trust: Trust, chain: ?*X509Stack };
 
-/// Whether `leaf` leads to a trusted root, through `certs`, and is in its time at `at`,
-/// seconds since 1970, else now, together with the chain built; caller frees `chain`
 fn trustOf(leaf: *X509, certs: ?*X509Stack, at: ?i64) Error!TrustCheck {
     const ctx = ssl.X509_STORE_CTX_new() orelse return error.OutOfMemory;
     defer ssl.X509_STORE_CTX_free(ctx);
@@ -691,8 +556,6 @@ fn trustOf(leaf: *X509, certs: ?*X509Stack, at: ?i64) Error!TrustCheck {
     return .{ .trust = trust, .chain = ssl.X509_STORE_CTX_get1_chain(ctx) };
 }
 
-/// Trust the EU Trusted Lists' authorities of each country `chain` names, fetched
-/// once a process; whether any has a list
 fn trustListed(allocator: Allocator, fz: *mc.fz_context, online: Online, chain: *X509Stack) Error!bool {
     var any = false;
     for (0..stack.num(chain)) |i| {
@@ -709,543 +572,10 @@ fn trustListed(allocator: Allocator, fz: *mc.fz_context, online: Online, chain: 
     return any;
 }
 
-/// Trust the authorities in `pem`, for `trusted_lists.load`
 fn addToTrustStore(pem: []const u8) Error!void {
     try addCerts(try trustStore(), pem);
 }
 
-// ---- Revocation: OCSP (RFC 6960) and CRLs, kept in the signature as Acrobat does ----
-
-/// adbe-revocationInfoArchival, Adobe's signed attribute; caller frees
-fn archivalObject() ?*ssl.ASN1_OBJECT {
-    return ssl.OBJ_txt2obj("1.2.840.113583.1.1.8", 1);
-}
-
-/// An issuer's word on a certificate
-const Said = struct {
-    /// When it was revoked; null if it wasn't
-    revoked_at: ?i64,
-};
-
-/// Asking an issuer online
-const Asked = union(enum) {
-    /// The certificate names nowhere to ask
-    nowhere,
-    /// Nothing usable came back
-    failed,
-    /// Its answer, DER-encoded
-    said: struct { said: Said, der: []u8, kind: enum { ocsp, crl } },
-};
-
-/// The issuers' answers on a signature's certificates, DER-encoded, borrowed: for
-/// `archiveDer`
-const Archive = struct {
-    ocsps: std.ArrayList([]const u8) = .empty,
-    crls: std.ArrayList([]const u8) = .empty,
-
-    fn deinit(self: *Archive, allocator: Allocator) void {
-        self.ocsps.deinit(allocator);
-        self.crls.deinit(allocator);
-    }
-};
-
-/// The revocation status of `cert`'s chain, asked online, as an archive to keep; null if
-/// no issuer answers. Adds the issuers found to `cert`'s chain.
-fn keepRevocation(allocator: Allocator, online: Online, cert: *Certificate) SignerError!struct { archive: ?[]u8, failed: bool } {
-    const chain = try chainOf(cert.leaf, cert.chain);
-    defer stack.freeX509s(chain);
-    try carryIssuers(cert, chain);
-    var owned: std.ArrayList([]u8) = .empty;
-    defer {
-        for (owned.items) |d| allocator.free(d);
-        owned.deinit(allocator);
-    }
-    var answers: Archive = .{};
-    defer answers.deinit(allocator);
-    var failed = false;
-    const pairs = try chainPairs(allocator, chain);
-    defer allocator.free(pairs);
-    const asked = try allocator.alloc(Error!Asked, pairs.len);
-    defer allocator.free(asked);
-    askAll(allocator, online, pairs, asked);
-    var revoked = false;
-    var oom = false;
-    for (asked) |a| switch (a catch {
-        oom = true;
-        continue;
-    }) {
-        .nowhere => {},
-        .failed => failed = true,
-        .said => |got| {
-            owned.append(allocator, got.der) catch {
-                allocator.free(got.der);
-                oom = true;
-                continue;
-            };
-            if (got.said.revoked_at != null) revoked = true;
-            (if (got.kind == .ocsp) &answers.ocsps else &answers.crls).append(allocator, got.der) catch {
-                oom = true;
-                continue;
-            };
-        },
-    };
-    if (oom) return error.OutOfMemory;
-    if (revoked) return error.Revoked;
-    if (answers.ocsps.items.len == 0 and answers.crls.items.len == 0) return .{ .archive = null, .failed = failed };
-    return .{ .archive = try archiveDer(allocator, answers), .failed = failed };
-}
-
-/// Push each certificate of `chain` but the first onto `cert`'s chain, unless there
-fn carryIssuers(cert: *Certificate, chain: *X509Stack) Error!void {
-    const n = stack.num(chain);
-    if (n < 2) return;
-    const own = cert.chain orelse try stack.new();
-    cert.chain = own;
-    outer: for (1..n) |i| {
-        const x = stack.x509(chain, i);
-        for (0..stack.num(own)) |j| if (ssl.X509_cmp(stack.x509(own, j), x) == 0) continue :outer;
-        _ = ssl.X509_up_ref(x);
-        try stack.push(own, x);
-    }
-}
-
-/// `leaf` and its issuers as far as they're found, trusted or not; free with
-/// `stack.freeX509s`
-fn chainOf(leaf: *X509, untrusted: ?*X509Stack) Error!*X509Stack {
-    const ctx = ssl.X509_STORE_CTX_new() orelse return error.OutOfMemory;
-    defer ssl.X509_STORE_CTX_free(ctx);
-    if (ssl.X509_STORE_CTX_init(ctx, try trustStore(), leaf, untrusted) != 1) return error.OutOfMemory;
-    _ = ssl.X509_verify_cert(ctx);
-    ssl.ERR_clear_error();
-    return ssl.X509_STORE_CTX_get1_chain(ctx) orelse error.OutOfMemory;
-}
-
-const Pair = struct { cert: *X509, issuer: *X509 };
-
-/// Each certificate of `chain` with its issuer, roots left out; caller frees
-fn chainPairs(allocator: Allocator, chain: *X509Stack) error{OutOfMemory}![]Pair {
-    const n = stack.num(chain);
-    var pairs: std.ArrayList(Pair) = .empty;
-    errdefer pairs.deinit(allocator);
-    for (0..n -| 1) |i| {
-        const c = stack.x509(chain, i);
-        if (ssl.X509_check_issued(c, c) == ssl.X509_V_OK) continue;
-        try pairs.append(allocator, .{ .cert = c, .issuer = stack.x509(chain, i + 1) });
-    }
-    return pairs.toOwnedSlice(allocator);
-}
-
-/// Each of `pairs`' issuers asked at once, into `out`, as long; whatever it says, free
-/// each answer's DER
-fn askAll(allocator: Allocator, online: Online, pairs: []const Pair, out: []Error!Asked) void {
-    const Ask = struct {
-        fn into(a: Allocator, o: Online, pair: Pair, result: *Error!Asked) void {
-            result.* = askIssuer(a, o, pair.cert, pair.issuer);
-        }
-    };
-    @memset(out, .failed);
-    var group: std.Io.Group = .init;
-    for (pairs, out) |pair, *result| group.async(online.io, Ask.into, .{ allocator, online, pair, result });
-    // Canceled, those not asked yet stay failed
-    group.await(online.io) catch group.cancel(online.io);
-}
-
-/// Whether `chain` was revoked by `at`, else now: as `si` keeps, the DSS, else online
-fn revocationOf(allocator: Allocator, si: *ssl.CMS_SignerInfo, chain: *X509Stack, at: ?i64, opts: CheckOptions) Error!Revocation {
-    var kept: Stored = .{};
-    defer kept.deinit(allocator);
-    try archived(allocator, si, &kept);
-
-    const pairs = try chainPairs(allocator, chain);
-    defer allocator.free(pairs);
-    if (pairs.len == 0) return .{};
-    var result: Revocation = .{ .status = .good, .stored = true };
-    const said = try allocator.alloc(?Said, pairs.len);
-    defer allocator.free(said);
-    // Those said nothing of, and where they are in `pairs`
-    var missing: std.ArrayList(usize) = .empty;
-    defer missing.deinit(allocator);
-    var unsure: std.ArrayList(Pair) = .empty;
-    defer unsure.deinit(allocator);
-    for (pairs, said, 0..) |pair, *s, i| {
-        s.* = kept.about(pair.cert, pair.issuer) orelse if (opts.stored) |st| st.about(pair.cert, pair.issuer) else null;
-        if (s.* != null) continue;
-        try missing.append(allocator, i);
-        try unsure.append(allocator, pair);
-    }
-    if (missing.items.len > 0) result.stored = false;
-    if (opts.online) |online| if (missing.items.len > 0) {
-        const asked = try allocator.alloc(Error!Asked, unsure.items.len);
-        defer allocator.free(asked);
-        askAll(allocator, online, unsure.items, asked);
-        var failure: ?Error = null;
-        for (missing.items, asked) |i, a| switch (a catch |e| {
-            failure = e;
-            continue;
-        }) {
-            .nowhere, .failed => {},
-            .said => |got| {
-                allocator.free(got.der);
-                said[i] = got.said;
-            },
-        };
-        if (failure) |e| return e;
-    };
-    for (said) |maybe| {
-        const s = maybe orelse {
-            if (result.status == .good) result.status = if (opts.online != null) .unknown else .unchecked;
-            continue;
-        };
-        const when = s.revoked_at orelse continue;
-        // Revoked after the timestamp: signed before
-        if (at != null and when > at.?) {
-            if (result.status == .good) result.revoked_at = if (result.revoked_at) |r| @min(r, when) else when;
-            continue;
-        }
-        result.status = .revoked;
-        result.revoked_at = when;
-        break;
-    }
-    if (result.status != .good and result.status != .revoked) result.stored = false;
-    return result;
-}
-
-/// Issuers' answers fetched this process, kept a while: a document checked again, as
-/// after saving it, or certificates sharing a CRL, don't ask again
-const answer_cache = struct {
-    const max_age_s = 30 * std.time.s_per_min;
-    var lock: std.Io.Mutex = .init;
-    /// The oldest written over when full
-    var entries: [32]?Entry = @splat(null);
-
-    const Entry = struct { key: Digest, der: []u8, at: i64 };
-    const Digest = [std.crypto.hash.sha2.Sha256.digest_length]u8;
-
-    /// What's asked of `url`, about `c` unless null, as a CRL is the same for all
-    fn key(url: []const u8, c: ?*X509) Digest {
-        var h: std.crypto.hash.sha2.Sha256 = .init(.{});
-        h.update(url);
-        if (c) |x| {
-            var md: [ssl.EVP_MAX_MD_SIZE]u8 = undefined;
-            var len: c_uint = 0;
-            if (ssl.X509_digest(x, ssl.EVP_sha256(), &md, &len) == 1) h.update(md[0..len]);
-        }
-        return h.finalResult();
-    }
-
-    fn now(io: std.Io) i64 {
-        return std.Io.Timestamp.now(io, .real).toSeconds();
-    }
-
-    /// A copy of what was kept under `k`, if fresh
-    fn get(allocator: Allocator, io: std.Io, k: Digest) error{OutOfMemory}!?[]u8 {
-        lock.lockUncancelable(io);
-        defer lock.unlock(io);
-        for (entries) |e| if (e) |entry| if (std.mem.eql(u8, &entry.key, &k) and now(io) - entry.at < max_age_s) {
-            return try allocator.dupe(u8, entry.der);
-        };
-        return null;
-    }
-
-    fn clear(io: std.Io) void {
-        lock.lockUncancelable(io);
-        defer lock.unlock(io);
-        for (&entries) |*e| if (e.*) |entry| {
-            std.heap.c_allocator.free(entry.der);
-            e.* = null;
-        };
-    }
-
-    /// Keep a copy of `der` under `k`; skipped without memory
-    fn put(io: std.Io, k: Digest, der: []const u8) void {
-        const copy = std.heap.c_allocator.dupe(u8, der) catch return;
-        lock.lockUncancelable(io);
-        defer lock.unlock(io);
-        var slot: usize = 0;
-        for (entries, 0..) |e, i| {
-            const entry = e orelse {
-                slot = i;
-                break;
-            };
-            if (std.mem.eql(u8, &entry.key, &k)) {
-                slot = i;
-                break;
-            }
-            if (entry.at < entries[slot].?.at) slot = i;
-        }
-        if (entries[slot]) |old| std.heap.c_allocator.free(old.der);
-        entries[slot] = .{ .key = k, .der = copy, .at = now(io) };
-    }
-};
-
-/// Ask `c`'s issuer whether it was revoked: OCSP first, else its CRL
-fn askIssuer(allocator: Allocator, online: Online, c: *X509, issuer: *X509) Error!Asked {
-    var buf: [1024]u8 = undefined;
-    var tried = false;
-    if (ocspUrl(c, &buf)) |url| {
-        tried = true;
-        if (try askOcsp(allocator, online, url, c, issuer)) |a| return a;
-    }
-    if (crlUrl(c, &buf)) |url| {
-        tried = true;
-        const k = answer_cache.key(url, null);
-        const cached = try answer_cache.get(allocator, online.io, k);
-        const der = cached orelse try online.ask(allocator, url, null) orelse return .failed;
-        if (parseCrl(der)) |crl| {
-            defer ssl.X509_CRL_free(crl);
-            if (crlSays(crl, c, issuer)) |s| {
-                if (cached == null) answer_cache.put(online.io, k, der);
-                return .{ .said = .{ .said = s, .der = der, .kind = .crl } };
-            }
-        }
-        allocator.free(der);
-    }
-    return if (tried) .failed else .nowhere;
-}
-
-fn askOcsp(allocator: Allocator, online: Online, url: []const u8, c: *X509, issuer: *X509) Error!?Asked {
-    const k = answer_cache.key(url, c);
-    const cached = try answer_cache.get(allocator, online.io, k);
-    const der = cached orelse try fetchOcsp(allocator, online, url, c, issuer) orelse return null;
-    if (ocspBasic(der)) |basic| {
-        defer ssl.OCSP_BASICRESP_free(basic);
-        if (ocspSays(basic, c, issuer)) |s| {
-            if (cached == null) answer_cache.put(online.io, k, der);
-            return .{ .said = .{ .said = s, .der = der, .kind = .ocsp } };
-        }
-    }
-    allocator.free(der);
-    return null;
-}
-
-/// Ask the OCSP responder at `url` of `c`, issued by `issuer`: its response, owned
-fn fetchOcsp(allocator: Allocator, online: Online, url: []const u8, c: *X509, issuer: *X509) Error!?[]u8 {
-    const req = ssl.OCSP_REQUEST_new() orelse return error.OutOfMemory;
-    defer ssl.OCSP_REQUEST_free(req);
-    const id = ssl.OCSP_cert_to_id(null, c, issuer) orelse return error.OutOfMemory;
-    if (ssl.OCSP_request_add0_id(req, id) == null) {
-        ssl.OCSP_CERTID_free(id);
-        return error.OutOfMemory;
-    }
-    var out: [*c]u8 = null;
-    const len = ssl.i2d_OCSP_REQUEST(req, &out);
-    const body = ownDer(allocator, out, len, error.OutOfMemory) catch return error.OutOfMemory;
-    defer allocator.free(body);
-    return online.ask(allocator, url, .{ .body = body, .content_type = "application/ocsp-request" });
-}
-
-/// The answer in OCSP response `der`, if it's a successful one; free with
-/// OCSP_BASICRESP_free
-fn ocspBasic(der: []const u8) ?*OcspResponse {
-    var p: [*c]const u8 = der.ptr;
-    const resp = ssl.d2i_OCSP_RESPONSE(null, &p, std.math.cast(c_long, der.len) orelse return null) orelse return null;
-    defer ssl.OCSP_RESPONSE_free(resp);
-    if (ssl.OCSP_response_status(resp) != ssl.OCSP_RESPONSE_STATUS_SUCCESSFUL) return null;
-    return ssl.OCSP_response_get1_basic(resp);
-}
-
-/// What OCSP answer `basic` says of `c`, of any age, if signed by `issuer` or a responder
-/// it authorized
-fn ocspSays(basic: *OcspResponse, c: *X509, issuer: *X509) ?Said {
-    for ([_]?*const ssl.EVP_MD{ ssl.EVP_sha1(), ssl.EVP_sha256() }) |md| {
-        const id = ssl.OCSP_cert_to_id(md, c, issuer) orelse return null;
-        defer ssl.OCSP_CERTID_free(id);
-        var status: c_int = 0;
-        var reason: c_int = 0;
-        var revoked: ?*ssl.ASN1_GENERALIZEDTIME = null;
-        if (ssl.OCSP_resp_find_status(basic, id, &status, &reason, &revoked, null, null) != 1) continue;
-        if (!ocspSignedFor(basic, issuer)) return null;
-        return switch (status) {
-            ssl.V_OCSP_CERTSTATUS_GOOD => .{ .revoked_at = null },
-            ssl.V_OCSP_CERTSTATUS_REVOKED => .{ .revoked_at = epochSeconds(revoked) },
-            else => null,
-        };
-    }
-    return null;
-}
-
-/// Whether `basic` was signed by `issuer`, or by a responder it issued for OCSP
-fn ocspSignedFor(basic: *ssl.OCSP_BASICRESP, issuer: *X509) bool {
-    const extra = stack.of(issuer) catch return false;
-    defer ssl.OPENSSL_sk_free(@ptrCast(extra));
-    var found: ?*X509 = null;
-    if (ssl.OCSP_resp_get0_signer(basic, &found, extra) != 1) return false;
-    const responder = found orelse return false;
-    const authorized = ssl.X509_cmp(responder, issuer) == 0 or
-        (ssl.X509_check_issued(issuer, responder) == ssl.X509_V_OK and
-            ssl.X509_verify(responder, ssl.X509_get0_pubkey(issuer)) == 1 and
-            ssl.X509_get_extension_flags(responder) & ssl.EXFLAG_XKUSAGE != 0 and
-            ssl.X509_get_extended_key_usage(responder) & ssl.XKU_OCSP_SIGN != 0);
-    if (!authorized) return false;
-    const only = stack.of(responder) catch return false;
-    defer ssl.OPENSSL_sk_free(@ptrCast(only));
-    defer ssl.ERR_clear_error();
-    return ssl.OCSP_basic_verify(basic, only, null, ssl.OCSP_NOVERIFY | ssl.OCSP_NOINTERN) == 1;
-}
-
-fn parseCrl(der: []const u8) ?*Crl {
-    var p: [*c]const u8 = der.ptr;
-    return ssl.d2i_X509_CRL(null, &p, std.math.cast(c_long, der.len) orelse return null);
-}
-
-/// What `crl` says of `c`, if `issuer` signed it
-fn crlSays(crl: *Crl, c: *X509, issuer: *X509) ?Said {
-    if (ssl.X509_NAME_cmp(ssl.X509_CRL_get_issuer(crl), ssl.X509_get_issuer_name(c)) != 0) return null;
-    if (ssl.X509_CRL_verify(crl, ssl.X509_get0_pubkey(issuer)) != 1) {
-        ssl.ERR_clear_error();
-        return null;
-    }
-    var entry: ?*ssl.X509_REVOKED = null;
-    // 2 is an entry taken off hold
-    if (ssl.X509_CRL_get0_by_cert(crl, &entry, c) == 1) return .{ .revoked_at = epochSeconds(ssl.X509_REVOKED_get0_revocationDate(entry)) };
-    return .{ .revoked_at = null };
-}
-
-/// Where `c`'s issuer answers OCSP, over HTTP, in `buf`
-fn ocspUrl(c: *X509, buf: []u8) ?[]const u8 {
-    const urls = ssl.X509_get1_ocsp(c) orelse return null;
-    defer ssl.X509_email_free(urls);
-    for (0..stack.num(urls)) |i| {
-        const url: [*:0]const u8 = @ptrCast(ssl.OPENSSL_sk_value(@ptrCast(urls), @intCast(i)) orelse continue);
-        if (webUrl(std.mem.span(url), buf)) |u| return u;
-    }
-    return null;
-}
-
-/// Where `c`'s issuer publishes its CRL, over HTTP, in `buf`
-fn crlUrl(c: *X509, buf: []u8) ?[]const u8 {
-    const points: *ssl.struct_stack_st_DIST_POINT = @ptrCast(ssl.X509_get_ext_d2i(c, ssl.NID_crl_distribution_points, null, null) orelse return null);
-    defer ssl.CRL_DIST_POINTS_free(points);
-    for (0..stack.num(points)) |i| {
-        const dp: *ssl.DIST_POINT = @ptrCast(@alignCast(ssl.OPENSSL_sk_value(@ptrCast(points), @intCast(i)) orelse continue));
-        const name = dp.distpoint orelse continue;
-        // A full name, not one relative to the issuer's
-        if (name.*.type != 0) continue;
-        const names = name.*.name.fullname orelse continue;
-        for (0..stack.num(names)) |j| {
-            const gn: *ssl.GENERAL_NAME = @ptrCast(@alignCast(ssl.OPENSSL_sk_value(@ptrCast(names), @intCast(j)) orelse continue));
-            if (gn.type != ssl.GEN_URI) continue;
-            if (webUrl(octets(gn.d.uniformResourceIdentifier), buf)) |u| return u;
-        }
-    }
-    return null;
-}
-
-/// `url` in `buf`, if HTTP or HTTPS and it fits
-fn webUrl(url: []const u8, buf: []u8) ?[]const u8 {
-    if (!std.mem.startsWith(u8, url, "http://") and !std.mem.startsWith(u8, url, "https://")) return null;
-    if (url.len > buf.len) return null;
-    @memcpy(buf[0..url.len], url);
-    return buf[0..url.len];
-}
-
-/// The answers `si` keeps in Adobe's attribute, into `answers`
-fn archived(allocator: Allocator, si: *ssl.CMS_SignerInfo, answers: *Stored) Error!void {
-    const obj = archivalObject() orelse return error.OutOfMemory;
-    defer ssl.ASN1_OBJECT_free(obj);
-    const i = ssl.CMS_signed_get_attr_by_OBJ(si, obj, -1);
-    if (i < 0) return;
-    const value = ssl.X509_ATTRIBUTE_get0_type(ssl.CMS_signed_get_attr(si, i), 0) orelse return;
-    if (ssl.ASN1_TYPE_get(value) != ssl.V_ASN1_SEQUENCE) return;
-    var der = octets(value.*.value.sequence);
-    const archive = der_.next(&der) orelse return;
-    if (archive.tag != der_.sequence) return;
-    var parts = archive.body;
-    while (der_.next(&parts)) |part| {
-        var inside = part.body;
-        const list = der_.next(&inside) orelse continue;
-        if (list.tag != der_.sequence) continue;
-        var items = list.body;
-        while (der_.next(&items)) |item| switch (part.tag) {
-            der_.context(0) => try answers.add(allocator, .crl, item.whole),
-            der_.context(1) => try answers.add(allocator, .ocsp, item.whole),
-            else => {},
-        };
-    }
-}
-
-/// Adobe's RevocationInfoArchival: SEQUENCE { crl [0] SEQUENCE OF CertificateList,
-/// ocsp [1] SEQUENCE OF OCSPResponse }; OpenSSL has no type for it
-fn archiveDer(allocator: Allocator, answers: Archive) Error![]u8 {
-    const lists = [_]struct { u8, []const []const u8 }{ .{ der_.context(0), answers.crls.items }, .{ der_.context(1), answers.ocsps.items } };
-    var size: usize = 0;
-    for (lists) |l| if (l[1].len > 0) {
-        size += der_.size(der_.size(der_.total(l[1])));
-    };
-    var out: std.Io.Writer.Allocating = try .initCapacity(allocator, der_.size(size));
-    errdefer out.deinit();
-    const w = &out.writer;
-    der_.header(w, der_.sequence, size) catch return error.OutOfMemory;
-    for (lists) |l| if (l[1].len > 0) {
-        const inner = der_.total(l[1]);
-        der_.header(w, l[0], der_.size(inner)) catch return error.OutOfMemory;
-        der_.header(w, der_.sequence, inner) catch return error.OutOfMemory;
-        for (l[1]) |item| w.writeAll(item) catch return error.OutOfMemory;
-    };
-    return out.toOwnedSlice() catch error.OutOfMemory;
-}
-
-/// Just enough DER for Adobe's archive: definite lengths, one-byte tags
-const der_ = struct {
-    const sequence = 0x30;
-    const set = 0x31;
-
-    fn context(n: u8) u8 {
-        return 0xa0 | n;
-    }
-
-    const Tlv = struct { tag: u8, body: []const u8, whole: []const u8 };
-
-    /// The element `bytes` starts with, then moved past it; null if none whole
-    fn next(bytes: *[]const u8) ?Tlv {
-        const b = bytes.*;
-        if (b.len < 2) return null;
-        var len: usize = b[1];
-        var head: usize = 2;
-        if (len & 0x80 != 0) {
-            const n = len & 0x7f;
-            if (n == 0 or n > 4 or b.len < 2 + n) return null;
-            len = 0;
-            for (b[2 .. 2 + n]) |x| len = len << 8 | x;
-            head += n;
-        }
-        if (b.len - head < len) return null;
-        bytes.* = b[head + len ..];
-        return .{ .tag = b[0], .body = b[head .. head + len], .whole = b[0 .. head + len] };
-    }
-
-    /// An element's size with `len` bytes inside
-    fn size(len: usize) usize {
-        var n: usize = 0;
-        var rest = len;
-        while (rest > 0) : (rest >>= 8) n += 1;
-        return 1 + 1 + (if (len < 0x80) 0 else n) + len;
-    }
-
-    fn total(items: []const []const u8) usize {
-        var n: usize = 0;
-        for (items) |i| n += i.len;
-        return n;
-    }
-
-    fn header(w: *std.Io.Writer, tag: u8, len: usize) std.Io.Writer.Error!void {
-        try w.writeByte(tag);
-        if (len < 0x80) return w.writeByte(@intCast(len));
-        var n: u3 = 0;
-        var rest = len;
-        while (rest > 0) : (rest >>= 8) n += 1;
-        try w.writeByte(0x80 | @as(u8, n));
-        var i = n;
-        while (i > 0) {
-            i -= 1;
-            try w.writeByte(@truncate(len >> (@as(u6, i) * 8)));
-        }
-    }
-};
-
-// ---- Timestamps (RFC 3161), over a signature's value: PAdES B-T ----
-
-/// Have `stamp`'s server timestamp the first signature of `cms`, made but not yet encoded
 fn addTimestamp(cms: *ssl.CMS_ContentInfo, stamp: Stamp) StampError!void {
     const si = firstSignerInfo(cms) orelse return error.TimestampFailed;
     var imprint: [32]u8 = undefined;
@@ -1263,7 +593,6 @@ fn addTimestamp(cms: *ssl.CMS_ContentInfo, stamp: Stamp) StampError!void {
         return error.TimestampFailed;
 }
 
-/// A request for a token over SHA-256 `imprint`, with the server's certificate, DER-encoded
 fn timestampRequest(allocator: Allocator, imprint: *const [32]u8, nonce: u64) StampError![]u8 {
     const req = ssl.TS_REQ_new() orelse return error.OutOfMemory;
     defer ssl.TS_REQ_free(req);
@@ -1286,13 +615,10 @@ fn timestampRequest(allocator: Allocator, imprint: *const [32]u8, nonce: u64) St
     return ownDer(allocator, out, len, error.TimestampFailed);
 }
 
-/// The token of `response`, DER-encoded, if granted over `imprint` with `nonce`; whether
-/// its server is trusted is for checking to say
 fn tokenOf(allocator: Allocator, response: []const u8, imprint: *const [32]u8, nonce: u64) StampError![]u8 {
     var p: [*c]const u8 = response.ptr;
     const resp = ssl.d2i_TS_RESP(null, &p, std.math.cast(c_long, response.len) orelse return error.TimestampFailed) orelse return error.TimestampFailed;
     defer ssl.TS_RESP_free(resp);
-    // Granted, or granted with changes
     const status = ssl.ASN1_INTEGER_get(ssl.TS_STATUS_INFO_get0_status(ssl.TS_RESP_get_status_info(resp)));
     if (status != 0 and status != 1) return error.TimestampFailed;
     const tst = ssl.TS_RESP_get_tst_info(resp) orelse return error.TimestampFailed;
@@ -1304,15 +630,12 @@ fn tokenOf(allocator: Allocator, response: []const u8, imprint: *const [32]u8, n
     return ownDer(allocator, out, len, error.TimestampFailed);
 }
 
-/// A copy of the `len` bytes OpenSSL encoded at `out`, which it frees; `fail` if it
-/// encoded none
 fn ownDer(allocator: Allocator, out: [*c]u8, len: c_int, comptime fail: anytype) (error{OutOfMemory} || @TypeOf(fail))![]u8 {
     if (len <= 0) return fail;
     defer ssl.CRYPTO_free(out, null, 0);
     return allocator.dupe(u8, out[0..@intCast(len)]);
 }
 
-/// The timestamp of signature `si`; null if it has none, or one that can't be read
 fn timestampOf(allocator: Allocator, si: *ssl.CMS_SignerInfo) Error!?Timestamp {
     const i = ssl.CMS_unsigned_get_attr_by_NID(si, ssl.NID_id_smime_aa_timeStampToken, -1);
     if (i < 0) return null;
@@ -1331,7 +654,6 @@ fn timestampOf(allocator: Allocator, si: *ssl.CMS_SignerInfo) Error!?Timestamp {
     };
 }
 
-/// The common name of the certificate that signed `token`, else empty
 fn serverName(allocator: Allocator, token: *ssl.PKCS7) Error![:0]u8 {
     const signers = ssl.PKCS7_get0_signers(token, null, 0);
     defer if (signers) |s| ssl.OPENSSL_sk_free(@ptrCast(s));
@@ -1342,7 +664,6 @@ fn serverName(allocator: Allocator, token: *ssl.PKCS7) Error![:0]u8 {
     return allocator.dupeSentinel(u8, "", 0);
 }
 
-/// Whether `token` is intact over the value of signature `si` and signed by a trusted server
 fn tokenHolds(token: *ssl.PKCS7, tst: *ssl.TS_TST_INFO, si: *ssl.CMS_SignerInfo) Error!bool {
     var obj: ?*const ssl.ASN1_OBJECT = null;
     ssl.X509_ALGOR_get0(&obj, null, null, ssl.TS_MSG_IMPRINT_get_algo(ssl.TS_TST_INFO_get_msg_imprint(tst)));
@@ -1355,9 +676,7 @@ fn tokenHolds(token: *ssl.PKCS7, tst: *ssl.TS_TST_INFO, si: *ssl.CMS_SignerInfo)
     const store = try trustStore();
     const ctx = ssl.TS_VERIFY_CTX_new() orelse return error.OutOfMemory;
     defer ssl.TS_VERIFY_CTX_free(ctx);
-    // The context frees both
     const imprint: [*]u8 = @ptrCast(ssl.CRYPTO_memdup(&digest, len, null, 0) orelse return error.OutOfMemory);
-    // The setters take a long, 32 bits on Windows
     const imprint_len: c_long = @intCast(len);
     _ = ssl.X509_STORE_up_ref(store);
     if (comptime @hasDecl(ssl, "TS_VERIFY_CTX_set0_store")) {
@@ -1371,20 +690,14 @@ fn tokenHolds(token: *ssl.PKCS7, tst: *ssl.TS_TST_INFO, si: *ssl.CMS_SignerInfo)
     return ssl.TS_RESP_verify_token(ctx, token) == 1;
 }
 
-// Made once a process, the first to publish one keeping it: a thread that raced it frees
-// its own
 var trust_store: std.atomic.Value(?*ssl.X509_STORE) = .init(null);
 var stream_method: std.atomic.Value(?*ssl.BIO_METHOD) = .init(null);
 
-/// What signatures are trusted by: the system's roots, for any purpose, as OpenSSL finds
-/// them, and the EU Trusted Lists' authorities fetched, which are mostly not roots. Kept
-/// for the process's life.
+/// Process-lifetime trust store holding system roots and fetched EU Trusted List intermediates.
 fn trustStore() Error!*ssl.X509_STORE {
     if (trust_store.load(.acquire)) |s| return s;
     const s = ssl.X509_STORE_new() orelse return error.OutOfMemory;
-    // Without system roots nothing is trusted, which checking then says
     _ = ssl.X509_STORE_set_default_paths(s);
-    // A chain may end at a listed authority
     _ = ssl.X509_STORE_set_flags(s, ssl.X509_V_FLAG_PARTIAL_CHAIN);
     if (trust_store.cmpxchgStrong(null, s, .acq_rel, .acquire)) |other| {
         ssl.X509_STORE_free(s);
@@ -1393,7 +706,6 @@ fn trustStore() Error!*ssl.X509_STORE {
     return s;
 }
 
-/// Trust each certificate of `pem`
 fn addCerts(store: *ssl.X509_STORE, pem: []const u8) Error!void {
     const bio = ssl.BIO_new_mem_buf(pem.ptr, std.math.cast(c_int, pem.len) orelse return error.OutOfMemory) orelse return error.OutOfMemory;
     defer _ = ssl.BIO_free(bio);
@@ -1407,20 +719,12 @@ fn addCerts(store: *ssl.X509_STORE, pem: []const u8) Error!void {
             return error.OutOfMemory;
         }
     }
-    // Reading stops at the end with an error queued
     ssl.ERR_clear_error();
 }
 
-/// Trust `x` as a root, beside the system's
-pub fn trustForTesting(x: *X509) Error!void {
-    if (ssl.X509_STORE_add_cert(try trustStore(), x) != 1) return error.OutOfMemory;
-}
-
-/// An OpenSSL source reading a MuPDF stream
 const StreamBio = struct {
     fz: *mc.fz_context,
     in: *mc.fz_stream,
-    /// MuPDF couldn't read all of it
     failed: bool = false,
 
     fn open(self: *StreamBio) Error!*ssl.BIO {
@@ -1452,7 +756,6 @@ const StreamBio = struct {
     }
 };
 
-/// A detached CMS signature being made over data written to it in parts
 const Cms = struct {
     cms: *ssl.CMS_ContentInfo,
     si: *ssl.CMS_SignerInfo,
@@ -1460,21 +763,17 @@ const Cms = struct {
     hash: *ssl.EVP_MD_CTX,
     cert: Certificate,
 
-    // Signing time left out: PAdES keeps it in /M
+    // PAdES places signing time in PDF /M rather than a CMS signingTime attribute.
     const flags = ssl.CMS_DETACHED | ssl.CMS_BINARY | ssl.CMS_PARTIAL | ssl.CMS_NOSMIMECAP | ssl.CMS_CADES;
 
-    /// Signed by `cert`, keeping `revocation`, an archive `archiveDer` made, if given.
-    /// OpenSSL builds it around the public key; `finish` signs, as a card's key can't be
-    /// OpenSSL's.
-    fn begin(cert: Certificate, revocation: ?[]const u8) Error!Cms {
+    fn begin(cert: Certificate, rev: ?[]const u8) Error!Cms {
         errdefer ssl.ERR_clear_error();
         const public = ssl.X509_get0_pubkey(cert.leaf) orelse return error.SigningFailed;
-        // The key's default digest: SHA-256 for RSA and EC keys
         const cms = ssl.CMS_sign(cert.leaf, public, cert.chain, null, flags) orelse return error.SigningFailed;
         errdefer ssl.CMS_ContentInfo_free(cms);
         const si = firstSignerInfo(cms) orelse return error.SigningFailed;
-        if (revocation) |r| {
-            const obj = archivalObject() orelse return error.OutOfMemory;
+        if (rev) |r| {
+            const obj = revocation.archivalObject() orelse return error.OutOfMemory;
             defer ssl.ASN1_OBJECT_free(obj);
             if (ssl.CMS_signed_add1_attr_by_OBJ(si, obj, ssl.V_ASN1_SEQUENCE, r.ptr, @intCast(r.len)) != 1) return error.SigningFailed;
         }
@@ -1494,11 +793,8 @@ const Cms = struct {
         if (ssl.EVP_DigestUpdate(self.hash, bytes.ptr, bytes.len) != 1) return error.SigningFailed;
     }
 
-    /// `.dry` measures: a placeholder as long as the signature could be, the card not asked
     const Mode = enum { sign, dry };
 
-    /// The signature, DER-encoded, timestamped by `stamp`'s server if given, which says
-    /// whether that failed; frees the rest
     fn finish(self: *Cms, allocator: Allocator, stamp: ?*Stamp, mode: Mode) Error![]u8 {
         defer self.abandon();
         errdefer ssl.ERR_clear_error();
@@ -1522,7 +818,6 @@ const Cms = struct {
         else
             ssl.ASN1_STRING_set(ssl.CMS_SignerInfo_get0_signature(self.si), value.ptr, @intCast(value.len));
         if (set_ok != 1) return error.OutOfMemory;
-        // Signed without it if the server fails, which the signer then says
         if (stamp) |st| addTimestamp(self.cms, st.*) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             error.TimestampFailed => st.failed = true,
@@ -1538,8 +833,8 @@ const Cms = struct {
     }
 };
 
-/// What a signer signs: its signed attributes as a DER SET OF, sorted as DER sorts them
 fn signedAttributes(allocator: Allocator, si: *ssl.CMS_SignerInfo) Error![]u8 {
+    const der = revocation.der;
     var parts: std.ArrayList([]u8) = .empty;
     defer {
         for (parts.items) |p| allocator.free(p);
@@ -1556,15 +851,14 @@ fn signedAttributes(allocator: Allocator, si: *ssl.CMS_SignerInfo) Error![]u8 {
             return std.mem.order(u8, a, b) == .lt;
         }
     }.lessThan);
-    const inner = der_.total(parts.items);
-    var out: std.Io.Writer.Allocating = try .initCapacity(allocator, der_.size(inner));
+    const inner = der.total(parts.items);
+    var out: std.Io.Writer.Allocating = try .initCapacity(allocator, der.size(inner));
     errdefer out.deinit();
-    der_.header(&out.writer, der_.set, inner) catch return error.OutOfMemory;
+    der.header(&out.writer, der.set, inner) catch return error.OutOfMemory;
     for (parts.items) |p| out.writer.writeAll(p) catch return error.OutOfMemory;
     return out.toOwnedSlice() catch error.OutOfMemory;
 }
 
-/// `cert`'s signature of `tbs`, hashed with `md`: PKCS#1 v1.5 for RSA, DER for ECDSA
 fn signWith(allocator: Allocator, cert: Certificate, md: *const ssl.EVP_MD, tbs: []const u8) Error![]u8 {
     switch (cert.key) {
         .file => |key| {
@@ -1599,7 +893,6 @@ fn signWith(allocator: Allocator, cert: Certificate, md: *const ssl.EVP_MD, tbs:
     }
 }
 
-/// PKCS#1's DigestInfo for `digest`, made with `md`, which RSA signs
 fn digestInfo(allocator: Allocator, md: *const ssl.EVP_MD, digest: []const u8) Error![]u8 {
     const sig = ssl.X509_SIG_new() orelse return error.OutOfMemory;
     defer ssl.X509_SIG_free(sig);
@@ -1613,7 +906,6 @@ fn digestInfo(allocator: Allocator, md: *const ssl.EVP_MD, digest: []const u8) E
     return ownDer(allocator, out, n, error.SigningFailed);
 }
 
-/// A card's ECDSA signature, r then s, as DER's ECDSA-Sig-Value
 fn ecdsaDer(allocator: Allocator, raw: []const u8) Error![]u8 {
     if (raw.len == 0 or raw.len % 2 != 0) return error.SigningFailed;
     const half = raw.len / 2;
@@ -1634,14 +926,12 @@ fn ecdsaDer(allocator: Allocator, raw: []const u8) Error![]u8 {
     return ownDer(allocator, out, n, error.SigningFailed);
 }
 
-/// A signer's timestamp server, and whether it failed the last signature
 const Stamp = struct {
     url: [:0]const u8,
     online: Online,
     failed: bool = false,
 };
 
-/// MuPDF's pdf_pkcs7_signer: MuPDF keeps and drops it, and asks it to sign when saving
 const Signer = struct {
     base: mc.pdf_pkcs7_signer = .{
         .keep = keep,
@@ -1653,9 +943,7 @@ const Signer = struct {
     refs: std.atomic.Value(u32) = .init(1),
     cert: Certificate,
     max_size: usize,
-    /// The issuers' word on the certificates, kept in each signature
     revocation: ?[]u8 = null,
-    /// An issuer that had a word couldn't be reached
     revocation_failed: bool = false,
 
     fn from(base: [*c]mc.pdf_pkcs7_signer) *Signer {
@@ -1681,14 +969,14 @@ const Signer = struct {
         return from(base).max_size;
     }
 
-    /// A placeholder of zeros, which MuPDF pads to the room kept, for `signLater`
+    /// Writes a zero placeholder so MuPDF reserves `max_size` bytes for `signLater`.
     fn createDigest(_: ?*mc.fz_context, _: [*c]mc.pdf_pkcs7_signer, _: ?*mc.fz_stream, digest: [*c]u8, digest_len: usize) callconv(.c) c_int {
         if (digest == null or digest_len == 0) return 0;
         digest[0] = 0;
         return 1;
     }
 
-    /// The holder's name parts, for the signature's appearance; MuPDF frees each with fz_free
+    /// Allocates fields with `fz_malloc_no_throw`; MuPDF frees each with `fz_free`.
     fn signingName(fz: ?*mc.fz_context, base: [*c]mc.pdf_pkcs7_signer) callconv(.c) [*c]mc.pdf_pkcs7_distinguished_name {
         const ctx = fz.?;
         const raw = mc.fz_malloc_no_throw(ctx, @sizeOf(mc.pdf_pkcs7_distinguished_name)) orelse return null;
@@ -1705,15 +993,12 @@ const Signer = struct {
     }
 };
 
-/// The first entry `nid` of `name` as UTF-8, or null if it has none
 fn nameEntry(allocator: Allocator, name: ?*const ssl.X509_NAME, nid: c_int) Error!?[:0]u8 {
     const utf8 = entryUtf8(name, nid) orelse return null;
     defer ssl.CRYPTO_free(utf8.ptr, null, 0);
     return try allocator.dupeSentinel(u8, utf8, 0);
 }
 
-/// The given name and surnames where the certificate has them apart, as national ones do,
-/// else common name `cn` without a trailing " - ID", which FNMT's end with
 fn displayName(allocator: Allocator, subject: ?*const ssl.X509_NAME, cn: []const u8) Error![:0]u8 {
     const given = try nameEntry(allocator, subject, ssl.NID_givenName);
     defer if (given) |g| allocator.free(g);
@@ -1725,7 +1010,6 @@ fn displayName(allocator: Allocator, subject: ?*const ssl.X509_NAME, cn: []const
     return allocator.dupeSentinel(u8, withoutIdSuffix(cn), 0);
 }
 
-/// `cn` without a trailing " - " and an ID: letters and digits, some digits
 fn withoutIdSuffix(cn: []const u8) []const u8 {
     const sep = std.mem.findLast(u8, cn, " - ") orelse return cn;
     const id = cn[sep + 3 ..];
@@ -1738,7 +1022,6 @@ fn withoutIdSuffix(cn: []const u8) []const u8 {
     return if (digits) cn[0..sep] else cn;
 }
 
-/// As `nameEntry`, allocated by MuPDF, or null if out of memory
 fn fzNameEntry(fz: *mc.fz_context, name: ?*const ssl.X509_NAME, nid: c_int) [*c]u8 {
     const utf8 = entryUtf8(name, nid) orelse return null;
     defer ssl.CRYPTO_free(utf8.ptr, null, 0);
@@ -1749,7 +1032,6 @@ fn fzNameEntry(fz: *mc.fz_context, name: ?*const ssl.X509_NAME, nid: c_int) [*c]
     return out;
 }
 
-/// Entry `nid` of `name` in OpenSSL's memory, for CRYPTO_free
 fn entryUtf8(name: ?*const ssl.X509_NAME, nid: c_int) ?[]u8 {
     const i = ssl.X509_NAME_get_index_by_NID(name, nid, -1);
     if (i < 0) return null;
@@ -1760,7 +1042,6 @@ fn entryUtf8(name: ?*const ssl.X509_NAME, nid: c_int) ?[]u8 {
     return out[0..@intCast(n)];
 }
 
-/// `time` as seconds since 1970
 fn epochSeconds(time: ?*const ssl.ASN1_TIME) i64 {
     const t = time orelse return 0;
     const epoch = ssl.ASN1_TIME_set(null, 0) orelse return 0;
@@ -1775,33 +1056,31 @@ fn freeChain(chain: ?*X509Stack) void {
     if (chain) |ch| stack.freeX509s(ch);
 }
 
-/// OpenSSL's STACK_OF calls are macros translate-c can't follow: these call what they expand to
+/// Direct `OPENSSL_sk_*` wrappers for OpenSSL `STACK_OF` macros that `translate-c` omits.
 const stack = struct {
-    fn num(s: anytype) usize {
+    pub fn num(s: anytype) usize {
         return @intCast(@max(0, ssl.OPENSSL_sk_num(@ptrCast(s))));
     }
 
-    fn freeX509s(s: anytype) void {
+    pub fn freeX509s(s: anytype) void {
         ssl.OPENSSL_sk_pop_free(@ptrCast(s), @ptrCast(&ssl.X509_free));
     }
 
-    fn x509(s: anytype, i: usize) *X509 {
+    pub fn x509(s: anytype, i: usize) *X509 {
         return @ptrCast(@alignCast(ssl.OPENSSL_sk_value(@ptrCast(s), @intCast(i)).?));
     }
 
-    fn new() error{OutOfMemory}!*X509Stack {
+    pub fn new() error{OutOfMemory}!*X509Stack {
         return @ptrCast(ssl.OPENSSL_sk_new_null() orelse return error.OutOfMemory);
     }
 
-    /// `x` onto `s`, whose it is from then; freed if it can't be
-    fn push(s: *X509Stack, x: *X509) error{OutOfMemory}!void {
+    pub fn push(s: *X509Stack, x: *X509) error{OutOfMemory}!void {
         if (ssl.OPENSSL_sk_push(@ptrCast(s), x) != 0) return;
         ssl.X509_free(x);
         return error.OutOfMemory;
     }
 
-    /// As `push`, making the stack first if there is none
-    fn pushNew(s: *?*X509Stack, x: *X509) error{OutOfMemory}!void {
+    pub fn pushNew(s: *?*X509Stack, x: *X509) error{OutOfMemory}!void {
         const st = s.* orelse new() catch {
             ssl.X509_free(x);
             return error.OutOfMemory;
@@ -1810,8 +1089,7 @@ const stack = struct {
         try push(st, x);
     }
 
-    /// A stack of only `x`, borrowed; free with OPENSSL_sk_free
-    fn of(x: *X509) error{OutOfMemory}!*X509Stack {
+    pub fn of(x: *X509) error{OutOfMemory}!*X509Stack {
         const st = try new();
         if (ssl.OPENSSL_sk_push(@ptrCast(st), x) != 0) return st;
         ssl.OPENSSL_sk_free(@ptrCast(st));
@@ -1822,11 +1100,9 @@ const stack = struct {
 const LegacyState = enum(u8) { unloaded, loaded, missing };
 var legacy_state: std.atomic.Value(LegacyState) = .init(.unloaded);
 
-/// Load OpenSSL's legacy provider once a process; false if it isn't installed
 fn loadLegacy() bool {
     const state = legacy_state.load(.acquire);
     if (state != .unloaded) return state == .loaded;
-    // Providers count their loads, so a thread that raced another unloads its own
     const provider = ssl.OSSL_PROVIDER_try_load(null, "legacy", 1);
     const mine: LegacyState = if (provider != null) .loaded else .missing;
     if (legacy_state.cmpxchgStrong(.unloaded, mine, .acq_rel, .acquire)) |other| {
@@ -1836,991 +1112,32 @@ fn loadLegacy() bool {
     return mine == .loaded;
 }
 
-// ---- Tests ----
+const _stack = stack;
+const _parseX509 = parseX509;
+const _parseCms = parseCms;
+const _octets = octets;
+const _epochSeconds = epochSeconds;
+const _ownDer = ownDer;
+const _trustStore = trustStore;
+const _withoutIdSuffix = withoutIdSuffix;
+const _loadLegacy = loadLegacy;
+const _cardCertificatesOf = cardCertificatesOf;
 
-/// Keys and certificates made up for tests
-pub const TestPki = struct {
-    var next_serial: std.atomic.Value(c_long) = .init(1);
-
-    /// A PKCS#12 file of `leaf`'s key and certificate, with `issuers`, encrypted as
-    /// `nid` says (0 for OpenSSL's default); free with std.testing.allocator. Without
-    /// `with_key`, only the certificates
-    pub fn p12(leaf: Issued, issuers: []const *X509, password: [:0]const u8, nid: c_int, with_key: bool) ![]u8 {
-        const ca: *X509Stack = @ptrCast(ssl.OPENSSL_sk_new_null() orelse return error.OutOfMemory);
-        defer ssl.OPENSSL_sk_free(@ptrCast(ca));
-        for (issuers) |x| _ = ssl.OPENSSL_sk_push(@ptrCast(ca), x);
-        const file = ssl.PKCS12_create(password.ptr, "Test", if (with_key) leaf.key else null, leaf.cert, ca, nid, nid, 0, 0, 0) orelse return error.TestPkiFailed;
-        defer ssl.PKCS12_free(file);
-        var out: [*c]u8 = null;
-        const n = ssl.i2d_PKCS12(file, &out);
-        return ownDer(std.testing.allocator, out, n, error.TestPkiFailed);
-    }
-
-    pub const Issued = struct {
-        key: *Key,
-        cert: *X509,
-
-        pub fn deinit(self: Issued) void {
-            ssl.EVP_PKEY_free(self.key);
-            ssl.X509_free(self.cert);
-        }
-    };
-
-    /// A certificate for `cn`, issued by `issuer` (self-signed without), with key usage
-    /// `usage` as OpenSSL's config writes it
-    pub fn issue(cn: [*:0]const u8, issuer: ?Issued, usage: [*:0]const u8, ca: bool) !Issued {
-        return issueNamed(cn, &.{}, issuer, usage, ca);
-    }
-
-    /// As `issue`, with more subject entries, as .{ "GN", "MARÍA" }
-    pub fn issueNamed(cn: [*:0]const u8, entries: []const [2][*:0]const u8, issuer: ?Issued, usage: [*:0]const u8, ca: bool) !Issued {
-        return issueKey(ssl.EVP_PKEY_Q_keygen(null, null, "EC", @as([*:0]const u8, "P-256")) orelse return error.TestPkiFailed, cn, entries, issuer, usage, ca);
-    }
-
-    /// As `issue`, with an RSA key
-    pub fn issueRsa(cn: [*:0]const u8, issuer: ?Issued, usage: [*:0]const u8) !Issued {
-        return issueKey(ssl.EVP_PKEY_Q_keygen(null, null, "RSA", @as(usize, 2048)) orelse return error.TestPkiFailed, cn, &.{}, issuer, usage, false);
-    }
-
-    /// Owns `key`, even when it fails
-    fn issueKey(key: *Key, cn: [*:0]const u8, entries: []const [2][*:0]const u8, issuer: ?Issued, usage: [*:0]const u8, ca: bool) !Issued {
-        errdefer ssl.EVP_PKEY_free(key);
-        const x = ssl.X509_new() orelse return error.OutOfMemory;
-        errdefer ssl.X509_free(x);
-        _ = ssl.X509_set_version(x, ssl.X509_VERSION_3);
-        // Each its own: a signature names its signer by issuer and serial, and a root's
-        // are those of the certificates it issues but for the serial
-        _ = ssl.ASN1_INTEGER_set(ssl.X509_get_serialNumber(x), next_serial.fetchAdd(1, .monotonic));
-        _ = ssl.X509_gmtime_adj(ssl.X509_getm_notBefore(x), 0);
-        _ = ssl.X509_gmtime_adj(ssl.X509_getm_notAfter(x), std.time.s_per_day);
-        _ = ssl.X509_set_pubkey(x, key);
-        const name = ssl.X509_NAME_new() orelse return error.OutOfMemory;
-        defer ssl.X509_NAME_free(name);
-        _ = ssl.X509_NAME_add_entry_by_txt(name, "CN", ssl.MBSTRING_UTF8, cn, -1, -1, 0);
-        _ = ssl.X509_NAME_add_entry_by_txt(name, "C", ssl.MBSTRING_UTF8, "ES", -1, -1, 0);
-        for (entries) |e| _ = ssl.X509_NAME_add_entry_by_txt(name, e[0], ssl.MBSTRING_UTF8, e[1], -1, -1, 0);
-        _ = ssl.X509_set_subject_name(x, name);
-        _ = ssl.X509_set_issuer_name(x, if (issuer) |i| ssl.X509_get_subject_name(i.cert) else name);
-        try addExt(x, ssl.NID_key_usage, usage);
-        if (ca) try addExt(x, ssl.NID_basic_constraints, "critical,CA:TRUE");
-        if (ssl.X509_sign(x, if (issuer) |i| i.key else key, ssl.EVP_sha256()) <= 0) return error.TestPkiFailed;
-        return .{ .key = key, .cert = x };
-    }
-
-    /// Make `cert` a certificate that ran out yesterday, as `issuer` signs it again
-    pub fn expire(cert: Issued, issuer: Issued) !void {
-        _ = ssl.X509_gmtime_adj(ssl.X509_getm_notBefore(cert.cert), -2 * std.time.s_per_day);
-        _ = ssl.X509_gmtime_adj(ssl.X509_getm_notAfter(cert.cert), -std.time.s_per_day);
-        try resign(cert, issuer);
-    }
-
-    /// Make `cert` valid from `seconds` ago, as `issuer` (itself without) signs it again
-    pub fn backdate(cert: Issued, issuer: ?Issued, seconds: c_long) !void {
-        _ = ssl.X509_gmtime_adj(ssl.X509_getm_notBefore(cert.cert), -seconds);
-        try resign(cert, issuer);
-    }
-
-    /// Make `cert` a timestamp server's, as `issuer` (itself without) signs it again
-    pub fn forTimestamping(cert: Issued, issuer: ?Issued) !void {
-        try addExt(cert.cert, ssl.NID_ext_key_usage, "critical,timeStamping");
-        try resign(cert, issuer);
-    }
-
-    /// Make `cert` an OCSP responder's, as `issuer` signs it again
-    pub fn forOcsp(cert: Issued, issuer: Issued) !void {
-        try addExt(cert.cert, ssl.NID_ext_key_usage, "OCSPSigning");
-        try resign(cert, issuer);
-    }
-
-    /// Have `cert` name where `issuer` answers for it: an OCSP responder, a CRL, or both
-    pub fn withIssuerUrls(cert: Issued, issuer: Issued, ocsp: bool, crl: bool) !void {
-        if (ocsp) try addExt(cert.cert, ssl.NID_info_access, "OCSP;URI:http://ocsp.test/");
-        if (crl) try addExt(cert.cert, ssl.NID_crl_distribution_points, "URI:http://crl.test/ca.crl");
-        try resign(cert, issuer);
-    }
-
-    /// `issuer`'s CRL, listing `revoked` as revoked now, DER-encoded; caller frees
-    pub fn crlOf(issuer: Issued, revoked: []const *X509) ![]u8 {
-        const list = ssl.X509_CRL_new() orelse return error.OutOfMemory;
-        defer ssl.X509_CRL_free(list);
-        _ = ssl.X509_CRL_set_version(list, 1);
-        _ = ssl.X509_CRL_set_issuer_name(list, ssl.X509_get_subject_name(issuer.cert));
-        const now = ssl.X509_gmtime_adj(null, 0) orelse return error.OutOfMemory;
-        defer ssl.ASN1_TIME_free(now);
-        const next = ssl.X509_gmtime_adj(null, std.time.s_per_day) orelse return error.OutOfMemory;
-        defer ssl.ASN1_TIME_free(next);
-        _ = ssl.X509_CRL_set1_lastUpdate(list, now);
-        _ = ssl.X509_CRL_set1_nextUpdate(list, next);
-        for (revoked) |x| {
-            const r = ssl.X509_REVOKED_new() orelse return error.OutOfMemory;
-            _ = ssl.X509_REVOKED_set_serialNumber(r, ssl.X509_get_serialNumber(x));
-            _ = ssl.X509_REVOKED_set_revocationDate(r, now);
-            if (ssl.X509_CRL_add0_revoked(list, r) != 1) {
-                ssl.X509_REVOKED_free(r);
-                return error.TestPkiFailed;
-            }
-        }
-        _ = ssl.X509_CRL_sort(list);
-        if (ssl.X509_CRL_sign(list, issuer.key, ssl.EVP_sha256()) <= 0) return error.TestPkiFailed;
-        var out: [*c]u8 = null;
-        const n = ssl.i2d_X509_CRL(list, &out);
-        return ownDer(std.testing.allocator, out, n, error.TestPkiFailed);
-    }
-
-    /// Sign `cert` again after a change, as `issuer`, itself without
-    fn resign(cert: Issued, issuer: ?Issued) !void {
-        if (ssl.X509_sign(cert.cert, (issuer orelse cert).key, ssl.EVP_sha256()) <= 0) return error.TestPkiFailed;
-    }
-
-    fn addExt(x: *X509, nid: c_int, value: [*:0]const u8) !void {
-        const ext = ssl.X509V3_EXT_conf_nid(null, null, nid, value) orelse return error.TestPkiFailed;
-        defer ssl.X509_EXTENSION_free(ext);
-        if (ssl.X509_add_ext(x, ext, -1) != 1) return error.TestPkiFailed;
-    }
+/// Internal helpers shared with `signing/revocation.zig` and `signing/tests.zig`.
+pub const internal = struct {
+    pub const stack = _stack;
+    pub const parseX509 = _parseX509;
+    pub const parseCms = _parseCms;
+    pub const octets = _octets;
+    pub const epochSeconds = _epochSeconds;
+    pub const ownDer = _ownDer;
+    pub const trustStore = _trustStore;
+    pub const withoutIdSuffix = _withoutIdSuffix;
+    pub const loadLegacy = _loadLegacy;
+    pub const cardCertificatesOf = _cardCertificatesOf;
 };
 
-/// What a test signature asks the network for: the issuers, and `url`'s timestamp
-const TestSigning = struct {
-    online: ?Online = null,
-    url: ?[:0]const u8 = null,
-};
-
-/// Sign `data` with `cert`'s signer, as signing a saved file does, asking the network as
-/// `opts` says; `failed` says if timestamping failed
-fn testSign(cert: Certificate, opts: TestSigning, data: []const u8, failed: ?*bool) ![]u8 {
-    const s = try cert.signer(.{ .online = opts.online });
-    defer releaseSigner(s);
-    var source: struct {
-        rest: []const u8,
-        fn next(self: *@This(), buf: []u8) error{}!usize {
-            const n = @min(buf.len, self.rest.len);
-            @memcpy(buf[0..n], self.rest[0..n]);
-            self.rest = self.rest[n..];
-            return n;
-        }
-    } = .{ .rest = data };
-    const later = try signLater(std.testing.allocator, s, opts.online orelse TestNet.online(), opts.url, &source);
-    if (failed) |f| f.* = later.timestamp_failed;
-    return later.der;
-}
-
-test "a PKCS#12 file opens with its password, and says whose it is" {
-    if (comptime !available) return error.SkipZigTest;
-    const leaf = try TestPki.issue("GARCÍA LÓPEZ MARÍA - 12345678Z", null, "critical,digitalSignature,nonRepudiation", false);
-    defer leaf.deinit();
-    const file = try TestPki.p12(leaf, &.{}, "secret", 0, true);
-    defer std.testing.allocator.free(file);
-
-    try std.testing.expectError(error.WrongPassword, Certificate.open(file, "wrong"));
-    try std.testing.expectError(error.WrongPassword, Certificate.open(file, ""));
-    try std.testing.expectError(error.NotPkcs12, Certificate.open("%PDF-1.7 not a certificate", "secret"));
-
-    const cert = try Certificate.open(file, "secret");
-    defer cert.deinit();
-    const info = try cert.info(std.testing.allocator);
-    defer info.deinit(std.testing.allocator);
-    try std.testing.expectEqualStrings("GARCÍA LÓPEZ MARÍA - 12345678Z", info.name);
-    try std.testing.expectEqualStrings("GARCÍA LÓPEZ MARÍA - 12345678Z", info.issuer);
-    try std.testing.expectEqualStrings("GARCÍA LÓPEZ MARÍA", info.display_name);
-    try std.testing.expect(info.for_signing);
-    try std.testing.expectEqual(std.time.s_per_day, info.not_after - info.not_before);
-}
-
-test "a certificate with given name and surnames apart is shown by them" {
-    if (comptime !available) return error.SkipZigTest;
-    const leaf = try TestPki.issueNamed("GARCÍA LÓPEZ MARÍA - 12345678Z", &.{ .{ "GN", "MARÍA" }, .{ "SN", "GARCÍA LÓPEZ" } }, null, "digitalSignature", false);
-    defer leaf.deinit();
-    const file = try TestPki.p12(leaf, &.{}, "secret", 0, true);
-    defer std.testing.allocator.free(file);
-    const cert = try Certificate.open(file, "secret");
-    defer cert.deinit();
-    const info = try cert.info(std.testing.allocator);
-    defer info.deinit(std.testing.allocator);
-    try std.testing.expectEqualStrings("MARÍA GARCÍA LÓPEZ", info.display_name);
-}
-
-test "only an ID ending a common name is left out of what pages show" {
-    try std.testing.expectEqualStrings("GARCÍA LÓPEZ MARÍA", withoutIdSuffix("GARCÍA LÓPEZ MARÍA - 12345678Z"));
-    try std.testing.expectEqualStrings("Smith - Jones", withoutIdSuffix("Smith - Jones"));
-    try std.testing.expectEqualStrings("Acme - R&D 2024", withoutIdSuffix("Acme - R&D 2024"));
-    try std.testing.expectEqualStrings("Test Signer", withoutIdSuffix("Test Signer"));
-}
-
-test "a PKCS#12 file without a password opens with an empty one" {
-    if (comptime !available) return error.SkipZigTest;
-    const leaf = try TestPki.issue("Test", null, "digitalSignature", false);
-    defer leaf.deinit();
-    const file = try TestPki.p12(leaf, &.{}, "", 0, true);
-    defer std.testing.allocator.free(file);
-    const cert = try Certificate.open(file, "");
-    cert.deinit();
-}
-
-test "a PKCS#12 file of certificates alone has no key to sign with" {
-    if (comptime !available) return error.SkipZigTest;
-    const leaf = try TestPki.issue("Test", null, "digitalSignature", false);
-    defer leaf.deinit();
-    const file = try TestPki.p12(leaf, &.{}, "secret", 0, false);
-    defer std.testing.allocator.free(file);
-    try std.testing.expectError(error.NoKey, Certificate.open(file, "secret"));
-}
-
-test "a certificate only for encryption isn't for signing" {
-    if (comptime !available) return error.SkipZigTest;
-    const leaf = try TestPki.issue("Test", null, "keyEncipherment", false);
-    defer leaf.deinit();
-    const file = try TestPki.p12(leaf, &.{}, "secret", 0, true);
-    defer std.testing.allocator.free(file);
-    const cert = try Certificate.open(file, "secret");
-    defer cert.deinit();
-    const info = try cert.info(std.testing.allocator);
-    defer info.deinit(std.testing.allocator);
-    try std.testing.expect(!info.for_signing);
-}
-
-test "an older PKCS#12 file, encrypted with RC2, opens through the legacy provider" {
-    if (comptime !available) return error.SkipZigTest;
-    if (!loadLegacy()) return error.SkipZigTest;
-    const leaf = try TestPki.issue("Test", null, "digitalSignature", false);
-    defer leaf.deinit();
-    const file = TestPki.p12(leaf, &.{}, "secret", ssl.NID_pbe_WithSHA1And40BitRC2_CBC, true) catch return error.SkipZigTest;
-    defer std.testing.allocator.free(file);
-    const cert = try Certificate.open(file, "secret");
-    cert.deinit();
-}
-
-/// Check `sig` against `data`, as MuPDF streams a signature's byte range
-fn checkOver(fz: *mc.fz_context, sig: []const u8, data: []const u8) !Check {
-    const stm = try mupdf.call(fz, .fz_open_memory, .{ data.ptr, data.len });
-    defer mc.fz_drop_stream(fz, stm);
-    return check(std.testing.allocator, fz, sig, stm, .{});
-}
-
-/// As `checkOver`, as `opts` says
-fn checkOverWith(fz: *mc.fz_context, sig: []const u8, data: []const u8, opts: CheckOptions) !Check {
-    const stm = try mupdf.call(fz, .fz_open_memory, .{ data.ptr, data.len });
-    defer mc.fz_drop_stream(fz, stm);
-    return check(std.testing.allocator, fz, sig, stm, opts);
-}
-
-/// A signature by `leaf`, issued by `issuers`, over `data`
-fn testSignature(leaf: TestPki.Issued, issuers: []const *X509, data: []const u8) ![]u8 {
-    return testSignatureWith(leaf, issuers, .{}, data);
-}
-
-/// As `testSignature`, asking the network as `opts` says
-fn testSignatureWith(leaf: TestPki.Issued, issuers: []const *X509, opts: TestSigning, data: []const u8) ![]u8 {
-    const file = try TestPki.p12(leaf, issuers, "secret", 0, true);
-    defer std.testing.allocator.free(file);
-    const cert = try Certificate.open(file, "secret");
-    defer cert.deinit();
-    return testSign(cert, opts, data, null);
-}
-
-/// The network for tests, in process: a timestamp server at `ago` seconds before now, an
-/// OCSP responder saying `revoked` was revoked `revoked_ago` ago, and a CRL
-pub const TestNet = struct {
-    pub var server: ?TestPki.Issued = null;
-    pub var ago: c_long = 0;
-    pub var ocsp_signer: ?TestPki.Issued = null;
-    pub var revoked: ?*X509 = null;
-    pub var revoked_ago: c_long = 0;
-    pub var crl: ?[]const u8 = null;
-    /// OCSP requests answered
-    pub var asked: usize = 0;
-    /// The EU's list of lists, and the list it names at `list_url`
-    pub var lotl: ?[]const u8 = null;
-    pub var list: ?[]const u8 = null;
-    pub var lists_fetched: usize = 0;
-
-    pub const list_url = "http://lists.test/li.xml";
-
-    pub const tsa_url = "http://tsa.test/";
-
-    pub fn online() Online {
-        return .{ .io = std.testing.io, .fetch = fetch };
-    }
-
-    /// Timestamped, the issuers asked
-    pub fn stamped() TestSigning {
-        return .{ .online = online(), .url = tsa_url };
-    }
-
-    pub fn reset() void {
-        server = null;
-        ago = 0;
-        ocsp_signer = null;
-        revoked = null;
-        revoked_ago = 0;
-        crl = null;
-        asked = 0;
-        lotl = null;
-        list = null;
-        lists_fetched = 0;
-        answer_cache.clear(std.testing.io);
-    }
-
-    fn fetch(_: std.Io, allocator: Allocator, url: []const u8, post: ?Post) anyerror![]u8 {
-        if (std.mem.eql(u8, url, tsa_url)) return token(allocator, (post orelse return error.HttpFailed).body);
-        if (std.mem.startsWith(u8, url, "http://ocsp.test/")) return ocsp(allocator, (post orelse return error.HttpFailed).body);
-        if (std.mem.startsWith(u8, url, "http://crl.test/")) return allocator.dupe(u8, crl orelse return error.HttpFailed);
-        if (std.mem.eql(u8, url, trusted_lists.lotl_url)) return allocator.dupe(u8, lotl orelse return error.HttpFailed);
-        if (std.mem.eql(u8, url, list_url)) {
-            lists_fetched += 1;
-            return allocator.dupe(u8, list orelse return error.HttpFailed);
-        }
-        return error.HttpFailed;
-    }
-
-    fn down(_: std.Io, _: Allocator, _: []const u8, _: ?Post) anyerror![]u8 {
-        return error.ConnectionRefused;
-    }
-
-    fn ocsp(allocator: Allocator, request: []const u8) ![]u8 {
-        _ = @atomicRmw(usize, &asked, .Add, 1, .monotonic);
-        const signer = ocsp_signer orelse return error.HttpFailed;
-        var p: [*c]const u8 = request.ptr;
-        const req = ssl.d2i_OCSP_REQUEST(null, &p, @intCast(request.len)) orelse return error.TestPkiFailed;
-        defer ssl.OCSP_REQUEST_free(req);
-        const id = ssl.OCSP_onereq_get0_id(ssl.OCSP_request_onereq_get0(req, 0) orelse return error.TestPkiFailed) orelse return error.TestPkiFailed;
-        var serial: ?*ssl.ASN1_INTEGER = null;
-        _ = ssl.OCSP_id_get0_info(null, null, null, &serial, id);
-        const is_revoked = if (revoked) |r| ssl.ASN1_INTEGER_cmp(serial, ssl.X509_get0_serialNumber(r)) == 0 else false;
-        const bs = ssl.OCSP_BASICRESP_new() orelse return error.OutOfMemory;
-        defer ssl.OCSP_BASICRESP_free(bs);
-        const this = ssl.X509_gmtime_adj(null, 0) orelse return error.OutOfMemory;
-        defer ssl.ASN1_TIME_free(this);
-        const when = ssl.X509_gmtime_adj(null, -revoked_ago) orelse return error.OutOfMemory;
-        defer ssl.ASN1_TIME_free(when);
-        if (is_revoked) {
-            if (ssl.OCSP_basic_add1_status(bs, id, ssl.V_OCSP_CERTSTATUS_REVOKED, ssl.OCSP_REVOKED_STATUS_KEYCOMPROMISE, when, this, null) == null) return error.TestPkiFailed;
-        } else if (ssl.OCSP_basic_add1_status(bs, id, ssl.V_OCSP_CERTSTATUS_GOOD, 0, null, this, null) == null) return error.TestPkiFailed;
-        if (ssl.OCSP_basic_sign(bs, signer.cert, signer.key, ssl.EVP_sha256(), null, 0) != 1) return error.TestPkiFailed;
-        const resp = ssl.OCSP_response_create(ssl.OCSP_RESPONSE_STATUS_SUCCESSFUL, bs) orelse return error.TestPkiFailed;
-        defer ssl.OCSP_RESPONSE_free(resp);
-        var out: [*c]u8 = null;
-        const n = ssl.i2d_OCSP_RESPONSE(resp, &out);
-        return ownDer(allocator, out, n, error.TestPkiFailed);
-    }
-
-    fn token(allocator: Allocator, request: []const u8) ![]u8 {
-        const signer = server orelse return error.HttpFailed;
-        const ctx = ssl.TS_RESP_CTX_new() orelse return error.OutOfMemory;
-        defer ssl.TS_RESP_CTX_free(ctx);
-        const policy = ssl.OBJ_txt2obj("1.3.6.1.4.1.99999.1", 1) orelse return error.OutOfMemory;
-        defer ssl.ASN1_OBJECT_free(policy);
-        if (ssl.TS_RESP_CTX_set_signer_cert(ctx, signer.cert) != 1 or
-            ssl.TS_RESP_CTX_set_signer_key(ctx, signer.key) != 1 or
-            ssl.TS_RESP_CTX_set_def_policy(ctx, policy) != 1 or
-            ssl.TS_RESP_CTX_add_md(ctx, ssl.EVP_sha256()) != 1) return error.TestPkiFailed;
-        ssl.TS_RESP_CTX_set_time_cb(ctx, &now, null);
-        const bio = ssl.BIO_new_mem_buf(request.ptr, @intCast(request.len)) orelse return error.OutOfMemory;
-        defer _ = ssl.BIO_free(bio);
-        const resp = ssl.TS_RESP_create_response(ctx, bio) orelse return error.TestPkiFailed;
-        defer ssl.TS_RESP_free(resp);
-        var out: [*c]u8 = null;
-        const n = ssl.i2d_TS_RESP(resp, &out);
-        return ownDer(allocator, out, n, error.TestPkiFailed);
-    }
-
-    fn now(_: ?*ssl.TS_RESP_CTX, _: ?*anyopaque, sec: [*c]c_long, usec: [*c]c_long) callconv(.c) c_int {
-        sec.* = @as(c_long, @intCast(nowSeconds())) - ago;
-        usec.* = 0;
-        return 1;
-    }
-
-    fn nowSeconds() i64 {
-        return std.Io.Clock.real.now(std.testing.io).toSeconds();
-    }
-};
-
-test "a timestamp says when a signature was made, so its certificate is judged then" {
-    if (comptime !available) return error.SkipZigTest;
-    const ctx = mupdf.Ctx.init(std.testing.io, 0) orelse return error.OutOfMemory;
-    defer ctx.deinit();
-    const fz = mupdf.context(ctx);
-    const data = "The parties agree to the terms below.";
-
-    const root = try TestPki.issue("Stamped Root CA", null, "critical,keyCertSign,cRLSign", true);
-    defer root.deinit();
-    try TestPki.backdate(root, null, 3 * std.time.s_per_day);
-    const server = try TestPki.issue("Test Timestamp Server", root, "critical,digitalSignature", false);
-    defer server.deinit();
-    try TestPki.forTimestamping(server, root);
-    const leaf = try TestPki.issue("Test Signer", root, "critical,digitalSignature,nonRepudiation", false);
-    defer leaf.deinit();
-    try trustForTesting(root.cert);
-    TestNet.server = server;
-    defer TestNet.server = null;
-
-    const sig = try testSignatureWith(leaf, &.{root.cert}, TestNet.stamped(), data);
-    defer std.testing.allocator.free(sig);
-    const now = try checkOver(fz, sig, data);
-    defer now.deinit(std.testing.allocator);
-    try std.testing.expect(now.intact);
-    try std.testing.expectEqual(Trust.trusted, now.trust);
-    try std.testing.expect(now.timestamp.?.holds);
-    try std.testing.expectEqualStrings("Test Timestamp Server", now.timestamp.?.server);
-
-    // Signed a day and a half ago, while its certificate was valid, which ran out since
-    try TestPki.expire(leaf, root);
-    TestNet.ago = 36 * std.time.s_per_hour;
-    defer TestNet.ago = 0;
-    const earlier = try testSignatureWith(leaf, &.{root.cert}, TestNet.stamped(), data);
-    defer std.testing.allocator.free(earlier);
-    const then = try checkOver(fz, earlier, data);
-    defer then.deinit(std.testing.allocator);
-    try std.testing.expect(then.timestamp.?.holds);
-    try std.testing.expectEqual(Trust.trusted, then.trust);
-    try std.testing.expect(then.timestamp.?.time < TestNet.nowSeconds() - std.time.s_per_day);
-
-    // Untimestamped, it's judged now
-    const plain = try testSignature(leaf, &.{root.cert}, data);
-    defer std.testing.allocator.free(plain);
-    const unstamped = try checkOver(fz, plain, data);
-    defer unstamped.deinit(std.testing.allocator);
-    try std.testing.expectEqual(null, unstamped.timestamp);
-    try std.testing.expectEqual(Trust.expired, unstamped.trust);
-}
-
-test "a timestamp from a server not trusted doesn't hold, and the signature is judged now" {
-    if (comptime !available) return error.SkipZigTest;
-    const ctx = mupdf.Ctx.init(std.testing.io, 0) orelse return error.OutOfMemory;
-    defer ctx.deinit();
-    const fz = mupdf.context(ctx);
-    const data = "The parties agree to the terms below.";
-
-    const server = try TestPki.issue("Unknown Timestamp Server", null, "critical,digitalSignature", false);
-    defer server.deinit();
-    try TestPki.forTimestamping(server, null);
-    const leaf = try TestPki.issue("Test Signer", null, "critical,digitalSignature", false);
-    defer leaf.deinit();
-    TestNet.server = server;
-    defer TestNet.server = null;
-    const sig = try testSignatureWith(leaf, &.{}, TestNet.stamped(), data);
-    defer std.testing.allocator.free(sig);
-    const result = try checkOver(fz, sig, data);
-    defer result.deinit(std.testing.allocator);
-    try std.testing.expect(result.intact);
-    try std.testing.expect(!result.timestamp.?.holds);
-    try std.testing.expectEqual(Trust.self_signed, result.trust);
-}
-
-test "a signature is made without its timestamp when the server fails, which the signer says" {
-    if (comptime !available) return error.SkipZigTest;
-    const ctx = mupdf.Ctx.init(std.testing.io, 0) orelse return error.OutOfMemory;
-    defer ctx.deinit();
-    const fz = mupdf.context(ctx);
-    const data = "The parties agree to the terms below.";
-
-    const leaf = try TestPki.issue("Test Signer", null, "critical,digitalSignature", false);
-    defer leaf.deinit();
-    const file = try TestPki.p12(leaf, &.{}, "secret", 0, true);
-    defer std.testing.allocator.free(file);
-    const cert = try Certificate.open(file, "secret");
-    defer cert.deinit();
-    var failed = false;
-    const sig = try testSign(cert, .{ .online = .{ .io = std.testing.io, .fetch = TestNet.down }, .url = TestNet.tsa_url }, data, &failed);
-    defer std.testing.allocator.free(sig);
-    try std.testing.expect(failed);
-    const result = try checkOver(fz, sig, data);
-    defer result.deinit(std.testing.allocator);
-    try std.testing.expect(result.intact);
-    try std.testing.expectEqual(null, result.timestamp);
-}
-
-/// A trusted root and a signer it issued, with TestNet answering for the root
-const RevocationPki = struct {
-    root: TestPki.Issued,
-    leaf: TestPki.Issued,
-
-    /// `root_cn` must be the test's own: roots trusted stay in the store
-    fn init(root_cn: [*:0]const u8, ocsp: bool, crl: bool) !RevocationPki {
-        const root = try TestPki.issue(root_cn, null, "critical,keyCertSign,cRLSign", true);
-        errdefer root.deinit();
-        try TestPki.backdate(root, null, 3 * std.time.s_per_day);
-        const leaf = try TestPki.issue("Test Signer", root, "critical,digitalSignature,nonRepudiation", false);
-        errdefer leaf.deinit();
-        try TestPki.backdate(leaf, root, 3 * std.time.s_per_day);
-        try TestPki.withIssuerUrls(leaf, root, ocsp, crl);
-        try trustForTesting(root.cert);
-        TestNet.ocsp_signer = root;
-        return .{ .root = root, .leaf = leaf };
-    }
-
-    fn deinit(self: RevocationPki) void {
-        TestNet.reset();
-        self.leaf.deinit();
-        self.root.deinit();
-    }
-};
-
-test "a signature keeps its issuer's word that its certificate isn't revoked, checked offline" {
-    if (comptime !available) return error.SkipZigTest;
-    const ctx = mupdf.Ctx.init(std.testing.io, 0) orelse return error.OutOfMemory;
-    defer ctx.deinit();
-    const fz = mupdf.context(ctx);
-    const data = "The parties agree to the terms below.";
-    const pki = try RevocationPki.init("Kept Word Root CA", true, false);
-    defer pki.deinit();
-
-    const sig = try testSignatureWith(pki.leaf, &.{pki.root.cert}, .{ .online = TestNet.online() }, data);
-    defer std.testing.allocator.free(sig);
-    try std.testing.expectEqual(1, TestNet.asked);
-    const result = try checkOver(fz, sig, data);
-    defer result.deinit(std.testing.allocator);
-    try std.testing.expect(result.intact);
-    try std.testing.expectEqual(Trust.trusted, result.trust);
-    try std.testing.expectEqual(Revocation.Status.good, result.revocation.status);
-    try std.testing.expect(result.revocation.stored);
-    try std.testing.expectEqual(1, TestNet.asked);
-}
-
-test "an issuer asked online isn't asked again while its answer is fresh" {
-    if (comptime !available) return error.SkipZigTest;
-    const ctx = mupdf.Ctx.init(std.testing.io, 0) orelse return error.OutOfMemory;
-    defer ctx.deinit();
-    const fz = mupdf.context(ctx);
-    const data = "The parties agree to the terms below.";
-    const pki = try RevocationPki.init("Asked Once Root CA", true, false);
-    defer pki.deinit();
-
-    const sig = try testSignature(pki.leaf, &.{pki.root.cert}, data);
-    defer std.testing.allocator.free(sig);
-    for (0..2) |_| {
-        const result = try checkOverWith(fz, sig, data, .{ .online = TestNet.online() });
-        defer result.deinit(std.testing.allocator);
-        try std.testing.expectEqual(Revocation.Status.good, result.revocation.status);
-    }
-    try std.testing.expectEqual(1, TestNet.asked);
-}
-
-test "a certificate its issuer says was revoked doesn't sign" {
-    if (comptime !available) return error.SkipZigTest;
-    const ctx = mupdf.Ctx.init(std.testing.io, 0) orelse return error.OutOfMemory;
-    defer ctx.deinit();
-    const pki = try RevocationPki.init("Revoked Signer Root CA", true, false);
-    defer pki.deinit();
-    TestNet.revoked = pki.leaf.cert;
-    try std.testing.expectError(error.Revoked, testSignatureWith(pki.leaf, &.{pki.root.cert}, .{ .online = TestNet.online() }, "Terms."));
-}
-
-test "a signature keeping no word is checked online if asked, and said revoked" {
-    if (comptime !available) return error.SkipZigTest;
-    const ctx = mupdf.Ctx.init(std.testing.io, 0) orelse return error.OutOfMemory;
-    defer ctx.deinit();
-    const fz = mupdf.context(ctx);
-    const data = "The parties agree to the terms below.";
-    const pki = try RevocationPki.init("Online Check Root CA", true, false);
-    defer pki.deinit();
-
-    const sig = try testSignature(pki.leaf, &.{pki.root.cert}, data);
-    defer std.testing.allocator.free(sig);
-    const offline = try checkOver(fz, sig, data);
-    defer offline.deinit(std.testing.allocator);
-    try std.testing.expectEqual(Revocation.Status.unchecked, offline.revocation.status);
-
-    TestNet.revoked = pki.leaf.cert;
-    const online = try checkOverWith(fz, sig, data, .{ .online = TestNet.online() });
-    defer online.deinit(std.testing.allocator);
-    try std.testing.expectEqual(Revocation.Status.revoked, online.revocation.status);
-    try std.testing.expect(online.revocation.revoked_at != null);
-    try std.testing.expect(!online.revocation.stored);
-}
-
-test "a certificate revoked after a timestamp holds the signature made before" {
-    if (comptime !available) return error.SkipZigTest;
-    const ctx = mupdf.Ctx.init(std.testing.io, 0) orelse return error.OutOfMemory;
-    defer ctx.deinit();
-    const fz = mupdf.context(ctx);
-    const data = "The parties agree to the terms below.";
-    const pki = try RevocationPki.init("Revoked Later Root CA", true, false);
-    defer pki.deinit();
-    const server = try TestPki.issue("Test Timestamp Server", pki.root, "critical,digitalSignature", false);
-    defer server.deinit();
-    try TestPki.backdate(server, pki.root, 3 * std.time.s_per_day);
-    try TestPki.forTimestamping(server, pki.root);
-    TestNet.server = server;
-    TestNet.ago = 2 * std.time.s_per_hour;
-
-    // Timestamped two hours ago, the responder down then
-    TestNet.ocsp_signer = null;
-    const sig = try testSignatureWith(pki.leaf, &.{pki.root.cert}, TestNet.stamped(), data);
-    defer std.testing.allocator.free(sig);
-    TestNet.ocsp_signer = pki.root;
-    TestNet.revoked = pki.leaf.cert;
-    const result = try checkOverWith(fz, sig, data, .{ .online = TestNet.online() });
-    defer result.deinit(std.testing.allocator);
-    try std.testing.expect(result.timestamp.?.holds);
-    try std.testing.expectEqual(Revocation.Status.good, result.revocation.status);
-    try std.testing.expect(result.revocation.revoked_at != null);
-}
-
-test "a CRL says a certificate was revoked where there's no OCSP" {
-    if (comptime !available) return error.SkipZigTest;
-    const ctx = mupdf.Ctx.init(std.testing.io, 0) orelse return error.OutOfMemory;
-    defer ctx.deinit();
-    const fz = mupdf.context(ctx);
-    const data = "The parties agree to the terms below.";
-    const pki = try RevocationPki.init("CRL Root CA", false, true);
-    defer pki.deinit();
-    const list = try TestPki.crlOf(pki.root, &.{pki.leaf.cert});
-    defer std.testing.allocator.free(list);
-
-    const sig = try testSignature(pki.leaf, &.{pki.root.cert}, data);
-    defer std.testing.allocator.free(sig);
-    TestNet.crl = list;
-    const result = try checkOverWith(fz, sig, data, .{ .online = TestNet.online() });
-    defer result.deinit(std.testing.allocator);
-    try std.testing.expectEqual(Revocation.Status.revoked, result.revocation.status);
-    try std.testing.expectEqual(0, TestNet.asked);
-}
-
-test "answers the file keeps apart, as its DSS, are checked offline" {
-    if (comptime !available) return error.SkipZigTest;
-    const ctx = mupdf.Ctx.init(std.testing.io, 0) orelse return error.OutOfMemory;
-    defer ctx.deinit();
-    const fz = mupdf.context(ctx);
-    const data = "The parties agree to the terms below.";
-    const pki = try RevocationPki.init("DSS Root CA", true, false);
-    defer pki.deinit();
-
-    const sig = try testSignature(pki.leaf, &.{pki.root.cert}, data);
-    defer std.testing.allocator.free(sig);
-    const answer = switch (try askIssuer(std.testing.allocator, TestNet.online(), pki.leaf.cert, pki.root.cert)) {
-        .said => |a| a.der,
-        else => return error.TestUnexpectedResult,
-    };
-    defer std.testing.allocator.free(answer);
-    var stored: Stored = .{};
-    defer stored.deinit(std.testing.allocator);
-    try stored.add(std.testing.allocator, .ocsp, answer);
-    const result = try checkOverWith(fz, sig, data, .{ .stored = &stored });
-    defer result.deinit(std.testing.allocator);
-    try std.testing.expectEqual(Revocation.Status.good, result.revocation.status);
-    try std.testing.expect(result.revocation.stored);
-}
-
-test "an issuer's word is taken only from it, or from a responder it named for OCSP" {
-    if (comptime !available) return error.SkipZigTest;
-    const pki = try RevocationPki.init("Responder Root CA", true, false);
-    defer pki.deinit();
-    const stranger = try TestPki.issue("Stranger", null, "critical,digitalSignature", false);
-    defer stranger.deinit();
-    const named = try TestPki.issue("Root's OCSP Responder", pki.root, "critical,digitalSignature", false);
-    defer named.deinit();
-    try TestPki.forOcsp(named, pki.root);
-    const unnamed = try TestPki.issue("Root's Other Certificate", pki.root, "critical,digitalSignature", false);
-    defer unnamed.deinit();
-
-    for ([_]struct { TestPki.Issued, bool }{ .{ stranger, false }, .{ named, true }, .{ unnamed, false } }) |case| {
-        TestNet.ocsp_signer = case[0];
-        answer_cache.clear(std.testing.io);
-        const asked = try askIssuer(std.testing.allocator, TestNet.online(), pki.leaf.cert, pki.root.cert);
-        if (asked == .said) std.testing.allocator.free(asked.said.der);
-        try std.testing.expectEqual(case[1], asked == .said);
-    }
-}
-
-test "a signature checks intact over what it signed, and broken over anything else" {
-    if (comptime !available) return error.SkipZigTest;
-    const ctx = mupdf.Ctx.init(std.testing.io, 0) orelse return error.OutOfMemory;
-    defer ctx.deinit();
-    const fz = mupdf.context(ctx);
-    const root = try TestPki.issue("Test Root CA", null, "critical,keyCertSign,cRLSign", true);
-    defer root.deinit();
-    const leaf = try TestPki.issue("GARCÍA LÓPEZ MARÍA - 12345678Z", root, "critical,digitalSignature,nonRepudiation", false);
-    defer leaf.deinit();
-
-    // More than one read's worth
-    const data = try std.testing.allocator.alloc(u8, 200 * 1024);
-    defer std.testing.allocator.free(data);
-    for (data, 0..) |*b, i| b.* = @truncate(i *% 31);
-    const sig = try testSignature(leaf, &.{root.cert}, data);
-    defer std.testing.allocator.free(sig);
-    // As a signature field holds it, padded with zeros
-    const padded = try std.testing.allocator.alloc(u8, sig.len + 4096);
-    defer std.testing.allocator.free(padded);
-    @memset(padded, 0);
-    @memcpy(padded[0..sig.len], sig);
-
-    {
-        const result = try checkOver(fz, padded, data);
-        defer result.deinit(std.testing.allocator);
-        try std.testing.expect(result.intact);
-        try std.testing.expectEqual(Trust.untrusted, result.trust);
-        try std.testing.expectEqualStrings("GARCÍA LÓPEZ MARÍA", result.signer.?.display_name);
-        try std.testing.expectEqualStrings("Test Root CA", result.signer.?.issuer);
-    }
-    data[150 * 1024] +%= 1;
-    {
-        const result = try checkOver(fz, padded, data);
-        defer result.deinit(std.testing.allocator);
-        try std.testing.expect(!result.intact);
-    }
-    try std.testing.expectError(error.NotSignature, checkOver(fz, "not a signature", data));
-}
-
-test "a signature's certificate is trusted through its issuers, while in its time" {
-    if (comptime !available) return error.SkipZigTest;
-    const ctx = mupdf.Ctx.init(std.testing.io, 0) orelse return error.OutOfMemory;
-    defer ctx.deinit();
-    const fz = mupdf.context(ctx);
-    const data = "The parties agree to the terms below.";
-
-    const own = try TestPki.issue("Test Signer", null, "critical,digitalSignature", false);
-    defer own.deinit();
-    const self_signed = try testSignature(own, &.{}, data);
-    defer std.testing.allocator.free(self_signed);
-    const result = try checkOver(fz, self_signed, data);
-    defer result.deinit(std.testing.allocator);
-    try std.testing.expect(result.intact);
-    try std.testing.expectEqual(Trust.self_signed, result.trust);
-
-    const root = try TestPki.issue("Test Root CA", null, "critical,keyCertSign,cRLSign", true);
-    defer root.deinit();
-    const ca = try TestPki.issue("Test Issuing CA", root, "critical,keyCertSign,cRLSign", true);
-    defer ca.deinit();
-    const leaf = try TestPki.issue("Test Signer", ca, "critical,digitalSignature,nonRepudiation", false);
-    defer leaf.deinit();
-    const sig = try testSignature(leaf, &.{ ca.cert, root.cert }, data);
-    defer std.testing.allocator.free(sig);
-    try trustForTesting(root.cert);
-    const trusted = try checkOver(fz, sig, data);
-    defer trusted.deinit(std.testing.allocator);
-    try std.testing.expectEqual(Trust.trusted, trusted.trust);
-
-    try TestPki.expire(leaf, ca);
-    const late = try testSignature(leaf, &.{ ca.cert, root.cert }, data);
-    defer std.testing.allocator.free(late);
-    const expired = try checkOver(fz, late, data);
-    defer expired.deinit(std.testing.allocator);
-    try std.testing.expect(expired.intact);
-    try std.testing.expectEqual(Trust.expired, expired.trust);
-}
-
-test "a signature is trusted through an issuing authority trusted on its own, as the EU lists give" {
-    if (comptime !available) return error.SkipZigTest;
-    const ctx = mupdf.Ctx.init(std.testing.io, 0) orelse return error.OutOfMemory;
-    defer ctx.deinit();
-    const fz = mupdf.context(ctx);
-    const data = "The parties agree to the terms below.";
-
-    const root = try TestPki.issue("Untrusted Root CA", null, "critical,keyCertSign,cRLSign", true);
-    defer root.deinit();
-    const ca = try TestPki.issue("Listed Issuing CA", root, "critical,keyCertSign,cRLSign", true);
-    defer ca.deinit();
-    const leaf = try TestPki.issue("Test Signer", ca, "critical,digitalSignature,nonRepudiation", false);
-    defer leaf.deinit();
-    // The signature carries its root, which isn't trusted
-    const sig = try testSignature(leaf, &.{ ca.cert, root.cert }, data);
-    defer std.testing.allocator.free(sig);
-    try trustForTesting(ca.cert);
-    const result = try checkOver(fz, sig, data);
-    defer result.deinit(std.testing.allocator);
-    try std.testing.expectEqual(Trust.trusted, result.trust);
-}
-
-test "an authority its country's EU list grants is trusted once fetched, the list kept" {
-    if (comptime !available) return error.SkipZigTest;
-    const ctx = mupdf.Ctx.init(std.testing.io, 0) orelse return error.OutOfMemory;
-    defer ctx.deinit();
-    const fz = mupdf.context(ctx);
-    const data = "The parties agree to the terms below.";
-
-    const root = try TestPki.issue("Unlisted Root CA", null, "critical,keyCertSign,cRLSign", true);
-    defer root.deinit();
-    const ca = try TestPki.issueNamed("Listed Issuing CA", &.{.{ "C", "LI" }}, root, "critical,keyCertSign,cRLSign", true);
-    defer ca.deinit();
-    const leaf = try TestPki.issue("Test Signer", ca, "critical,digitalSignature,nonRepudiation", false);
-    defer leaf.deinit();
-    const sig = try testSignature(leaf, &.{ca.cert}, data);
-    defer std.testing.allocator.free(sig);
-
-    var der: [*c]u8 = null;
-    const n = ssl.i2d_X509(ca.cert, &der);
-    defer ssl.CRYPTO_free(der, null, 0);
-    const b64 = try std.testing.allocator.alloc(u8, std.base64.standard.Encoder.calcSize(@intCast(n)));
-    defer std.testing.allocator.free(b64);
-    _ = std.base64.standard.Encoder.encode(b64, der[0..@intCast(n)]);
-    const lists = try trusted_lists.testLists(std.testing.allocator, TestNet.list_url, b64);
-    defer std.testing.allocator.free(lists.lotl);
-    defer std.testing.allocator.free(lists.list);
-    TestNet.reset();
-    defer TestNet.reset();
-    TestNet.lotl = lists.lotl;
-    TestNet.list = lists.list;
-
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    var dir_buf: [256]u8 = undefined;
-    trusted_lists.setCacheDir(std.testing.io, try std.fmt.bufPrint(&dir_buf, ".zig-cache/tmp/{s}/lists", .{tmp.sub_path}));
-    defer trusted_lists.setCacheDir(std.testing.io, "");
-
-    const offline = try checkOver(fz, sig, data);
-    defer offline.deinit(std.testing.allocator);
-    try std.testing.expectEqual(Trust.untrusted, offline.trust);
-    for (0..2) |_| {
-        const online = try checkOverWith(fz, sig, data, .{ .online = TestNet.online() });
-        defer online.deinit(std.testing.allocator);
-        try std.testing.expectEqual(Trust.trusted, online.trust);
-    }
-    try std.testing.expectEqual(1, TestNet.lists_fetched);
-    const io = std.testing.io;
-    const kept = try tmp.dir.readFileAlloc(io, "lists/eu-LI.pem", std.testing.allocator, .limited(1 << 20));
-    defer std.testing.allocator.free(kept);
-    try std.testing.expect(std.mem.startsWith(u8, kept, "-----BEGIN CERTIFICATE-----\n"));
-}
-
-test "a signature signs what it reads, as PAdES, with the issuers" {
-    if (comptime !available) return error.SkipZigTest;
-    const root = try TestPki.issue("Test Root CA", null, "critical,keyCertSign,cRLSign", true);
-    defer root.deinit();
-    const leaf = try TestPki.issue("Test Signer", root, "critical,digitalSignature,nonRepudiation", false);
-    defer leaf.deinit();
-    const file = try TestPki.p12(leaf, &.{root.cert}, "secret", 0, true);
-    defer std.testing.allocator.free(file);
-    const cert = try Certificate.open(file, "secret");
-    defer cert.deinit();
-
-    // More than one read's worth
-    const data = try std.testing.allocator.alloc(u8, 200 * 1024);
-    defer std.testing.allocator.free(data);
-    for (data, 0..) |*b, i| b.* = @truncate(i *% 31);
-
-    const sig = try testSign(cert, .{}, data, null);
-    defer std.testing.allocator.free(sig);
-    try std.testing.expect(try verifyDetached(sig, data));
-    data[1000] +%= 1;
-    try std.testing.expect(!try verifyDetached(sig, data));
-
-    var p: [*c]const u8 = sig.ptr;
-    const cms = ssl.d2i_CMS_ContentInfo(null, &p, @intCast(sig.len)) orelse return error.TestUnexpectedResult;
-    defer ssl.CMS_ContentInfo_free(cms);
-    const certs = ssl.CMS_get1_certs(cms) orelse return error.TestUnexpectedResult;
-    defer stack.freeX509s(certs);
-    try std.testing.expectEqual(2, stack.num(certs));
-    const si: ?*ssl.CMS_SignerInfo = @ptrCast(ssl.OPENSSL_sk_value(@ptrCast(ssl.CMS_get0_SignerInfos(cms)), 0));
-    try std.testing.expect(ssl.CMS_signed_get_attr_by_NID(si, ssl.NID_id_smime_aa_signingCertificateV2, -1) >= 0);
-    try std.testing.expect(ssl.CMS_signed_get_attr_by_NID(si, ssl.NID_pkcs9_signingTime, -1) < 0);
-    var md: ?*ssl.X509_ALGOR = null;
-    ssl.CMS_SignerInfo_get0_algs(si, null, null, &md, null);
-    var oid: ?*const ssl.ASN1_OBJECT = null;
-    ssl.X509_ALGOR_get0(&oid, null, null, md);
-    try std.testing.expectEqual(ssl.NID_sha256, ssl.OBJ_obj2nid(oid));
-}
-
-test "MuPDF's signer names the holder for the signature's appearance" {
-    if (comptime !available) return error.SkipZigTest;
-    const leaf = try TestPki.issue("Test Signer", null, "digitalSignature", false);
-    defer leaf.deinit();
-    const file = try TestPki.p12(leaf, &.{}, "secret", 0, true);
-    defer std.testing.allocator.free(file);
-    const cert = try Certificate.open(file, "secret");
-    defer cert.deinit();
-    const ctx = mupdf.Ctx.init(std.testing.io, 0) orelse return error.OutOfMemory;
-    defer ctx.deinit();
-    const fz = mupdf.context(ctx);
-    const s = try cert.signer(.{});
-    defer mc.pdf_drop_signer(fz, s);
-    const dn = s.*.get_signing_name.?(fz, s) orelse return error.TestUnexpectedResult;
-    defer mc.pdf_signature_drop_distinguished_name(fz, dn);
-    try std.testing.expectEqualStrings("Test Signer", std.mem.span(dn.*.cn));
-    try std.testing.expectEqualStrings("ES", std.mem.span(dn.*.c));
-    try std.testing.expect(dn.*.o == null);
-}
-
-pub fn testDer(x: *X509) ![]u8 {
-    var out: [*c]u8 = null;
-    const n = ssl.i2d_X509(x, &out);
-    return ownDer(std.testing.allocator, out, n, error.TestPkiFailed);
-}
-
-/// Signs `data` with `leaf`'s key on a `TestCard`, its PIN given; whether the signature
-/// verifies, with `root` carried
-fn testCardSigning(leaf: TestPki.Issued, root: TestPki.Issued, always: bool) !void {
-    const alloc = std.testing.allocator;
-    const leaf_der = try testDer(leaf.cert);
-    defer alloc.free(leaf_der);
-    const root_der = try testDer(root.cert);
-    defer alloc.free(root_der);
-    const card = pkcs11.TestCard.install(leaf.key, leaf_der, root_der);
-    pkcs11.TestCard.always = always;
-
-    const found = try cardCertificatesOf(alloc, card);
-    defer pkcs11.freeFound(alloc, found);
-    try std.testing.expectEqual(1, found.len);
-    try std.testing.expectEqualStrings("Test Card", found[0].token);
-    try std.testing.expectEqualStrings("42", found[0].serial);
-    try std.testing.expectError(error.WrongPin, Certificate.openCard(std.testing.io, &found[0], "0000"));
-    const cert = try Certificate.openCard(std.testing.io, &found[0], "1234");
-    defer cert.deinit();
-
-    const ctx = mupdf.Ctx.init(std.testing.io, 0) orelse return error.OutOfMemory;
-    defer ctx.deinit();
-    const data = "signed on a card";
-    const sig = try testSign(cert, .{}, data, null);
-    defer alloc.free(sig);
-    try std.testing.expect(try verifyDetached(sig, data));
-    try std.testing.expectEqual(1, pkcs11.TestCard.signed);
-
-    var p: [*c]const u8 = sig.ptr;
-    const cms = ssl.d2i_CMS_ContentInfo(null, &p, @intCast(sig.len)) orelse return error.TestUnexpectedResult;
-    defer ssl.CMS_ContentInfo_free(cms);
-    const certs = ssl.CMS_get1_certs(cms) orelse return error.TestUnexpectedResult;
-    defer stack.freeX509s(certs);
-    try std.testing.expectEqual(2, stack.num(certs));
-}
-
-test "a card's RSA key signs once its PIN is given, its authority's certificate carried" {
-    if (comptime !available) return error.SkipZigTest;
-    const root = try TestPki.issue("Card Root CA", null, "critical,keyCertSign,cRLSign", true);
-    defer root.deinit();
-    const leaf = try TestPki.issueRsa("Card Signer", root, "critical,digitalSignature,nonRepudiation");
-    defer leaf.deinit();
-    try testCardSigning(leaf, root, false);
-}
-
-test "a card's ECDSA key that asks for the PIN before each signature signs" {
-    if (comptime !available) return error.SkipZigTest;
-    const root = try TestPki.issue("Card EC Root CA", null, "critical,keyCertSign,cRLSign", true);
-    defer root.deinit();
-    const leaf = try TestPki.issue("Card EC Signer", root, "critical,nonRepudiation", false);
-    defer leaf.deinit();
-    try testCardSigning(leaf, root, true);
-}
-
-test "work canceled on stop ends at its next network wait, its result kept" {
-    const io = std.testing.io;
-    const Work = struct {
-        fn run(i: std.Io, never: *std.Io.Event) error{Canceled}!u8 {
-            try never.wait(i);
-            return 1;
-        }
-        fn quick() u8 {
-            return 2;
-        }
-    };
-    var never: std.Io.Event = .unset;
-    var stop: Stop = .init(io);
-    try std.testing.expect(stop.set());
-    try std.testing.expectError(error.Canceled, stop.run(Work.run, .{ io, &never }));
-    var unset: Stop = .init(io);
-    try std.testing.expectEqual(2, unset.run(Work.quick, .{}));
-}
-
-test "a stop held lets the work be kept, then stops" {
-    var stop: Stop = .init(std.testing.io);
-    try std.testing.expect(stop.hold());
-    try std.testing.expect(!stop.set());
-    try std.testing.expect(!stop.isSet());
-    stop.release();
-    try std.testing.expect(stop.isSet());
-    try std.testing.expect(!stop.hold());
-
-    var free: Stop = .init(std.testing.io);
-    try std.testing.expect(free.hold());
-    free.release();
-    try std.testing.expect(free.set());
-    try std.testing.expect(!free.hold());
+test {
+    _ = signing_tests;
+    _ = trusted_lists;
 }

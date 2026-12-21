@@ -5,6 +5,8 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const mc = @import("mupdf_c");
 const geometry = @import("../geometry.zig");
+const mupdf = @import("../mupdf.zig");
+const xml = @import("../xml.zig");
 
 pub const Table = struct {
     rows: usize,
@@ -91,13 +93,7 @@ pub const Table = struct {
             w.writeAll("<tr>") catch return error.OutOfMemory;
             for (0..self.cols) |col| {
                 w.writeAll("<td>") catch return error.OutOfMemory;
-                for (self.cell(r, col)) |ch| switch (ch) {
-                    '<' => w.writeAll("&lt;"),
-                    '>' => w.writeAll("&gt;"),
-                    '&' => w.writeAll("&amp;"),
-                    '"' => w.writeAll("&quot;"),
-                    else => w.writeByte(ch),
-                } catch return error.OutOfMemory;
+                xml.writeEscaped(w, self.cell(r, col), .{ .quote = true }) catch return error.OutOfMemory;
                 w.writeAll("</td>") catch return error.OutOfMemory;
             }
             w.writeAll("</tr>\n") catch return error.OutOfMemory;
@@ -254,12 +250,10 @@ fn appendText(allocator: Allocator, first: ?*mc.fz_stext_block, out: *std.ArrayL
             if (out.items.len > 0 and out.items[out.items.len - 1] != ' ') try out.append(allocator, ' ');
             var ch: ?*mc.fz_stext_char = l.first_char;
             while (ch) |chr| : (ch = chr.next) {
-                var buf: [4]u8 = undefined;
+                if (chr.c == ' ' and out.items.len > 0 and out.items[out.items.len - 1] == ' ') continue;
                 const cp: u21 = std.math.cast(u21, chr.c) orelse continue;
-                const n = std.unicode.utf8Encode(cp, &buf) catch continue;
-                // Runs of spaces as one
-                if (n == 1 and buf[0] == ' ' and out.items.len > 0 and out.items[out.items.len - 1] == ' ') continue;
-                try out.appendSlice(allocator, buf[0..n]);
+                if (!std.unicode.utf8ValidCodepoint(cp)) continue;
+                try mupdf.appendRune(allocator, out, chr.c);
             }
         }
     }

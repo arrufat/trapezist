@@ -6,6 +6,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const mc = @import("mupdf_c");
 const mupdf = @import("../mupdf.zig");
+const xml_util = @import("../xml.zig");
 const Online = @import("../signing.zig").Online;
 
 pub const lotl_url = "https://ec.europa.eu/tools/lotl/eu-lotl.xml";
@@ -143,9 +144,9 @@ fn listUrls(allocator: Allocator, fz: *mc.fz_context, lotl: []const u8) ![territ
     defer mc.fz_drop_xml(fz, xml);
     var it = mc.fz_xml_find_dfs(mc.fz_xml_root(xml), "OtherTSLPointer", null, null);
     while (it) |p| : (it = mc.fz_xml_find_next_dfs(p, "OtherTSLPointer", null, null)) {
-        if (!std.mem.eql(u8, textIn(p, "MimeType"), tsl_mime)) continue;
-        const t = territoryOf(textIn(p, "SchemeTerritory")) orelse continue;
-        const url = textIn(p, "TSLLocation");
+        if (!std.mem.eql(u8, xml_util.firstText(p, "MimeType"), tsl_mime)) continue;
+        const t = territoryOf(xml_util.firstText(p, "SchemeTerritory")) orelse continue;
+        const url = xml_util.firstText(p, "TSLLocation");
         if (urls[t] == null and url.len > 0) urls[t] = try allocator.dupe(u8, url);
     }
     return urls;
@@ -159,12 +160,12 @@ fn authorities(allocator: Allocator, fz: *mc.fz_context, list: []const u8) !?[]u
     defer out.deinit();
     var it = mc.fz_xml_find_dfs(mc.fz_xml_root(xml), "ServiceInformation", null, null);
     while (it) |info| : (it = mc.fz_xml_find_next_dfs(info, "ServiceInformation", null, null)) {
-        if (!std.mem.eql(u8, text(mc.fz_xml_find_down(info, "ServiceTypeIdentifier")), qc_ca)) continue;
-        if (!std.mem.eql(u8, text(mc.fz_xml_find_down(info, "ServiceStatus")), granted)) continue;
+        if (!std.mem.eql(u8, xml_util.elementText(mc.fz_xml_find_down(info, "ServiceTypeIdentifier")), qc_ca)) continue;
+        if (!std.mem.eql(u8, xml_util.elementText(mc.fz_xml_find_down(info, "ServiceStatus")), granted)) continue;
         const identity = mc.fz_xml_find_down(info, "ServiceDigitalIdentity") orelse continue;
         var cert = mc.fz_xml_find_dfs_top(identity, "X509Certificate", null, null, identity);
         while (cert) |x| : (cert = mc.fz_xml_find_next_dfs_top(x, "X509Certificate", null, null, identity)) {
-            const b64 = text(x);
+            const b64 = xml_util.elementText(x);
             if (b64.len == 0) continue;
             try writePem(&out.writer, b64);
         }
@@ -188,17 +189,6 @@ fn writePem(w: *std.Io.Writer, b64: []const u8) std.Io.Writer.Error!void {
     }
     if (col > 0) try w.writeByte('\n');
     try w.writeAll("-----END CERTIFICATE-----\n");
-}
-
-/// The text of the first `tag` within `top`, trimmed
-fn textIn(top: *mc.fz_xml, tag: [*:0]const u8) []const u8 {
-    return text(mc.fz_xml_find_dfs_top(top, tag, null, null, top));
-}
-
-/// The text `element` holds, trimmed
-fn text(element: ?*mc.fz_xml) []const u8 {
-    const t = mc.fz_xml_text(mc.fz_xml_down(element)) orelse return "";
-    return std.mem.trim(u8, std.mem.span(t), &std.ascii.whitespace);
 }
 
 /// For tests: a list of lists naming `url` for LI, and LI's list granting `der`; caller frees

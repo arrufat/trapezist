@@ -1,12 +1,8 @@
-//! A zip archive written again with some entries replaced or added, beside the file, then
-//! moved over it.
-//!
-//! Hand-built on purpose: MuPDF's zip writer (1.28) stores every entry uncompressed and
-//! dated zero, and can't copy an entry as it is. Here every entry not replaced is copied byte
-//! for byte, its compression, dates, permissions and extra fields kept; only those replaced
-//! are written anew. Drop this for fz_new_zip_writer once MuPDF compresses, dates and copies
-//! entries. MuPDF still reads them: see `read`.
+//! Passthrough ZIP rewriter that copies unmodified entries byte-for-byte.
+//! Hand-built on purpose: MuPDF 1.28 `fz_zip_writer` stores every entry uncompressed,
+//! zero-dated, and cannot copy untouched entries as-is.
 
+const builtin = @import("builtin");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -17,29 +13,30 @@ const mc = @import("mupdf_c");
 const mupdf = @import("../mupdf.zig");
 const Files = @import("Files.zig");
 
+comptime {
+    std.debug.assert(builtin.cpu.arch.endian() == .little);
+}
+
 pub const Error = error{
-    /// Not a zip, or one this can't write again: split over disks, or Zip64
     NotZip,
     OpenFailed,
     SaveFailed,
     OutOfMemory,
 };
 
-/// An entry's name in the archive and what it holds
+/// Replacement or newly added ZIP entry.
 pub const Entry = struct { name: [:0]const u8, data: []const u8 };
 
 const central_len = @sizeOf(zip.CentralDirectoryFileHeader);
 const local_len = @sizeOf(zip.LocalFileHeader);
 const descriptor_sig = [4]u8{ 'P', 'K', 7, 8 };
-/// The general purpose flags: names in UTF-8, sizes after the data
 const flag_utf8: u16 = 1 << 11;
 const flag_descriptor: u16 = 1 << 3;
 
-/// `path`, a zip, with `entries` in place of those so named, or added after the rest, in
-/// the order they were. An EPUB's "mimetype" stays first, as it was
+/// Atomically rewrites ZIP archive at `path`, replacing or appending `entries` and copying all other entries verbatim.
 pub fn rewrite(allocator: Allocator, io: Io, path: [:0]const u8, entries: []const Entry) Error!void {
     const src = Io.Dir.openFileAbsolute(io, path, .{}) catch return error.OpenFailed;
-    // Closed before the new file moves over it, which Windows refuses while it's open
+    // Closed before commit so Windows permits replacing the target file.
     var src_open = true;
     defer if (src_open) src.close(io);
 
@@ -72,23 +69,24 @@ pub fn rewrite(allocator: Allocator, io: Io, path: [:0]const u8, entries: []cons
     std.debug.assert(entries.len <= used.len);
     var pos: usize = 0;
     for (0..end.record_count_total) |_| {
-        if (directory.len - pos < central_len or !std.mem.eql(u8, directory[pos..][0..4], &zip.central_file_header_sig)) return error.NotZip;
-        const header = directory[pos..][0..central_len];
-        const record_len = central_len + @as(usize, int(u16, header, 28)) + int(u16, header, 30) + int(u16, header, 32);
+        if (directory.len - pos < central_len) return error.NotZip;
+        const header = std.mem.bytesToValue(zip.CentralDirectoryFileHeader, directory[pos..][0..central_len]);
+        if (!std.mem.eql(u8, &header.signature, &zip.central_file_header_sig)) return error.NotZip;
+        const record_len = central_len + @as(usize, header.filename_len) + header.extra_len + header.comment_len;
         if (directory.len - pos < record_len) return error.NotZip;
         const record = directory[pos..][0..record_len];
         pos += record_len;
-        const name = record[central_len..][0..int(u16, header, 28)];
+        const name = record[central_len..][0..header.filename_len];
         const replaced = for (entries, 0..) |e, i| {
             if (std.mem.eql(u8, e.name, name)) break i;
         } else null;
         if (replaced) |i| {
             used[i] = true;
-            try archive.put(entries[i].name, entries[i].data, record);
-        } else try archive.copy(src, io, record);
+            try archive.put(entries[i].name, entries[i].data, header, record);
+        } else try archive.copy(src, io, header, record);
     }
     for (entries, used[0..entries.len]) |e, u| {
-        if (!u) try archive.put(e.name, e.data, null);
+        if (!u) try archive.put(e.name, e.data, null, null);
     }
     try archive.finish(comment);
     file_writer.interface.flush() catch return error.SaveFailed;
@@ -105,20 +103,18 @@ const Writer = struct {
     w: *Io.Writer,
     allocator: Allocator,
     now: Dos,
-    /// Where the next entry starts
     offset: u64 = 0,
     central: std.ArrayList(u8) = .empty,
     count: u16 = 0,
 
-    /// The entry `record` names, from `src`, as it is
-    fn copy(self: *Writer, src: Io.File, io: Io, record: []const u8) Error!void {
-        const at: u64 = int(u32, record, 42);
-        var local: [local_len]u8 = undefined;
-        try readAt(src, io, &local, at);
-        if (!std.mem.eql(u8, local[0..4], &zip.local_file_header_sig)) return error.NotZip;
-        var len: u64 = local_len + @as(u64, int(u16, &local, 26)) + int(u16, &local, 28) + int(u32, record, 20);
-        // Its sizes after the data, with a signature or without
-        if (int(u16, record, 8) & flag_descriptor != 0) {
+    fn copy(self: *Writer, src: Io.File, io: Io, header: zip.CentralDirectoryFileHeader, record: []const u8) Error!void {
+        const at: u64 = header.local_file_header_offset;
+        var local_bytes: [local_len]u8 = undefined;
+        try readAt(src, io, &local_bytes, at);
+        const local = std.mem.bytesToValue(zip.LocalFileHeader, &local_bytes);
+        if (!std.mem.eql(u8, &local.signature, &zip.local_file_header_sig)) return error.NotZip;
+        var len: u64 = local_len + @as(u64, local.filename_len) + local.extra_len + header.compressed_size;
+        if (@as(u16, @bitCast(header.flags)) & flag_descriptor != 0) {
             var sig: [4]u8 = undefined;
             try readAt(src, io, &sig, at + len);
             len += if (std.mem.eql(u8, &sig, &descriptor_sig)) 16 else 12;
@@ -132,15 +128,14 @@ const Writer = struct {
             done += n;
         }
         try self.room();
-        const start = self.central.items.len;
-        try self.central.appendSlice(self.allocator, record);
-        put32(self.central.items[start..], 42, @intCast(self.offset));
+        var updated = header;
+        updated.local_file_header_offset = @intCast(self.offset);
+        try self.central.appendSlice(self.allocator, std.mem.asBytes(&updated));
+        try self.central.appendSlice(self.allocator, record[central_len..]);
         self.offset += len;
     }
 
-    /// An entry named `name` holding `data`, in place of the one `old` records, if any:
-    /// its permissions and comment kept, its extra fields dropped, as they may date it
-    fn put(self: *Writer, name: []const u8, data: []const u8, old: ?[]const u8) Error!void {
+    fn put(self: *Writer, name: []const u8, data: []const u8, old: ?zip.CentralDirectoryFileHeader, old_record: ?[]const u8) Error!void {
         try self.room();
         const deflated = if (compressible(name)) try deflate(self.allocator, data) else null;
         defer if (deflated) |d| self.allocator.free(d);
@@ -154,40 +149,52 @@ const Writer = struct {
         const flags: u16 = if (ascii) 0 else flag_utf8;
         if (name.len > std.math.maxInt(u16) or body.len > std.math.maxInt(u32)) return error.SaveFailed;
 
-        var local: [local_len]u8 = undefined;
-        @memcpy(local[0..4], &zip.local_file_header_sig);
-        put16(&local, 4, 20);
-        put16(&local, 6, flags);
-        put16(&local, 8, @backingInt(method));
-        put16(&local, 10, self.now.time);
-        put16(&local, 12, self.now.date);
-        put32(&local, 14, crc);
-        put32(&local, 18, @intCast(body.len));
-        put32(&local, 22, @intCast(data.len));
-        put16(&local, 26, @intCast(name.len));
-        put16(&local, 28, 0);
-        self.w.writeAll(&local) catch return error.SaveFailed;
+        const local: zip.LocalFileHeader = .{
+            .signature = zip.local_file_header_sig,
+            .version_needed_to_extract = 20,
+            .flags = @bitCast(flags),
+            .compression_method = method,
+            .last_modification_time = self.now.time,
+            .last_modification_date = self.now.date,
+            .crc32 = crc,
+            .compressed_size = @intCast(body.len),
+            .uncompressed_size = @intCast(data.len),
+            .filename_len = @intCast(name.len),
+            .extra_len = 0,
+        };
+        self.w.writeAll(std.mem.asBytes(&local)) catch return error.SaveFailed;
         self.w.writeAll(name) catch return error.SaveFailed;
         self.w.writeAll(body) catch return error.SaveFailed;
 
-        var header: [central_len]u8 = @splat(0);
-        @memcpy(header[0..4], &zip.central_file_header_sig);
-        // Made by MS-DOS, unless the old one says otherwise, as its permissions are for it
-        put16(&header, 4, if (old) |o| int(u16, o, 4) else 20);
-        @memcpy(header[6..28], local[4..26]);
-        put16(&header, 28, @intCast(name.len));
-        const comment = if (old) |o| o[central_len + int(u16, o, 28) + int(u16, o, 30) ..] else "";
-        put16(&header, 32, @intCast(comment.len));
-        // Its attributes: text or binary, permissions
-        if (old) |o| @memcpy(header[36..42], o[36..42]);
-        put32(&header, 42, @intCast(self.offset));
-        try self.central.appendSlice(self.allocator, &header);
+        const comment = if (old) |o|
+            old_record.?[central_len + @as(usize, o.filename_len) + o.extra_len ..]
+        else
+            "";
+        const header: zip.CentralDirectoryFileHeader = .{
+            .signature = zip.central_file_header_sig,
+            .version_made_by = if (old) |o| o.version_made_by else 20,
+            .version_needed_to_extract = local.version_needed_to_extract,
+            .flags = local.flags,
+            .compression_method = local.compression_method,
+            .last_modification_time = local.last_modification_time,
+            .last_modification_date = local.last_modification_date,
+            .crc32 = local.crc32,
+            .compressed_size = local.compressed_size,
+            .uncompressed_size = local.uncompressed_size,
+            .filename_len = local.filename_len,
+            .extra_len = 0,
+            .comment_len = @intCast(comment.len),
+            .disk_number = 0,
+            .internal_file_attributes = if (old) |o| o.internal_file_attributes else 0,
+            .external_file_attributes = if (old) |o| o.external_file_attributes else 0,
+            .local_file_header_offset = @intCast(self.offset),
+        };
+        try self.central.appendSlice(self.allocator, std.mem.asBytes(&header));
         try self.central.appendSlice(self.allocator, name);
         try self.central.appendSlice(self.allocator, comment);
         self.offset += local_len + name.len + body.len;
     }
 
-    /// Counts one more entry, if a zip without Zip64 holds it where it starts
     fn room(self: *Writer) Error!void {
         if (self.count == std.math.maxInt(u16) or self.offset > std.math.maxInt(u32)) return error.NotZip;
         self.count += 1;
@@ -196,19 +203,21 @@ const Writer = struct {
     fn finish(self: *Writer, comment: []const u8) Error!void {
         if (self.offset > std.math.maxInt(u32) or self.central.items.len > std.math.maxInt(u32)) return error.NotZip;
         self.w.writeAll(self.central.items) catch return error.SaveFailed;
-        var end: [@sizeOf(zip.EndRecord)]u8 = @splat(0);
-        @memcpy(end[0..4], &zip.end_record_sig);
-        put16(&end, 8, self.count);
-        put16(&end, 10, self.count);
-        put32(&end, 12, @intCast(self.central.items.len));
-        put32(&end, 16, @intCast(self.offset));
-        put16(&end, 20, @intCast(comment.len));
-        self.w.writeAll(&end) catch return error.SaveFailed;
+        const end: zip.EndRecord = .{
+            .signature = zip.end_record_sig,
+            .disk_number = 0,
+            .central_directory_disk_number = 0,
+            .record_count_disk = self.count,
+            .record_count_total = self.count,
+            .central_directory_size = @intCast(self.central.items.len),
+            .central_directory_offset = @intCast(self.offset),
+            .comment_len = @intCast(comment.len),
+        };
+        self.w.writeAll(std.mem.asBytes(&end)) catch return error.SaveFailed;
         self.w.writeAll(comment) catch return error.SaveFailed;
     }
 };
 
-/// `data` deflated, owned; null if it can't be
 fn deflate(allocator: Allocator, data: []const u8) Error!?[]u8 {
     var out: Io.Writer.Allocating = try .initCapacity(allocator, data.len / 2 + 64);
     defer out.deinit();
@@ -222,8 +231,6 @@ fn deflate(allocator: Allocator, data: []const u8) Error!?[]u8 {
     return try out.toOwnedSlice();
 }
 
-/// Text, which deflate shrinks; not the "mimetype" an EPUB keeps stored, nor pictures and
-/// fonts, compressed already
 fn compressible(name: []const u8) bool {
     if (std.mem.eql(u8, name, "mimetype")) return false;
     const ext = Io.Dir.path.extension(name);
@@ -233,11 +240,10 @@ fn compressible(name: []const u8) bool {
     return false;
 }
 
-/// A time as a zip dates its entries: in UTC, as the time zone isn't known
 const Dos = struct { time: u16, date: u16 };
 
 fn dosTime(seconds: i64) Dos {
-    // Zip dates start in 1980
+    // ZIP DOS timestamps start at 1980-01-01.
     const es: std.time.epoch.EpochSeconds = .{ .secs = @intCast(std.math.clamp(seconds, 315532800, 4354819198)) };
     const yd = es.getEpochDay().calculateYearDay();
     const md = yd.calculateMonthDay();
@@ -253,30 +259,13 @@ fn readAt(file: Io.File, io: Io, buf: []u8, at: u64) Error!void {
     if (n != buf.len) return error.NotZip;
 }
 
-fn int(comptime T: type, bytes: []const u8, at: usize) T {
-    return std.mem.readInt(T, bytes[at..][0..@sizeOf(T)], .little);
-}
-
-fn put16(bytes: []u8, at: usize, value: u16) void {
-    std.mem.writeInt(u16, bytes[at..][0..2], value, .little);
-}
-
-fn put32(bytes: []u8, at: usize, value: u32) void {
-    std.mem.writeInt(u32, bytes[at..][0..4], value, .little);
-}
-
-/// The bytes of entry `name`, owned by the caller; null if it has none
+/// Reads entry `name` from `archive` into an allocated slice; returns null if missing or unreadable. Caller frees.
 pub fn read(allocator: Allocator, fz: *mupdf.Context, archive: *mc.fz_archive, name: [*:0]const u8) error{OutOfMemory}!?[]u8 {
-    if ((mupdf.call(fz, .fz_has_archive_entry, .{ archive, name }) catch 0) == 0) return null;
-    const buf = mupdf.call(fz, .fz_read_archive_entry, .{ archive, name }) catch return null;
-    defer mc.fz_drop_buffer(fz, buf);
-    var data: [*c]u8 = undefined;
-    const len = mc.fz_buffer_storage(fz, buf, &data);
-    return try allocator.dupe(u8, data[0..len]);
+    const buf = (mupdf.call(fz, .fz_try_read_archive_entry, .{ archive, name }) catch return null) orelse return null;
+    return try mupdf.takeBuffer(fz, allocator, buf);
 }
 
 test "a dos time" {
-    // 2026-12-15 17:30:42 UTC
     const t = dosTime(1797355842);
     try std.testing.expectEqual(@as(u16, (46 << 9) | (12 << 5) | 15), t.date);
     try std.testing.expectEqual(@as(u16, (17 << 11) | (30 << 5) | 21), t.time);
@@ -305,15 +294,12 @@ test "entries not replaced are copied as they were, those replaced deflated and 
     var after: [4096]u8 = undefined;
     const after_len = try readFile(io, path, &after);
 
-    // "mimetype" first, byte for byte
     const first = local_len + "mimetype".len + "application/epub+zip".len;
     try std.testing.expectEqualSlices(u8, before[0..first], after[0..first]);
-    // The replacement deflated, dated
-    const second = after[first..];
-    try std.testing.expectEqual(@as(u16, 8), int(u16, second, 8));
-    try std.testing.expect(int(u16, second, 12) != 0);
+    const second = std.mem.bytesToValue(zip.LocalFileHeader, after[first..][0..local_len]);
+    try std.testing.expectEqual(zip.CompressionMethod.deflate, second.compression_method);
+    try std.testing.expect(second.last_modification_date != 0);
     try std.testing.expect(after_len < before_len + text.len);
-    // The picture after it, as it was
     const png_record = before[first + local_len + "a.opf".len + "<old/>".len ..][0 .. local_len + "b.png".len + "not really a picture".len];
     try std.testing.expect(std.mem.find(u8, after[0..after_len], png_record) != null);
 

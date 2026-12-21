@@ -199,38 +199,31 @@ test "search scans from the anchor, keeps matches sorted, and refines" {
 
     var search = Search.init(alloc);
     defer search.deinit();
-    // Anchored at page 1: page 1 is scanned first, then 2, then wraps to 0
     try search.start(doc.pageCount(), "alpha", 1, .{});
     try std.testing.expectEqual(@as(?usize, 0), search.stepPage(doc));
     search.current = 0;
     try std.testing.expectEqual(@as(?usize, 1), search.stepPage(doc));
-    // Page 0 is inserted in front of the selected match, which keeps pointing at it
     try std.testing.expectEqual(@as(?usize, 0), search.stepPage(doc));
     try std.testing.expectEqual(@as(?usize, 1), search.current);
     try std.testing.expect(!search.isRunning());
     try std.testing.expectEqual(@as(usize, 3), search.matches.items.len);
     for (search.matches.items, 0..) |m, i| try std.testing.expectEqual(i, m.page_index);
-    // Each match carries its line, with the match's place in it
     const third = search.matches.items[2];
     try std.testing.expectEqualStrings("gamma alpha beta", third.context.?);
     try std.testing.expectEqualStrings("alpha", third.context.?[third.match_start..][0..third.match_len]);
 
-    // Refining "alpha" -> "alpha b" only rescans the pages that matched "alpha"
     try search.start(doc.pageCount(), "ALPHA B", 0, .{});
     try std.testing.expectEqualSlices(usize, &.{ 0, 1, 2 }, search.pending.items);
     while (search.isRunning()) _ = search.stepPage(doc);
     try std.testing.expectEqual(@as(usize, 2), search.matches.items.len);
 
-    // ...and a further refinement scans only pages 0 and 2
     try search.start(doc.pageCount(), "alpha be", 2, .{});
     try std.testing.expectEqualSlices(usize, &.{ 2, 0 }, search.pending.items);
 
-    // An unrelated query scans every page again
     search.next_pending = search.pending.items.len;
     try search.start(doc.pageCount(), "gamma", 0, .{});
     try std.testing.expectEqual(@as(usize, 3), search.pending.items.len);
 
-    // Case-sensitive: the pages hold only lowercase text
     search.next_pending = search.pending.items.len;
     try search.start(doc.pageCount(), "Alpha", 0, .{ .case_sensitive = true });
     while (search.isRunning()) _ = search.stepPage(doc);
@@ -240,7 +233,6 @@ test "search scans from the anchor, keeps matches sorted, and refines" {
     while (search.isRunning()) _ = search.stepPage(doc);
     try std.testing.expectEqual(@as(usize, 3), search.matches.items.len);
 
-    // A copy owns its matches, and refines as the search it came from would
     var copy = Search.init(alloc);
     defer copy.deinit();
     try copy.copyFrom(&search);
@@ -269,22 +261,18 @@ test "whole words, regexps and accents" {
 
     const Case = struct { query: []const u8, options: Options, pages: []const usize };
     const cases = [_]Case{
-        // "alpha" is a word on page 0, and only part of one on page 1
         .{ .query = "alpha", .options = .{ .whole_words = true }, .pages = &.{0} },
         .{ .query = "alp", .options = .{ .whole_words = true }, .pages = &.{} },
-        // Without a regexp, the dot is a dot
         .{ .query = "a.pha", .options = .{ .whole_words = true }, .pages = &.{2} },
         .{ .query = "a.pha", .options = .{ .regex = true }, .pages = &.{ 0, 1, 2 } },
         .{ .query = "al?pha\\b", .options = .{ .regex = true }, .pages = &.{0} },
         .{ .query = "a.pha|gam+a", .options = .{ .regex = true, .whole_words = true }, .pages = &.{ 0, 2, 2 } },
         .{ .query = "ALPHABET", .options = .{ .ignore_accents = true }, .pages = &.{1} },
-        // Accents fold in regexps too, in classes as well
         .{ .query = "caf\xc3\xa9", .options = .{}, .pages = &.{3} },
         .{ .query = "cafe", .options = .{ .ignore_accents = true }, .pages = &.{ 3, 3 } },
         .{ .query = "caf[e]\\b", .options = .{ .regex = true }, .pages = &.{3} },
         .{ .query = "caf[e]\\b", .options = .{ .regex = true, .ignore_accents = true }, .pages = &.{ 3, 3 } },
         .{ .query = "caf[\xc3\xa9]", .options = .{ .regex = true, .ignore_accents = true }, .pages = &.{ 3, 3 } },
-        // Case-insensitivity reaches character classes too
         .{ .query = "[A]LPHA\\b", .options = .{ .regex = true }, .pages = &.{0} },
         .{ .query = "[A]LPHA\\b", .options = .{ .regex = true, .case_sensitive = true }, .pages = &.{} },
     };

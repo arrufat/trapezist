@@ -616,8 +616,6 @@ pub const TileIterator = struct {
     }
 };
 
-// ---------------- Unit Tests ----------------
-
 test "fit_width and manual zoom layout" {
     var layout = Layout.init(std.testing.allocator);
     defer layout.deinit();
@@ -645,15 +643,12 @@ test "fit_width fits the whole page when pages are landscape" {
     var layout = Layout.init(std.testing.allocator);
     defer layout.deinit();
 
-    // 16:9 slides, 960x540 css px at 100%, in a tall window
     const pages = [_]PageSizePt{ .{ .width = 720, .height = 405 }, .{ .width = 720, .height = 405 } };
     layout.setViewport(1000, 500);
     try layout.setPages(&pages);
 
-    // Width would allow (1000 - 40) / 960 = 1.0, but height allows only (500 - 40) / 540
     try std.testing.expectApproxEqAbs(@as(f64, 460.0 / 540.0), layout.zoom, 1e-6);
 
-    // Turned to portrait, the same pages fit the width again: (1000 - 40) / 540
     layout.rotateBy(90);
     try std.testing.expectApproxEqAbs(@as(f64, 960.0 / 540.0), layout.zoom, 1e-6);
 }
@@ -672,7 +667,6 @@ test "fit_width without padding puts pages edge to edge" {
     try std.testing.expectApproxEqAbs(@as(f64, 1000.0), layout.page_rects[0].width, 1.0);
     try std.testing.expectEqual(@as(f64, 1000.0), layout.total_width);
 
-    // Other zooms keep their padding
     layout.setManualZoom(0.5);
     try std.testing.expect(layout.page_rects[0].x >= OUTER_PADDING);
 }
@@ -695,7 +689,6 @@ test "visibleRange binary search and prefetch" {
     try std.testing.expectEqual(@as(usize, 0), r0p.start);
     try std.testing.expectEqual(@as(usize, 3), r0p.end);
 
-    // Mid-document around page 50
     const y50 = layout.page_rects[50].y;
     const r50 = layout.visibleRange(y50, 900, 2);
     try std.testing.expectEqual(@as(usize, 48), r50.start);
@@ -714,9 +707,7 @@ test "zoomAnchorScroll preserves focal point" {
         1000.0,
         2000.0,
     );
-    // old doc_y = 1400 -> scaled = 2800 -> new_y = 2800 - 400 = 2400
     try std.testing.expectApproxEqAbs(@as(f64, 2400.0), pos.y, 1e-6);
-    // old rel_x = 0 -> new_center = 1000 -> new_x = 1000 - 500 = 500
     try std.testing.expectApproxEqAbs(@as(f64, 500.0), pos.x, 1e-6);
 }
 
@@ -756,13 +747,10 @@ test "dual page layout pairs pages side by side and hitTests both" {
     layout.odd_left = true;
     try layout.setPages(&pages);
 
-    // Pages 0 and 1 share row y, with page 1 to the right of page 0
     try std.testing.expectApproxEqAbs(layout.page_rects[0].y, layout.page_rects[1].y, 1e-6);
     try std.testing.expect(layout.page_rects[1].x > layout.page_rects[0].x + layout.page_rects[0].width);
-    // Page 2 is on the next row
     try std.testing.expect(layout.page_rects[2].y > layout.page_rects[0].y + layout.page_rects[0].height);
 
-    // hitTest hits both page 0 and page 1 accurately
     const h0 = layout.hitTest(layout.page_rects[0].x + 10, layout.page_rects[0].y + 10).?;
     try std.testing.expectEqual(@as(usize, 0), h0.page_index);
     const h1 = layout.hitTest(layout.page_rects[1].x + 10, layout.page_rects[1].y + 10).?;
@@ -805,7 +793,6 @@ test "visibleTiles covers only the on-screen part of a deep-zoomed page" {
     const size = layout.pagePixelSize(0, 1.0);
     try std.testing.expect(size.needsTiles());
 
-    // Scrolled to the page's top-left corner: only the tiles under the 800x600 viewport
     const rect = layout.page_rects[0];
     var it = layout.visibleTiles(0, size, rect.x, rect.y);
     var n: usize = 0;
@@ -817,11 +804,9 @@ test "visibleTiles covers only the on-screen part of a deep-zoomed page" {
         max_x = @max(max_x, t.dest_x1);
         max_y = @max(max_y, t.dest_y1);
     }
-    // At surface scale 1 one physical px is one CSS px: ceil(800/512) x ceil(600/512) tiles
     try std.testing.expectEqual(@as(usize, 2 * 2), n);
     try std.testing.expect(max_x >= 800 and max_y >= 600);
 
-    // Scrolled past the page: nothing
     var none = layout.visibleTiles(0, size, rect.x, rect.y + rect.height + 10);
     try std.testing.expectEqual(@as(?Tile, null), none.next());
 }
@@ -854,12 +839,10 @@ test "dual rows: a cover page alone, and right to left" {
     layout.odd_left = true;
     try layout.setPages(&pages);
 
-    // Odd pages left: 1|2, 3|4
     try std.testing.expectEqual(@as(usize, 2), layout.rowStart(3));
     try std.testing.expectEqual(layout.page_rects[0].y, layout.page_rects[1].y);
     try std.testing.expect(layout.page_rects[0].x < layout.page_rects[1].x);
 
-    // Cover: 1 alone on the right, then 2|3, then 4 alone on the left
     layout.odd_left = false;
     layout.recompute();
     try std.testing.expectEqual(@as(usize, 0), layout.rowStart(0));
@@ -870,10 +853,8 @@ test "dual rows: a cover page alone, and right to left" {
     try std.testing.expect(layout.page_rects[3].x + layout.page_rects[3].width <= 500);
     try std.testing.expectEqual(layout.page_rects[1].y, layout.page_rects[2].y);
     try std.testing.expect(layout.page_rects[1].y > layout.page_rects[0].y);
-    // The cover lines up with the right page of the next row
     try std.testing.expectEqual(layout.page_rects[2].x, layout.page_rects[0].x);
 
-    // Right to left mirrors the rows
     layout.rtl = true;
     layout.recompute();
     try std.testing.expect(layout.page_rects[0].x + layout.page_rects[0].width <= 500);
@@ -895,14 +876,12 @@ test "non-continuous rows each own a slot a viewport tall" {
         const r = layout.page_rects[i];
         try std.testing.expectApproxEqAbs(@as(f64, 800), band.bottom - band.top, 1e-6);
         try std.testing.expectApproxEqAbs(@as(f64, 800) * @as(f64, @floatFromInt(i)), band.top, 1e-6);
-        // Centered in its slot
         try std.testing.expectApproxEqAbs(band.top + (800 - r.height) / 2, r.y, 1.0);
         try std.testing.expectEqual(i, layout.pageAtY(band.top + 1));
         try std.testing.expectEqual(i, layout.currentPage(band.top, 800));
     }
     try std.testing.expectApproxEqAbs(@as(f64, 2400), layout.total_height, 1e-6);
 
-    // A page taller than the viewport makes its slot taller
     layout.setManualZoom(4.0);
     const band = layout.rowBand(1);
     try std.testing.expectApproxEqAbs(layout.page_rects[1].height + 2 * OUTER_PADDING, band.bottom - band.top, 1e-6);

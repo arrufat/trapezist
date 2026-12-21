@@ -148,12 +148,12 @@ pub const Comparison = struct {
             for (list.wordRects(w)) |r| {
                 if (out.items.len > first) {
                     const prev = &out.items[out.items.len - 1];
-                    if (prev.page == page and continuesLine(fzRect(prev.rect), r)) {
-                        prev.rect = rectPt(mc.fz_union_rect(fzRect(prev.rect), r));
+                    if (prev.page == page and continuesLine(mupdf.fzRect(prev.rect), r)) {
+                        prev.rect = mupdf.rectPt(mc.fz_union_rect(mupdf.fzRect(prev.rect), r));
                         continue;
                     }
                 }
-                try out.append(allocator, .{ .page = page, .rect = rectPt(r) });
+                try out.append(allocator, .{ .page = page, .rect = mupdf.rectPt(r) });
             }
         }
     }
@@ -283,14 +283,6 @@ pub const Comparison = struct {
     }
 };
 
-fn fzRect(r: geometry.RectPt) mc.fz_rect {
-    return .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 };
-}
-
-fn rectPt(r: mc.fz_rect) geometry.RectPt {
-    return .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 };
-}
-
 /// Compare the words of `old` and `new`. On any thread, with its own `ctx`.
 pub fn analyze(allocator: Allocator, io: Io, ctx: *mupdf.Ctx, old: Files.Source, new: Files.Source, cancel: diff.Cancel) Error!Comparison {
     if (diff.isCanceled(cancel)) return error.Canceled;
@@ -370,8 +362,6 @@ fn wordSpot(list: *const WordList, w: usize) Spot {
 fn further(before: Spot, after: Spot) bool {
     return after.page > before.page or (after.page == before.page and after.y > before.y + 1);
 }
-
-// ---- Words ----
 
 const Word = struct {
     rect_start: u32,
@@ -533,8 +523,6 @@ fn contentsText(fz: *Context, page: *mc.pdf_page, bounds: mc.fz_rect, opts: *con
     return stext;
 }
 
-// ---- Changes ----
-
 const WordRange = struct { start: usize = 0, len: usize = 0 };
 
 /// Words deleted, inserted, or both for a replacement
@@ -579,9 +567,6 @@ fn summarize(changes: []const Change, sheets: []const diff.Sheet) Summary {
     return s;
 }
 
-// ---- Report ----
-
-/// One version in the report, and how its words are marked
 const ReportSide = struct {
     doc: *Pdf,
     words: *const WordList,
@@ -740,8 +725,6 @@ fn writeSheets(
     try Write.writeNew(fz, dst, dest);
 }
 
-// ---- Labels ----
-
 const Arg = union(enum) { str: []const u8, num: usize };
 
 /// `tmpl` with its `%s`, `%d`, `%%` and `%1$s`-style specifiers filled from `args`
@@ -791,12 +774,9 @@ fn formatExcerpt(buf: []u8, list: *const WordList, range: WordRange, max_bytes: 
         const sep: usize = @intFromBool(len > 0);
         if (len + sep + w.len > max_bytes) {
             if (len == 0) {
-                // A single long word, cut where no UTF-8 sequence is split
-                var n = @min(w.len, max_bytes);
-                while (n > 0 and (w[n - 1] & 0xC0) == 0x80) n -= 1;
-                if (n > 0 and (w[n - 1] & 0x80) != 0) n -= 1;
-                @memcpy(buf[0..n], w[0..n]);
-                len = n;
+                const prefix = mupdf.utf8Prefix(w, max_bytes);
+                @memcpy(buf[0..prefix.len], prefix);
+                len = prefix.len;
             }
             const ellipsis = "…";
             @memcpy(buf[len..][0..ellipsis.len], ellipsis);
