@@ -1,4 +1,4 @@
-//! Text selected by dragging across a page, in page points
+//! Text selected by dragging across a page, in PDF page points.
 const TextSelection = @This();
 
 const std = @import("std");
@@ -9,26 +9,23 @@ const SelectionRect = Document.SelectionRect;
 const PointPt = @import("core").geometry.PointPt;
 
 page: ?usize = null,
-/// Where the drag began
+/// Drag origin in page points.
 anchor: PointPt = .{ .x = 0.0, .y = 0.0 },
-/// Ends of the selection, snapped per `snap`
+/// Snapped selection start in page points.
 from: PointPt = .{ .x = 0.0, .y = 0.0 },
+/// Snapped selection end in page points.
 to: PointPt = .{ .x = 0.0, .y = 0.0 },
-/// Highlight rectangles, owned
+/// Owned highlight rectangles in page points.
 rects: []SelectionRect = &.{},
-/// The pointer moved far enough to select
 dragging: bool = false,
-/// Unit a click selects on release and a drag extends by: words after a double click,
-/// lines after a triple
 snap: Document.SnapMode = .chars,
-/// Text between the ends, or (Alt+drag) in the box they span
 shape: Document.SelectionShape = .flow,
 
 pub fn isEmpty(self: TextSelection) bool {
     return self.rects.len == 0;
 }
 
-/// The Alt+drag or Select Area box, kept once dragged, with text in it or none
+/// Block-selection rectangle (Alt+drag or Select Area), or null if empty/not block mode.
 pub fn box(self: TextSelection) ?SelectionRect {
     if (self.shape != .block or self.page == null) return null;
     const r: SelectionRect = .spanning(self.anchor, self.to);
@@ -45,7 +42,7 @@ pub fn clear(self: *TextSelection, allocator: Allocator) void {
     self.* = .{};
 }
 
-/// Start a drag at `pt` on `page`
+/// Begin a selection drag at `pt` on `page`.
 pub fn begin(self: *TextSelection, page: usize, pt: PointPt, shape: Document.SelectionShape) void {
     self.page = page;
     self.shape = shape;
@@ -54,14 +51,14 @@ pub fn begin(self: *TextSelection, page: usize, pt: PointPt, shape: Document.Sel
     self.to = pt;
 }
 
-/// Select up to `pt`, by words or lines after a double or triple click
+/// Extend the active selection to `pt`, applying `snap` when in flow mode.
 pub fn extend(self: *TextSelection, allocator: Allocator, doc: *Document, pt: PointPt) void {
     const page = self.page orelse return;
     self.dragging = true;
     self.select(allocator, doc, page, self.anchor, pt, self.snap);
 }
 
-/// Select the word or line (`mode`) around `pt` on `page`
+/// Select the word or line (`mode`) around `pt` on `page`.
 pub fn selectAround(self: *TextSelection, allocator: Allocator, doc: *Document, page: usize, pt: PointPt, mode: Document.SnapMode) void {
     self.page = page;
     self.anchor = pt;
@@ -80,7 +77,7 @@ fn select(self: *TextSelection, allocator: Allocator, doc: *Document, page: usiz
     self.to = to;
 }
 
-/// Selected text, caller frees; null when nothing is selected
+/// Copy selected text (caller frees), or null when nothing is selected.
 pub fn text(self: TextSelection, allocator: Allocator, doc: *Document) ?[:0]u8 {
     const page = self.page orelse return null;
     if (self.isEmpty()) return null;

@@ -1,9 +1,8 @@
-//! Back/forward stack for jumps (outline, thumbnails, links, page jumps, g/G)
+//! Back/forward stack for viewport jumps.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-/// Mirrors geometry.ScrollPos, not imported so this file tests on its own
-pub const ScrollPos = struct { x: f64, y: f64 };
+pub const ScrollPos = @import("core").geometry.ScrollPos;
 const JumpHistory = @This();
 
 const MAX_HISTORY: usize = 64;
@@ -34,7 +33,7 @@ pub fn canGoForward(self: *const JumpHistory) bool {
     return self.forward_stack.items.len > 0;
 }
 
-/// Record the current location before a jump; near-duplicates are skipped
+/// Record `current` before a jump; skips positions within 16 px of the stack top.
 pub fn push(self: *JumpHistory, current: ScrollPos) void {
     if (self.back_stack.getLastOrNull()) |top| {
         if (@abs(top.y - current.y) < 16.0 and @abs(top.x - current.x) < 16.0) {
@@ -59,17 +58,15 @@ fn step(
     return target;
 }
 
-/// Pop a back destination, pushing `current` onto the forward stack
+/// Pop the previous position, pushing `current` onto the forward stack.
 pub fn goBack(self: *JumpHistory, current: ScrollPos) ?ScrollPos {
     return self.step(&self.back_stack, &self.forward_stack, current);
 }
 
-/// Pop a forward destination, pushing `current` onto the back stack
+/// Pop the next forward position, pushing `current` onto the back stack.
 pub fn goForward(self: *JumpHistory, current: ScrollPos) ?ScrollPos {
     return self.step(&self.forward_stack, &self.back_stack, current);
 }
-
-// ---------------- Unit Tests ----------------
 
 test "JumpHistory back and forward navigation" {
     var h = JumpHistory.init(std.testing.allocator);
@@ -80,28 +77,23 @@ test "JumpHistory back and forward navigation" {
 
     h.push(.{ .x = 0, .y = 0 });
     h.push(.{ .x = 0, .y = 500 });
-    // Near-duplicate should be ignored
     h.push(.{ .x = 0, .y = 505 });
     try std.testing.expectEqual(@as(usize, 2), h.back_stack.items.len);
 
-    // Back from y=1200 lands at 500
     const b1 = h.goBack(.{ .x = 0, .y = 1200 }).?;
     try std.testing.expectApproxEqAbs(@as(f64, 500), b1.y, 1e-6);
     try std.testing.expect(h.canGoForward());
 
-    // Back again lands at 0
     const b2 = h.goBack(b1).?;
     try std.testing.expectApproxEqAbs(@as(f64, 0), b2.y, 1e-6);
     try std.testing.expect(!h.canGoBack());
 
-    // Forward lands at 500, then 1200
     const f1 = h.goForward(b2).?;
     try std.testing.expectApproxEqAbs(@as(f64, 500), f1.y, 1e-6);
     const f2 = h.goForward(f1).?;
     try std.testing.expectApproxEqAbs(@as(f64, 1200), f2.y, 1e-6);
     try std.testing.expect(!h.canGoForward());
 
-    // New jump clears forward stack
     _ = h.goBack(f2);
     try std.testing.expect(h.canGoForward());
     h.push(.{ .x = 0, .y = 2000 });

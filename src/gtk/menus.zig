@@ -1,16 +1,15 @@
-//! Main, document and context menus, whose items activate `win.*` actions. The main menu
-//! holds app items, the document menu document items
+//! Primary, document, and context menus wired to `win.*` actions, plus book font controls.
 
 const std = @import("std");
 const c = @import("c");
 const ui = @import("ui.zig");
 const Document = @import("core").Document;
 const keymap = @import("keymap.zig");
+const settings = @import("settings.zig");
 const i18n = @import("i18n.zig");
-const recognize = @import("recognize.zig");
 const tr = i18n.tr;
 
-/// Label, marked with `i18n.mark` and translated here, and action
+/// Menu entry: gettext-marked label and action name.
 pub const Entry = struct { [*:0]const u8, [*:0]const u8 };
 
 const win_actions = blk: {
@@ -32,23 +31,21 @@ pub fn enablePdfOnly(window: *c.AdwApplicationWindow, enabled: bool) void {
     inline for (win_actions) |a| if (comptime a.info().pdf) setEnabled(window, a.info().name.?, enabled);
 }
 
-/// With no document open: of the actions needing a PDF, those that run on files
+/// Enable PDF actions that can operate on files when no document is open.
 pub fn enableForFiles(window: *c.AdwApplicationWindow) void {
     inline for (win_actions) |a| if (comptime a.info().pdf) setEnabled(window, a.info().name.?, a.info().files or a.info().opens);
 }
 
-/// While a tool writes its files, the others wait
+/// Disable file-operating tools while a tool job is running.
 pub fn disableFileTools(window: *c.AdwApplicationWindow) void {
     inline for (win_actions) |a| if (comptime a.info().files) setEnabled(window, a.info().name.?, false);
 }
 
-/// The tools that run on files and need no PDF
+/// Re-enable file-operating tools that do not require an open PDF.
 pub fn enableFileTools(window: *c.AdwApplicationWindow) void {
     inline for (win_actions) |a| if (comptime a.info().files and !a.info().pdf) setEnabled(window, a.info().name.?, true);
 }
 
-/// What menus show of the keys GTK doesn't show by itself, as only the application's
-/// accelerators are its own
 const accels = blk: {
     @setEvalBranchQuota(100_000);
     var list: []const struct { []const u8, [:0]const u8 } = &.{};
@@ -64,7 +61,7 @@ fn accelFor(action: [*:0]const u8) ?[*:0]const u8 {
     return null;
 }
 
-/// Labels are translated here: callers mark them with `i18n.mark`
+/// Append a menu section; entry labels must be marked with `i18n.mark`.
 pub fn appendSection(root: *c.GMenu, entries: []const Entry) void {
     const sec = c.g_menu_new().?;
     defer c.g_object_unref(sec);
@@ -72,7 +69,6 @@ pub fn appendSection(root: *c.GMenu, entries: []const Entry) void {
     c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, sec));
 }
 
-/// A section whose entries hide while their actions are off
 fn appendHiddenSection(root: *c.GMenu, entries: []const Entry) void {
     const sec = c.g_menu_new().?;
     defer c.g_object_unref(sec);
@@ -91,16 +87,14 @@ fn appendItem(menu: *c.GMenu, e: Entry) void {
     c.g_menu_append_item(menu, item);
 }
 
-/// With its shortcut shown; the caller's reference
 fn newItem(e: Entry) *c.GMenuItem {
     const item = c.g_menu_item_new(tr(e[0]), e[1]).?;
-    // Gone with its action, as for what this build or system lacks
     c.g_menu_item_set_attribute_value(item, "hidden-when", c.g_variant_new_string("action-missing"));
     if (accelFor(e[1])) |accel| c.g_menu_item_set_attribute_value(item, "accel", c.g_variant_new_string(accel));
     return item;
 }
 
-/// Also adds the `win.*` actions to `window`, each calling `onAction(target, action)`
+/// Build the primary menu button and register all available `win.*` actions on `window`.
 pub fn primaryMenuButton(
     window: *c.AdwApplicationWindow,
     comptime T: type,
@@ -126,7 +120,6 @@ pub fn primaryMenuButton(
 
     const root = c.g_menu_new().?;
     defer c.g_object_unref(root);
-    // What is about the app; the tools are the document's, or the selected documents'
     appendSection(root, &.{
         .{ i18n.mark("New _Window"), "win.new-window" },
         .{ i18n.mark("New _Tab"), "win.new-tab" },
@@ -143,29 +136,26 @@ pub fn primaryMenuButton(
     return btn;
 }
 
-/// Its actions are added by `primaryMenuButton`
-pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
+/// Build the document menu button (expects `win.*` actions registered by `primaryMenuButton`).
+pub fn documentMenuButton() *c.GtkWidget {
+    const book_font = BookFont.create();
     const root = c.g_menu_new().?;
     defer c.g_object_unref(root);
-    // File actions
     appendSection(root, &.{
         .{ i18n.mark("_Save"), "win.save" },
         .{ i18n.mark("Save _As…"), "win.save-as" },
         .{ i18n.mark("_Print…"), "win.print" },
         .{ i18n.mark("P_roperties"), "win.properties" },
     });
-    // Organize Pages for PDFs, or book text controls
     const slot = c.g_menu_new().?;
     defer c.g_object_unref(slot);
     appendOrganize(slot);
     c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, slot));
     appendToolsSubmenu(root, .document);
-    // Only for forms
     appendHiddenSection(root, &.{
         .{ i18n.mark("_Export Form Data…"), "win.export-form-data" },
         .{ i18n.mark("_Import Form Data…"), "win.import-form-data" },
     });
-    // Zoom & rotate
     appendButtons(root, &.{
         .{ i18n.mark("Zoom Out"), "win.zoom-out", "zoom-out-symbolic" },
         .{ i18n.mark("Actual Size"), "win.zoom-reset", "zoom-original-symbolic" },
@@ -179,7 +169,6 @@ pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
         .{ i18n.mark("Rotate Left"), "win.rotate-ccw", "object-rotate-left-symbolic" },
         .{ i18n.mark("Rotate Right"), "win.rotate-cw", "object-rotate-right-symbolic" },
     });
-    // Layout & reading view
     appendSection(root, &.{
         .{ i18n.mark("_Continuous"), "win.continuous" },
         .{ i18n.mark("_Dual Page"), "win.dual-page" },
@@ -198,12 +187,10 @@ pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
     const btn = menuButton(root, "view-more-symbolic", tr("Document Menu"));
     const obj = ui.cast(*c.GObject, btn);
     c.g_object_set_data_full(obj, SLOT_KEY, c.g_object_ref(slot), &c.g_object_unref);
-    // Kept while it is out of the menu
     c.g_object_set_data_full(obj, BOOK_FONT_KEY, c.g_object_ref_sink(book_font), &c.g_object_unref);
     return btn;
 }
 
-/// Data keys on a document menu button
 const SLOT_KEY = "tpz-slot";
 const BOOK_FONT_KEY = "tpz-book-font";
 const BOOK_FONT_SHOWN_KEY = "tpz-book-font-shown";
@@ -213,7 +200,7 @@ fn appendOrganize(section: *c.GMenu) void {
     appendItem(section, .{ i18n.mark("Or_ganize Pages"), "win.organize-pages" });
 }
 
-/// Swap Organize Pages for the book text controls, or back
+/// Swap Organize Pages for book font controls (reflowable books) or back.
 pub fn showBookFont(button: *c.GtkWidget, show: bool) void {
     const obj = ui.cast(*c.GObject, button);
     const shown = c.g_object_get_data(obj, BOOK_FONT_SHOWN_KEY) != null;
@@ -233,30 +220,142 @@ pub fn showBookFont(button: *c.GtkWidget, show: bool) void {
     if (c.gtk_popover_menu_add_child(popover, controls, BOOK_FONT_ID) == 0) std.log.err("book font controls not added", .{});
 }
 
-/// A tool and the action it runs in each menu that has it
+/// Book text size, typeface, and publisher-styles controls embedded in the document menu.
+const BookFont = struct {
+    const family_names = [_][*:0]const u8{ i18n.mark("Original"), i18n.mark("Serif"), i18n.mark("Sans"), i18n.mark("Mono") };
+    const SIZE_LABEL_KEY = "tpz-size-label";
+    const FAMILY_GROUP_KEY = "tpz-family-group";
+    const STYLES_SWITCH_KEY = "tpz-styles-switch";
+
+    fn create() *c.GtkWidget {
+        const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 12);
+        for ([_]*const fn (?*c.GtkWidget, c_int) callconv(.c) void{
+            c.gtk_widget_set_margin_top,   c.gtk_widget_set_margin_bottom,
+            c.gtk_widget_set_margin_start, c.gtk_widget_set_margin_end,
+        }) |set| set(box, 6);
+
+        const size_box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 12);
+        const size_title = c.gtk_label_new(tr("Size"));
+        c.gtk_widget_set_hexpand(size_title, 1);
+        c.gtk_label_set_xalign(ui.cast(*c.GtkLabel, size_title), 0.0);
+        c.gtk_box_append(ui.cast(*c.GtkBox, size_box), size_title);
+        const stepper = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
+        c.gtk_widget_add_css_class(stepper, "linked");
+        const smaller = ui.iconButton("list-remove-symbolic", tr("Smaller Text"), &.{});
+        const size_label = c.gtk_label_new("");
+        c.gtk_label_set_width_chars(ui.cast(*c.GtkLabel, size_label), 6);
+        c.gtk_widget_add_css_class(size_label, "numeric");
+        const reset = c.gtk_button_new();
+        c.gtk_button_set_child(ui.cast(*c.GtkButton, reset), size_label);
+        c.gtk_widget_set_tooltip_text(reset, tr("Reset Text Size"));
+        const larger = ui.iconButton("list-add-symbolic", tr("Larger Text"), &.{});
+        c.gtk_box_append(ui.cast(*c.GtkBox, stepper), smaller);
+        c.gtk_box_append(ui.cast(*c.GtkBox, stepper), reset);
+        c.gtk_box_append(ui.cast(*c.GtkBox, stepper), larger);
+        c.gtk_box_append(ui.cast(*c.GtkBox, size_box), stepper);
+        c.gtk_box_append(ui.cast(*c.GtkBox, box), size_box);
+
+        const group = ui.cast(*c.AdwToggleGroup, c.adw_toggle_group_new());
+        for (family_names) |name| {
+            const t = c.adw_toggle_new();
+            c.adw_toggle_set_label(t, tr(name));
+            c.adw_toggle_group_add(group, t);
+        }
+        c.gtk_box_append(ui.cast(*c.GtkBox, box), ui.cast(*c.GtkWidget, group));
+
+        const styles_box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 12);
+        const styles_title = c.gtk_label_new_with_mnemonic(tr("_Publisher Styles"));
+        c.gtk_widget_set_hexpand(styles_title, 1);
+        c.gtk_label_set_xalign(ui.cast(*c.GtkLabel, styles_title), 0.0);
+        c.gtk_box_append(ui.cast(*c.GtkBox, styles_box), styles_title);
+        const styles = c.gtk_switch_new();
+        c.gtk_widget_set_valign(styles, c.GTK_ALIGN_CENTER);
+        c.gtk_widget_set_tooltip_text(styles, tr("Use the Book's Own Styles"));
+        c.gtk_label_set_mnemonic_widget(ui.cast(*c.GtkLabel, styles_title), styles);
+        c.gtk_box_append(ui.cast(*c.GtkBox, styles_box), styles);
+        c.gtk_box_append(ui.cast(*c.GtkBox, box), styles_box);
+
+        const obj = ui.cast(*c.GObject, box);
+        c.g_object_set_data(obj, SIZE_LABEL_KEY, size_label);
+        c.g_object_set_data(obj, FAMILY_GROUP_KEY, group);
+        c.g_object_set_data(obj, STYLES_SWITCH_KEY, styles);
+        sync(box);
+
+        ui.connect(box, "map", &onMap, null);
+        ui.connect(smaller, "clicked", &onSmaller, box);
+        ui.connect(larger, "clicked", &onLarger, box);
+        ui.connect(reset, "clicked", &onReset, box);
+        ui.connect(group, "notify::active", &onFamilyChanged, null);
+        ui.connect(styles, "notify::active", &onStylesChanged, null);
+        return box;
+    }
+
+    fn sync(box: *c.GtkWidget) void {
+        const obj = ui.cast(*c.GObject, box);
+        const label = ui.cast(*c.GtkLabel, c.g_object_get_data(obj, SIZE_LABEL_KEY).?);
+        var buf: [32]u8 = undefined;
+        // Translators: the books' text size in points
+        const text = i18n.print(&buf, tr("%d pt"), .{@as(c_int, settings.current.ebook_font_size)});
+        c.gtk_label_set_text(label, text.ptr);
+        const group = ui.cast(*c.AdwToggleGroup, c.g_object_get_data(obj, FAMILY_GROUP_KEY).?);
+        c.adw_toggle_group_set_active(group, @backingInt(settings.current.ebook_font_family));
+        const styles = ui.cast(*c.GtkSwitch, c.g_object_get_data(obj, STYLES_SWITCH_KEY).?);
+        c.gtk_switch_set_active(styles, @intFromBool(settings.current.ebook_publisher_styles));
+    }
+
+    fn onMap(box: *c.GtkWidget, _: ?*anyopaque) callconv(.c) void {
+        sync(box);
+    }
+
+    fn stepSize(box: *c.GtkWidget, delta: i8) void {
+        const size: i16 = @as(i16, settings.current.ebook_font_size) + delta;
+        const clamped = std.math.clamp(size, settings.ebook_font_sizes.min, settings.ebook_font_sizes.max);
+        settings.setBookFont(@intCast(clamped), settings.current.ebook_font_family);
+        sync(box);
+    }
+
+    fn onSmaller(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
+        stepSize(ui.cast(*c.GtkWidget, data.?), -1);
+    }
+
+    fn onLarger(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
+        stepSize(ui.cast(*c.GtkWidget, data.?), 1);
+    }
+
+    fn onReset(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
+        const default = (settings.Settings{}).ebook_font_size;
+        settings.setBookFont(default, settings.current.ebook_font_family);
+        sync(ui.cast(*c.GtkWidget, data.?));
+    }
+
+    fn onFamilyChanged(group: *c.AdwToggleGroup, _: ?*c.GParamSpec, _: ?*anyopaque) callconv(.c) void {
+        const family = std.enums.fromInt(settings.BookFont, c.adw_toggle_group_get_active(group)) orelse return;
+        settings.setBookFont(settings.current.ebook_font_size, family);
+    }
+
+    fn onStylesChanged(sw: *c.GtkSwitch, _: ?*c.GParamSpec, _: ?*anyopaque) callconv(.c) void {
+        settings.setPublisherStyles(c.gtk_switch_get_active(sw) != 0);
+    }
+};
+
+/// Tool descriptor mapping menu contexts to `win.*` actions.
 pub const Tool = struct {
     label: [*:0]const u8,
-    /// The open document's Tools
+    /// Open document Tools submenu action.
     document: ?[*:0]const u8 = null,
-    /// A page thumbnail's menu, about that page
+    /// Page thumbnail context menu action.
     page: ?[*:0]const u8 = null,
-    /// A recent document's menu on the start page, about the files picked: the same
-    /// action as `document`, when the picked files suit the tool. Tools that work on the
-    /// open document open the one PDF picked first; those about recognized text write
-    /// copies of several
+    /// Start-page selection eligibility (reuses `document` action).
     files: ?Picked = null,
-    /// Has a row, under `label`, on the start page's sidebar while several files are picked
+    /// Shown as a row in the start-page batch sidebar when multiple files are selected.
     batch: bool = false,
 };
 
-/// The files a tool takes from the start page
+/// File-selection predicate for start-page tools.
 pub const Picked = enum {
     any,
-    /// At least one PDF
     pdfs,
-    /// Just one file, a PDF
     one_pdf,
-    /// One or two files, PDFs
     one_or_two_pdfs,
 
     pub fn suits(self: Picked, total: usize, pdfs: usize) bool {
@@ -269,8 +368,7 @@ pub const Picked = enum {
     }
 };
 
-/// Every tool, in sections by purpose, for every menu that lists them; mnemonics unique
-/// across them, as the document's Tools menu has them all
+/// Grouped tool definitions; mnemonics are unique across all sections.
 pub const tool_sections = [_][]const Tool{
     &.{.{ .label = i18n.mark("_Export…"), .document = "win.export", .files = .any, .batch = true }},
     &.{
@@ -278,14 +376,12 @@ pub const tool_sections = [_][]const Tool{
         .{ .label = i18n.mark("_Split PDF…"), .document = "win.split", .files = .one_pdf },
         .{ .label = i18n.mark("Compare F_iles…"), .document = "win.compare", .files = .one_or_two_pdfs, .batch = true },
     },
-    // The pages' shape
     &.{
         .{ .label = i18n.mark("_Crop Margins…"), .document = "win.crop-pages", .page = "win.page-crop", .files = .one_pdf },
         .{ .label = i18n.mark("Pages per S_heet…"), .document = "win.n-up", .files = .pdfs, .batch = true },
         .{ .label = i18n.mark("Cu_t Pages…"), .document = "win.cut-pages", .files = .pdfs, .batch = true },
         .{ .label = i18n.mark("P_oster…"), .document = "win.poster", .files = .pdfs, .batch = true },
     },
-    // Marks on them
     &.{
         .{ .label = i18n.mark("_Number Pages…"), .document = "win.number-pages", .page = "win.page-numbering", .files = .one_pdf },
         .{ .label = i18n.mark("Add _Watermark…"), .document = "win.add-watermark", .page = "win.page-watermark", .files = .pdfs, .batch = true },
@@ -295,7 +391,6 @@ pub const tool_sections = [_][]const Tool{
         .{ .label = i18n.mark("Recognize Te_xt…"), .document = "win.recognize-text", .page = "win.page-recognize-text", .files = .pdfs, .batch = true },
         .{ .label = i18n.mark("Remove Reco_gnized Text"), .document = "win.remove-recognized-text", .page = "win.page-remove-recognized-text", .files = .pdfs, .batch = true },
     },
-    // The file
     &.{
         .{ .label = i18n.mark("Comp_ress…"), .document = "win.compress", .files = .pdfs, .batch = true },
         .{ .label = i18n.mark("_Flatten…"), .document = "win.flatten", .files = .pdfs, .batch = true },
@@ -304,20 +399,17 @@ pub const tool_sections = [_][]const Tool{
     &.{
         .{ .label = i18n.mark("_Protect with Password…"), .document = "win.protect", .files = .pdfs, .batch = true },
         .{ .label = i18n.mark("Remove Passwor_d…"), .document = "win.remove-password", .files = .one_pdf },
-        // Invisibly, into copies; the page's menu and signature fields sign where they are.
-        // Every letter of it is another tool's mnemonic
         .{ .label = i18n.mark("Sign with Certificate…"), .document = "win.sign-document", .files = .pdfs, .batch = true },
     },
 };
 
-/// Which menu: the start page's tells how many files are picked, and of them PDFs
+/// Context selector for `appendToolsSubmenu`.
 pub const ToolsFor = union(enum) {
     document,
     page,
     files: struct { total: usize, pdfs: usize },
 };
 
-/// The tools that `menu` has, a section per group
 fn appendTools(root: *c.GMenu, menu: ToolsFor) void {
     for (tool_sections) |section| {
         var entries: [16]Entry = undefined;
@@ -335,7 +427,7 @@ fn appendTools(root: *c.GMenu, menu: ToolsFor) void {
     }
 }
 
-/// A section holding the Tools submenu, of the tools `menu` has
+/// Append a Tools submenu section filtered for `menu`.
 pub fn appendToolsSubmenu(root: *c.GMenu, menu: ToolsFor) void {
     const tools = c.g_menu_new().?;
     defer c.g_object_unref(tools);
@@ -346,8 +438,7 @@ pub fn appendToolsSubmenu(root: *c.GMenu, menu: ToolsFor) void {
     c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, section));
 }
 
-/// `tooltip` is already translated
-pub fn menuButton(menu: *c.GMenu, icon: [*:0]const u8, tooltip: [*:0]const u8) *c.GtkWidget {
+fn menuButton(menu: *c.GMenu, icon: [*:0]const u8, tooltip: [*:0]const u8) *c.GtkWidget {
     const btn = c.gtk_menu_button_new();
     const mb = ui.cast(*c.GtkMenuButton, btn);
     c.gtk_menu_button_set_icon_name(mb, icon);
@@ -356,8 +447,7 @@ pub fn menuButton(menu: *c.GMenu, icon: [*:0]const u8, tooltip: [*:0]const u8) *
     return btn;
 }
 
-/// Items use the action groups of `parent`'s ancestors. `parent` presents the popover in
-/// its size_allocate, as layout managers do, so that it grows to a submenu sliding in
+/// Pop up `menu` (consumed) anchored at `(x, y)` in `parent` coordinates.
 pub fn popupMenuAt(parent: *c.GtkWidget, menu: *c.GMenu, x: f64, y: f64) *c.GtkPopoverMenu {
     defer c.g_object_unref(menu);
     const popover = c.gtk_popover_menu_new_from_model(ui.cast(*c.GMenuModel, menu));
@@ -367,10 +457,9 @@ pub fn popupMenuAt(parent: *c.GtkWidget, menu: *c.GMenu, x: f64, y: f64) *c.GtkP
     c.gtk_popover_set_position(pop, c.GTK_POS_BOTTOM);
     c.gtk_widget_set_halign(popover, c.GTK_ALIGN_START);
     ui.pointAt(pop, @floatCast(x), @floatCast(y), 1, 1);
-    // Unparent later, so GTK can still find the parent chain to activate the item
+    // Defer unparenting until after activation resolves ancestor action groups.
     ui.connect(popover, "closed", &onPopupClosed, null);
-    // Separators appear from an idle; pop up after it so the size includes them, since
-    // AdwToolbarView never resizes its popovers
+    // Defer popup until after GTK's idle separator insertion; AdwToolbarView does not resize popovers.
     _ = c.g_idle_add(&popupIdle, c.g_object_ref(popover));
     return ui.cast(*c.GtkPopoverMenu, popover);
 }
@@ -388,29 +477,23 @@ fn popupIdle(data: ?*anyopaque) callconv(.c) c.gboolean {
 
 pub const ContextMenu = struct {
     has_selection: bool,
-    /// PDF only
     markup_picker: ?*c.GtkWidget = null,
     has_external_link: bool,
-    /// Under the pointer
     annot: ?Document.AnnotType.Kind = null,
-    /// It's a signed signature field
     signed_field: bool = false,
-    /// Also allows a signature
     can_add_note: bool = false,
     signature_picker: ?*c.GtkWidget = null,
     can_add_bookmark: bool = false,
     has_image: bool,
     has_table: bool = false,
-    /// A selected box, to copy as an image
     has_area: bool = false,
-    /// PDF only: what of the box's text can be recognized or taken off
     area_text: ?struct { has_text: bool } = null,
     can_paste: bool,
     can_go_back: bool,
     can_go_forward: bool,
 };
 
-/// Actions on what is under the pointer, then history
+/// Show the page-canvas context menu at `(x, y)`.
 pub fn showContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x: f64, y: f64, m: ContextMenu) void {
     const root = c.g_menu_new().?;
     if (m.has_selection) {
@@ -477,7 +560,6 @@ pub fn showContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x:
         .{ m.signature_picker, SIGNATURES_ID },
     }) |custom| if (custom[0]) |widget| {
         if (c.gtk_popover_menu_add_child(menu, widget, custom[1]) == 0) {
-            // Never shown, so drop the floating ref
             c.g_object_unref(c.g_object_ref_sink(widget));
         }
     };
@@ -486,7 +568,6 @@ pub fn showContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x:
 const MARKUP_ID = "markup";
 const SIGNATURES_ID = "signatures";
 
-/// For a child added with gtk_popover_menu_add_child
 fn appendCustomSection(root: *c.GMenu, id: [*:0]const u8) void {
     const section = c.g_menu_new().?;
     defer c.g_object_unref(section);
@@ -508,11 +589,8 @@ fn popupMenuFrom(list: *c.GtkWidget, anchor: *c.GtkWidget, root: *c.GMenu, x: f6
     _ = popupMenuAt(anchor, root, dst.x, dst.y);
 }
 
-/// `can_delete` is false for the only page
-/// What a page thumbnail's menu offers of what depends on the page
 pub const ThumbMenu = struct {
     can_delete: bool,
-    /// Recognize Text laid text over the page, which Remove Recognized Text takes off
     has_text_layer: bool,
 };
 
@@ -534,8 +612,6 @@ pub fn showThumbContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidge
     _ = popupMenuAt(canvas, root, x, y);
 }
 
-/// A section of icon buttons in a row, whose labels become tooltips: label (marked with
-/// `i18n.mark`, translated here), action, icon
 fn appendButtons(root: *c.GMenu, buttons: []const [3][*:0]const u8) void {
     const row = c.g_menu_new().?;
     defer c.g_object_unref(row);
@@ -603,7 +679,6 @@ pub fn showBookmarkContextMenu(window: *c.AdwApplicationWindow, list: *c.GtkWidg
     popupMenuFrom(list, anchor, root, x, y);
 }
 
-/// A signed field is neither cut nor deleted: that would break its signature
 fn appendSignedFieldSection(root: *c.GMenu) void {
     appendSection(root, &.{
         .{ i18n.mark("Field _Properties…"), "win.edit-annot" },
@@ -611,7 +686,6 @@ fn appendSignedFieldSection(root: *c.GMenu) void {
     });
 }
 
-/// A signature in the sidebar's list
 pub fn showSignatureContextMenu(list: *c.GtkWidget, anchor: *c.GtkWidget, x: f64, y: f64) void {
     const root = c.g_menu_new().?;
     appendSection(root, &.{.{ i18n.mark("_Remove Signature…"), "win.remove-signature" }});

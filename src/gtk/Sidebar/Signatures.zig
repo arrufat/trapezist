@@ -1,5 +1,4 @@
-//! The sidebar's Signatures tab, for signed documents: each signature and whether it
-//! holds; clicking one shows its field
+//! Sidebar Signatures tab: signature list, background verification, and field jump.
 const Signatures = @This();
 
 const std = @import("std");
@@ -8,41 +7,63 @@ const settings = @import("../settings.zig");
 const Document = @import("core").Document;
 const Sidebar = @import("../Sidebar.zig");
 const status = @import("../signatures/status.zig");
+const async = @import("../async.zig");
 const ui = @import("../ui.zig");
 const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
 const cast = ui.cast;
 
-/// Room above a signature's field when showing it
 const ABOVE_PT = 24.0;
+const gpa = std.heap.c_allocator;
 
 allocator: std.mem.Allocator,
 page: *c.AdwViewStackPage,
 list: *c.GtkListBox,
-/// Where each row's signature is, in order
 targets: std.ArrayList(Target) = .empty,
-/// The document listed, for its page labels
 doc: ?*Document = null,
-/// Checking its file's signatures, on a thread of its own
-checking: ?*Checking = null,
-/// The signatures as last checked, for Properties; owned
+checking: ?*CheckTask = null,
+/// Last verified signatures, owned and exposed to Properties.
 checked: ?Checked = null,
 
 pub const Checked = struct {
     signatures: []Document.Signature,
-    /// Issuers were asked online
     online: bool,
 };
 
 const Target = struct { page: ?usize, widget: ?i32 };
 
-/// Create the tab in `stack`, hidden until a signed document is shown
+const CheckData = struct {
+    owner: *Signatures,
+    io: std.Io,
+    path: [:0]u8,
+    password: ?[:0]u8,
+    opened: bool,
+    online: bool,
+    result: []Document.Signature = &.{},
+
+    fn work(job: *CheckData, _: *const std.atomic.Value(bool)) void {
+        job.result = Document.checkedSignaturesOf(gpa, job.io, job.path, job.password, job.online) catch &.{};
+    }
+
+    fn deinit(_: std.mem.Allocator, job: *CheckData) void {
+        Document.freeSignatures(gpa, job.result);
+        gpa.free(job.path);
+        if (job.password) |p| {
+            std.crypto.secureZero(u8, p);
+            gpa.free(p);
+        }
+    }
+};
+
+const CheckTask = async.Task(CheckData);
+
+/// Create the Signatures tab in `stack` (initially hidden).
 pub fn create(allocator: std.mem.Allocator, stack: *c.AdwViewStack) Signatures {
     const tab = Sidebar.listTab(stack, @tagName(Sidebar.Tab.signatures), tr("Signatures"), "signature-symbolic", c.GTK_SELECTION_SINGLE);
     return .{ .allocator = allocator, .page = tab.page, .list = tab.list };
 }
 
-/// Clicks on its rows; once the tab is in place in the sidebar
+/// Connect row activation and context menu signals once `self` is in place.
 pub fn connect(self: *Signatures) void {
     ui.connect(self.list, "row-activated", &onRowActivated, self);
     ui.onContextMenu(cast(*c.GtkWidget, self.list), Signatures, self, .{ .show = menuAt, .keyboardPoint = menuPoint });
@@ -67,7 +88,7 @@ pub fn deinit(self: *Signatures) void {
     self.targets.deinit(self.allocator);
 }
 
-/// List and check the signatures of `doc`, showing the tab if any; null clears it
+/// Populate the signature list for `doc` (null clears and hides the tab).
 pub fn load(self: *Signatures, doc: ?*Document) void {
     self.dropChecking();
     self.dropChecked();
@@ -80,27 +101,56 @@ pub fn load(self: *Signatures, doc: ?*Document) void {
     self.show(sigs);
 }
 
-/// Check the signatures listed against the file at `path` on another thread, as it's read
-/// whole, telling the window if `opened`
+/// Verify listed signatures against `path` in the background; notifies the sidebar when `opened`.
 pub fn check(self: *Signatures, io: std.Io, path: [:0]const u8, password: ?[:0]const u8, opened: bool) void {
     self.dropChecking();
     if (self.targets.items.len == 0) return;
-    const job = Checking.create(self, io, path, password, opened) catch return;
-    ui.spawn(io, Checking.run, .{job}) catch return job.destroy();
-    self.checking = job;
+    const path_copy = gpa.dupeSentinel(u8, path, 0) catch return;
+    const pw_copy = if (password) |p| gpa.dupeSentinel(u8, p, 0) catch {
+        gpa.free(path_copy);
+        return;
+    } else null;
+    var data: CheckData = .{
+        .owner = self,
+        .io = io,
+        .path = path_copy,
+        .password = pw_copy,
+        .opened = opened,
+        .online = settings.current.check_revocation_online,
+    };
+    self.checking = CheckTask.start(gpa, io, data, .{
+        .work = CheckData.work,
+        .on_done = onChecked,
+        .deinit = CheckData.deinit,
+    }) catch {
+        CheckData.deinit(gpa, &data);
+        return;
+    };
+}
+
+fn onChecked(job: *CheckData) void {
+    const owner = job.owner;
+    owner.checking = null;
+    if (job.result.len != owner.targets.items.len) return;
+    owner.show(job.result);
+    owner.dropChecked();
+    owner.checked = .{ .signatures = job.result, .online = job.online };
+    job.result = &.{};
+    if (!job.opened) return;
+    const sidebar: *Sidebar = @fieldParentPtr("signatures", owner);
+    sidebar.signaturesChecked(.of(owner.checked.?.signatures));
 }
 
 fn dropChecked(self: *Signatures) void {
     const checked = self.checked orelse return;
-    Document.freeSignatures(Checking.gpa, checked.signatures);
+    Document.freeSignatures(gpa, checked.signatures);
     self.checked = null;
 }
 
-/// No longer waiting on the check under way, which frees itself
 fn dropChecking(self: *Signatures) void {
-    const job = self.checking orelse return;
-    job.owner = null;
+    const task = self.checking orelse return;
     self.checking = null;
+    task.cancel();
 }
 
 fn show(self: *Signatures, sigs: []const Document.Signature) void {
@@ -115,69 +165,6 @@ fn show(self: *Signatures, sigs: []const Document.Signature) void {
     c.adw_view_stack_page_set_visible(self.page, @intFromBool(sigs.len > 0));
 }
 
-/// A file's signatures checked on another thread, shown on the main one if still wanted
-const Checking = struct {
-    /// Main thread only; null once not wanted
-    owner: ?*Signatures,
-    io: std.Io,
-    path: [:0]u8,
-    password: ?[:0]u8,
-    opened: bool,
-    /// Check revocation online, as set when it began
-    online: bool,
-    result: []Document.Signature = &.{},
-
-    const gpa = std.heap.c_allocator;
-
-    fn create(owner: *Signatures, io: std.Io, path: [:0]const u8, password: ?[:0]const u8, opened: bool) !*Checking {
-        const job = try gpa.create(Checking);
-        errdefer gpa.destroy(job);
-        const path_copy = try gpa.dupeSentinel(u8, path, 0);
-        errdefer gpa.free(path_copy);
-        job.* = .{
-            .owner = owner,
-            .io = io,
-            .path = path_copy,
-            .password = if (password) |p| try gpa.dupeSentinel(u8, p, 0) else null,
-            .opened = opened,
-            .online = settings.current.check_revocation_online,
-        };
-        return job;
-    }
-
-    fn destroy(job: *Checking) void {
-        Document.freeSignatures(gpa, job.result);
-        gpa.free(job.path);
-        if (job.password) |p| {
-            std.crypto.secureZero(u8, p);
-            gpa.free(p);
-        }
-        gpa.destroy(job);
-    }
-
-    fn run(job: *Checking) void {
-        job.result = Document.checkedSignaturesOf(gpa, job.io, job.path, job.password, job.online) catch &.{};
-        _ = c.g_idle_add_once(&done, job);
-    }
-
-    fn done(data: ?*anyopaque) callconv(.c) void {
-        const job = cast(*Checking, data.?);
-        defer job.destroy();
-        const owner = job.owner orelse return;
-        owner.checking = null;
-        // As listed but checked; the file read may hold none, as when it changed since
-        if (job.result.len != owner.targets.items.len) return;
-        owner.show(job.result);
-        owner.dropChecked();
-        owner.checked = .{ .signatures = job.result, .online = job.online };
-        job.result = &.{};
-        if (!job.opened) return;
-        const sidebar: *Sidebar = @fieldParentPtr("signatures", owner);
-        sidebar.signaturesChecked(.of(owner.checked.?.signatures));
-    }
-};
-
-/// Signer and page, then whether it holds, then when, and whether the file changed since
 fn row(doc: *Document, sig: Document.Signature) *c.GtkWidget {
     const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 4);
     c.gtk_widget_set_margin_start(box, 8);
@@ -226,14 +213,11 @@ fn onRowActivated(_: *c.GtkListBox, r: *c.GtkListBoxRow, data: ?*anyopaque) call
     const target = self.targets.items[index];
     const page = target.page orelse return;
     const sidebar: *Sidebar = @fieldParentPtr("signatures", self);
-    // An invisible signature has no field to show; its page then
     const y_pt: f32 = if (sidebar.doc) |doc| if (target.widget) |w| fieldTop(doc, page, w) else 0 else 0;
     sidebar.jumpTo(page, y_pt);
 }
 
-/// A little above the top of widget `obj_num` on `page`, in points; 0 if not found
 fn fieldTop(doc: *Document, page: usize, obj_num: i32) f32 {
-    // Read if not yet, as for a page not shown since opening
     const a = doc.findAnnot(.{ .page_index = page, .obj_num = obj_num }) orelse return 0;
     return @max(0.0, a.rect.y0 - ABOVE_PT);
 }

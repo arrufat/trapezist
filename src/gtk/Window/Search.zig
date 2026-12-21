@@ -1,0 +1,336 @@
+//! Header-bar search widget (shared with the start page) and idle-sliced document search.
+const WindowSearch = @This();
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const c = @import("c");
+
+const Canvas = @import("../Canvas.zig");
+const Search = @import("core").Search;
+const Window = @import("../Window.zig");
+const ui = @import("../ui.zig");
+const i18n = @import("../i18n.zig");
+const tr = i18n.tr;
+const cast = ui.cast;
+
+const option_items = [_]struct { [*:0]const u8, [:0]const u8 }{
+    .{ i18n.mark("_Case Sensitive"), "case-sensitive" },
+    .{ i18n.mark("_Whole Words Only"), "whole-words" },
+    .{ i18n.mark("Ignore _Accents"), "ignore-accents" },
+    .{ i18n.mark("_Regular Expression"), "regex" },
+};
+
+root: *c.GtkWidget,
+entry: *c.GtkSearchEntry,
+status: *c.GtkLabel,
+options_box: *c.GtkBox,
+option_checks: *c.GtkWidget,
+options: *c.GActionMap,
+/// True while the header bar shows the search bar instead of the title/view-switch.
+shown: bool = false,
+
+search: Search,
+idle: c.guint = 0,
+select_idle: c.guint = 0,
+/// True while document search owns the header entry and sidebar results view.
+active: bool = false,
+
+pub fn create(allocator: Allocator) WindowSearch {
+    const bar: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6));
+    const root = cast(*c.GtkWidget, c.g_object_ref_sink(bar));
+    c.gtk_widget_set_valign(root, c.GTK_ALIGN_CENTER);
+    const entry_w: *c.GtkSearchEntry = cast(*c.GtkSearchEntry, c.gtk_search_entry_new());
+    c.gtk_widget_set_hexpand(cast(*c.GtkWidget, entry_w), 1);
+    c.gtk_editable_set_width_chars(cast(*c.GtkEditable, entry_w), 6);
+    c.gtk_box_append(bar, cast(*c.GtkWidget, entry_w));
+    const status: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(""));
+    c.gtk_widget_add_css_class(cast(*c.GtkWidget, status), "dim-label");
+    c.gtk_widget_add_css_class(cast(*c.GtkWidget, status), "numeric");
+    c.gtk_box_append(bar, cast(*c.GtkWidget, status));
+
+    const group = c.g_simple_action_group_new().?;
+    defer c.g_object_unref(group);
+    for (option_items) |item| {
+        const act = c.g_simple_action_new_stateful(item[1], null, c.g_variant_new_boolean(0));
+        defer c.g_object_unref(act);
+        c.g_action_map_add_action(cast(*c.GActionMap, group), cast(*c.GAction, act));
+    }
+    c.gtk_widget_insert_action_group(root, "search", cast(*c.GActionGroup, group));
+
+    // Check buttons instead of GMenu items keep the popover open while toggling options.
+    const box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 6));
+    const checks: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0));
+    c.gtk_box_append(box, cast(*c.GtkWidget, checks));
+    for (option_items) |item| {
+        var detailed: [64]u8 = undefined;
+        const name = std.fmt.bufPrintSentinel(&detailed, "search.{s}", .{item[1]}, 0) catch unreachable;
+        const check = c.gtk_check_button_new_with_mnemonic(tr(item[0]));
+        c.gtk_actionable_set_action_name(cast(*c.GtkActionable, check), name.ptr);
+        c.gtk_box_append(checks, check);
+    }
+    const popover = c.gtk_popover_new();
+    c.gtk_popover_set_child(cast(*c.GtkPopover, popover), cast(*c.GtkWidget, box));
+    const button = c.gtk_menu_button_new();
+    c.gtk_menu_button_set_icon_name(cast(*c.GtkMenuButton, button), "view-more-symbolic");
+    c.gtk_menu_button_set_popover(cast(*c.GtkMenuButton, button), popover);
+    c.gtk_widget_add_css_class(button, "flat");
+    c.gtk_widget_set_tooltip_text(button, tr("Search Options"));
+    c.gtk_widget_set_valign(button, c.GTK_ALIGN_CENTER);
+    c.gtk_box_append(bar, button);
+
+    return .{
+        .root = root,
+        .entry = entry_w,
+        .status = status,
+        .options_box = box,
+        .option_checks = cast(*c.GtkWidget, checks),
+        .options = cast(*c.GActionMap, group),
+        .search = .init(allocator),
+    };
+}
+
+pub fn deinit(self: *WindowSearch) void {
+    if (self.select_idle != 0) _ = c.g_source_remove(self.select_idle);
+    self.stopScan();
+    self.search.deinit();
+    c.g_object_unref(self.root);
+}
+
+fn window(self: *WindowSearch) *Window {
+    return @fieldParentPtr("search", self);
+}
+
+fn editable(self: *WindowSearch) *c.GtkEditable {
+    return cast(*c.GtkEditable, self.entry);
+}
+
+pub fn connect(self: *WindowSearch) void {
+    const w = self.window();
+    w.sidebar.search = &self.search;
+    ui.connect(w.sidebar.search_toggle, "toggled", &onToggled, self);
+    ui.connect(self.entry, "search-changed", &onChanged, self);
+    ui.connect(self.entry, "activate", &onActivate, self);
+    ui.connect(self.entry, "stop-search", &onStop, self);
+    ui.connect(self.options, "action-state-changed", &onOptionChanged, self);
+}
+
+pub fn setStatus(self: *const WindowSearch, text: [*:0]const u8) void {
+    c.gtk_label_set_text(self.status, text);
+}
+
+pub fn searchOptions(self: *const WindowSearch) Search.Options {
+    return .{
+        .case_sensitive = self.option("case-sensitive"),
+        .whole_words = self.option("whole-words"),
+        .ignore_accents = self.option("ignore-accents"),
+        .regex = self.option("regex"),
+    };
+}
+
+fn setSearchOptions(self: *const WindowSearch, options: Search.Options) void {
+    const values = [_]struct { [*:0]const u8, bool }{
+        .{ "case-sensitive", options.case_sensitive },
+        .{ "whole-words", options.whole_words },
+        .{ "ignore-accents", options.ignore_accents },
+        .{ "regex", options.regex },
+    };
+    for (values) |v| {
+        const act = c.g_action_map_lookup_action(self.options, v[0]) orelse continue;
+        c.g_action_change_state(act, c.g_variant_new_boolean(@intFromBool(v[1])));
+    }
+}
+
+fn option(self: *const WindowSearch, name: [*:0]const u8) bool {
+    const act = c.g_action_map_lookup_action(self.options, name) orelse return false;
+    const state = c.g_action_get_state(act) orelse return false;
+    defer c.g_variant_unref(state);
+    return c.g_variant_get_boolean(state) != 0;
+}
+
+/// Show and focus the header search bar for the open document.
+pub fn enter(self: *WindowSearch) void {
+    const w = self.window();
+    w.setChromeVisible(true);
+    self.activate();
+    _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, self.entry));
+    c.gtk_editable_select_region(self.editable(), 0, -1);
+}
+
+fn activate(self: *WindowSearch) void {
+    if (self.active) return;
+    const w = self.window();
+    self.active = true;
+    c.gtk_search_entry_set_placeholder_text(self.entry, tr("Search document…"));
+    w.sidebar.setSearchMode(true);
+    w.showHeaderSearch(true);
+}
+
+/// Close document search and restore the header title and sidebar views.
+pub fn leave(self: *WindowSearch, focus_canvas: bool) void {
+    if (!self.active) return;
+    const w = self.window();
+    self.active = false;
+    w.sidebar.setSearchMode(false);
+    w.showHeaderSearch(false);
+    c.gtk_editable_set_text(self.editable(), "");
+    self.clear(true);
+    Canvas.queueDraw(w.canvas);
+    if (focus_canvas) _ = c.gtk_widget_grab_focus(w.canvas);
+}
+
+fn stopScan(self: *WindowSearch) void {
+    if (self.idle != 0) _ = c.g_source_remove(self.idle);
+    self.idle = 0;
+}
+
+pub fn clear(self: *WindowSearch, update_ui: bool) void {
+    self.stopScan();
+    self.search.clear();
+    if (update_ui) {
+        self.window().sidebar.searchCleared();
+        self.setStatus("");
+    }
+}
+
+fn updateLabel(self: *WindowSearch) void {
+    const n = self.search.matches.items.len;
+    const running = self.search.isRunning();
+    if (n == 0) {
+        const q = ui.textOf(self.entry);
+        self.setStatus(if (q.len == 0) "" else if (running) tr("Searching…") else tr("No matches"));
+        return;
+    }
+    var buf: [64]u8 = undefined;
+    const idx = (self.search.current orelse 0) + 1;
+    // Translators: the match shown and how many; "+" while more are being searched for
+    const format = if (running) tr("%d of %d+") else tr("%d of %d");
+    const txt = i18n.print(&buf, format, .{ @as(c_int, @intCast(idx)), @as(c_int, @intCast(n)) });
+    self.setStatus(txt.ptr);
+}
+
+fn perform(self: *WindowSearch) void {
+    const w = self.window();
+    const query = ui.textOf(self.entry);
+    if (query.len > 0 and std.mem.eql(u8, query, self.search.queryText()) and
+        std.meta.eql(self.searchOptions(), self.search.options)) return;
+    self.stopScan();
+    defer Canvas.queueDraw(w.canvas);
+    const doc = w.doc orelse return self.clear(true);
+    if (query.len == 0) return self.clear(true);
+
+    const options = self.searchOptions();
+    self.search.start(doc.pageCount(), query, w.currentPage(), options) catch return self.clear(true);
+    w.sidebar.searchCleared();
+    if (!doc.searchNeedleValid(self.search.needleText(), options)) {
+        self.clear(true);
+        self.setStatus(tr("Invalid pattern"));
+        return;
+    }
+    self.updateLabel();
+    self.idle = c.g_idle_add(&onIdle, self);
+}
+
+/// Adopt an in-progress or completed preview search `other` (leaving `other` cleared) at match `index`.
+pub fn adopt(self: *WindowSearch, other: *Search, index: usize, options: Search.Options) void {
+    const w = self.window();
+    self.setSearchOptions(options);
+    self.activate();
+    self.clear(true);
+    std.mem.swap(Search, &self.search, other);
+    other.clear();
+    c.gtk_editable_set_text(self.editable(), self.search.queryText().ptr);
+    w.sidebar.searchInserted(0, self.search.matches.items.len);
+    if (self.search.isRunning()) self.idle = c.g_idle_add(&onIdle, self);
+    self.search.current = index;
+    if (self.select_idle == 0) self.select_idle = c.g_idle_add(&onSelectIdle, self);
+}
+
+fn onSelectIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
+    const self: *WindowSearch = cast(*WindowSearch, userdata orelse return c.G_SOURCE_REMOVE);
+    self.select_idle = 0;
+    if (self.search.current) |index| self.select(index);
+    return c.G_SOURCE_REMOVE;
+}
+
+fn onIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
+    const self: *WindowSearch = cast(*WindowSearch, userdata orelse return c.G_SOURCE_REMOVE);
+    const w = self.window();
+    const doc = w.doc orelse {
+        self.idle = 0;
+        return c.G_SOURCE_REMOVE;
+    };
+
+    const slice: ui.Slice = .short(w.io);
+    var found = false;
+    while (self.search.isRunning()) {
+        const before = self.search.matches.items.len;
+        if (self.search.stepPage(doc)) |idx| {
+            found = true;
+            w.sidebar.searchInserted(idx, self.search.matches.items.len - before);
+            if (self.search.current == null) self.select(idx);
+        }
+        if (slice.over()) break;
+    }
+
+    const running = self.search.isRunning();
+    if (!running) self.idle = 0;
+    self.updateLabel();
+    if (found) Canvas.queueDraw(w.canvas);
+    return @intFromBool(running);
+}
+
+/// Select and scroll to match `idx` (wrapping modulo match count).
+pub fn select(self: *WindowSearch, idx: usize) void {
+    const w = self.window();
+    const matches = self.search.matches.items;
+    if (matches.len == 0) return;
+    const target = idx % matches.len;
+    self.search.current = target;
+    const m = matches[target];
+    const y_top = w.layout.viewYScrollY(m.page_index, w.layout.pageRectToView(m.page_index, m.rect).y);
+    const scroll_y = @max(0.0, y_top - w.layout.viewport_height * 0.35);
+    const scroll = w.scrollPos();
+    w.history.push(.{ .x = scroll.x, .y = scroll.y });
+    w.scrollToView(scroll.x, scroll_y, m.page_index);
+    w.sidebar.selectSearchResult(target);
+    self.updateLabel();
+    Canvas.queueDraw(w.canvas);
+}
+
+/// Step to the next (`delta > 0`) or previous (`delta < 0`) match.
+pub fn step(self: *WindowSearch, delta: isize) void {
+    const n: isize = @intCast(self.search.matches.items.len);
+    if (n == 0) return;
+    const cur: isize = @intCast(self.search.current orelse 0);
+    self.select(@intCast(@mod(cur + delta, n)));
+}
+
+pub fn hasMatches(self: *const WindowSearch) bool {
+    return self.search.matches.items.len > 0;
+}
+
+fn onToggled(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *WindowSearch = cast(*WindowSearch, userdata orelse return);
+    const active = c.gtk_toggle_button_get_active(btn) != 0;
+    if (active == self.active) return;
+    if (active) self.enter() else self.leave(true);
+}
+
+fn onChanged(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *WindowSearch = cast(*WindowSearch, userdata orelse return);
+    if (self.active) self.perform();
+}
+
+fn onActivate(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *WindowSearch = cast(*WindowSearch, userdata orelse return);
+    if (self.active) self.step(1);
+}
+
+fn onStop(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
+    cast(*WindowSearch, userdata orelse return).leave(true);
+}
+
+fn onOptionChanged(_: *c.GActionGroup, _: [*:0]const u8, _: *c.GVariant, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *WindowSearch = cast(*WindowSearch, userdata orelse return);
+    if (self.active) self.perform();
+}

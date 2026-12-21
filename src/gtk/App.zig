@@ -16,8 +16,7 @@ const mupdf = core.mupdf;
 const signing = core.signing;
 const App = @This();
 
-/// Debug builds are an app of their own, for one to run beside the installed app rather than
-/// hand it their files; its icon too, striped
+/// Application ID (`.Devel` in debug builds so dev runs alongside the installed app).
 pub const app_id = if (builtin.mode == .debug) "io.arrufat.trapezist.Devel" else "io.arrufat.trapezist";
 
 allocator: Allocator,
@@ -26,16 +25,12 @@ io: Io,
 pub fn run(allocator: Allocator, io: Io, argv: [][*:0]u8) u8 {
     i18n.init(io);
     mupdf.findSystemFont = &fonts.find;
-    // Where Pango draws with fontconfig's fonts, the families it shows
     if (builtin.os.tag != .windows and !builtin.os.tag.isDarwin()) core.installed_fonts.listFamilies = &fonts.listFamilies;
-    // Windows GSettings uses the registry, which uninstalling leaves behind; ours are in a
-    // file, see `settings.load`
+    // Windows GSettings writes to the registry, leaving uninstall remnants; Trapezist stores settings in a file.
     if (builtin.os.tag == .windows) _ = c.g_setenv("GSETTINGS_BACKEND", "memory", 0);
-    // One instance: launched again, it hands its files to the running one, which opens them
-    // as tabs. GLib runs it on its own with no session bus to register on.
     const adw_app = c.adw_application_new(app_id, c.G_APPLICATION_HANDLES_OPEN) orelse return 1;
     defer c.g_object_unref(adw_app);
-    // Where style.css and the icons are, whatever the ID
+    // Resource path is fixed regardless of `.Devel` app_id.
     c.g_application_set_resource_base_path(ui.cast(*c.GApplication, adw_app), "/io/arrufat/trapezist");
 
     var app_state = App{
@@ -43,7 +38,7 @@ pub fn run(allocator: Allocator, io: Io, argv: [][*:0]u8) u8 {
         .io = io,
     };
 
-    // The main loop can end with windows still open
+    // Main loop can exit with windows still open.
     defer ui.waitBackground(io);
     defer Window.saveAllPositions();
     defer collection.deinit();
@@ -72,9 +67,9 @@ fn onStartup(gapp: *c.GApplication, userdata: ?*anyopaque) callconv(.c) void {
     collection.init(self.allocator, self.io);
     recognize.probe(self.io);
     var lists_buf: [1024]u8 = undefined;
-    if (std.fmt.bufPrint(&lists_buf, "{s}/trapezist/trusted-lists", .{std.mem.span(c.g_get_user_cache_dir())})) |dir| {
+    if (ui.paths.trustedLists(&lists_buf)) |dir| {
         signing.trusted_lists.setCacheDir(self.io, dir);
-    } else |_| {}
+    }
     shortcuts.setAppAccels(ui.cast(*c.GtkApplication, gapp));
 }
 
@@ -95,7 +90,6 @@ fn onOpen(
 ) callconv(.c) void {
     const self: *App = ui.cast(*App, userdata orelse return);
     const count: usize = if (n_files > 0) @intCast(n_files) else 0;
-    // In tabs of the window last used
     const active = c.gtk_application_get_active_window(@ptrCast(gapp));
     const existing = if (active) |a| Window.of(a) else null;
     const win = existing orelse Window.create(self.allocator, self.io, @ptrCast(gapp)) catch |err| {

@@ -8,7 +8,6 @@ const c = @import("c");
 const Window = @import("../Window.zig");
 const Tab = @import("Tab.zig");
 const keymap = @import("../keymap.zig");
-const recents = @import("../recents.zig");
 const covers = @import("../covers.zig");
 const dialogs = @import("../dialogs.zig");
 const ui = @import("../ui.zig");
@@ -185,8 +184,8 @@ pub fn deinit(self: *Tabs) void {
     self.inhibit_cookie = 0;
 }
 
-/// Work goes on, as the progress button shows; its document stays shown till it ends
-pub fn busy(self: *Tabs) bool {
+/// True while the progress button is visible; prevents switching tabs mid-operation.
+fn busy(self: *Tabs) bool {
     return c.gtk_widget_get_visible(self.window().progress.widget()) != 0;
 }
 
@@ -195,8 +194,6 @@ fn onBusyChanged(_: *c.GtkWidget, _: ?*c.GParamSpec, userdata: ?*anyopaque) call
     const busy_now = self.busy();
     c.gtk_widget_set_sensitive(cast(*c.GtkWidget, self.bar), @intFromBool(!busy_now));
 }
-
-// ---------------- Opening ----------------
 
 /// Open `path` in a new tab, or show the one it's open in, in any window; then run `then`
 pub fn open(self: *Tabs, path: [:0]const u8, then: keymap.Action) void {
@@ -220,8 +217,7 @@ pub fn open(self: *Tabs, path: [:0]const u8, then: keymap.Action) void {
     tab.session.openThen(path, then);
 }
 
-/// `file`, which may have no local path
-pub fn openGFile(self: *Tabs, file: *c.GFile) bool {
+fn openGFile(self: *Tabs, file: *c.GFile) bool {
     const path_ptr = c.g_file_get_path(file) orelse return false;
     defer c.g_free(path_ptr);
     self.open(std.mem.span(path_ptr), .none);
@@ -398,8 +394,6 @@ pub fn dropPending(self: *Tabs, tab: *Tab) void {
     tab.destroy();
 }
 
-// ---------------- Switching ----------------
-
 pub const Direction = enum { prev, next };
 
 /// Show the tab before or after the shown one, round from the ends
@@ -422,7 +416,7 @@ pub fn move(self: *Tabs, dir: Direction) void {
     };
 }
 
-pub fn select(self: *Tabs, tab: *Tab) void {
+fn select(self: *Tabs, tab: *Tab) void {
     if (tab.page) |p| c.adw_tab_view_set_selected_page(self.view, p);
 }
 
@@ -517,8 +511,6 @@ fn toStart(self: *Tabs) void {
     w.showStart(null, null, null);
 }
 
-// ---------------- Moving to other windows ----------------
-
 /// `tab`, dragged here from another window, is this window's now
 fn adopt(self: *Tabs, tab: *Tab, page: *c.AdwTabPage) void {
     const w = self.window();
@@ -557,8 +549,7 @@ fn onPageDetached(_: *c.AdwTabView, page: *c.AdwTabPage, _: c_int, userdata: ?*a
     self.syncInhibit();
 }
 
-/// `page` in a window of its own, as when dragged out of the bar
-pub fn moveToNewWindow(self: *Tabs, page: *c.AdwTabPage) void {
+fn moveToNewWindow(self: *Tabs, page: *c.AdwTabPage) void {
     if (c.adw_tab_view_get_n_pages(self.view) < 2) return;
     const new = self.newWindow() orelse return;
     c.adw_tab_view_transfer_page(self.view, page, new.tabs.view, 0);
@@ -586,8 +577,6 @@ fn onCreateWindow(_: *c.AdwTabView, userdata: ?*anyopaque) callconv(.c) ?*c.AdwT
     c.gtk_window_present(cast(*c.GtkWindow, new.window));
     return new.tabs.view;
 }
-
-// ---------------- Closing ----------------
 
 /// Close the shown tab, asking first about unsaved changes; without one, the window
 pub fn closeShown(self: *Tabs) void {
@@ -706,8 +695,7 @@ fn letGo(self: *Tabs) c.gboolean {
     return 0;
 }
 
-/// Out of the tab view's and the progress button's signals
-pub fn disconnect(self: *Tabs) void {
+fn disconnect(self: *Tabs) void {
     _ = c.g_signal_handlers_disconnect_matched(self.view, c.G_SIGNAL_MATCH_DATA, 0, 0, null, null, self);
     _ = c.g_signal_handlers_disconnect_matched(self.overview, c.G_SIGNAL_MATCH_DATA, 0, 0, null, null, self);
     _ = c.g_signal_handlers_disconnect_matched(self.window().progress.widget(), c.G_SIGNAL_MATCH_DATA, 0, 0, null, null, self);

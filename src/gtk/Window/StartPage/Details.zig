@@ -24,6 +24,8 @@ const i18n = @import("../../i18n.zig");
 const tr = i18n.tr;
 const cast = ui.cast;
 
+const PendingChange = struct { field: library.Field, value: [:0]u8 };
+
 /// The start page sidebar's Details tab
 root: *c.GtkWidget,
 /// Switches between "details", "multi", "unselected" and "none"
@@ -38,10 +40,10 @@ props_box: *c.GtkBox,
 edit_group: *c.GtkWidget,
 lookup_row: *c.AdwActionRow,
 edit_rows: [edited_fields.len]*c.AdwEntryRow,
-/// Of the document `edit_rows` show, and what they were filled with, owned
 edit_path: ?[:0]u8 = null,
 edit_values: [edited_fields.len]?[:0]u8 = @splat(null),
 edit_signed: bool = false,
+pending_signed: ?PendingChange = null,
 /// Path and metadata stamp currently rendered in `props_box`, to avoid tearing it down on focus refresh
 shown_path: [std.Io.Dir.max_path_bytes]u8 = undefined,
 shown_path_len: usize = 0,
@@ -138,13 +140,10 @@ pub fn create() Details {
     c.gtk_widget_set_margin_top(cast(*c.GtkWidget, props_box), 6);
     c.gtk_box_append(cast(*c.GtkBox, box), cast(*c.GtkWidget, props_box));
 
-    const scrolled = c.gtk_scrolled_window_new();
-    c.gtk_scrolled_window_set_policy(cast(*c.GtkScrolledWindow, scrolled), c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
-    c.gtk_scrolled_window_set_child(cast(*c.GtkScrolledWindow, scrolled), box);
-    if (c.gtk_scrolled_window_get_child(cast(*c.GtkScrolledWindow, scrolled))) |vp| {
+    const scrolled = ui.scrolledFor(box, .{ .vexpand = true });
+    if (c.gtk_scrolled_window_get_child(scrolled)) |vp| {
         c.gtk_viewport_set_scroll_to_focus(cast(*c.GtkViewport, vp), 0);
     }
-    c.gtk_widget_set_vexpand(scrolled, 1);
 
     const folder_box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 12);
     const folder_icon = c.gtk_image_new_from_icon_name("folder-symbolic");
@@ -258,13 +257,10 @@ pub fn create() Details {
         c.gtk_box_append(cast(*c.GtkBox, multi_box), cast(*c.GtkWidget, batch_list));
     };
 
-    const multi_scrolled = c.gtk_scrolled_window_new();
-    c.gtk_scrolled_window_set_policy(cast(*c.GtkScrolledWindow, multi_scrolled), c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
-    c.gtk_scrolled_window_set_child(cast(*c.GtkScrolledWindow, multi_scrolled), multi_box);
-    if (c.gtk_scrolled_window_get_child(cast(*c.GtkScrolledWindow, multi_scrolled))) |vp| {
+    const multi_scrolled = ui.scrolledFor(multi_box, .{ .vexpand = true });
+    if (c.gtk_scrolled_window_get_child(multi_scrolled)) |vp| {
         c.gtk_viewport_set_scroll_to_focus(cast(*c.GtkViewport, vp), 0);
     }
-    c.gtk_widget_set_vexpand(multi_scrolled, 1);
 
     // Nothing listed
     const none: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
@@ -279,8 +275,8 @@ pub fn create() Details {
     c.adw_status_page_set_description(unselected, tr("Select one to preview it, or several to work on them all"));
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, unselected), "compact");
     const content: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
-    _ = c.gtk_stack_add_named(content, scrolled, "details");
-    _ = c.gtk_stack_add_named(content, multi_scrolled, "multi");
+    _ = c.gtk_stack_add_named(content, cast(*c.GtkWidget, scrolled), "details");
+    _ = c.gtk_stack_add_named(content, cast(*c.GtkWidget, multi_scrolled), "multi");
     _ = c.gtk_stack_add_named(content, cast(*c.GtkWidget, unselected), "unselected");
     _ = c.gtk_stack_add_named(content, cast(*c.GtkWidget, none), "none");
     c.gtk_stack_set_visible_child_name(content, "none");
@@ -289,7 +285,7 @@ pub fn create() Details {
     return .{
         .root = cast(*c.GtkWidget, content),
         .content = content,
-        .details_scrolled = cast(*c.GtkScrolledWindow, scrolled),
+        .details_scrolled = scrolled,
         .title = title,
         .author = author,
         .progress = progress,
@@ -327,7 +323,13 @@ pub fn connect(self: *Details) void {
 }
 
 pub fn deinit(self: *Details) void {
+    self.clearPendingSigned();
     self.forgetEdited();
+}
+
+fn clearPendingSigned(self: *Details) void {
+    if (self.pending_signed) |p| self.startPage().window().allocator.free(p.value);
+    self.pending_signed = null;
 }
 
 fn forgetEdited(self: *Details) void {
@@ -393,7 +395,7 @@ fn onFieldApplied(row: *c.AdwEntryRow, userdata: ?*anyopaque) callconv(.c) void 
     const path = self.edit_path orelse return;
     for (edited_fields, self.edit_rows) |field, r| {
         if (r != row) continue;
-        const text = std.mem.span(c.gtk_editable_get_text(cast(*c.GtkEditable, row)));
+        const text = ui.textOf(row);
         const change: library.Change = .{ .field = field[0], .value = text };
         if (!self.edit_signed) return self.writeChange(path, change);
         self.confirmSigned(change);
@@ -406,27 +408,28 @@ fn writeChange(self: *Details, path: []const u8, change: library.Change) void {
     writeback.write(w.allocator, w.io, &.{path}, &.{change});
 }
 
-/// A signed document keeps its signatures, but they then tell of a change made after them
 fn confirmSigned(self: *Details, change: library.Change) void {
-    const dialog = c.adw_alert_dialog_new(tr("Change a Signed Document?"), tr("Its signatures stay valid, but they will show that the file was changed after it was signed."));
-    c.adw_alert_dialog_add_response(@ptrCast(dialog), "cancel", tr("_Cancel"));
-    c.adw_alert_dialog_add_response(@ptrCast(dialog), "change", tr("C_hange"));
-    c.adw_alert_dialog_set_default_response(@ptrCast(dialog), "cancel");
-    // Kept on the dialog until it answers; off by one, as null is none
-    c.g_object_set_data(@ptrCast(dialog), "tpz-field", @ptrFromInt(@as(usize, @backingInt(change.field)) + 1));
-    c.g_object_set_data_full(@ptrCast(dialog), "tpz-value", c.g_strdup(change.value.ptr), &c.g_free);
-    ui.connect(dialog, "response", &onSignedResponse, self);
-    c.adw_dialog_present(@ptrCast(dialog), @ptrCast(self.startPage().window().window));
+    self.clearPendingSigned();
+    const dup = self.startPage().window().allocator.dupeSentinel(u8, change.value, 0) catch return;
+    self.pending_signed = .{ .field = change.field, .value = dup };
+    _ = dialogs.alert(cast(*c.GtkWidget, self.startPage().window().window), .{
+        .heading = tr("Change a Signed Document?"),
+        .body = tr("Its signatures stay valid, but they will show that the file was changed after it was signed."),
+        .responses = &.{
+            .{ .id = "cancel", .label = tr("_Cancel") },
+            .{ .id = "change", .label = tr("C_hange") },
+        },
+        .default_response = "cancel",
+    }, Details, self, onSignedResponse);
 }
 
-fn onSignedResponse(dialog: *c.AdwAlertDialog, response: [*:0]const u8, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *Details = cast(*Details, userdata orelse return);
-    if (!std.mem.eql(u8, std.mem.span(response), "change")) return;
+fn onSignedResponse(self: *Details, response: [:0]const u8) void {
+    const pending = self.pending_signed orelse return;
+    self.pending_signed = null;
+    defer self.startPage().window().allocator.free(pending.value);
+    if (!std.mem.eql(u8, response, "change")) return;
     const path = self.edit_path orelse return;
-    const field_ptr = c.g_object_get_data(@ptrCast(dialog), "tpz-field") orelse return;
-    const field: library.Field = @fromBackingInt(@intCast(@intFromPtr(field_ptr) - 1));
-    const value: [*:0]const u8 = @ptrCast(c.g_object_get_data(@ptrCast(dialog), "tpz-value") orelse return);
-    self.writeChange(path, .{ .field = field, .value = std.mem.span(value) });
+    self.writeChange(path, .{ .field = pending.field, .value = pending.value });
 }
 
 /// Runs `action`, as "win.compress"
@@ -539,7 +542,7 @@ pub fn showFolder(self: *Details, f: *const Listing.Folder) void {
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.tools_heading), 1);
     self.syncTools(f.count, f.pdfs);
     var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const name = std.fmt.bufPrintSentinel(&buf, "{s}", .{std.Io.Dir.path.basename(f.path)}, 0) catch "";
+    const name: [:0]const u8 = ui.copyZ(&buf, std.Io.Dir.path.basename(f.path)) orelse "";
     c.gtk_label_set_text(self.folder_title, name.ptr);
     const location = dialogs.folderForDisplay(&buf, f.path) orelse "";
     c.gtk_label_set_text(self.folder_location, location.ptr);
@@ -553,7 +556,7 @@ pub fn showFolder(self: *Details, f: *const Listing.Folder) void {
             else => blk: {
                 const size = c.g_format_size(f.size) orelse break :blk "";
                 defer c.g_free(size);
-                break :blk std.fmt.bufPrintSentinel(&value_buf, "{s}", .{std.mem.span(size)}, 0) catch "";
+                break :blk ui.copyZ(&value_buf, std.mem.span(size)) orelse "";
             },
         };
         c.gtk_label_set_text(label, value.ptr);
@@ -631,7 +634,7 @@ fn when(time: *c.GDateTime, buf: []u8) ?[*:0]const u8 {
     };
     const text = c.g_date_time_format(local, format) orelse return null;
     defer c.g_free(text);
-    return (std.fmt.bufPrintSentinel(buf, "{s}", .{std.mem.span(text)}, 0) catch return null).ptr;
+    return (ui.copyZ(buf, std.mem.span(text)) orelse return null).ptr;
 }
 
 /// Whole days from `from`'s day to `to`'s, in local time

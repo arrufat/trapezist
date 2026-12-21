@@ -10,7 +10,7 @@ const c = @import("c");
 
 const Document = @import("core").Document;
 const Search = @import("core").Search;
-const Opener = @import("../Opener.zig");
+const Session = @import("../Session.zig");
 const ui = @import("../../ui.zig");
 
 /// What MuPDF may keep per document: only text is read
@@ -62,8 +62,7 @@ use_tick: u64 = 0,
 idle: c.guint = 0,
 /// The query isn't a valid regular expression
 invalid: bool = false,
-/// A document being opened, one at a time
-opener: ?*Opener = null,
+opener: ?*Session.OpenTask = null,
 /// The search goes on once `opener` is done
 waiting: bool = false,
 /// Told as each document is searched, and as the search ends
@@ -75,7 +74,7 @@ pub fn init(allocator: std.mem.Allocator, io: std.Io, on_update: *const fn (?*an
 }
 
 pub fn deinit(self: *FullText) void {
-    if (self.opener) |op| op.cancel();
+    if (self.opener) |op| op.cancelAndWait();
     self.clear();
     self.entries.deinit(self.allocator);
 }
@@ -293,9 +292,8 @@ fn evictOldDocs(self: *FullText, keep: *const Entry) void {
     if (open_count > MAX_OPEN_DOCS) if (oldest) |o| o.closeDoc();
 }
 
-/// Open the document at `path` on a thread, for `onOpened`
 fn open(self: *FullText, path: [:0]const u8) !void {
-    self.opener = try .start(self.allocator, self.io, path, STORE_BYTES, onOpened, self);
+    self.opener = try Session.openAsync(self.allocator, self.io, path, STORE_BYTES, onOpened, self);
 }
 
 fn onOpened(userdata: ?*anyopaque, path: [:0]const u8, doc: ?*Document) void {

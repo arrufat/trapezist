@@ -1,5 +1,4 @@
-//! Export in progress: pages written in slices between frames, with a progress banner and
-//! Stop button
+//! Idle-sliced document export with progress reporting and partial-file cleanup on cancel.
 const Export = @This();
 
 const std = @import("std");
@@ -53,10 +52,8 @@ pub fn start(
         .pages = pages,
         .file = if (file) w.allocator.dupeSentinel(u8, path, 0) catch null else null,
     };
-    const n = @min(done.len, self.done.len - 1);
-    @memcpy(self.done[0..n], done[0..n]);
-    self.done[n] = 0;
-    self.done_len = n;
+    _ = ui.copyZTrunc(&self.done, done);
+    self.done_len = @min(done.len, self.done.len - 1);
 
     w.progress.show(self, tr("Exporting…"), &onStop);
     self.idle = c.g_idle_add(&onIdle, self);

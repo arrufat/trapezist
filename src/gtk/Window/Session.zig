@@ -1,5 +1,4 @@
-//! An open document's file: opening (with password), watching and saving. Each tab has
-//! its own
+//! Per-tab document file session: opening, password unlock, file watching, and saving.
 const Session = @This();
 
 const std = @import("std");
@@ -17,6 +16,7 @@ const recents = @import("../recents.zig");
 const covers = @import("../covers.zig");
 const draw = @import("../draw.zig");
 const ui = @import("../ui.zig");
+const async = @import("../async.zig");
 const i18n = @import("../i18n.zig");
 const Secret = @import("../tools.zig").password.Secret;
 const tr = i18n.tr;
@@ -182,12 +182,69 @@ fn keep(self: *Session, new_doc: *Document, path_z: [:0]const u8, password_z: ?[
 }
 
 /// How books are laid out, as set in Preferences
-pub fn bookLayout() Document.BookLayout {
+fn bookLayout() Document.BookLayout {
     return .{
         .em = @floatFromInt(settings.current.ebook_font_size),
         .document_css = settings.current.ebook_publisher_styles,
         .font = settings.current.ebook_font_family,
     };
+}
+
+/// Background document open job for start-page preview and full-text search.
+pub const OpenJob = struct {
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    path: [:0]u8,
+    store: usize,
+    doc: ?*Document = null,
+    on_opened: *const fn (?*anyopaque, [:0]const u8, ?*Document) void,
+    userdata: ?*anyopaque,
+
+    fn work(job: *OpenJob, _: *const std.atomic.Value(bool)) void {
+        var err_buf: [256]u8 = @splat(0);
+        job.doc = Document.openWithLayout(job.allocator, job.io, job.path, null, bookLayout(), job.store, &err_buf) catch |err| blk: {
+            std.log.scoped(.opener).info("can't open {s}: {s}", .{ job.path, @errorName(err) });
+            break :blk null;
+        };
+    }
+
+    fn done(job: *OpenJob) void {
+        const doc = job.doc;
+        job.doc = null;
+        job.on_opened(job.userdata, job.path, doc);
+    }
+
+    fn deinit(allocator: std.mem.Allocator, job: *OpenJob) void {
+        if (job.doc) |d| d.deinit();
+        allocator.free(job.path);
+    }
+};
+
+pub const OpenTask = async.Task(OpenJob);
+
+/// Open `path` on a background thread with `store` bytes of MuPDF cache; delivers result on the main thread.
+pub fn openAsync(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    path: []const u8,
+    store: usize,
+    on_opened: *const fn (?*anyopaque, [:0]const u8, ?*Document) void,
+    userdata: ?*anyopaque,
+) !*OpenTask {
+    const dup = try allocator.dupeSentinel(u8, path, 0);
+    errdefer allocator.free(dup);
+    return OpenTask.start(allocator, io, .{
+        .allocator = allocator,
+        .io = io,
+        .path = dup,
+        .store = store,
+        .on_opened = on_opened,
+        .userdata = userdata,
+    }, .{
+        .work = OpenJob.work,
+        .on_done = OpenJob.done,
+        .deinit = OpenJob.deinit,
+    });
 }
 
 /// Put the document first in the recent ones; returns where reading stopped
@@ -388,7 +445,7 @@ pub fn saveAs(self: *Session) void {
     _ = self.prepareSave() orelse return;
     var name_buf: [256]u8 = undefined;
     const name_z: [:0]const u8 = if (self.path) |p|
-        std.mem.printSentinel(&name_buf, "{s}", .{std.Io.Dir.path.basename(p)}, 0) catch "document.pdf"
+        ui.copyZ(&name_buf, std.Io.Dir.path.basename(p)) orelse "document.pdf"
     else
         "document.pdf";
     dialogs.showSaveDialog(cast(*c.GtkWindow, w.window), dialogs.fileDialog(tr("Save PDF As"), .pdf), name_z.ptr, Session, self, onSaveAsChosen);

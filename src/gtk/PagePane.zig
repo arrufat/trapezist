@@ -1,6 +1,4 @@
-//! A read-only page view of a document beside the window's, with its own layout,
-//! renders and scrolling, and a hook to draw over its pages. Its drawing and render
-//! queueing are the window's too
+//! Read-only page pane (used for side-by-side comparison) and shared page-view rendering helpers.
 const PagePane = @This();
 
 const std = @import("std");
@@ -17,17 +15,15 @@ const ui = @import("ui.zig");
 const cast = ui.cast;
 
 const CACHE_BYTES: usize = 48 * 1024 * 1024;
-/// Pages rendered beyond those on screen, each way
 const PREFETCH_PAGES: usize = 2;
 
 allocator: std.mem.Allocator,
-/// Borrowed
 doc: *Document,
 renderer: *Renderer,
 cache: ui.TextureCache,
 layout: Layout,
 canvas: *c.GtkWidget,
-/// The canvas in its scrolled window, to place in the window
+/// Canvas inside its scrolled window.
 root: *c.GtkWidget,
 surface_scale: f64 = 1.0,
 dark: bool = false,
@@ -37,7 +33,7 @@ hooks: Hooks,
 
 pub const Hooks = struct {
     userdata: ?*anyopaque,
-    /// Over page `page`, drawn with its top-left at (x, y)
+    /// Overlay hook called after drawing `page` with its top-left at `(x, y)`.
     draw_page: *const fn (?*anyopaque, draw.Snapshot, page: usize, x: f32, y: f32) void,
     scrolled: *const fn (?*anyopaque) void,
 };
@@ -52,9 +48,7 @@ pub fn create(allocator: std.mem.Allocator, io: std.Io, doc: *Document, dark: bo
         .on_scale_changed = onScaleChanged,
     };
     const canvas = Canvas.create(cb, self);
-    const scrolled: *c.GtkScrolledWindow = cast(*c.GtkScrolledWindow, c.gtk_scrolled_window_new());
-    c.gtk_scrolled_window_set_policy(scrolled, c.GTK_POLICY_AUTOMATIC, c.GTK_POLICY_AUTOMATIC);
-    c.gtk_scrolled_window_set_child(scrolled, canvas);
+    const scrolled = ui.scrolledFor(canvas, .{ .hpolicy = c.GTK_POLICY_AUTOMATIC });
     self.* = .{
         .allocator = allocator,
         .doc = doc,
@@ -70,7 +64,6 @@ pub fn create(allocator: std.mem.Allocator, io: std.Io, doc: *Document, dark: bo
         self.cache.deinit();
         self.layout.deinit();
     }
-    // Held until destroy, whoever else holds the widget
     _ = c.g_object_ref_sink(self.root);
     errdefer c.g_object_unref(self.root);
     try self.layout.setPages(doc.page_sizes);
@@ -84,7 +77,6 @@ pub fn destroy(self: *PagePane) void {
     c.g_object_unref(self.root);
     self.cache.deinit();
     self.layout.deinit();
-    // Their samples went to textures
     self.completed.deinit(self.allocator);
     self.allocator.destroy(self);
 }
@@ -100,12 +92,12 @@ pub fn setDark(self: *PagePane, dark: bool) void {
     self.render();
 }
 
-/// The page and unrotated page y at `fraction` down the view
+/// Page and unrotated y coordinate (points) at `fraction` down the viewport.
 pub fn spotAt(self: *const PagePane, fraction: f64) Layout.Spot {
     return self.layout.spotAtY(Canvas.getScroll(self.canvas).y + fraction * self.layout.viewport_height);
 }
 
-/// Scroll so page y `y_pt` of `page` is `fraction` down the view
+/// Scroll so `y_pt` of `page` sits at `fraction` down the viewport.
 pub fn scrollToSpot(self: *PagePane, page: usize, y_pt: f32, fraction: f64) void {
     const y = self.layout.yOfSpot(page, y_pt) - fraction * self.layout.viewport_height;
     Canvas.setScroll(self.canvas, Canvas.getScroll(self.canvas).x, @max(0, y));
@@ -127,7 +119,7 @@ fn relayout(self: *PagePane, x: f64, y: f64) void {
     self.render();
 }
 
-/// Show the pages at `zoom`, keeping the line at the top in place
+/// Set manual `zoom` while preserving the top line's document spot.
 pub fn setZoom(self: *PagePane, zoom: f64) void {
     if (self.layout.zoom_mode == .manual and @abs(self.layout.zoom - zoom) < 1e-4) return;
     const top = self.layout.spotAtY(Canvas.getScroll(self.canvas).y);
@@ -141,7 +133,6 @@ fn onResize(userdata: ?*anyopaque, width: c_int, height: c_int) void {
     const vw: f64 = @floatFromInt(width);
     const vh: f64 = @floatFromInt(height);
     if (vw == self.layout.viewport_width and vh == self.layout.viewport_height) return;
-    // Keep the line at the top in place as the fitted zoom changes
     const top = self.layout.spotAtY(Canvas.getScroll(self.canvas).y);
     self.layout.setViewport(vw, vh);
     self.relayout(0, self.layout.yOfSpot(top.page, top.y_pt));
@@ -177,18 +168,54 @@ fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int, heig
 
 fn onRenderedIdle(userdata: ?*anyopaque) callconv(.c) void {
     const self = cast(*PagePane, userdata orelse return);
-    self.completed.clearRetainingCapacity();
-    if (self.renderer.drainCompleted(&self.completed)) self.render();
-    for (self.completed.items) |item| {
-        const t = draw.textureFromRgba(item.pixmap.samples, item.pixmap.len, item.pixmap.width, item.pixmap.height, item.pixmap.stride, false, &Document.freeSamples) orelse continue;
-        self.cache.put(item.key.cache_key, t, item.pixmap.len) catch draw.unref(t);
-    }
-    if (self.completed.items.len > 0) self.queueDraw();
+    const res = drainCompleted(self.renderer, &self.completed, &self.cache, null, {}, null);
+    if (res.dropped_stale) self.render();
+    if (res.view) self.queueDraw();
 }
 
-// ---- Shared with the window's page view ----
+pub const DrainResult = struct {
+    dropped_stale: bool = false,
+    view: bool = false,
+    thumbs: bool = false,
+};
 
-/// Cache key for page `page` as shown: its rotation and dark mode
+/// Drain completed renders from `renderer` into `view_cache` / `thumb_cache`, calling `on_view` per view page.
+pub fn drainCompleted(
+    renderer: *Renderer,
+    scratch: *std.ArrayList(Renderer.CompletedRender),
+    view_cache: ?*ui.TextureCache,
+    thumb_cache: ?*ui.TextureCache,
+    ctx: anytype,
+    comptime on_view: ?fn (@TypeOf(ctx), usize) void,
+) DrainResult {
+    scratch.clearRetainingCapacity();
+    var res: DrainResult = .{ .dropped_stale = renderer.drainCompleted(scratch) };
+    for (scratch.items) |item| {
+        const tex = draw.textureFromRgba(
+            item.pixmap.samples,
+            item.pixmap.len,
+            item.pixmap.width,
+            item.pixmap.height,
+            item.pixmap.stride,
+            false,
+            &Document.freeSamples,
+        ) orelse continue;
+        switch (item.key.target) {
+            .thumb, .grid => {
+                if (thumb_cache) |tc| tc.put(item.key.cache_key, tex, item.pixmap.len) catch draw.unref(tex) else draw.unref(tex);
+                res.thumbs = true;
+            },
+            .view => {
+                if (view_cache) |vc| vc.put(item.key.cache_key, tex, item.pixmap.len) catch draw.unref(tex) else draw.unref(tex);
+                if (on_view) |f| f(ctx, item.key.cache_key.page_index);
+                res.view = true;
+            },
+        }
+    }
+    return res;
+}
+
+/// Cache key for `page` with `layout`'s rotation and `dark` mode.
 pub fn viewKey(layout: *const Layout, page: usize, scale_key: u32, dark: bool) CacheKey {
     return .{
         .page_index = page,
@@ -198,8 +225,7 @@ pub fn viewKey(layout: *const Layout, page: usize, scale_key: u32, dark: bool) C
     };
 }
 
-/// Page `key.page_index` on its paper, from `cache`, by tiles at deep zoom; where its
-/// top-left went
+/// Draw `key.page_index` (whole or tiled at deep zoom) and return its viewport top-left.
 pub fn drawPage(snapshot: draw.Snapshot, cache: *ui.TextureCache, layout: *const Layout, key: CacheKey, surface_scale: f64, scroll: geometry.ScrollPos, dark: bool) struct { x: f32, y: f32 } {
     const p = key.page_index;
     const rect = layout.page_rects[p];
@@ -215,7 +241,6 @@ pub fn drawPage(snapshot: draw.Snapshot, cache: *ui.TextureCache, layout: *const
         return .{ .x = rx, .y = ry };
     }
     const tiles = layout.visibleTiles(p, size, scroll.x, scroll.y);
-    // A whole-page fallback underneath only while some visible tile is still streaming in
     if (!tilesDrawn(cache, key, tiles)) {
         if (cache.getBestFallback(key)) |fb| draw.texture(snapshot, fb.handle, rx, ry, rw, rh, true);
     }
@@ -223,7 +248,7 @@ pub fn drawPage(snapshot: draw.Snapshot, cache: *ui.TextureCache, layout: *const
     var it = tiles;
     while (it.next()) |t| {
         const tile_tex = cache.get(key.tile(t.x, t.y)) orelse continue;
-        // Snapped to device pixels: antialiased edges of neighbouring tiles let the paper through
+        // Snap tile edges to device pixels to prevent antialiased seams between adjacent tiles.
         const dx0 = snapToPixel(rx + @as(f32, @floatCast(t.dest_x0)), ds);
         const dy0 = snapToPixel(ry + @as(f32, @floatCast(t.dest_y0)), ds);
         const dx1 = snapToPixel(rx + @as(f32, @floatCast(t.dest_x1)), ds);
@@ -233,7 +258,7 @@ pub fn drawPage(snapshot: draw.Snapshot, cache: *ui.TextureCache, layout: *const
     return .{ .x = rx, .y = ry };
 }
 
-/// Whether every one of `tiles` of the page of `key` is in `cache`
+/// True when every tile in `tiles` is present in `cache`.
 pub fn tilesDrawn(cache: *ui.TextureCache, key: CacheKey, tiles: Layout.TileIterator) bool {
     var it = tiles;
     while (it.next()) |t| {
@@ -242,7 +267,7 @@ pub fn tilesDrawn(cache: *ui.TextureCache, key: CacheKey, tiles: Layout.TileIter
     return true;
 }
 
-/// Queue the pages on screen and a few around them, the visible tiles of those zoomed in
+/// Enqueue visible pages (plus prefetch margin), split into visible tiles when zoomed in.
 pub fn queueVisible(renderer: *Renderer, cache: *const ui.TextureCache, layout: *const Layout, surface_scale: f64, scroll: geometry.ScrollPos, dark: bool) void {
     if (layout.pageCount() == 0) return;
     const eff_scale = layout.effectiveRenderScale(surface_scale);
@@ -262,7 +287,6 @@ pub fn queueVisible(renderer: *Renderer, cache: *const ui.TextureCache, layout: 
     }
 }
 
-/// `v` (CSS px) moved to the nearest device-pixel boundary at `scale`
 fn snapToPixel(v: f32, scale: f32) f32 {
     return @round(v * scale) / scale;
 }

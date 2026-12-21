@@ -18,6 +18,7 @@ const settings = @import("../settings.zig");
 const library_index = @import("../collection.zig");
 const library = @import("core").library;
 const ui = @import("../ui.zig");
+const async = @import("../async.zig");
 const menus = @import("../menus.zig");
 const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
@@ -101,43 +102,39 @@ present: [recents.max]bool = @splat(false),
 stamps: [recents.max]ui.FileStamp = @splat(.none),
 filter: Filter = .all,
 sort: Sort = .recent,
-/// The selected document's details, while being read
-reading: ?*DetailsRead = null,
-/// The last document whose details couldn't be read, owned
+reading: ?*DetailsTask = null,
 unreadable: ?[:0]u8 = null,
 
-/// A document's details read in the background, for the sidebar
 const DetailsRead = struct {
     allocator: std.mem.Allocator,
     io: std.Io,
-    /// Owned
     path: [:0]u8,
-    /// Null once the start page went, or another document was selected
-    owner: ?*StartPage,
+    owner: *StartPage,
     details: ?library.Details = null,
 
-    fn run(self: *DetailsRead) void {
+    fn work(self: *DetailsRead, _: *const std.atomic.Value(bool)) void {
         const probe = library.probe(self.allocator, self.io, self.path, null) catch return;
         self.details = probe.details;
     }
 
     fn done(self: *DetailsRead) void {
-        defer {
-            if (self.details) |d| d.deinit(self.allocator);
-            self.allocator.free(self.path);
-            self.allocator.destroy(self);
-        }
-        const sp = self.owner orelse return;
+        const sp = self.owner;
         sp.reading = null;
         if (self.details == null) {
             if (sp.unreadable) |u| self.allocator.free(u);
             sp.unreadable = self.allocator.dupeSentinel(u8, self.path, 0) catch null;
         }
-        // Still selected
         const row = sp.shownListing().selectedRow() orelse return;
         if (std.mem.eql(u8, row.path, self.path)) sp.details.showEditable(self.path, self.details);
     }
+
+    fn deinit(_: std.mem.Allocator, self: *DetailsRead) void {
+        if (self.details) |d| d.deinit(self.allocator);
+        self.allocator.free(self.path);
+    }
 };
+
+const DetailsTask = async.Task(DetailsRead);
 
 pub fn window(self: *StartPage) *Window {
     return @alignCast(@fieldParentPtr("start_page", self));
@@ -287,15 +284,13 @@ pub fn connect(self: *StartPage) void {
     const w = self.window();
     self.full_text = .init(w.allocator, w.io, &onFullTextUpdate, self);
     ui.connect(w.preview.sidebar.search_toggle, "toggled", &onTextSearchToggled, self);
-    self.search_entry = w.header_search.entry;
-    // Atop the search options
-    c.gtk_box_prepend(w.header_search.options_box, self.scope_box);
+    self.search_entry = w.search.entry;
+    c.gtk_box_prepend(w.search.options_box, self.scope_box);
     ui.connect(self.scope_content, "toggled", &onScopeToggled, self);
     ui.connect(self.search_entry, "search-changed", &onSearchChanged, self);
     ui.connect(self.search_entry, "activate", &onSearchActivate, self);
     ui.connect(self.search_entry, "stop-search", &onSearchStop, self);
-    // Shared by the document's search and the preview's
-    ui.connect(w.header_search.options, "action-state-changed", &onSearchOptionChanged, self);
+    ui.connect(w.search.options, "action-state-changed", &onSearchOptionChanged, self);
     ui.connect(self.filter_action, "change-state", &onFilterChanged, self);
     ui.connect(self.sort_action, "change-state", &onSortChanged, self);
     self.addCardActions();
@@ -438,8 +433,7 @@ pub fn nameQuery(self: *StartPage) []const u8 {
     return self.typed();
 }
 
-/// Open `path` in a tab
-pub fn openPath(self: *StartPage, path: []const u8) void {
+fn openPath(self: *StartPage, path: []const u8) void {
     const w = self.window();
     // The card goes as the list refreshes
     const copy = w.allocator.dupeSentinel(u8, path, 0) catch return;
@@ -466,7 +460,7 @@ fn setSearchScope(self: *StartPage, mode: SearchMode) void {
     self.last_mode = mode;
     self.syncSearchButtons();
     const w = self.window();
-    w.header_search.setStatus("");
+    w.search.setStatus("");
     c.gtk_search_entry_set_placeholder_text(self.search_entry, if (mode == .text) tr("Search document content…") else tr("Search document names…"));
     w.showHeaderSearch(true);
     if (changed) self.searchChanged();
@@ -515,7 +509,7 @@ fn syncSearchButtons(self: *StartPage) void {
     const w = self.window();
     c.gtk_widget_set_visible(self.scope_box, @intFromBool(self.search_mode != null));
     // The options are for the content
-    c.gtk_widget_set_sensitive(w.header_search.option_checks, @intFromBool(self.search_mode != .name));
+    c.gtk_widget_set_sensitive(w.search.option_checks, @intFromBool(self.search_mode != .name));
     // Unsetting one of a group sets none
     if (self.search_mode) |mode| c.gtk_check_button_set_active(if (mode == .text) self.scope_content else self.scope_names, 1);
     c.gtk_toggle_button_set_active(self.window().preview.sidebar.search_toggle, @intFromBool(self.search_mode == .text));
@@ -562,9 +556,8 @@ fn searchChanged(self: *StartPage) void {
     self.relist(false);
 }
 
-/// The search entry's text, trimmed
 fn typed(self: *StartPage) []const u8 {
-    return std.mem.trim(u8, std.mem.span(c.gtk_editable_get_text(cast(*c.GtkEditable, self.search_entry))), " \t\r\n");
+    return std.mem.trim(u8, ui.textOf(self.search_entry), " \t\r\n");
 }
 
 /// What to look for inside the documents, if searching them
@@ -593,7 +586,7 @@ fn updateFullText(self: *StartPage) void {
         paths[n] = e.path;
         n += 1;
     }
-    const options = w.header_search.searchOptions();
+    const options = w.search.searchOptions();
     self.full_text.start(paths[0..n], query, options) catch self.full_text.clear();
     w.preview.setQuery(query, options);
     self.updateSearchStatus();
@@ -651,7 +644,10 @@ fn onSortChanged(action: *c.GSimpleAction, value: ?*c.GVariant, userdata: ?*anyo
 }
 
 pub fn deinit(self: *StartPage) void {
-    if (self.reading) |r| r.owner = null;
+    if (self.reading) |t| {
+        self.reading = null;
+        t.cancel();
+    }
     if (self.unreadable) |u| self.window().allocator.free(u);
     self.details.deinit();
     self.collection.deinit();
@@ -833,23 +829,27 @@ fn showEditable(self: *StartPage, path: []const u8) void {
     if (!library.writableByName(path)) return self.details.showEditable(path, null);
     if (self.details.showsEditable(path)) return;
     if (self.unreadable) |u| if (std.mem.eql(u8, u, path)) return self.details.showEditable(path, null);
-    if (self.reading) |r| {
-        if (std.mem.eql(u8, r.path, path)) return;
-        r.owner = null;
+    if (self.reading) |t| {
+        if (std.mem.eql(u8, t.state().path, path)) return;
         self.reading = null;
+        t.cancel();
     }
-    // Hidden until read
     self.details.showEditable(path, null);
     const w = self.window();
-    const read = w.allocator.create(DetailsRead) catch return;
-    read.* = .{
+    const dup = w.allocator.dupeSentinel(u8, path, 0) catch return;
+    self.reading = DetailsTask.start(std.heap.c_allocator, w.io, .{
         .allocator = w.allocator,
         .io = w.io,
-        .path = w.allocator.dupeSentinel(u8, path, 0) catch return w.allocator.destroy(read),
+        .path = dup,
         .owner = self,
+    }, .{
+        .work = DetailsRead.work,
+        .on_done = DetailsRead.done,
+        .deinit = DetailsRead.deinit,
+    }) catch {
+        w.allocator.free(dup);
+        return;
     };
-    self.reading = read;
-    ui.inBackground(w.io, DetailsRead, read, DetailsRead.run, DetailsRead.done);
 }
 
 fn selectedCount(self: *StartPage) usize {

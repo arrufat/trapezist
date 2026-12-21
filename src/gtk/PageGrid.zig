@@ -16,11 +16,54 @@ const i18n = @import("i18n.zig");
 const tr = i18n.tr;
 const draw = @import("draw.zig");
 const Canvas = @import("Canvas.zig");
-const PageLabels = @import("PageLabels.zig");
 const numbering = @import("numbering.zig");
 const cast = ui.cast;
 const connect = ui.connect;
 const PageGrid = @This();
+
+/// Lazily cached PangoLayouts for page labels under thumbnails; invalidated on Pango serial change.
+pub const Labels = struct {
+    pub const Entry = struct { layout: *c.PangoLayout, w: f32, h: f32 };
+
+    allocator: Allocator,
+    widget: *c.GtkWidget,
+    layouts: std.ArrayList(?*c.PangoLayout) = .empty,
+    serial: c.guint = 0,
+
+    pub fn init(allocator: Allocator, widget: *c.GtkWidget) Labels {
+        return .{ .allocator = allocator, .widget = widget };
+    }
+
+    pub fn deinit(self: *Labels) void {
+        self.clear();
+        self.layouts.deinit(self.allocator);
+    }
+
+    pub fn clear(self: *Labels) void {
+        for (self.layouts.items) |l| if (l) |layout| c.g_object_unref(layout);
+        self.layouts.clearRetainingCapacity();
+    }
+
+    pub fn get(self: *Labels, d: ?*Document, page: usize) ?Entry {
+        const serial = c.pango_context_get_serial(c.gtk_widget_get_pango_context(self.widget));
+        if (serial != self.serial) {
+            self.clear();
+            self.serial = serial;
+        }
+        const n = self.layouts.items.len;
+        if (page >= n) self.layouts.appendNTimes(self.allocator, null, page + 1 - n) catch return null;
+        const layout = self.layouts.items[page] orelse blk: {
+            var buf: [24]u8 = undefined;
+            const l = c.gtk_widget_create_pango_layout(self.widget, ui.pageLabel(d, page, &buf).ptr) orelse return null;
+            self.layouts.items[page] = l;
+            break :blk l;
+        };
+        var w: c_int = 0;
+        var h: c_int = 0;
+        c.pango_layout_get_pixel_size(layout, &w, &h);
+        return .{ .layout = layout, .w = @floatFromInt(w), .h = @floatFromInt(h) };
+    }
+};
 
 const PREFETCH_ROWS: usize = 1;
 const PRIORITY_BASE: u32 = 1000;
@@ -57,7 +100,7 @@ window: *Window,
 /// The grid and its action bar
 root: *c.GtkWidget,
 canvas: *c.GtkWidget,
-labels: PageLabels,
+labels: Labels,
 /// Badge with the number of dragged pages
 badge: *c.PangoLayout,
 status: *c.GtkLabel,
@@ -107,10 +150,7 @@ pub fn create(allocator: Allocator, window: *Window) !*PageGrid {
     };
     const canvas = Canvas.create(cb, self);
     ui.setAccessibleLabel(canvas, tr("Organize Pages"));
-    const scrolled: *c.GtkScrolledWindow = cast(*c.GtkScrolledWindow, c.gtk_scrolled_window_new());
-    c.gtk_scrolled_window_set_policy(scrolled, c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
-    c.gtk_scrolled_window_set_child(scrolled, canvas);
-    c.gtk_widget_set_vexpand(cast(*c.GtkWidget, scrolled), 1);
+    const scrolled = ui.scrolledFor(canvas, .{ .vexpand = true });
 
     // Undo, redo and add pages at the start; selection actions at the end
     const bar: *c.GtkActionBar = cast(*c.GtkActionBar, c.gtk_action_bar_new());
@@ -211,8 +251,6 @@ fn doc(self: *const PageGrid) ?*Document {
 fn pageCount(self: *const PageGrid) usize {
     return self.layout.pageCount();
 }
-
-// ---------------- Showing ----------------
 
 /// Show the grid with `current` selected and scrolled to
 pub fn open(self: *PageGrid, current: usize) void {
@@ -373,8 +411,6 @@ pub fn showPage(self: *PageGrid, page: usize) void {
     self.revealFocus(false);
 }
 
-// ---------------- Selection ----------------
-
 fn selectOnly(self: *PageGrid, page: usize) void {
     if (page >= self.pageCount()) return;
     self.selected.unsetAll();
@@ -432,8 +468,6 @@ fn syncActions(self: *PageGrid) void {
         i18n.print(&buf, i18n.trn("%d of %d selected", "%d of %d selected", n), .{ @as(c_int, @intCast(n)), @as(c_int, @intCast(total)) });
     c.gtk_label_set_text(self.status, text.ptr);
 }
-
-// ---------------- Changes ----------------
 
 /// After the pages changed, select `first` and the `count` pages after it
 pub fn changed(self: *PageGrid, first: usize, count: usize) void {
@@ -523,8 +557,6 @@ fn chooseFileToInsertAfterSelection(self: *PageGrid) void {
     self.window.chooseFileToInsert(self.insertionPoint());
 }
 
-// ---------------- Keys ----------------
-
 /// Not while a child has focus
 fn onCanvasKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.GdkModifierType, userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *PageGrid = cast(*PageGrid, userdata orelse return 0);
@@ -591,8 +623,6 @@ fn rowsPerPage(self: *const PageGrid) usize {
     const h: f64 = @floatFromInt(Canvas.getViewport(self.canvas).h);
     return @max(1, @as(usize, @intFromFloat(@floor(h / self.layout.rowPitch()))));
 }
-
-// ---------------- Pointer ----------------
 
 fn contentPoint(self: *const PageGrid, x: f64, y: f64) struct { x: f64, y: f64 } {
     const scroll = Canvas.getScroll(self.canvas);
@@ -826,15 +856,22 @@ fn onDrop(_: *c.GtkDropTarget, value: *const c.GValue, x: f64, y: f64, userdata:
     const list: ?*c.GSList = @ptrCast(@alignCast(c.g_value_get_boxed(value)));
     const pt = self.contentPoint(x, y);
     const at = self.layout.insertionAt(pt.x, pt.y).index;
-    const store = c.g_list_store_new(c.g_file_get_type()).?;
-    defer c.g_object_unref(store);
+    var paths: std.ArrayList([*:0]const u8) = .empty;
+    defer {
+        for (paths.items) |p| c.g_free(@constCast(p));
+        paths.deinit(self.allocator);
+    }
     var node = list;
-    while (node) |n| : (node = n.next) c.g_list_store_append(store, n.data);
-    self.window.insertFiles(at, cast(*c.GListModel, store));
+    while (node) |n| : (node = n.next) {
+        const path = c.g_file_get_path(cast(*c.GFile, n.data orelse continue)) orelse continue;
+        paths.append(self.allocator, path) catch {
+            c.g_free(path);
+            return 1;
+        };
+    }
+    if (paths.items.len > 0) self.window.insertFiles(at, paths.items);
     return 1;
 }
-
-// ---------------- Drawing ----------------
 
 fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, _: c_int, height: c_int) void {
     const self: *PageGrid = cast(*PageGrid, userdata orelse return);

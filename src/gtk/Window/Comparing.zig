@@ -1,6 +1,5 @@
-//! Two versions reviewed side by side: the old one read-only beside the open document,
-//! scrolling with it, the changes marked on both. The words are compared on a thread,
-//! from the files on disk
+//! Side-by-side document comparison: background text diff, synchronized dual panes,
+//! change overlays, and review sidebar.
 const Comparing = @This();
 
 const std = @import("std");
@@ -15,6 +14,7 @@ const mupdf = core.mupdf;
 const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
 const ui = @import("../ui.zig");
+const async = @import("../async.zig");
 const cast = ui.cast;
 const connect = ui.connect;
 const draw = @import("../draw.zig");
@@ -27,90 +27,80 @@ const Tools = @import("Tools.zig");
 
 const Version = Files.CompareVersion;
 
-/// The thread's: the comparison is freed on the main thread
 const gpa = std.heap.c_allocator;
-/// The line kept level on both sides, as a fraction down the view
 const LEVEL = 0.3;
 
-/// The old version's file, owned, and its password
 old_path: ?[:0]u8 = null,
 old_password: Secret = .{},
-/// The new version's, as the window opened it
 new_path: ?[:0]u8 = null,
 new_password: Secret = .{},
-/// Start once this file shows in the window
 expected: ?[:0]u8 = null,
 
-/// Comparing on a thread
-job: Job = .{},
+task: ?*CompareTask = null,
 
-/// Shown
 comparison: ?Files.Comparison = null,
 old_doc: ?*Document = null,
 pane: ?*PagePane = null,
-/// The old version's pages with its label over them, left of the new version's
 old_side: ?*c.GtkWidget = null,
-/// Over the new version's pages
 new_label: ?*c.GtkWidget = null,
-/// Each version's marks, by page
 marks: [2]std.ArrayList(Placed) = .{ .empty, .empty },
 selected: ?usize = null,
 following: bool = false,
-/// Watches the old version, to compare again when it changes
 old_monitor: ?*dialogs.FileMonitor = null,
 
-/// Changes marked reviewed, by their words, kept when comparing anew
 reviewed: std.AutoHashMapUnmanaged(u64, void) = .empty,
-/// Each change's key and whether it's reviewed
 changes: []ChangeState = &.{},
-/// The Changes tab in the sidebar
 tab: ?*c.GtkWidget = null,
 list: ?*c.GtkListBox = null,
 summary_label: ?*c.GtkLabel = null,
 filter: Filter = .all,
 
 const Filter = enum { all, insert, delete, replace, unreviewed };
-
 const Placed = struct { page: usize, rect: RectPt, change: usize, caret: bool };
-
 const ChangeState = struct { key: u64, done: bool };
 
-const Job = struct {
-    future: ?std.Io.Future(void) = null,
-    ctx: ?*mupdf.Ctx = null,
-    cancel: std.atomic.Value(bool) = .init(false),
-    idle: std.atomic.Value(c.guint) = .init(0),
-    /// Set by the task
+const CompareData = struct {
+    owner: *Comparing,
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    old_path: [:0]u8,
+    old_password: Secret,
+    new_path: [:0]u8,
+    new_password: Secret,
+    need_old_doc: bool,
+    ctx: *mupdf.Ctx,
     found: ?Files.Comparison = null,
     opened: ?*Document = null,
     err: ?anyerror = null,
 
-    fn join(self: *Job, owner: *Comparing, w: *Window) void {
-        if (self.future) |*f| f.await(w.io) else return;
-        self.release(owner, w);
-    }
-
-    fn cancelAndDrop(self: *Job, owner: *Comparing, w: *Window) void {
-        self.cancel.store(true, .monotonic);
-        if (self.future) |*f| {
-            f.cancel(w.io);
-            self.release(owner, w);
+    fn work(data: *CompareData, cancel: *const std.atomic.Value(bool)) void {
+        const old: Files.Source = .{ .from = .{ .path = data.old_path }, .password = data.old_password.nonEmpty() };
+        const new: Files.Source = .{ .from = .{ .path = data.new_path }, .password = data.new_password.nonEmpty() };
+        data.found = Files.analyze(gpa, data.io, data.ctx, old, new, cancel) catch |err| {
+            data.err = err;
+            return;
+        };
+        if (data.need_old_doc) {
+            var err_buf: [256]u8 = @splat(0);
+            data.opened = Document.open(data.allocator, data.io, data.old_path, old.password, &err_buf) catch |err| {
+                data.err = err;
+                return;
+            };
         }
-        if (self.found) |*f| f.deinit();
-        if (self.opened) |d| d.deinit();
-        self.* = .{};
     }
 
-    /// Once the task is done with: what it held
-    fn release(self: *Job, owner: *Comparing, w: *Window) void {
-        self.future = null;
-        const idle = self.idle.swap(0, .acquire);
-        if (idle != 0) _ = c.g_source_remove(idle);
-        if (self.ctx) |ctx| Document.freeContext(ctx);
-        self.ctx = null;
-        w.progress.hide(owner);
+    fn deinit(_: std.mem.Allocator, data: *CompareData) void {
+        Document.freeContext(data.ctx);
+        if (data.found) |*f| f.deinit();
+        if (data.opened) |d| d.deinit();
+        gpa.free(data.old_path);
+        gpa.free(data.new_path);
+        data.old_password.clear();
+        data.new_password.clear();
     }
 };
+
+const CompareTask = async.Task(CompareData);
 
 fn window(self: *Comparing) *Window {
     return @fieldParentPtr("comparing", self);
@@ -128,14 +118,13 @@ fn prepare(self: *Comparing, old_path: [:0]const u8, old_password: ?[:0]const u8
     return true;
 }
 
-/// Compare `old_path` with the window's document once `new_path` shows in it
+/// Queue a comparison of `old_path` against `new_path` once `new_path` is shown in the window.
 pub fn expect(self: *Comparing, old_path: [:0]const u8, old_password: ?[:0]const u8, new_path: [:0]const u8) void {
     if (!self.prepare(old_path, old_password)) return;
     self.expected = self.window().allocator.dupeSentinel(u8, new_path, 0) catch return self.stop();
 }
 
-/// The window's document closed: wait for it to show again, as it does once reloaded;
-/// another document ends the review
+/// Pause comparison when the active document closes; resumes if the same path reloads.
 pub fn documentClosed(self: *Comparing) void {
     if (self.old_path == null or self.expected != null) return;
     const path = self.new_path orelse return self.stop();
@@ -143,15 +132,21 @@ pub fn documentClosed(self: *Comparing) void {
     self.again(copy);
 }
 
-/// Compare again, as the new version was saved, keeping the old document and pane
+/// Re-run comparison after saving the active document, keeping the old pane and review state.
 pub fn refresh(self: *Comparing) void {
     if (self.new_path == null or self.expected != null) return;
-    self.job.cancelAndDrop(self, self.window());
+    self.cancelTask();
     self.run();
 }
 
-/// Start over, keeping the old version and what was reviewed; once `expected` shows, if
-/// given, else now
+fn cancelTask(self: *Comparing) void {
+    if (self.task) |t| {
+        self.task = null;
+        t.cancel();
+        self.window().progress.hide(self);
+    }
+}
+
 fn again(self: *Comparing, expected: ?[:0]u8) void {
     self.resetView();
     self.expected = expected;
@@ -163,8 +158,7 @@ fn onOldChanged(data: ?*anyopaque) void {
     if (self.expected == null) self.again(null);
 }
 
-/// The window shows a document: start if it's the one expected, else stop reviewing
-/// another
+/// Resume an expected comparison or stop if a different document is now shown.
 pub fn documentShown(self: *Comparing) void {
     const w = self.window();
     const path = w.tab.session.path orelse return self.stop();
@@ -177,7 +171,7 @@ pub fn documentShown(self: *Comparing) void {
     if (self.new_path) |p| if (!std.mem.eql(u8, p, path)) self.stop();
 }
 
-/// Compare `old_path` with the window's document
+/// Compare `old_path` against the currently shown document.
 pub fn start(self: *Comparing, old_path: [:0]const u8, old_password: ?[:0]const u8) void {
     if (!self.prepare(old_path, old_password)) return;
     self.run();
@@ -193,51 +187,58 @@ fn run(self: *Comparing) void {
     };
     self.new_password.clear();
     if (w.tab.session.password) |pw| self.new_password.set(pw);
-    self.job.ctx = Files.newContext(w.io) orelse return self.failed(error.OutOfMemory);
-    self.job.cancel.store(false, .monotonic);
-    self.job.future = w.io.concurrent(work, .{self}) catch return self.failed(error.OutOfMemory);
-    w.progress.show(self, tr("Comparing…"), &onStop);
-}
 
-/// On the task
-fn work(self: *Comparing) void {
-    defer self.job.idle.store(c.g_idle_add_once(&onWorked, self), .release);
-    const w = self.window();
-    const old: Files.Source = .{ .from = .{ .path = self.old_path.? }, .password = self.old_password.nonEmpty() };
-    const new: Files.Source = .{ .from = .{ .path = self.new_path.? }, .password = self.new_password.nonEmpty() };
-    self.job.found = Files.analyze(gpa, w.io, self.job.ctx.?, old, new, &self.job.cancel) catch |err| {
-        self.job.err = err;
-        return;
+    const ctx = Files.newContext(w.io) orelse return self.failed(error.OutOfMemory);
+    const old_copy = gpa.dupeSentinel(u8, self.old_path.?, 0) catch {
+        Document.freeContext(ctx);
+        return self.failed(error.OutOfMemory);
     };
-    if (self.old_doc == null) {
-        var err_buf: [256]u8 = @splat(0);
-        self.job.opened = Document.open(w.allocator, w.io, self.old_path.?, old.password, &err_buf) catch |err| {
-            self.job.err = err;
-            return;
-        };
-    }
+    const new_copy = gpa.dupeSentinel(u8, self.new_path.?, 0) catch {
+        gpa.free(old_copy);
+        Document.freeContext(ctx);
+        return self.failed(error.OutOfMemory);
+    };
+    var data: CompareData = .{
+        .owner = self,
+        .allocator = w.allocator,
+        .io = w.io,
+        .old_path = old_copy,
+        .old_password = self.old_password,
+        .new_path = new_copy,
+        .new_password = self.new_password,
+        .need_old_doc = self.old_doc == null,
+        .ctx = ctx,
+    };
+    self.task = CompareTask.start(gpa, w.io, data, .{
+        .work = CompareData.work,
+        .on_done = onWorked,
+        .deinit = CompareData.deinit,
+    }) catch {
+        CompareData.deinit(gpa, &data);
+        return self.failed(error.OutOfMemory);
+    };
+    w.progress.show(self, tr("Comparing…"), &onStop);
 }
 
 fn onStop(data: *anyopaque) void {
     cast(*Comparing, data).stop();
 }
 
-fn onWorked(data: ?*anyopaque) callconv(.c) void {
-    const self = cast(*Comparing, data.?);
+fn onWorked(data: *CompareData) void {
+    const self = data.owner;
     const w = self.window();
-    self.job.idle.store(0, .release);
-    self.job.join(self, w);
-    if (self.job.err) |err| {
-        self.job.err = null;
+    self.task = null;
+    w.progress.hide(self);
+    if (data.err) |err| {
         if (err == error.Canceled) return;
         self.stop();
         return w.showToast(Tools.compareErrorMessage(err) orelse tr("Couldn't compare the PDFs"));
     }
-    var found = self.job.found.?;
-    self.job.found = null;
-    if (self.job.opened) |d| {
+    var found = data.found.?;
+    data.found = null;
+    if (data.opened) |d| {
         self.old_doc = d;
-        self.job.opened = null;
+        data.opened = null;
     }
     if (found.summary().identical()) {
         found.deinit();
@@ -261,12 +262,10 @@ fn failed(self: *Comparing, err: anyerror) void {
     w.showToast(tr("Couldn't compare the PDFs"));
 }
 
-/// Tear down the job, panes, and comparison, keeping `old_path`, `old_password`, and `reviewed`
 fn resetView(self: *Comparing) void {
     const w = self.window();
-    self.job.cancelAndDrop(self, w);
+    self.cancelTask();
     if (self.old_side) |side| {
-        // The pane goes with it
         c.gtk_overlay_set_child(cast(*c.GtkOverlay, side), null);
         c.gtk_box_remove(w.compare_split, side);
     }
@@ -285,7 +284,7 @@ fn resetView(self: *Comparing) void {
     Window.queueCanvasDraw(w);
 }
 
-/// Stop comparing, and reviewing
+/// Exit comparison mode and free all comparison state.
 pub fn stop(self: *Comparing) void {
     if (self.old_path == null) return;
     const w = self.window();
@@ -296,7 +295,6 @@ pub fn stop(self: *Comparing) void {
     self.* = .{};
 }
 
-/// Each change's words and carets, by page
 fn placeMarks(self: *Comparing) !void {
     const w = self.window();
     const cmp = &self.comparison.?;
@@ -327,7 +325,6 @@ fn placeMarks(self: *Comparing) !void {
     self.selected = null;
 }
 
-/// The old version in a pane left of the window's pages, with its label over them
 fn show(self: *Comparing) !void {
     if (self.pane != null) {
         self.fillList();
@@ -365,7 +362,6 @@ fn show(self: *Comparing) !void {
     Window.queueCanvasDraw(w);
 }
 
-/// Names a version over its pages, as the page view's other floating controls do
 fn sideLabel(text: [:0]const u8) *c.GtkWidget {
     const label = c.gtk_label_new(text.ptr);
     c.gtk_label_set_ellipsize(cast(*c.GtkLabel, label), c.PANGO_ELLIPSIZE_MIDDLE);
@@ -380,7 +376,6 @@ fn sideLabel(text: [:0]const u8) *c.GtkWidget {
     return label;
 }
 
-/// The header's Done and Sync Views, and saving the report from the Changes tab
 fn showControls(w: *Window, on: bool) void {
     c.gtk_widget_set_visible(w.compare_done, @intFromBool(on));
     c.gtk_widget_set_visible(cast(*c.GtkWidget, w.compare_sync), @intFromBool(on));
@@ -393,7 +388,7 @@ pub fn saveReport(self: *Comparing) void {
     self.window().tools.saveComparisonReport(old, self.old_password.nonEmpty(), new, self.new_password.nonEmpty());
 }
 
-/// Show the old version at the new one's scale, so their text is the same size
+/// Sync the old pane's zoom to the main viewport.
 pub fn zoomChanged(self: *Comparing) void {
     const pane = self.pane orelse return;
     {
@@ -408,7 +403,7 @@ pub fn setDark(self: *Comparing, dark: bool) void {
     if (self.pane) |p| p.setDark(dark);
 }
 
-/// Scroll the other version level with `from`
+/// Synchronize the opposite pane's scroll position with `from`.
 pub fn follow(self: *Comparing, from: Version) void {
     if (self.following) return;
     const cmp = &(self.comparison orelse return);
@@ -437,7 +432,7 @@ fn drawOld(data: ?*anyopaque, snapshot: draw.Snapshot, page: usize, x: f32, y: f
     self.drawPage(snapshot, .old, page, x, y, &self.pane.?.layout);
 }
 
-/// The changes on `page` of `version`, its top-left drawn at (x, y)
+/// Draw change highlights and carets for `page` of `version` with top-left `(x, y)`.
 pub fn drawPage(self: *const Comparing, snapshot: draw.Snapshot, version: Version, page: usize, x: f32, y: f32, layout: *const Layout) void {
     const cmp = &(self.comparison orelse return);
     const list = self.marks[@backingInt(version)].items;
@@ -464,8 +459,6 @@ pub fn drawPage(self: *const Comparing, snapshot: draw.Snapshot, version: Versio
         if (selected) draw.rectOutline(snapshot, r.x, r.y, r.w, r.h, 1.5, draw.rgba3(rgb, 1));
     }
 }
-
-// ---- Changes tab ----
 
 fn makeTab(self: *Comparing, w: *Window) void {
     const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 6);
@@ -509,10 +502,7 @@ fn makeTab(self: *Comparing, w: *Window) void {
     c.gtk_list_box_set_selection_mode(list, c.GTK_SELECTION_SINGLE);
     c.gtk_list_box_set_filter_func(list, &rowShown, self, null);
     connect(list, "row-activated", &onRowActivated, self);
-    const scrolled = cast(*c.GtkScrolledWindow, c.gtk_scrolled_window_new());
-    c.gtk_scrolled_window_set_policy(scrolled, c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
-    c.gtk_scrolled_window_set_child(scrolled, cast(*c.GtkWidget, list));
-    c.gtk_widget_set_vexpand(cast(*c.GtkWidget, scrolled), 1);
+    const scrolled = ui.scrolledFor(cast(*c.GtkWidget, list), .{ .vexpand = true });
     c.gtk_box_append(cast(*c.GtkBox, box), cast(*c.GtkWidget, scrolled));
 
     self.tab = box;
@@ -523,7 +513,6 @@ fn makeTab(self: *Comparing, w: *Window) void {
     c.adw_overlay_split_view_set_show_sidebar(w.split_view, 1);
 }
 
-/// A row per change: its words, its page in this document, and a check once reviewed
 fn fillList(self: *Comparing) void {
     const list = self.list orelse return;
     const cmp = &(self.comparison orelse return);
@@ -621,7 +610,7 @@ fn redraw(self: *Comparing) void {
     Window.queueCanvasDraw(self.window());
 }
 
-/// Show change `i` on both sides, and select it
+/// Select and scroll both panes to change `i`.
 pub fn select(self: *Comparing, i: usize) void {
     const cmp = &(self.comparison orelse return);
     if (i >= cmp.count()) return;
@@ -640,7 +629,7 @@ pub fn select(self: *Comparing, i: usize) void {
     self.redraw();
 }
 
-/// Select the next change shown, or the previous, going round
+/// Step to the next (`delta > 0`) or previous (`delta < 0`) filtered change, wrapping around.
 pub fn step(self: *Comparing, delta: isize) void {
     const cmp = &(self.comparison orelse return);
     const n: isize = @intCast(cmp.count());
@@ -653,7 +642,7 @@ pub fn step(self: *Comparing, delta: isize) void {
     }
 }
 
-/// Mark the selected change reviewed, or not, and go to the next
+/// Toggle reviewed state on the selected change and advance when marked reviewed.
 pub fn reviewSelected(self: *Comparing) void {
     const i = self.selected orelse return self.step(1);
     const list = self.list orelse return;
@@ -670,8 +659,6 @@ fn onAddNote(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     self.addNote(i);
 }
 
-/// A note on change `i` in this document, after its first words or at its caret, holding
-/// what changed
 fn addNote(self: *Comparing, i: usize) void {
     const cmp = &(self.comparison orelse return);
     const w = self.window();

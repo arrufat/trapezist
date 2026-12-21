@@ -1,6 +1,4 @@
-//! Work going on, as Files shows copying: a button in the header bar, its icon filling as
-//! the work goes, opening a list of the tasks, each with how far it is and, for work that
-//! can stop, a Stop button
+//! Header-bar progress menu button and task popover.
 const Progress = @This();
 
 const std = @import("std");
@@ -9,7 +7,7 @@ const ui = @import("../ui.zig");
 const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
 
-/// How far work is, in steps such as pages
+/// Discrete task progress counts.
 pub const Steps = struct { done: usize, total: usize };
 
 const Task = struct {
@@ -17,28 +15,21 @@ const Task = struct {
     on_stop: ?*const fn (*anyopaque) void,
     row: *c.GtkWidget,
     title: *c.GtkLabel,
-    /// Shown with steps
     bar: *c.GtkProgressBar,
-    /// Shown without
     spinner: *c.GtkWidget,
-    /// Null until steps are known
     done: ?f64 = null,
 };
 
-/// More at once go unlisted until one ends
 const max_tasks = 8;
 
 button: *c.GtkMenuButton,
-/// The pie of how far all work is, in the button
 pie: *c.GtkWidget,
-/// In the button while no task counts steps
 spinner: *c.GtkWidget,
-/// The tasks' rows, straight on the popover
 list: *c.GtkBox,
 tasks: [max_tasks]?Task = @splat(null),
 detached: bool = false,
 
-/// The button, hidden until work starts; for the header bar
+/// Create the progress button, initially hidden.
 pub fn create() Progress {
     const pie = c.gtk_drawing_area_new();
     c.gtk_widget_set_size_request(pie, 16, 16);
@@ -66,19 +57,18 @@ pub fn widget(self: *const Progress) *c.GtkWidget {
     return ui.cast(*c.GtkWidget, self.button);
 }
 
-/// Once `self` is where it stays
+/// Bind draw callbacks once `self` is at its permanent address.
 pub fn connect(self: *Progress) void {
     c.gtk_drawing_area_set_draw_func(ui.cast(*c.GtkDrawingArea, self.pie), &drawPie, self, null);
 }
 
-/// Call before window teardown stops tasks, so `hide` doesn't touch disposed widgets.
-/// The widgets may be freed by then, so this touches none of them.
+/// Detach before window teardown so subsequent `hide` calls do not touch disposed widgets.
 pub fn deinit(self: *Progress) void {
     self.detached = true;
     self.tasks = @splat(null);
 }
 
-/// List a task; `on_stop` runs from its Stop button, which shows only with it
+/// Register a task keyed by `owner`; shows a Stop button when `on_stop` is non-null.
 pub fn show(self: *Progress, owner: *anyopaque, title: [*:0]const u8, on_stop: ?*const fn (*anyopaque) void) void {
     if (self.detached) return;
     self.hide(owner);
@@ -128,7 +118,7 @@ pub fn show(self: *Progress, owner: *anyopaque, title: [*:0]const u8, on_stop: ?
     self.sync();
 }
 
-/// With `steps`, the task's bar and the button's pie show how far it is
+/// Update `owner`'s label and optional discrete step progress.
 pub fn update(self: *Progress, owner: *anyopaque, title: [*:0]const u8, steps: ?Steps) void {
     if (self.detached) return;
     const task = self.find(owner) orelse return;
@@ -140,7 +130,7 @@ pub fn update(self: *Progress, owner: *anyopaque, title: [*:0]const u8, steps: ?
     self.sync();
 }
 
-/// The task is over
+/// Remove `owner`'s task entry.
 pub fn hide(self: *Progress, owner: *anyopaque) void {
     if (self.detached) {
         for (&self.tasks) |*t| if (t.*) |task| if (task.owner == owner) {
@@ -160,7 +150,6 @@ fn find(self: *Progress, owner: *anyopaque) ?*Task {
     return null;
 }
 
-/// How far all tasks with steps are, on average; null if none has
 fn overall(self: *const Progress) ?f64 {
     var sum: f64 = 0;
     var n: usize = 0;
@@ -171,7 +160,6 @@ fn overall(self: *const Progress) ?f64 {
     return if (n > 0) sum / @as(f64, @floatFromInt(n)) else null;
 }
 
-/// The button shows while there is work, with a pie once any counts steps
 fn sync(self: *Progress) void {
     var any = false;
     for (self.tasks) |t| any = any or t != null;
@@ -184,7 +172,6 @@ fn sync(self: *Progress) void {
     c.gtk_widget_queue_draw(self.pie);
 }
 
-/// A faint disc, filled clockwise from the top as far as the work is
 fn drawPie(area: ?*c.GtkDrawingArea, cr: ?*c.cairo_t, w: c_int, h: c_int, data: ?*anyopaque) callconv(.c) void {
     const self = ui.cast(*Progress, data.?);
     var fg: c.GdkRGBA = undefined;

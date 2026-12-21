@@ -1,5 +1,4 @@
-//! Crop Margins in progress: pages measured in slices between frames with a progress
-//! banner and Stop button, then all cropped as one undo step
+//! Idle-sliced page content measurement and single-undo batch cropping.
 const c = @import("c");
 const core = @import("core");
 const Document = core.Document;
@@ -14,12 +13,10 @@ const Window = @import("../Window.zig");
 const Cropping = @This();
 
 window: ?*Window = null,
-/// Pages to crop (owned), their measured content, and how many are measured
 pages: []usize = &.{},
 boxes: []?RectPt = &.{},
 next: usize = 0,
 crop: Document.Crop = .{},
-/// The document's `content_changes` when measuring began
 changes: u64 = 0,
 idle: c_uint = 0,
 
@@ -27,7 +24,7 @@ pub fn running(self: *const Cropping) bool {
     return self.pages.len > 0;
 }
 
-/// Crop `pages` (owned, taken even on failure) as `crop` says
+/// Measure and crop `pages` (takes ownership of `pages` even on failure).
 pub fn start(self: *Cropping, w: *Window, pages: []usize, crop: Document.Crop) void {
     self.stop(false);
     const doc = w.doc orelse return w.allocator.free(pages);
@@ -46,13 +43,12 @@ pub fn start(self: *Cropping, w: *Window, pages: []usize, crop: Document.Crop) v
         .crop = crop,
         .changes = doc.content_changes,
     };
-    // Small jobs finish before the next frame, with no banner
     if (!self.measure()) return;
     w.progress.show(self, tr("Cropping…"), &onStop);
     self.idle = c.g_idle_add(&onIdle, self);
 }
 
-/// Stop without cropping; `told` shows a toast
+/// Cancel an in-progress crop; shows a toast when `told` is true.
 pub fn stop(self: *Cropping, told: bool) void {
     if (!self.running()) return;
     self.finish();
@@ -71,7 +67,6 @@ fn finish(self: *Cropping) void {
     self.next = 0;
 }
 
-/// Measure pages for one turn, cropping once all are done; returns whether any remain
 fn measure(self: *Cropping) bool {
     const w = self.window.?;
     const doc = w.doc orelse {
@@ -96,13 +91,11 @@ fn measure(self: *Cropping) bool {
     if (self.next < self.pages.len) {
         var buf: [128]u8 = undefined;
         const msg = i18n.print(&buf, tr("Cropping page %d of %d…"), .{ @as(c_int, @intCast(self.next + 1)), @as(c_int, @intCast(self.pages.len)) });
-
         w.progress.update(self, msg.ptr, .{ .done = self.next, .total = self.pages.len });
         return true;
     }
 
     defer self.finish();
-    // The pages changed since they were measured
     if (doc.content_changes != self.changes) {
         w.showToast(tr("Pages changed. Crop again."));
     } else {
@@ -113,7 +106,6 @@ fn measure(self: *Cropping) bool {
 
 fn onIdle(data: ?*anyopaque) callconv(.c) c.gboolean {
     const self = cast(*Cropping, data.?);
-    // Cleared so `finish` doesn't remove it; returning does
     const idle = self.idle;
     self.idle = 0;
     if (!self.measure()) return c.G_SOURCE_REMOVE;

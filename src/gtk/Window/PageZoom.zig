@@ -233,18 +233,11 @@ fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, _: c_int, _: c_int
     draw.texture(snapshot, texture, x, y, width, height, false);
 }
 
-/// Pictures are drawn light: in dark mode, a copy recoloured as the view does its pages
 fn darkCopy(texture: *c.GdkTexture) ?*c.GdkTexture {
-    const width: usize = @intCast(c.gdk_texture_get_width(texture));
-    const height: usize = @intCast(c.gdk_texture_get_height(texture));
-    const stride = width * 4;
-    const len = stride * height;
-    const buf: [*]u8 = @ptrCast(c.g_malloc(len) orelse return null);
-    const downloader = c.gdk_texture_downloader_new(texture).?;
-    defer c.gdk_texture_downloader_free(downloader);
-    c.gdk_texture_downloader_set_format(downloader, c.GDK_MEMORY_R8G8B8A8);
-    c.gdk_texture_downloader_download_into(downloader, buf, stride);
+    return ui.transformTexture(texture, false, {}, recolorDark);
+}
+
+fn recolorDark(pixels: []u8, _: usize, _: usize, _: usize, _: void) void {
     var i: usize = 0;
-    while (i < len) : (i += 4) dark.pixel(buf[i..][0..3]);
-    return draw.textureFromRgba(buf, len, @intCast(width), @intCast(height), @intCast(stride), false, &c.g_free);
+    while (i < pixels.len) : (i += 4) dark.pixel(pixels[i..][0..3]);
 }

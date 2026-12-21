@@ -12,7 +12,7 @@ const ui = @import("../../ui.zig");
 const cast = ui.cast;
 
 /// As far as it opens: further, its inside would turn to the viewer
-pub const open_angle = 80.0;
+const open_angle = 80.0;
 /// From shut to open
 const swing_ms = 400;
 /// Seen from this many cover widths away
@@ -232,15 +232,6 @@ fn roundedPicture(snapshot: draw.Snapshot, texture: *c.GdkTexture, r: c.graphene
     picture(snapshot, texture, r);
 }
 
-/// Premultiplied RGBA of `source`, rows packed, into `data`
-fn download(source: *c.GdkTexture, data: [*]u8) void {
-    const downloader = c.gdk_texture_downloader_new(source).?;
-    defer c.gdk_texture_downloader_free(downloader);
-    c.gdk_texture_downloader_set_format(downloader, c.GDK_MEMORY_R8G8B8A8_PREMULTIPLIED);
-    c.gdk_texture_downloader_download_into(downloader, data, @as(usize, @intCast(c.gdk_texture_get_width(source))) * 4);
-}
-
-/// Premultiplied RGBA, rows packed
 const Pixels = struct {
     data: []u8,
     width: usize,
@@ -252,7 +243,7 @@ const Pixels = struct {
         if (shown_width <= 0 or tw == 0 or th == 0) return null;
         const stride = tw * 4;
         const data = allocator.alloc(u8, stride * th) catch return null;
-        download(source, data.ptr);
+        ui.downloadRgba(source, true, data.ptr);
         const r: f32 = radius * @as(f32, @floatFromInt(tw)) / shown_width;
         const span: usize = @min(@as(usize, @intFromFloat(@ceil(r))), @min(tw, th) / 2);
         const fw: f32 = @floatFromInt(tw);

@@ -87,8 +87,8 @@ pub fn destroy(self: *Tab) void {
     allocator.destroy(self);
 }
 
-/// Close the document kept while another tab is shown
-pub fn dropParked(self: *Tab) void {
+/// Close the parked document and history.
+fn dropParked(self: *Tab) void {
     if (self.doc) |d| d.deinit();
     self.doc = null;
     if (self.parked) |*p| p.history.deinit();
