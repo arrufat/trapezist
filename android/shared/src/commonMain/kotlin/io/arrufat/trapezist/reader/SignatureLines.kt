@@ -4,13 +4,12 @@ import io.arrufat.trapezist.core.SignatureInfo
 import io.arrufat.trapezist.resources.*
 import org.jetbrains.compose.resources.StringResource
 
-/** A line describing a signature: its string and that string's arguments */
+/** Localized status line describing one facet of a digital signature. */
 data class SignatureLine(val text: StringResource, val args: List<String> = emptyList())
 
 /**
- * The lines describing a signature, worded as GTK's: whether it holds, when, its timestamp,
- * what its issuers said of revocation, why, where, and whether the file changed since.
- * [formatDate] formats Unix seconds.
+ * Formats ordered status lines for this signature: trust verdict, signing date, timestamp,
+ * revocation status, reason, location, and post-signing modification state.
  */
 fun SignatureInfo.lines(formatDate: (Long) -> String): List<SignatureLine> = buildList {
     verdictLine(formatDate)?.let(::add)

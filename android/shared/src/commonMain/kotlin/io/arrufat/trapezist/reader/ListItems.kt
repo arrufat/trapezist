@@ -2,10 +2,8 @@ package io.arrufat.trapezist.reader
 
 import io.arrufat.trapezist.core.ListKind
 
-// List items in edited text, each a paragraph (text between "\n") starting with a marker:
-// the core's rules, as src/core/Document/lists.zig has them, for the field to apply as it is
-// typed in, which on the web can't wait for the core's worker. Offsets are UTF-16 units: a
-// marker's characters are all of one unit.
+// Client-side list-item detection and renumbering rules mirroring core list semantics for instant
+// keystroke feedback without round-tripping to the WASM worker; offsets are UTF-16 code units.
 
 private const val Bullet = "• "
 

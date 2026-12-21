@@ -612,14 +612,7 @@ data class AttachmentInfo(
     val size: Long,
     val page: Int,
     val indexOrObjNum: Int,
-) {
-    /** Temporary bridge for pre-M7 callers; removed in M7. */
-    val description: String get() = ""
-
-    /** Temporary bridge for pre-M7 callers; removed in M7. */
-    constructor(name: String, description: String, size: Long, page: Int, indexOrObjNum: Int) :
-        this(name, size, page, indexOrObjNum)
-}
+)
 
 /** Embedded image extracted from a PDF page. Constructed via JNI. */
 @Keep

@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
@@ -46,8 +47,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipAnchorPosition
 import io.arrufat.trapezist.Tooltip
-import io.arrufat.trapezist.TooltipPosition
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -86,8 +87,8 @@ private val PadLine = 3.dp
 private val BaselineColor = Color(0x33000000)
 private val HintColor = Color(0x99000000)
 
-/** A full-screen pad to sign on: [onSave] with the signature, transparent and cropped to its ink */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+/** Full-screen signature drawing pad exporting a transparent cropped [ImageBitmap] via [onSave]. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun SignaturePad(
     signatureInk: SignatureInk = SignatureInk.AsDrawn,
@@ -102,7 +103,7 @@ internal fun SignaturePad(
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Tooltip(Res.string.close, TooltipPosition.Below) {
+                    Tooltip(Res.string.close, TooltipAnchorPosition.Below) {
                         IconButton(onClick = onDismiss, shapes = IconButtonDefaults.shapes()) {
                             Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.close))
                         }

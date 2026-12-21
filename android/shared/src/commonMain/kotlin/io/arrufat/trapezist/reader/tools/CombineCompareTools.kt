@@ -12,9 +12,8 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -27,10 +26,8 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedSecureTextField
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
-import io.arrufat.trapezist.Tooltip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,12 +36,13 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.arrufat.trapezist.LocalPlatform
 import io.arrufat.trapezist.Place
+import io.arrufat.trapezist.Tooltip
 import io.arrufat.trapezist.core.CompareChange
 import io.arrufat.trapezist.core.CompareResult
 import io.arrufat.trapezist.core.Comparison
@@ -60,30 +58,27 @@ import io.arrufat.trapezist.resources.*
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-/** A document entry in the Merge PDFs list */
+/** Source entry in a [MergeRequest]. */
 sealed interface MergeSource {
-    /** The currently open PDF */
     data class OpenDocument(val label: String) : MergeSource
-
-    /** Another PDF picked from the platform */
     data class External(val place: Place, val label: String) : MergeSource
 }
 
-/** Ordered list of PDFs to merge */
+/** Ordered list of PDFs to merge into one document. */
 class MergeRequest(val sources: List<MergeSource>) {
     val usesOpenDocument: Boolean get() = sources.any { it is MergeSource.OpenDocument }
 }
 
-/** Split PDF parameters */
+/** PDF split parameters. */
 class SplitRequest(val mode: SplitMode)
 
-/** One side of a PDF comparison */
+/** One input side of a PDF comparison. */
 sealed interface CompareSide {
     data class OpenDocument(val label: String) : CompareSide
     data class External(val place: Place, val label: String) : CompareSide
 }
 
-/** Two PDF versions to compare */
+/** Two PDF versions and optional passwords to compare. */
 class CompareRequest(
     val old: CompareSide,
     val new: CompareSide,
@@ -93,39 +88,17 @@ class CompareRequest(
     val usesOpenDocument: Boolean get() = old is CompareSide.OpenDocument || new is CompareSide.OpenDocument
 }
 
-/**
- * What came of the Compare tool's last [request], kept while the tool is open, even as the
- * document opens again on being saved
- */
+/** State of an in-flight or completed PDF comparison retained across document reload. */
 sealed interface Compared {
     val request: CompareRequest
 
-    /** Once the open document's changes are saved, so they're compared too */
     class Saving(override val request: CompareRequest) : Compared
-
     class Analyzing(override val request: CompareRequest) : Compared
-
-    /** Kept to write a report of while shown */
     class Shown(override val request: CompareRequest, val comparison: Comparison) : Compared
-
     class Failed(override val request: CompareRequest, val message: String?, val needsPassword: Boolean) : Compared
 }
 
-/** Readable file label from a platform [Place] */
-internal fun placeDisplayName(place: Place): String {
-    val key = place.key
-    val stripped = if (key.startsWith("picked:")) {
-        val secondColon = key.indexOf(':', startIndex = "picked:".length)
-        if (secondColon >= 0) key.substring(secondColon + 1) else key
-    } else {
-        key
-    }
-    val afterSlash = stripped.substringAfterLast('/')
-    val decoded = afterSlash.replace("%20", " ").replace("%2F", "/").replace("%3A", ":")
-    return decoded.substringAfterLast('/').substringAfterLast(':').ifBlank { key }
-}
-
-/** Merge PDFs tool: starts with open document, add more PDFs, reorder, remove, merge */
+/** Merge PDFs tool view supporting adding, reordering, and removing sources. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun MergePdfsToolView(
@@ -134,12 +107,13 @@ internal fun MergePdfsToolView(
     onBack: () -> Unit,
     onMerge: (MergeRequest) -> Unit,
 ) {
+    val platform = LocalPlatform.current
     val running = progress == ToolProgress.Running
     val openLabel = "${document.name}.pdf"
     val items = remember(document) { mutableStateListOf<MergeSource>(MergeSource.OpenDocument(openLabel)) }
     val addPdfs = rememberOpenDocuments { places ->
         places.forEach { place ->
-            items += MergeSource.External(place, placeDisplayName(place))
+            items += MergeSource.External(place, platform.displayName(place))
         }
     }
 
@@ -246,7 +220,7 @@ private val SplitChoices = listOf(
     Choice(SplitChoice.EachPage, Res.string.split_each_page),
 )
 
-/** Split PDF tool: page range, every N pages, or one PDF per page */
+/** Split PDF tool view supporting range extraction, every-N-pages chunks, or single-page outputs. */
 @Composable
 internal fun SplitPdfToolView(
     document: Document,
@@ -268,7 +242,7 @@ internal fun SplitPdfToolView(
     }
 
     Section(Res.string.split_method) {
-        ConnectedChoices(SplitChoices, choice) { if (!running) choice = it }
+        ConnectedChoices(SplitChoices, choice, enabled = !running) { choice = it }
     }
 
     AnimatedVisibility(choice == SplitChoice.Range, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
@@ -319,7 +293,7 @@ internal fun SplitPdfToolView(
     )
 }
 
-/** Compare Files tool: choose Old/New, swap, analyze inline with tap-to-jump diff list, and save PDF report */
+/** Compare Files tool view with Old/New selectors, swap, inline diff list, and PDF report export. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun CompareFilesToolView(
@@ -333,7 +307,7 @@ internal fun CompareFilesToolView(
     onJump: (page: Int, y: Float) -> Unit,
     onBack: () -> Unit,
 ) {
-    // As last asked, when the document opened again as it was saved to compare
+    val platform = LocalPlatform.current
     val asked = compared?.request
     val openSide = remember(document) { CompareSide.OpenDocument("${document.name}.pdf") }
     var oldSide by remember(document) { mutableStateOf<CompareSide?>(asked?.old) }
@@ -348,11 +322,11 @@ internal fun CompareFilesToolView(
     val running = comparing || progress == ToolProgress.Running
 
     val pickOld = rememberOpenDocument { place ->
-        oldSide = CompareSide.External(place, placeDisplayName(place))
+        oldSide = CompareSide.External(place, platform.displayName(place))
         onForget()
     }
     val pickNew = rememberOpenDocument { place ->
-        newSide = CompareSide.External(place, placeDisplayName(place))
+        newSide = CompareSide.External(place, platform.displayName(place))
         onForget()
     }
 
@@ -437,7 +411,6 @@ internal fun CompareFilesToolView(
     }
     ToolStatusBar(progress)
 
-    // Interactive diff results
     if (compared is Compared.Shown) {
         CompareResultSection(
             result = compared.comparison.result,

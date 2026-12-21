@@ -33,26 +33,21 @@ import io.arrufat.trapezist.resources.*
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
-/** What a PDF's contents can do to its bookmarks, as the desktop's outline menu */
+/** Outline bookmark editing callbacks for PDF documents. */
 internal class BookmarkActions(
-    /** A bookmark at the line being read, named first */
     val add: () -> Unit,
-    /** The edits bookmark index can take */
     val can: suspend (index: Int) -> Set<BookmarkEdit>,
-    /** Renaming asks the name first */
     val edit: (index: Int, edit: BookmarkEdit) -> Unit,
-    /** Where the last one added or edited went, to keep it in view */
     val last: () -> Int?,
 )
 
-/** A bookmark being named: [index] -1 for a new one at [y] points down [page] */
+/** Bookmark being added (`index == -1` at `y` points on [page]) or renamed. */
 internal class Naming(val index: Int, val title: String, val page: Int = 0, val y: Float = 0f)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun BookmarkNameDialog(naming: Naming, onDone: (String) -> Unit, onDismiss: () -> Unit) {
     var name by rememberSaveable(naming.index, stateSaver = TextFieldValue.Saver) {
-        // All of it chosen, to type over
         mutableStateOf(TextFieldValue(naming.title, TextRange(0, naming.title.length)))
     }
     val focus = remember { FocusRequester() }
@@ -93,7 +88,7 @@ private val BookmarkGroups: List<List<Pair<BookmarkEdit, StringResource>>> = lis
     listOf(BookmarkEdit.Remove to Res.string.delete),
 )
 
-/** The edits bookmark [index] can take, those it can't greyed */
+/** Grouped bookmark editing popup menu with unsupported actions disabled. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun BookmarkMenu(index: Int, actions: BookmarkActions, expanded: Boolean, onDismiss: () -> Unit) {

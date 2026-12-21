@@ -4,9 +4,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
@@ -14,8 +16,9 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -25,6 +28,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,9 +39,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.size
 import io.arrufat.trapezist.Tooltip
 import io.arrufat.trapezist.WindowLayout
 import io.arrufat.trapezist.data.BookFont
@@ -54,7 +55,7 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-/** A choice in a row of connected buttons: its value, its label, and what it reads as when short */
+/** Option in a [ConnectedChoices] segmented button row. */
 internal class Choice<T>(val value: T, val label: StringResource, val description: StringResource = label)
 
 private val TabletSpreads = listOf(
@@ -63,7 +64,6 @@ private val TabletSpreads = listOf(
     Choice(Spreads.Pairs, Res.string.pages_pairs_short, Res.string.pages_pairs),
 )
 
-/** A phone pairs pages only when asked: automatic is one page */
 private val PhoneSpreads = listOf(
     Choice(Spreads.Auto, Res.string.pages_single_short, Res.string.pages_single),
     Choice(Spreads.Pairs, Res.string.pages_pairs_short, Res.string.pages_pairs),
@@ -86,30 +86,21 @@ internal val BookFonts = listOf(
     Choice(BookFont.Mono, Res.string.font_mono),
 )
 
-/**
- * How pages show: dark, side by side, fitted, and for books their text. A tablet has every choice
- * the desktop app has; a phone reads one page at a time unless it has the room for two. A change to
- * a book's text closes the sheet first: the book is laid out again, which takes a moment.
- */
+/** Display options bottom sheet for theme, links, zoom, rotation, layout, and reflowable book styling. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DisplaySheet(
     settings: Settings,
     dark: Boolean,
     window: WindowLayout,
-    /** Two pages side by side now */
     dual: Boolean,
     flow: Flow,
     onFlow: (Flow) -> Unit,
     onSettings: ((Settings) -> Settings) -> Unit,
-    /** Null for documents with fixed pages; else lays the book out again */
     onBookLayout: (((Settings) -> Settings) -> Unit)?,
-    /** Whether links show; null for books, which say what's a link themselves */
     showLinks: Boolean?,
     onShowLinks: (Boolean) -> Unit,
-    /** Turns the view by so many degrees; null for books, laid out to the screen */
     onRotate: ((Int) -> Unit)?,
-    /** Current zoom level (1f = 100%); null to omit Actual Size action */
     zoom: Float = 1f,
     onResetZoom: (() -> Unit)? = null,
     onDismiss: () -> Unit,
@@ -121,7 +112,7 @@ internal fun DisplaySheet(
         if (onRotate != null) RotateRow(onRotate)
 
         Section(Res.string.scrolling) {
-            ConnectedChoices(Flows, flow, onFlow)
+            ConnectedChoices(Flows, flow, onChoice = onFlow)
         }
 
         if (window.isMediumWidth) {
@@ -149,6 +140,7 @@ internal fun DisplaySheet(
     }
 }
 
+/** Labeled vertical section container. */
 @Composable
 internal fun Section(title: StringResource, content: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -161,7 +153,7 @@ internal fun Section(title: StringResource, content: @Composable () -> Unit) {
     }
 }
 
-/** A row that's a switch as a whole, with a line under its label to say what it does */
+/** Full-width toggleable row with optional leading [icon] and secondary [detail] line. */
 @Composable
 internal fun SwitchRow(
     label: StringResource,
@@ -195,7 +187,71 @@ internal fun SwitchRow(
     }
 }
 
-/** Resets zoom to 100% (Actual Size), showing current zoom level */
+/** Labeled slider with optional [detail] and right-aligned formatted [valueText]. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SliderRow(
+    label: String,
+    detail: String? = null,
+    valueText: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit,
+    enabled: Boolean = true,
+    steps: Int = 0,
+) {
+    val sliderState = rememberSliderState(value, steps, valueRange)
+    LaunchedEffect(value) {
+        if (sliderState.value != value) sliderState.value = value
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(label, style = MaterialTheme.typography.bodyLarge)
+                if (detail != null) {
+                    Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Text(valueText, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        }
+        Slider(
+            state = sliderState,
+            onValueChange = {
+                sliderState.value = it
+                onValueChange(it)
+            },
+            enabled = enabled,
+        )
+    }
+}
+
+/** Compact single-row slider showing [size] in points over [FreeTextSizes]. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun PointSizeSlider(size: Float, onSize: (Float) -> Unit) {
+    val clamped = size.coerceIn(FreeTextSizes)
+    val sliderState = rememberSliderState(clamped, 0, FreeTextSizes)
+    LaunchedEffect(clamped) {
+        if (sliderState.value != clamped) sliderState.value = clamped
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+            stringResource(Res.string.points, size.roundToInt()),
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.fillMaxWidth(0.18f),
+        )
+        Slider(
+            state = sliderState,
+            onValueChange = {
+                val rounded = it.roundToInt().toFloat()
+                sliderState.value = rounded
+                onSize(rounded)
+            },
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ActualSizeRow(zoom: Float, onResetZoom: () -> Unit) {
@@ -227,7 +283,6 @@ private fun ActualSizeRow(zoom: Float, onResetZoom: () -> Unit) {
     }
 }
 
-/** Turning the view a quarter either way, as the desktop's Rotate Left and Right */
 @Composable
 private fun RotateRow(onRotate: (Int) -> Unit) {
     val haptics = LocalHapticFeedback.current
@@ -253,37 +308,76 @@ private fun RotateRow(onRotate: (Int) -> Unit) {
     }
 }
 
+/** Connected toggle-button group for arbitrary [items] with custom [label] rendering. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun <T> ConnectedChoices(choices: List<Choice<T>>, chosen: T, onChoice: (T) -> Unit) {
+internal fun <T> ConnectedToggleRow(
+    items: List<T>,
+    chosen: T?,
+    onChoice: (T) -> Unit,
+    enabled: Boolean = true,
+    fillWidth: Boolean = true,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+    hapticTick: Boolean = true,
+    description: (@Composable (T) -> String)? = null,
+    label: @Composable (T) -> Unit,
+) {
     val haptics = LocalHapticFeedback.current
     Row(
-        Modifier.fillMaxWidth(),
+        if (fillWidth) Modifier.fillMaxWidth() else Modifier,
         horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
     ) {
-        choices.forEachIndexed { index, choice ->
-            val description = stringResource(choice.description)
+        items.forEachIndexed { index, item ->
+            val desc = description?.invoke(item)
             ToggleButton(
-                checked = choice.value == chosen,
-                onCheckedChange = {
-                    if (it) {
-                        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                        onChoice(choice.value)
+                checked = item == chosen,
+                onCheckedChange = { checked ->
+                    if (checked && enabled) {
+                        if (hapticTick) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        onChoice(item)
                     }
                 },
-                shapes = connectedChoiceShapes(index, choices.lastIndex),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                enabled = enabled,
+                shapes = connectedChoiceShapes(index, items.lastIndex),
+                contentPadding = contentPadding,
                 modifier = Modifier
-                    .weight(1f)
-                    .semantics { contentDescription = description },
+                    .then(if (fillWidth) Modifier.weight(1f) else Modifier)
+                    .then(if (desc != null) Modifier.semantics { contentDescription = desc } else Modifier),
             ) {
-                Text(stringResource(choice.label), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                label(item)
             }
         }
     }
 }
 
-/** A book's text size, typeface and whether its own styles apply, each changed through [onChange] */
+/** Full-width connected button group displaying [choices] with localized labels and descriptions. */
+@Composable
+internal fun <T> ConnectedChoices(
+    choices: List<Choice<T>>,
+    chosen: T,
+    onChoice: (T) -> Unit,
+) = ConnectedChoices(choices, chosen, enabled = true, onChoice = onChoice)
+
+/** Full-width connected button group displaying [choices] with an explicit [enabled] toggle. */
+@Composable
+internal fun <T> ConnectedChoices(
+    choices: List<Choice<T>>,
+    chosen: T,
+    enabled: Boolean,
+    onChoice: (T) -> Unit,
+) {
+    ConnectedToggleRow(
+        items = choices,
+        chosen = choices.firstOrNull { it.value == chosen },
+        onChoice = { onChoice(it.value) },
+        enabled = enabled,
+        description = { stringResource(it.description) },
+    ) { choice ->
+        Text(stringResource(choice.label), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Reflowable book typography controls: text size, typeface, and publisher styles. */
 @Composable
 internal fun BookLayout(settings: Settings, onChange: ((Settings) -> Settings) -> Unit) {
     TextSize(settings.textSize) { size -> onChange { it.copy(textSize = size) } }
@@ -295,7 +389,7 @@ internal fun BookLayout(settings: Settings, onChange: ((Settings) -> Settings) -
     }
 }
 
-/** A slider in whole points, applied when the finger lifts */
+/** Whole-point book text size slider committing via [onSize] on release or reset. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun TextSize(size: Float, onSize: (Float) -> Unit) {

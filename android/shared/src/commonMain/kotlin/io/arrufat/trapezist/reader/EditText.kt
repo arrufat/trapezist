@@ -1,6 +1,5 @@
 package io.arrufat.trapezist.reader
 
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,7 +24,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -34,10 +32,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,6 +55,13 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.ParagraphStyle
@@ -70,21 +73,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.OffsetMapping
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.layout.IntrinsicMeasurable
-import androidx.compose.ui.layout.IntrinsicMeasureScope
-import androidx.compose.ui.layout.Measurable
-import androidx.compose.ui.layout.MeasureResult
-import androidx.compose.ui.layout.MeasureScope
-import androidx.compose.ui.node.LayoutModifierNode
-import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -92,9 +88,11 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import io.arrufat.trapezist.Lru
 import io.arrufat.trapezist.Tooltip
-import io.arrufat.trapezist.core.InstalledFont
+import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.DocumentFamily
+import io.arrufat.trapezist.core.InstalledFont
 import io.arrufat.trapezist.core.ListKind
 import io.arrufat.trapezist.core.StyleRun
 import io.arrufat.trapezist.core.TextBlock
@@ -115,10 +113,33 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-/** State for editing existing PDF page text via `Document.replaceText` */
+/** Embedded font families and decoded preview faces cached per open [document]. */
+internal class DocumentFaces(private val document: Document) {
+    var families by mutableStateOf<List<DocumentFamily>>(emptyList())
+        private set
+    private var loaded = false
+    private val faces = mutableMapOf<String, FontFamily?>()
+
+    suspend fun load() {
+        if (loaded) return
+        families = document.documentFamilies()
+        loaded = true
+    }
+
+    /** Returns the Compose [FontFamily] decoded from [document]'s embedded programs for [name], or `null`. */
+    suspend fun face(name: String): FontFamily? = faces.getOrPut(name.lowercase()) {
+        val family = families.firstOrNull { it.name.equals(name, ignoreCase = true) }
+        val programs = family?.faces.orEmpty().filter { it.hasFile }.mapNotNull { f ->
+            document.documentFontFile(f.id)?.let { FontProgram(it, f.bold, f.italic) }
+        }
+        if (programs.isEmpty()) null else withContext(Dispatchers.Default) { fontFamilyFromPrograms(programs) }
+    }
+}
+
+/** State for editing existing PDF page text via [Document.replaceText]. */
 internal class EditingText(val page: Int, val block: TextBlock)
 
-/** A retype of [editing]'s text, waiting to add [font] whole if not null */
+/** Pending text replacement awaiting confirmation to embed [font] unsubsetted. */
 internal data class PendingRetype(
     val editing: EditingText,
     val text: String,
@@ -128,7 +149,7 @@ internal data class PendingRetype(
     val font: WholeFont? = null,
 )
 
-/** Asks before retyped text adds [font] to the document whole, as it can't be reduced to the letters used */
+/** Confirmation dialog before embedding an unsubsettable [font] whole into the PDF. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun AddWholeFontDialog(font: WholeFont, onAdd: () -> Unit, onDismiss: () -> Unit) {
@@ -141,30 +162,27 @@ internal fun AddWholeFontDialog(font: WholeFont, onAdd: () -> Unit, onDismiss: (
     )
 }
 
-/** Line spacings offered, in ems, besides the text's own */
+/** Preset line spacings in ems offered alongside the block's own spacing. */
 internal val LineSpacings = listOf(1f, 1.15f, 1.5f, 2f)
 
-/** [spacing] as "1.0", "1.15" */
+/** Formats [spacing] to one or two decimal places (e.g. `"1.0"`, `"1.15"`). */
 internal fun spacingLabel(spacing: Float): String {
     val hundredths = (spacing * 100).roundToInt()
     val frac = hundredths % 100
-    val decimals = when {
-        frac % 10 == 0 -> "${frac / 10}"
-        else -> frac.toString().padStart(2, '0')
-    }
+    val decimals = if (frac % 10 == 0) "${frac / 10}" else frac.toString().padStart(2, '0')
     return "${hundredths / 100}.$decimals"
 }
 
-/** Installed families read so far, by path: null where they couldn't be */
-private val loadedFonts = mutableMapOf<String, FontFamily?>()
+private class CachedFont(val family: FontFamily?)
+
+/** Bounded LRU cache of loaded system font families by file path (including negative lookups). */
+private val loadedFonts = Lru<String, CachedFont>(budget = 32)
 
 /**
- * Sheet editing an existing line or paragraph of PDF page text (Tool.EditText): the selected
- * words, or the text typed next, restyled; family, size and colour for all when nothing is
- * selected; the paragraphs aligned, spaced and listed. [onSave] gets the text, its style runs
- * (null unless restyled), and the alignment and spacing if changed.
+ * Rich inline text editor sheet for an existing PDF line or paragraph. [onSave] receives the
+ * updated text, style runs (`null` unless restyled), and changed alignment/spacing.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun EditTextSheet(
     editing: EditingText,
@@ -179,7 +197,6 @@ internal fun EditTextSheet(
     val fallback = remember(key) { Look(block.family, null, block.fontSize, block.color, block.bold, block.italic) }
     var rich by remember(key) { mutableStateOf(initial) }
     var field by remember(key) { mutableStateOf(TextFieldValue(block.text, TextRange(block.text.length))) }
-    // How text typed next looks, when set with nothing selected
     var typing by remember(key) { mutableStateOf<Look?>(null) }
     var touched by remember(key) { mutableStateOf(false) }
     val initialAlignment = block.wrap?.alignment ?: TextWrap.Alignment.Left
@@ -188,7 +205,7 @@ internal fun EditTextSheet(
     val focus = remember { FocusRequester() }
     val styled = !block.recognized
 
-    // The field drops its selection as a button or menu takes the focus: what it was just before
+    // TextField collapses selection immediately before reporting focus loss to toolbar buttons.
     val dropped = remember(key) { DroppedSelection() }
     fun keepSelection() {
         dropped.take()?.let { kept ->
@@ -211,7 +228,6 @@ internal fun EditTextSheet(
         }
     }
 
-    // Back to typing, the selection kept, after a button took the focus
     fun refocus() = runCatching { focus.requestFocus() }
 
     fun showing(next: RichText) {
@@ -228,7 +244,6 @@ internal fun EditTextSheet(
         refocus()
     }
 
-    // Family, size and colour: the selection's, or all text's
     fun restyle(refocusing: Boolean = true, change: (Look) -> Look) {
         touched = true
         rich = rich.restyled(change)
@@ -241,8 +256,6 @@ internal fun EditTextSheet(
     val toggleUnderline = { decorate { it.copy(underline = !shown.underline) } }
     val toggleStrikethrough = { decorate { it.copy(strikethrough = !shown.strikethrough) } }
 
-    // The document's families, and the faces the text shows in: the document's own programs,
-    // else installed ones, read off the main thread
     LaunchedEffect(documentFaces) { documentFaces?.load() }
     val docFamilies = documentFaces?.families.orEmpty()
     val installed = remember(fonts) { fonts.associateBy { it.name.lowercase() } }
@@ -256,9 +269,10 @@ internal fun EditTextSheet(
                 continue
             }
             val path = installed[name.lowercase()]?.path ?: continue
-            val face = if (path in loadedFonts) loadedFonts[path] else withContext(Dispatchers.Default) { fontFamilyFromFile(path) }
-            loadedFonts[path] = face
-            if (face != null) faces = faces + (name to face)
+            val cached = loadedFonts[path] ?: CachedFont(withContext(Dispatchers.Default) { fontFamilyFromFile(path) }).also {
+                loadedFonts.put(path, it)
+            }
+            cached.family?.let { faces = faces + (name to it) }
         }
     }
 
@@ -285,7 +299,6 @@ internal fun EditTextSheet(
                 color = if (block.recognized) MaterialTheme.colorScheme.onSurface else Color(block.color),
             ),
             visualTransformation = transformation,
-            // The text shows in its page colour, so it sits on paper white, not the sheet's surface
             colors = if (block.recognized) OutlinedTextFieldDefaults.colors() else OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = Color.White,
                 unfocusedContainerColor = Color.White,
@@ -347,7 +360,6 @@ internal fun EditTextSheet(
                 FontFamilyButtons(shown.standardFamily) { f ->
                     restyle { it.withFamily(f) }
                 }
-                // The text's own families the document's don't name: fonts it can't set text in
                 val own = remember(key, docFamilies) {
                     val known = docFamilies.mapTo(mutableSetOf()) { it.name.lowercase() }
                     initial.looks.mapNotNull { l -> l.familyName?.let { it to l.family } }
@@ -364,27 +376,8 @@ internal fun EditTextSheet(
                     onDocumentFamily = { f -> restyle { it.withDocumentFamily(f) } },
                 ) { name, family -> restyle { it.withFamilyName(name, family) } }
             }
-            val size = shown.size
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    stringResource(Res.string.points, size.roundToInt()),
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.fillMaxWidth(0.18f),
-                )
-                val sizeSlider = rememberSliderState(size.coerceIn(FreeTextSizes), 0, FreeTextSizes)
-                LaunchedEffect(size) {
-                    val clamped = size.coerceIn(FreeTextSizes)
-                    if (sizeSlider.value != clamped) sizeSlider.value = clamped
-                }
-                Slider(
-                    state = sizeSlider,
-                    onValueChange = {
-                        val rounded = it.roundToInt().toFloat()
-                        sizeSlider.value = rounded
-                        restyle(refocusing = false) { look -> look.withSize(rounded) }
-                    },
-                    modifier = Modifier.weight(1f),
-                )
+            PointSizeSlider(shown.size) { rounded ->
+                restyle(refocusing = false) { look -> look.withSize(rounded) }
             }
             ColorChoices(PenColors, shown.color ?: 0) { c -> restyle { it.withColor(c) } }
         }
@@ -412,11 +405,6 @@ internal fun EditTextSheet(
     LaunchedEffect(Unit) { focus.requestFocus() }
 }
 
-/**
- * What the sheet's buttons show for [rich] and the [typing] look: weight, slant, decoration and
- * highlight the selection's, else the caret's for typing on; family, size and colour the
- * selection's, else all text's; lists the touched paragraphs'
- */
 private class ShownStyle(rich: RichText, typing: Look?, fallback: Look) {
     val caret = typing ?: rich.selectedLooks().firstOrNull() ?: fallback
     private val selected = if (rich.collapsed) listOf(caret) else rich.selectedLooks()
@@ -430,24 +418,18 @@ private class ShownStyle(rich: RichText, typing: Look?, fallback: Look) {
     val bulleted = rich.isList(ListKind.Bulleted)
     val numbered = rich.isList(ListKind.Numbered)
 
-    /** The standard family, unless a named one was chosen */
     val standardFamily = common(targets) { l -> l.family.takeIf { l.familyName == null || !l.familyChanged } }
     val familyName = common(targets) { it.familyName }
     val family = common(targets) { it.family }
     val size = targets.first().size
     val color = common(targets) { it.color }
 
-    /** What all [looks] have in common by [of], null if they differ */
     private inline fun <T> common(looks: List<Look>, of: (Look) -> T): T? {
         val first = of(looks.first())
         return first.takeIf { looks.all { of(it) == first } }
     }
 }
 
-/**
- * A selection the field collapsed: kept for a moment, as the field collapses it right before it
- * reports losing the focus, to be taken back then
- */
 private class DroppedSelection {
     class Kept(val rich: RichText, val typing: Look?, val at: TimeMark)
 
@@ -460,12 +442,6 @@ private class DroppedSelection {
     fun take(): Kept? = kept?.takeIf { it.at.elapsedNow() < 500.milliseconds }.also { kept = null }
 }
 
-/**
- * The edited text as it will look: each character's family, weight, slant, decoration, colour,
- * highlight and size (from the field's [style] at the text's [refSize]), and its paragraphs'
- * alignment, spacing and list items' hanging indent: where the item's text starts after its
- * marker, measured by [measurer] as the core places it
- */
 private class RichPreview(
     val rich: RichText,
     val alignment: TextWrap.Alignment,
@@ -507,7 +483,6 @@ private class RichPreview(
         return TransformedText(styled.toAnnotatedString(), OffsetMapping.Identity)
     }
 
-    /** How far the text after the [length] long marker starting at [start] of [text] starts */
     private fun markerWidth(text: AnnotatedString, start: Int, length: Int): TextUnit {
         val layout = measurer.measure(text.subSequence(start, start + length), style, softWrap = false, density = density)
         return with(density) { layout.getHorizontalPosition(length, usePrimaryDirection = true).toSp() }
@@ -559,7 +534,6 @@ private val TextWrap.Alignment.icon
         TextWrap.Alignment.Justify -> Res.drawable.ic_format_align_justify
     }
 
-/** The highlight colour, [color] null for none, its swatch under the button; [onColor] gets a new one */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun HighlightButton(color: Int?, onColor: (Int?) -> Unit) {
@@ -594,7 +568,6 @@ private fun HighlightButton(color: Int?, onColor: (Int?) -> Unit) {
     }
 }
 
-/** Line spacing in ems: the presets and the text's [own], [spacing] checked */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SpacingButton(spacing: Float, own: Float, onSpacing: (Float) -> Unit) {
@@ -627,11 +600,7 @@ private fun SpacingButton(spacing: Float, own: Float, onSpacing: (Float) -> Unit
     }
 }
 
-/**
- * A family by name, [label] the chosen one's: the text's [own] families (with their closest
- * standard one) first, then the [installed] ones, searched by name
- */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun FontMenu(
     label: String,
@@ -687,7 +656,6 @@ private fun FontMenu(
                 close()
                 onFamily(name, family)
             }
-            // Lazy, as there may be thousands installed
             LazyColumn(Modifier.lazyInMenu(280.dp, 340.dp).fillMaxWidth().heightIn(max = 340.dp)) {
                 if (documentShown.isNotEmpty()) {
                     item { MenuHeader(Res.string.fonts_in_document) }
@@ -714,10 +682,7 @@ private fun FontMenu(
     }
 }
 
-/**
- * Answers a menu, which asks its items' intrinsic sizes to take the widest's width, for a lazy
- * list, which can't: [width] wide (DropdownMenuItem's widest), [height] tall
- */
+/** Provides fixed intrinsic dimensions so a [LazyColumn] can be measured inside a [DropdownMenu]. */
 private fun Modifier.lazyInMenu(width: Dp, height: Dp) = this then LazyInMenuElement(width, height)
 
 private data class LazyInMenuElement(val width: Dp, val height: Dp) : ModifierNodeElement<LazyInMenuNode>() {

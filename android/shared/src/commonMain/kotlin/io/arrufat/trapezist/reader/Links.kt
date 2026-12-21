@@ -1,6 +1,5 @@
 package io.arrufat.trapezist.reader
 
-import io.arrufat.trapezist.resources.*
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -10,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,9 +22,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import io.arrufat.trapezist.Tooltip
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -32,20 +32,24 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import org.jetbrains.compose.resources.painterResource
-import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.arrufat.trapezist.Tooltip
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.Link
+import io.arrufat.trapezist.core.Selection
 import io.arrufat.trapezist.data.Position
+import io.arrufat.trapezist.resources.*
+import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.stringResource
 
-/** Where reading was before each jump, last first to go back to */
+/** Stack of saved [Position]s for back/forward jump history. */
 internal typealias History = SnapshotStateList<Position>
 
 internal val HistorySaver = listSaver<History, Float>(
@@ -55,19 +59,20 @@ internal val HistorySaver = listSaver<History, Float>(
 
 internal const val HistoryDepth = 50
 
-/** A finger's slack around a link, in pixels on screen */
 private const val Slop = 24f
-/** Opened without asking: the web and mail */
 private val SafeSchemes = setOf("http", "https", "mailto")
 
+/** Returns the link containing [point] (with touch slop fallback), or `null` if none. */
 internal suspend fun linkAt(document: Document, point: PagePoint): Link? {
     val links = document.links(point.page)
     return links.firstOrNull { it.contains(point.x, point.y) }
         ?: links.firstOrNull { it.contains(point.x, point.y, Slop * point.pointsPerPixel) }
 }
 
+/** Returns `true` for URI schemes (`http`, `https`, `mailto`) opened without confirmation. */
 internal fun isSafe(uri: String): Boolean = uri.substringBefore(':').lowercase() in SafeSchemes
 
+/** Confirmation dialog before launching an external link with a non-standard scheme. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun ConfirmLink(uri: String, onOpen: () -> Unit, onDismiss: () -> Unit) {
@@ -80,10 +85,49 @@ internal fun ConfirmLink(uri: String, onOpen: () -> Unit, onDismiss: () -> Unit)
     )
 }
 
-/**
- * "Back to iv" / "Forward to v" above the toolbar while there's somewhere in jump history;
- * its cross forgets the history.
- */
+/** Dialog prompting for a URL to turn [selection] into clickable PDF links. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun AddLinkDialog(
+    selection: Selection,
+    onAdd: (uri: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var uri by rememberSaveable(selection.page, selection.ax, selection.ay) { mutableStateOf("") }
+    val trimmed = uri.trim()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(painterResource(Res.drawable.ic_add_link), contentDescription = null) },
+        title = { Text(stringResource(Res.string.add_link_title)) },
+        text = {
+            OutlinedTextField(
+                value = uri,
+                onValueChange = { uri = it },
+                label = { Text(stringResource(Res.string.link_url_label)) },
+                placeholder = { Text(stringResource(Res.string.link_url_placeholder)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            Button(
+                enabled = trimmed.isNotEmpty(),
+                shapes = ButtonDefaults.shapes(),
+                onClick = {
+                    val normalized = if (':' !in trimmed) "https://$trimmed" else trimmed
+                    onAdd(normalized)
+                },
+            ) { Text(stringResource(Res.string.add)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) {
+                Text(stringResource(Res.string.cancel))
+            }
+        },
+    )
+}
+
+/** Floating back/forward jump-history pill shown above the bottom toolbar. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun BoxScope.BackPill(
@@ -95,7 +139,6 @@ internal fun BoxScope.BackPill(
     onForget: () -> Unit,
 ) {
     val visible = label != null || forwardLabel != null
-    // Kept while it hides, so the text doesn't vanish before the pill
     var shownBack by remember { mutableStateOf(label) }
     var shownForward by remember { mutableStateOf(forwardLabel) }
     if (visible) {

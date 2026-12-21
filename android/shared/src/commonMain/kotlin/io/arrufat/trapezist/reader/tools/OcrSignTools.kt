@@ -41,7 +41,7 @@ import kotlinx.io.IOException
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
-/** Certificate signing request passed to ViewerModel */
+/** Certificate signing request containing PKCS#12 credentials and optional metadata. */
 class SignRequest(
     val certBytes: ByteArray,
     val certPassword: String,
@@ -49,7 +49,7 @@ class SignRequest(
     val location: String?,
 )
 
-/** Known Tesseract language display names matching GTK `src/gtk/recognize.zig` */
+/** Tesseract ISO 639-2 language code to display name table. */
 private val OcrLanguageNames = mapOf(
     "ara" to "Arabic",
     "ben" to "Bengali",
@@ -99,7 +99,7 @@ private val OcrLanguageNames = mapOf(
 
 fun ocrLanguageDisplayName(code: String): String = OcrLanguageNames[code] ?: code
 
-/** Recognize Text (OCR) tool matching GTK `recognize.zig` (in-place edit with undo) */
+/** In-place OCR text recognition tool view. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun RecognizeTextToolView(
@@ -180,7 +180,7 @@ internal fun RecognizeTextToolView(
     )
 }
 
-/** Remove Recognized Text tool — works on ALL platforms (Android, Desktop, Web) without Tesseract */
+/** In-place tool view removing invisible OCR text layers. */
 @Composable
 internal fun RemoveRecognizedTextToolView(
     document: Document,
@@ -199,12 +199,7 @@ internal fun RemoveRecognizedTextToolView(
     run = { pages, _ -> val _ = onRemove(pages) },
 )
 
-/**
- * A tool that changes the pages chosen in place, with undo: its [hint], what it asks before and
- * after the pages, then [run] on them, busy meanwhile; [failed] if it fails without saying why.
- * With a [progressLabel] ("page %1$d of %2$d"), [run] tells how many pages it has done, and
- * can be cancelled
- */
+/** Shared layout for in-place page-scoped tools with optional cancellable progress. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun PagesInPlaceTool(
@@ -285,7 +280,7 @@ private fun PagesInPlaceTool(
     )
 }
 
-/** Sign with Certificate tool matching GTK `SignWithCertificate.zig` (shown when `signingAvailable`) */
+/** PKCS#12 certificate signing tool view. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun SignWithCertificateToolView(

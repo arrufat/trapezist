@@ -9,7 +9,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -68,8 +67,8 @@ import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TooltipAnchorPosition
 import io.arrufat.trapezist.Tooltip
-import io.arrufat.trapezist.TooltipPosition
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
@@ -157,8 +156,8 @@ private fun PanelContent.tabs(): List<PanelTab> = PanelTab.entries.filter {
 /** A page, and a point down it in points */
 internal typealias Jump = (page: Int, y: Float) -> Unit
 
-/** Beside the pages, at expanded widths: stays open while reading */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+/** Side panel displayed beside the pages on expanded screens. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun PanelPane(
     content: PanelContent,
@@ -178,7 +177,7 @@ internal fun PanelPane(
         Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Start))) {
             Row(Modifier.fillMaxWidth().padding(end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Tabs(content, tab, onTab, Modifier.weight(1f))
-                Tooltip(Res.string.close, TooltipPosition.Below) {
+                Tooltip(Res.string.close, TooltipAnchorPosition.Below) {
                     IconButton(onClick = onClose, shapes = IconButtonDefaults.shapes()) {
                         Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.close))
                     }

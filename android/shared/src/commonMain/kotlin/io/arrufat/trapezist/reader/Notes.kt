@@ -68,7 +68,7 @@ import io.arrufat.trapezist.core.Annot
 import io.arrufat.trapezist.data.MarkupColors
 import kotlinx.coroutines.yield
 
-/** Yellow, as the desktop app's notes */
+/** Default sticky-note color (yellow). */
 internal val NoteColor = MarkupColors[0]
 
 /** Per-annotation context actions offered in [AnnotationList] rows */
@@ -82,10 +82,7 @@ internal class AnnotRowActions(
 
 internal val LocalAnnotRowActions = staticCompositionLocalOf<AnnotRowActions?> { null }
 
-/**
- * A note or caret opened to read or write, or another annotation's comment: [id] 0 for a note or
- * caret not yet added, its icon's corner at ([x], [y])
- */
+/** Note, caret, or annotation comment opened in [NoteSheet]; `id == 0` for new items. */
 internal class Noting(
     val page: Int,
     val id: Int,
@@ -93,14 +90,10 @@ internal class Noting(
     val x: Float = 0f,
     val y: Float = 0f,
     val author: String? = null,
-    /** Unix seconds; 0 if unknown */
     val modified: Long = 0,
     val editable: Boolean = true,
-    /** A note's own text, else a comment on markup or a drawing */
     val isNote: Boolean = true,
-    /** True when adding or editing an Insertion Mark (Caret) */
     val isCaret: Boolean = false,
-    /** Color for a new note or caret */
     val color: Int = NoteColor,
 )
 
@@ -119,12 +112,11 @@ private fun byline(author: String?, modified: Long): String? {
     return listOfNotNull(author?.takeIf { it.isNotBlank() }, date).joinToString(" · ").ifEmpty { null }
 }
 
-/** What answers annotation [id], replies to replies too, oldest first, as a thread reads */
+/** Returns transitive replies to annotation [id] sorted chronologically. */
 internal fun threadOf(annots: List<Annot>, id: Int): List<Annot> {
     if (id == 0) return emptyList()
     val ids = hashSetOf(id)
     val thread = ArrayList<Annot>()
-    // Replies come after what they answer, but needn't: until no more are found
     do {
         val found = annots.filter { it.inReplyTo in ids && it.id !in ids }
         for (reply in found) ids += reply.id
@@ -133,11 +125,7 @@ internal fun threadOf(annots: List<Annot>, id: Int): List<Annot> {
     return thread.sortedWith(compareBy({ it.modified }, { it.id }))
 }
 
-/**
- * A note, caret, or comment, and its thread: [replies] under it, and a field to answer it, which
- * anyone can, as in a shared review. [onSave] gets the text changed, and the reply, each null
- * if there's none.
- */
+/** Bottom sheet viewing/editing a note, caret, or comment and its reply thread. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun NoteSheet(
@@ -212,11 +200,9 @@ internal fun NoteSheet(
             }
         }
     }
-    // A new note, or nothing written yet, is for writing
     LaunchedEffect(Unit) { if (noting.editable && noting.text.isEmpty()) focus.requestFocus() }
 }
 
-/** One answer in a thread: who and when, then what they said */
 @Composable
 private fun Reply(annot: Annot) {
     Column(
@@ -236,7 +222,6 @@ private fun Reply(annot: Annot) {
 
 internal class Listed(val page: Int, val annot: Annot, val replyCount: Int = 0)
 
-/** Not form fields, links or popups, nor replies */
 private fun Annot.isListed() = type != Annot.WIDGET && type != Annot.LINK && type != Annot.POPUP && inReplyTo == 0
 
 private fun listedWithReplies(page: Int, all: List<Annot>): List<Listed> {
@@ -246,7 +231,6 @@ private fun listedWithReplies(page: Int, all: List<Annot>): List<Listed> {
     return listed.map { Listed(page, it, replyCount(replies, it.id)) }
 }
 
-/** How many of [replies], by what they answer, answer [id], replies to replies too, as [threadOf] finds them */
 private fun replyCount(replies: Map<Int, List<Annot>>, id: Int): Int {
     if (id == 0) return 0
     val seen = hashSetOf(id)
@@ -263,7 +247,7 @@ private fun replyCount(replies: Map<Int, List<Annot>>, id: Int): Int {
     return count
 }
 
-/** Every annotation, page by page, found again after each edit */
+/** Scrollable list of all non-widget, non-link document annotations, updated incrementally on edits. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun AnnotationList(
@@ -356,7 +340,6 @@ private fun Item(listed: Listed, label: String, onClick: () -> Unit, actions: An
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Color accent bar
         Box(
             Modifier
                 .width(4.dp)

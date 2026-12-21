@@ -3,22 +3,12 @@ package io.arrufat.trapezist.reader
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -33,14 +23,13 @@ import io.arrufat.trapezist.core.FieldKind
 import io.arrufat.trapezist.core.Shape
 import io.arrufat.trapezist.resources.*
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
-import org.jetbrains.compose.resources.painterResource
-import org.jetbrains.compose.resources.stringResource
 
 val Shape.icon: DrawableResource
     get() = when (this) {
@@ -58,16 +47,12 @@ val Shape.label: StringResource
         Shape.Polygon -> Res.string.polygon
     }
 
-/** Smaller than this in points, a drag drew nothing: a slip, or a tap */
+/** Minimum drag extent in PDF points required to commit a [Draft]. */
 private const val MinDraft = 4f
 
-/** What kind of box is being dragged out on a page */
 internal enum class DraftKind { Shape, Redact, SelectArea, FormField }
 
-/**
- * A shape, redaction mark, area selection, or form field box being dragged out on [page] from
- * [from], in page points, not yet committed to the document
- */
+/** Live box or shape drag in progress on [page] in PDF points. */
 @Stable
 internal class Draft(
     val page: Int,
@@ -84,20 +69,19 @@ internal class Draft(
         get() = if (kind == DraftKind.Shape && shape == Shape.Arrow) {
             (to - from).getDistance() >= MinDraft
         } else {
-            kotlin.math.abs(to.x - from.x) >= MinDraft && kotlin.math.abs(to.y - from.y) >= MinDraft
+            abs(to.x - from.x) >= MinDraft && abs(to.y - from.y) >= MinDraft
         }
 
-    /** x0, y0, x1, y1 of the box it spans */
+    /** Normalized `[x0, y0, x1, y1]` bounds in page points. */
     val box: FloatArray
         get() = floatArrayOf(minOf(from.x, to.x), minOf(from.y, to.y), maxOf(from.x, to.x), maxOf(from.y, to.y))
 }
 
-/** The desktop's red for what will be redacted */
 private val RedactBorderColor = Color(0.88f, 0.11f, 0.14f)
 private val SelectAreaAccent = Color(0xFF3685E3)
 private val FieldDraftAccent = Color(0xFF1A5FB4)
 
-/** [draft] as the document will draw it, [scale] pixels a point */
+/** Draws [draft] at [scale] pixels per point. */
 internal fun DrawScope.drawDraft(draft: Draft, scale: Float, dark: Boolean) {
     val (x0, y0, x1, y1) = draft.box
     val topLeft = Offset(x0 * scale, y0 * scale)
@@ -134,7 +118,6 @@ internal fun DrawScope.drawDraft(draft: Draft, scale: Float, dark: Boolean) {
             val a = draft.from * scale
             val b = draft.to * scale
             drawLine(color, a, b, width, StrokeCap.Round)
-            // A head as MuPDF draws an open arrow: two strokes back from the tip
             val angle = atan2(b.y - a.y, b.x - a.x)
             val head = minOf(maxOf(width * 4.5f, 8f * scale), hypot(b.x - a.x, b.y - a.y) / 2)
             for (side in listOf(-1, 1)) {
@@ -146,7 +129,7 @@ internal fun DrawScope.drawDraft(draft: Draft, scale: Float, dark: Boolean) {
     }
 }
 
-/** Corners of a polygon being placed tap by tap on [page], in page points */
+/** Tap-to-place polygon corners in progress on [page], in page points. */
 @Stable
 internal class PolygonDraft(val page: Int, var color: Int, var width: Float) {
     val corners = mutableStateListOf<Offset>()
@@ -160,16 +143,14 @@ internal class PolygonDraft(val page: Int, var color: Int, var width: Float) {
         return out
     }
 
-    /** True when [point] is close enough to the first corner to close the polygon */
+    /** Returns `true` when [point] is within close-polygon snap distance of the first corner. */
     fun closesAt(point: Offset, pointsPerPixel: Float): Boolean {
         if (corners.size < 3) return false
-        val first = corners.first()
-        val threshold = 18f * pointsPerPixel
-        return (point - first).getDistance() <= threshold
+        return (point - corners.first()).getDistance() <= 18f * pointsPerPixel
     }
 }
 
-/** Live dashed preview of a polygon being placed corner by corner over its page */
+/** Live preview overlay for an in-progress [PolygonDraft]. */
 @Composable
 internal fun BoxScope.PolygonOverlay(draft: PolygonDraft, placement: Placement, dark: Boolean) {
     val corners = draft.corners.toList()
@@ -193,80 +174,4 @@ internal fun BoxScope.PolygonOverlay(draft: PolygonDraft, placement: Placement, 
             drawCircle(dotColor, radius, pt)
         }
     }
-}
-
-/** Asks before something that can't be undone: [confirm] in the error color, or cancel */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-internal fun ConfirmDestructiveDialog(
-    title: StringResource,
-    body: StringResource,
-    confirm: StringResource,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit,
-    icon: DrawableResource? = null,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = icon?.let { { Icon(painterResource(it), contentDescription = null) } },
-        title = { Text(stringResource(title)) },
-        text = { Text(stringResource(body)) },
-        confirmButton = {
-            Button(
-                onClick = onConfirm,
-                shapes = ButtonDefaults.shapes(),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError,
-                ),
-            ) { Text(stringResource(confirm)) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text(stringResource(Res.string.cancel)) } },
-    )
-}
-
-/** As the desktop asks: everything under the marks goes */
-@Composable
-internal fun ApplyRedactionsDialog(onApply: () -> Unit, onDismiss: () -> Unit) = ConfirmDestructiveDialog(
-    title = Res.string.apply_redactions_title,
-    body = Res.string.apply_redactions_body,
-    confirm = Res.string.apply,
-    onConfirm = onApply,
-    onDismiss = onDismiss,
-    icon = Res.drawable.ic_redact,
-)
-
-/** Dialog to edit the text printed over redacted areas */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-internal fun RedactOverlayTextDialog(
-    initialText: String,
-    onSave: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var value by rememberSaveable(initialText) { mutableStateOf(initialText) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(painterResource(Res.drawable.ic_redact), contentDescription = null) },
-        title = { Text(stringResource(Res.string.overlay_text)) },
-        text = {
-            OutlinedTextField(
-                value = value,
-                onValueChange = { if (it.length <= 120) value = it },
-                placeholder = { Text(stringResource(Res.string.overlay_text_hint)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        },
-        confirmButton = {
-            Button(onClick = { onSave(value) }, shapes = ButtonDefaults.shapes()) {
-                Text(stringResource(Res.string.apply))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) {
-                Text(stringResource(Res.string.cancel))
-            }
-        },
-    )
 }

@@ -99,10 +99,7 @@ internal fun pathOf(points: List<Offset>, scale: Float) = Path().apply {
 internal val DarkPaper = Color(darkColor(0xFFFFFFFF.toInt()))
 internal val DarkInk = Color(darkColor(0xFF000000.toInt()))
 
-/**
- * [color] as dark pages show it: luminance inverted onto charcoal paper and off-white ink, as
- * src/core/dark.zig does
- */
+/** Inverts [color] luminance onto dark-mode paper (`#1b1b1f`) and ink (`#e8e8e4`) bounds. */
 internal fun darkColor(color: Int): Int {
     val r = color shr 16 and 0xFF
     val g = color shr 8 and 0xFF

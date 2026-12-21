@@ -1,8 +1,5 @@
 package io.arrufat.trapezist.reader
 
-import org.jetbrains.compose.resources.DrawableResource
-import io.arrufat.trapezist.resources.*
-import org.jetbrains.compose.resources.StringResource
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -27,8 +25,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
-import io.arrufat.trapezist.TooltipPosition
-import io.arrufat.trapezist.Tooltip
+import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,14 +35,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
-import org.jetbrains.compose.resources.painterResource
-import org.jetbrains.compose.resources.pluralStringResource
-import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.arrufat.trapezist.Tooltip
 import io.arrufat.trapezist.core.Annot
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.FieldKind
@@ -57,7 +52,15 @@ import io.arrufat.trapezist.data.AnnotColors
 import io.arrufat.trapezist.data.MarkupColors
 import io.arrufat.trapezist.data.PenColors
 import io.arrufat.trapezist.data.PenWidths
+import io.arrufat.trapezist.resources.*
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
+import org.jetbrains.compose.resources.DrawableResource
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.pluralStringResource
+import org.jetbrains.compose.resources.stringResource
 
 internal val Markup.icon: DrawableResource
     get() = when (this) {
@@ -75,10 +78,8 @@ internal val Markup.label: StringResource
         Markup.Squiggly -> Res.string.squiggly
     }
 
-/**
- * An annotation selected to inspect, restyle, copy/cut, comment on, or delete.
- */
-internal class Picked(
+/** Selected annotation snapshot for inspection, restyling, clipboard, comment, or deletion. */
+internal data class Picked(
     val page: Int,
     val id: Int,
     val annotType: Int,
@@ -87,24 +88,59 @@ internal class Picked(
     val width: Float,
     val rects: FloatArray,
     val comment: String = "",
-    /** Its color and width can change */
     val styled: Boolean = true,
-    /** A shape, whose style new shapes then take, not the pen's */
     val shape: Boolean = false,
     val font: TextFont = TextFont.Sans,
     val fontSize: Float = 12f,
     val overlayText: String = "",
     val overlayRepeat: Boolean = false,
     val readonly: Boolean = false,
-)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is Picked) return false
+        return page == other.page &&
+            id == other.id &&
+            annotType == other.annotType &&
+            kind == other.kind &&
+            color == other.color &&
+            width == other.width &&
+            rects.contentEquals(other.rects) &&
+            comment == other.comment &&
+            styled == other.styled &&
+            shape == other.shape &&
+            font == other.font &&
+            fontSize == other.fontSize &&
+            overlayText == other.overlayText &&
+            overlayRepeat == other.overlayRepeat &&
+            readonly == other.readonly
+    }
 
-/** The annotation under [point], topmost first; null if none */
+    override fun hashCode(): Int {
+        var result = page
+        result = 31 * result + id
+        result = 31 * result + annotType
+        result = 31 * result + (kind?.hashCode() ?: 0)
+        result = 31 * result + color
+        result = 31 * result + width.hashCode()
+        result = 31 * result + rects.contentHashCode()
+        result = 31 * result + comment.hashCode()
+        result = 31 * result + styled.hashCode()
+        result = 31 * result + shape.hashCode()
+        result = 31 * result + font.hashCode()
+        result = 31 * result + fontSize.hashCode()
+        result = 31 * result + overlayText.hashCode()
+        result = 31 * result + overlayRepeat.hashCode()
+        result = 31 * result + readonly.hashCode()
+        return result
+    }
+}
+
+/** Returns the topmost annotation hit at [point], or `null` if none. */
 internal fun annotAt(annots: List<Annot>, point: PagePoint, density: Float, includeWidgets: Boolean = false): Listed? {
-    // Some of a finger's width around thin strokes and small icons
     val slop = 8 * density * point.pointsPerPixel
     val annot = annots.lastOrNull {
         when {
-            // Hidden, shown in what they answer
             it.inReplyTo != 0 -> false
             it.type == Annot.WIDGET -> includeWidgets && it.contains(point.x, point.y, slop)
             it.markup != null || it.type == Annot.STAMP -> it.contains(point.x, point.y)
@@ -160,10 +196,7 @@ internal fun Annot.picked(page: Int, overlayText: String = "", overlayRepeat: Bo
 
 internal val Shapes = setOf(Annot.LINE, Annot.SQUARE, Annot.CIRCLE, Annot.POLYGON, Annot.POLYLINE)
 
-/**
- * Whether ([x], [y]) is within [slop] of a shape's outline, not anywhere in its box: text inside a
- * rectangle stays to select. An arrow's ends aren't known, so either diagonal of its box counts.
- */
+/** Tests whether `([x], [y])` lies within [slop] of a shape's outline so interior text stays selectable. */
 private fun Annot.outlineNear(x: Float, y: Float, slop: Float): Boolean {
     if (!contains(x, y, slop)) return false
     return when (type) {
@@ -174,10 +207,8 @@ private fun Annot.outlineNear(x: Float, y: Float, slop: Float): Boolean {
             if (rx <= 0f || ry <= 0f) return true
             val dx = (x - (x0 + rx)) / rx
             val dy = (y - (y0 + ry)) / ry
-            // Distance from the ellipse, roughly, in points
-            kotlin.math.abs(kotlin.math.sqrt(dx * dx + dy * dy) - 1f) * minOf(rx, ry) <= slop
+            abs(sqrt(dx * dx + dy * dy) - 1f) * minOf(rx, ry) <= slop
         }
-        // Rectangles, and polygons' boxes
         else -> !rectContains(x0 + slop, y0 + slop, x1 - slop, y1 - slop, x, y, 0f)
     }
 }
@@ -192,29 +223,29 @@ private fun nearSegment(x: Float, y: Float, ax: Float, ay: Float, bx: Float, by:
     return px * px + py * py <= slop * slop
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MarkupKindButtons(
     kind: Markup,
     onKind: (Markup) -> Unit,
-    tooltipPosition: TooltipPosition = TooltipPosition.Above,
+    tooltipPosition: TooltipAnchorPosition = TooltipAnchorPosition.Above,
 ) {
     ToggleGroup(Markup.entries.map { Toggle(it.label, it.icon, it == kind) { onKind(it) } }, tooltipPosition)
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun StrokeWidthButtons(
     width: Float,
     onWidth: (Float) -> Unit,
-    tooltipPosition: TooltipPosition = TooltipPosition.Above,
+    tooltipPosition: TooltipAnchorPosition = TooltipAnchorPosition.Above,
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
         PenWidths.forEachIndexed { index, choice ->
             val label = pluralStringResource(Res.plurals.width_points, choice.roundToInt(), choice.roundToInt())
             Tooltip(label, tooltipPosition) {
                 ToggleButton(
-                    checked = kotlin.math.abs(choice - width) < 0.25f,
+                    checked = abs(choice - width) < 0.25f,
                     onCheckedChange = { onWidth(choice) },
                     shapes = connectedChoiceShapes(index, PenWidths.lastIndex),
                     contentPadding = PaddingValues(horizontal = 10.dp),
@@ -232,45 +263,42 @@ internal fun StrokeWidthButtons(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ShapeKindButtons(
     shape: Shape,
     onShape: (Shape) -> Unit,
-    tooltipPosition: TooltipPosition = TooltipPosition.Above,
+    tooltipPosition: TooltipAnchorPosition = TooltipAnchorPosition.Above,
 ) {
     ToggleGroup(Shape.entries.map { Toggle(it.label, it.icon, it == shape) { onShape(it) } }, tooltipPosition)
 }
 
-/** Sans, Serif and Mono, [font] checked: none when null */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+/** Connected font-family buttons for Sans, Serif, and Mono; none checked when [font] is `null`. */
 @Composable
 internal fun FontFamilyButtons(font: TextFont?, onFont: (TextFont) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
-        TextFont.entries.forEachIndexed { index, choice ->
-            ToggleButton(
-                checked = choice == font,
-                onCheckedChange = { onFont(choice) },
-                shapes = connectedChoiceShapes(index, TextFont.entries.lastIndex),
-                contentPadding = PaddingValues(horizontal = 10.dp),
-            ) {
-                Text(stringResource(choice.label), style = MaterialTheme.typography.labelLarge, maxLines = 1)
-            }
-        }
+    ConnectedToggleRow(
+        items = TextFont.entries,
+        chosen = font,
+        onChoice = onFont,
+        fillWidth = false,
+        contentPadding = PaddingValues(horizontal = 10.dp),
+        hapticTick = false,
+    ) { choice ->
+        Text(stringResource(choice.label), style = MaterialTheme.typography.labelLarge, maxLines = 1)
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FieldKindButtons(
     kind: FieldKind,
     onKind: (FieldKind) -> Unit,
-    tooltipPosition: TooltipPosition = TooltipPosition.Above,
+    tooltipPosition: TooltipAnchorPosition = TooltipAnchorPosition.Above,
 ) {
     ToggleGroup(FieldKind.entries.map { Toggle(it.label, it.icon, it == kind) { onKind(it) } }, tooltipPosition)
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MarkupChoices(kind: Markup, color: Int, onKind: (Markup) -> Unit, onColor: (Int) -> Unit, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -279,7 +307,7 @@ internal fun MarkupChoices(kind: Markup, color: Int, onKind: (Markup) -> Unit, o
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun InkChoices(width: Float, color: Int, onWidth: (Float) -> Unit, onColor: (Int) -> Unit, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -288,13 +316,21 @@ internal fun InkChoices(width: Float, color: Int, onWidth: (Float) -> Unit, onCo
     }
 }
 
-/** An icon toggle of a [ToggleGroup], [label] its tooltip */
+/** Single icon toggle entry in a [ToggleGroup]. */
 internal class Toggle(val label: StringResource, val icon: DrawableResource, val checked: Boolean, val onClick: () -> Unit)
 
-/** Icon toggles joined in one group */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+/** Connected group of icon toggle buttons with tooltips anchored above. */
 @Composable
-internal fun ToggleGroup(toggles: List<Toggle>, tooltipPosition: TooltipPosition = TooltipPosition.Above) {
+internal fun ToggleGroup(toggles: List<Toggle>) = ToggleGroupAbove(toggles)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ToggleGroupAbove(toggles: List<Toggle>) = ToggleGroup(toggles, TooltipAnchorPosition.Above)
+
+/** Connected group of icon toggle buttons with tooltips anchored at [tooltipPosition]. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun ToggleGroup(toggles: List<Toggle>, tooltipPosition: TooltipAnchorPosition) {
     Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
         toggles.forEachIndexed { index, toggle ->
             Tooltip(toggle.label, tooltipPosition) {
@@ -338,12 +374,77 @@ private fun Swatch(color: Int, chosen: Boolean, size: Dp, onClick: () -> Unit) {
             .padding(6.dp)
             .clip(CircleShape)
             .background(Color(color))
-            // Black stays visible on dark menus
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
     )
 }
 
-/** Subtle dashed outline around the currently selected annotation while annotating */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun AnnotCommentButton(tooltipPosition: TooltipAnchorPosition, onClick: () -> Unit) {
+    Tooltip(Res.string.comment, tooltipPosition) {
+        IconButton(onClick = onClick, shapes = IconButtonDefaults.shapes()) {
+            Icon(painterResource(Res.drawable.ic_add_comment), contentDescription = stringResource(Res.string.comment))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun AnnotCopyButton(tooltipPosition: TooltipAnchorPosition, onClick: () -> Unit) {
+    Tooltip(Res.string.copy, tooltipPosition) {
+        IconButton(onClick = onClick, shapes = IconButtonDefaults.shapes()) {
+            Icon(painterResource(Res.drawable.ic_content_copy), contentDescription = stringResource(Res.string.copy))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun AnnotCutButton(tooltipPosition: TooltipAnchorPosition, onClick: () -> Unit) {
+    Tooltip(Res.string.cut, tooltipPosition) {
+        IconButton(onClick = onClick, shapes = IconButtonDefaults.shapes()) {
+            Icon(painterResource(Res.drawable.ic_content_cut), contentDescription = stringResource(Res.string.cut))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun AnnotDeleteButton(tooltipPosition: TooltipAnchorPosition, onClick: () -> Unit) {
+    Tooltip(Res.string.delete, tooltipPosition) {
+        IconButton(
+            onClick = onClick,
+            shapes = IconButtonDefaults.shapes(),
+            colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.error),
+        ) {
+            Icon(painterResource(Res.drawable.ic_delete), contentDescription = stringResource(Res.string.delete))
+        }
+    }
+}
+
+/** Single-row action strip for a selected annotation inside [AnnotateOptionsBar]. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SelectedActionsRow(
+    includeComment: Boolean,
+    readonly: Boolean,
+    tooltipPosition: TooltipAnchorPosition = TooltipAnchorPosition.Above,
+    onComment: () -> Unit,
+    onCopy: () -> Unit,
+    onCut: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (includeComment) AnnotCommentButton(tooltipPosition, onComment)
+        AnnotCopyButton(tooltipPosition, onCopy)
+        if (!readonly) {
+            AnnotCutButton(tooltipPosition, onCut)
+            AnnotDeleteButton(tooltipPosition, onDelete)
+        }
+    }
+}
+
+/** Dashed selection outline drawn around [picked] while in annotation mode. */
 @Composable
 internal fun BoxScope.SelectedAnnotOutline(picked: Picked, placement: Placement) {
     if (picked.rects.size < 4) return
@@ -361,8 +462,8 @@ internal fun BoxScope.SelectedAnnotOutline(picked: Picked, placement: Placement)
     }
 }
 
-/** Over [picked] in reading mode: what it can become, comment, copy, cut, and delete */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+/** Floating quick-action bar shown over [picked] in reading mode. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BoxScope.MarkupPicker(
     picked: Picked,
@@ -384,33 +485,13 @@ internal fun BoxScope.MarkupPicker(
         }
         Column(Modifier.padding(start = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row {
-                Tooltip(Res.string.comment) {
-                    IconButton(onClick = onComment, shapes = IconButtonDefaults.shapes()) {
-                        Icon(painterResource(Res.drawable.ic_add_comment), contentDescription = stringResource(Res.string.comment))
-                    }
-                }
-                Tooltip(Res.string.copy) {
-                    IconButton(onClick = onCopy, shapes = IconButtonDefaults.shapes()) {
-                        Icon(painterResource(Res.drawable.ic_content_copy), contentDescription = stringResource(Res.string.copy))
-                    }
-                }
+                AnnotCommentButton(TooltipAnchorPosition.Above, onComment)
+                AnnotCopyButton(TooltipAnchorPosition.Above, onCopy)
             }
-            Row {
-                if (!picked.readonly) {
-                    Tooltip(Res.string.cut) {
-                        IconButton(onClick = onCut, shapes = IconButtonDefaults.shapes()) {
-                            Icon(painterResource(Res.drawable.ic_content_cut), contentDescription = stringResource(Res.string.cut))
-                        }
-                    }
-                    Tooltip(Res.string.delete) {
-                        IconButton(
-                            onClick = onDelete,
-                            shapes = IconButtonDefaults.shapes(),
-                            colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                        ) {
-                            Icon(painterResource(Res.drawable.ic_delete), contentDescription = stringResource(Res.string.delete))
-                        }
-                    }
+            if (!picked.readonly) {
+                Row {
+                    AnnotCutButton(TooltipAnchorPosition.Above, onCut)
+                    AnnotDeleteButton(TooltipAnchorPosition.Above, onDelete)
                 }
             }
         }

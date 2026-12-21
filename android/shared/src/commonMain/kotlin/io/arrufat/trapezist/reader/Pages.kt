@@ -40,19 +40,12 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 
-/**
- * The most a whole page is rendered at, from fitting the width. Past it a page's bitmap would take
- * hundreds of megabytes, so a sharp tile covers only what's on screen.
- */
+/** Maximum base-bitmap zoom before switching to viewport-cropped [Tile] rendering. */
 private const val BaseZoom = 2f
 
-/** A sharp part of a page: [rect] in the pixels of the page drawn [pageWidth] wide */
 private class Tile(val bitmap: ImageBitmap, val rect: IntRect, val pageWidth: Int, val revision: Long)
 
-/**
- * One page, blank until drawn. Its bitmap stops getting sharper at [BaseZoom]; past it a [Tile]
- * covers what's on screen, rendered again once scrolling rests.
- */
+/** Renders one page bitmap, adding a viewport-cropped sharp [Tile] when zoomed past [BaseZoom]. */
 @Composable
 internal fun Page(
     opened: Opened,
@@ -73,13 +66,11 @@ internal fun Page(
     rotation: Int = 0,
 ) {
     val points = remember(index) { opened.document.pageSizes[index] }
-    // As it shows, turned
     val shown = points.turned(rotation)
     val links by produceState<List<Link>>(emptyList(), index, showLinks) {
         value = if (showLinks) opened.document.links(index) else emptyList()
     }
     val baseWidth = (fitWidth * minOf(zoom, BaseZoom)).roundToInt()
-    // Drawn again when an edit changes it, the page as it was showing meanwhile
     val revision = opened.edits.revision(index)
     val base by produceState<ImageBitmap?>(null, index, baseWidth, dark, revision, rotation) {
         value = try {
@@ -190,7 +181,6 @@ internal fun Page(
     }
 }
 
-/** The desktop's green for links */
 private val LinkColor = Color(0.15f, 0.64f, 0.41f)
 
 private fun onScreen(placed: IntRect, viewport: IntSize): IntRect? {

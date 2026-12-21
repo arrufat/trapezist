@@ -43,6 +43,7 @@ import io.arrufat.trapezist.data.AnnotColors
 import io.arrufat.trapezist.reader.ColorChoices
 import io.arrufat.trapezist.reader.PointsPerMm
 import io.arrufat.trapezist.reader.Section
+import io.arrufat.trapezist.reader.SliderRow
 import io.arrufat.trapezist.reader.ToolId
 import io.arrufat.trapezist.reader.ToolProgress
 import io.arrufat.trapezist.reader.ToolRun
@@ -53,7 +54,6 @@ import kotlinx.io.IOException
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
-/** Watermark / Bates swatch palette: neutral gray first, then black + markup colors */
 private val MarkColors = listOf(0xFF808080.toInt()) + AnnotColors
 
 private val NumberStyles = listOf(
@@ -76,10 +76,9 @@ private val WatermarkPlacements = listOf(
     MarkPlacement.BottomRight to Res.string.mark_pos_bottom_right,
 )
 
-/** Bates numbers go in page margins (matching GTK `watermarks.zig` `margin_places = 2`) */
 private val BatesPlacements = WatermarkPlacements.drop(2)
 
-/** Formats a sample page label for live preview in Number Pages */
+/** Formats a three-page sample preview for [NumberPagesToolView]. */
 fun formatPageNumberSample(style: NumberStyle, prefix: String, start: Int): String {
     fun one(n: Int): String = when (style) {
         NumberStyle.Decimal -> "$prefix$n"
@@ -117,14 +116,14 @@ private fun toLetters(n: Int): String {
     return letter.toString().repeat(count.coerceAtMost(8))
 }
 
-/** Formats a live Bates number sample (e.g. `EX-000001`) */
+/** Formats a zero-padded Bates number sample (e.g. `EX-000001`). */
 fun formatBatesSample(prefix: String, start: Long, digits: Int): String {
     val safeStart = start.coerceAtLeast(0L)
     val padded = safeStart.toString().padStart(digits.coerceIn(1, 12), '0')
     return "$prefix$padded"
 }
 
-/** Number Pages tool matching GTK `numbering.zig` (in-place edit with one undo step) */
+/** In-place PDF page label numbering tool view. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun NumberPagesToolView(
@@ -292,7 +291,7 @@ internal fun NumberPagesToolView(
     )
 }
 
-/** Add Watermark tool matching GTK `watermarks.zig` */
+/** Add Watermark tool view. */
 @Composable
 internal fun AddWatermarkToolView(
     progress: ToolProgress?,
@@ -317,47 +316,23 @@ internal fun AddWatermarkToolView(
         modifier = Modifier.fillMaxWidth(),
     )
 
-    PlacementPicker(
+    MarkStyleControls(
         placements = WatermarkPlacements,
-        selected = placement,
-        onSelect = { placement = it },
+        placement = placement,
+        onPlacement = { placement = it },
+        fontSize = fontSize,
+        fontSizeRange = 8f..200f,
+        onFontSize = { fontSize = it },
+        opacity = opacity,
+        opacityRange = 5f..100f,
+        onOpacity = { opacity = it },
+        color = color,
+        onColor = { color = it },
+        marginMm = marginMm,
+        showMargin = placement != MarkPlacement.Diagonal && placement != MarkPlacement.Center,
+        onMarginMm = { marginMm = it },
         enabled = !running,
     )
-
-    SliderRow(
-        label = stringResource(Res.string.mark_font_size),
-        valueText = stringResource(Res.string.points, fontSize.roundToInt()),
-        value = fontSize,
-        valueRange = 8f..200f,
-        onValueChange = { fontSize = it.roundToInt().toFloat() },
-        enabled = !running,
-    )
-
-    SliderRow(
-        label = stringResource(Res.string.mark_opacity),
-        valueText = stringResource(Res.string.tool_percent, opacity.roundToInt()),
-        value = opacity,
-        valueRange = 5f..100f,
-        onValueChange = { opacity = it.roundToInt().toFloat() },
-        enabled = !running,
-    )
-
-    Section(Res.string.mark_color) {
-        Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-            ColorChoices(MarkColors, color) { if (!running) color = it }
-        }
-    }
-
-    if (placement != MarkPlacement.Diagonal && placement != MarkPlacement.Center) {
-        SliderRow(
-            label = stringResource(Res.string.margin),
-            valueText = stringResource(Res.string.size_mm_one, marginMm.roundToInt()),
-            value = marginMm,
-            valueRange = 0f..50f,
-            onValueChange = { marginMm = it.roundToInt().toFloat() },
-            enabled = !running,
-        )
-    }
 
     ToolStatusBar(progress)
 
@@ -387,7 +362,7 @@ internal fun AddWatermarkToolView(
     )
 }
 
-/** Add Bates Numbers tool matching GTK `watermarks.zig` with live sample preview */
+/** Add Bates Numbers tool view with live sample preview. */
 @Composable
 internal fun AddBatesNumbersToolView(
     progress: ToolProgress?,
@@ -448,43 +423,21 @@ internal fun AddBatesNumbersToolView(
         enabled = !running,
     )
 
-    PlacementPicker(
+    MarkStyleControls(
         placements = BatesPlacements,
-        selected = placement,
-        onSelect = { placement = it },
-        enabled = !running,
-    )
-
-    SliderRow(
-        label = stringResource(Res.string.mark_font_size),
-        valueText = stringResource(Res.string.points, fontSize.roundToInt()),
-        value = fontSize,
-        valueRange = 6f..48f,
-        onValueChange = { fontSize = it.roundToInt().toFloat() },
-        enabled = !running,
-    )
-
-    SliderRow(
-        label = stringResource(Res.string.mark_opacity),
-        valueText = stringResource(Res.string.tool_percent, opacity.roundToInt()),
-        value = opacity,
-        valueRange = 10f..100f,
-        onValueChange = { opacity = it.roundToInt().toFloat() },
-        enabled = !running,
-    )
-
-    Section(Res.string.mark_color) {
-        Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-            ColorChoices(MarkColors, color) { if (!running) color = it }
-        }
-    }
-
-    SliderRow(
-        label = stringResource(Res.string.margin),
-        valueText = stringResource(Res.string.size_mm_one, marginMm.roundToInt()),
-        value = marginMm,
-        valueRange = 0f..50f,
-        onValueChange = { marginMm = it.roundToInt().toFloat() },
+        placement = placement,
+        onPlacement = { placement = it },
+        fontSize = fontSize,
+        fontSizeRange = 6f..48f,
+        onFontSize = { fontSize = it },
+        opacity = opacity,
+        opacityRange = 10f..100f,
+        onOpacity = { opacity = it },
+        color = color,
+        onColor = { color = it },
+        marginMm = marginMm,
+        showMargin = true,
+        onMarginMm = { marginMm = it },
         enabled = !running,
     )
 
@@ -520,10 +473,21 @@ internal fun AddBatesNumbersToolView(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PlacementPicker(
+private fun MarkStyleControls(
     placements: List<Pair<MarkPlacement, StringResource>>,
-    selected: MarkPlacement,
-    onSelect: (MarkPlacement) -> Unit,
+    placement: MarkPlacement,
+    onPlacement: (MarkPlacement) -> Unit,
+    fontSize: Float,
+    fontSizeRange: ClosedFloatingPointRange<Float>,
+    onFontSize: (Float) -> Unit,
+    opacity: Float,
+    opacityRange: ClosedFloatingPointRange<Float>,
+    onOpacity: (Float) -> Unit,
+    color: Int,
+    onColor: (Int) -> Unit,
+    marginMm: Float,
+    showMargin: Boolean,
+    onMarginMm: (Float) -> Unit,
     enabled: Boolean,
 ) {
     Section(Res.string.mark_position) {
@@ -533,12 +497,47 @@ private fun PlacementPicker(
         ) {
             placements.forEach { (place, labelRes) ->
                 FilterChip(
-                    selected = selected == place,
-                    onClick = { if (enabled) onSelect(place) },
+                    selected = placement == place,
+                    onClick = { if (enabled) onPlacement(place) },
                     enabled = enabled,
                     label = { Text(stringResource(labelRes)) },
                 )
             }
         }
+    }
+
+    SliderRow(
+        label = stringResource(Res.string.mark_font_size),
+        valueText = stringResource(Res.string.points, fontSize.roundToInt()),
+        value = fontSize,
+        valueRange = fontSizeRange,
+        onValueChange = { onFontSize(it.roundToInt().toFloat()) },
+        enabled = enabled,
+    )
+
+    SliderRow(
+        label = stringResource(Res.string.mark_opacity),
+        valueText = stringResource(Res.string.tool_percent, opacity.roundToInt()),
+        value = opacity,
+        valueRange = opacityRange,
+        onValueChange = { onOpacity(it.roundToInt().toFloat()) },
+        enabled = enabled,
+    )
+
+    Section(Res.string.mark_color) {
+        Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+            ColorChoices(MarkColors, color) { if (enabled) onColor(it) }
+        }
+    }
+
+    if (showMargin) {
+        SliderRow(
+            label = stringResource(Res.string.margin),
+            valueText = stringResource(Res.string.size_mm_one, marginMm.roundToInt()),
+            value = marginMm,
+            valueRange = 0f..50f,
+            onValueChange = { onMarginMm(it.roundToInt().toFloat()) },
+            enabled = enabled,
+        )
     }
 }

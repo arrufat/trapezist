@@ -37,43 +37,39 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.io.IOException
 
-/** Material's comfortable reading width, and its expanded-layout breakpoint */
+/** Maximum comfortable single-page reading width and expanded-layout breakpoint. */
 internal val ReadingWidth = 840.dp
 
 private const val MaxSearchFromSelection = 100
 private const val DoubleTapZoom = 2.5f
-
-/** How long a text selection stays put before its table is looked for, in milliseconds */
 private const val SelectionSettles = 150L
 private val Whitespace = Regex("\\s+")
 private val PageGap = 12.dp
-
-/** How fast a fling must be to turn a page, rather than settle on the one mostly in view */
 private val FlingToTurn = 400.dp
 
 /**
- * The pages, scrolled, zoomed and drawn on, with what floats over them: the fast scroller (hidden
- * while annotating so it never collides with the right annotation toolbar), the selection and
- * active overlays. [over] draws above all of it, as the bars.
+ * Scrollable or paged document viewport with pinch/wheel zoom, annotation drawing, fast scroller,
+ * page overlays, and top-level chrome passed via [over].
  */
 @Composable
 internal fun PageView(
-    state: ReaderState,
+    session: ReaderSession,
     top: Dp,
     bottom: Dp,
-    /** Paged, what the system bars take, for the pages to show whole between them */
     barsTop: Dp,
     barsBottom: Dp,
     modifier: Modifier = Modifier,
     over: @Composable BoxScope.() -> Unit,
 ) {
-    val rows = state.rows
-    val list = state.list
-    val zoom = state.zoom
-    val document = state.document
+    val nav = session.nav
+    val annotations = session.annotations
+    val rows = nav.rows
+    val list = nav.list
+    val zoom = nav.zoom
+    val document = session.document
     val density = LocalDensity.current
     val focusManager = LocalFocusManager.current
-    val scope = state.scope
+    val scope = session.scope
     val zoomSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
     val paged = zoom.paged
     val canPan by remember { derivedStateOf { zoom.canPan } }
@@ -88,13 +84,13 @@ internal fun PageView(
                 zoom.settle()
             }
             .drawing(
-                Triple(document, rows, state.tool),
-                enabled = state.annotating && state.placing == null,
-                draws = { type -> state.draws(type == PointerType.Stylus) },
-                onDrag = state::drawTo,
-                onEnd = state::endDrawing,
-                onCancel = state::cancelDrawing,
-                onErase = { state.erasing.trySend(it) },
+                Triple(document, rows, annotations.tool),
+                enabled = annotations.annotating && annotations.placing == null,
+                draws = { type -> annotations.draws(type == PointerType.Stylus) },
+                onDrag = annotations::drawTo,
+                onEnd = annotations::endDrawing,
+                onCancel = annotations::cancelDrawing,
+                onErase = { annotations.erasing.trySend(it) },
             )
             .scrollable(rememberScrollableState(zoom::panBy), Orientation.Horizontal, enabled = canPan && !paged)
             .scrollable(panDown, Orientation.Vertical, enabled = canPanDown)
@@ -103,12 +99,12 @@ internal fun PageView(
                 detectTapGestures(
                     onTap = { at ->
                         focusManager.clearFocus()
-                        state.tap(at)
+                        session.tap(at)
                     },
-                    onLongPress = state::selectWord,
+                    onLongPress = annotations::selectWord,
                     onDoubleTap = { at ->
-                        if (state.annotating && state.polygonDraft != null) {
-                            state.finishPolygon()
+                        if (annotations.annotating && annotations.polygonDraft != null) {
+                            annotations.finishPolygon()
                             return@detectTapGestures
                         }
                         scope.launch {
@@ -128,7 +124,7 @@ internal fun PageView(
                 minOf(constraints.maxWidth - PageGap.roundToPx() * 2, (area.toPx() / rows.tallest).roundToInt())
             } else {
                 val width = minOf(maxWidth - PageGap * 2, if (rows.isDual) ReadingWidth * 2 else ReadingWidth).roundToPx()
-                if (state.fitsPage) minOf(width, ((maxHeight - top - bottom).toPx() / rows.tallest).roundToInt()) else width
+                if (nav.fitsPage) minOf(width, ((maxHeight - top - bottom).toPx() / rows.tallest).roundToInt()) else width
             }
         }
         zoom.fitWidth = fitWidth
@@ -145,18 +141,18 @@ internal fun PageView(
                 content = {
                     for (index in pages) {
                         Page(
-                            state.opened,
+                            session.opened,
                             index,
                             rows.widthIn(index, fitWidth),
                             zoom.settled,
-                            state.dark,
+                            session.dark,
                             viewport,
-                            matches = state.search.byPage[index],
-                            current = state.search.currentMatch?.takeIf { it.page == index },
-                            selected = state.selection?.takeIf { it.page == index }?.rects,
-                            sketches = sketchesForPage(state.sketch, state.added, index),
-                            draft = state.draft?.takeIf { it.page == index },
-                            showLinks = state.showLinks,
+                            matches = session.search.byPage[index],
+                            current = session.search.currentMatch?.takeIf { it.page == index },
+                            selected = annotations.selection?.takeIf { it.page == index }?.rects,
+                            sketches = sketchesForPage(annotations.sketch, annotations.added, index),
+                            draft = annotations.draft?.takeIf { it.page == index },
+                            showLinks = session.showLinks,
                             rotation = rows.rotation,
                         )
                     }
@@ -165,9 +161,9 @@ internal fun PageView(
             ) { measurables, constraints ->
                 val placeables = measurables.mapIndexed { i, it -> it.measure(Constraints.fixedWidth(rows.width(pages.first + i, zoom))) }
                 val height = if (paged) constraints.maxHeight else placeables.maxOf { it.height }
-                val top = rows.top(row, zoom)
+                val rowTop = rows.top(row, zoom)
                 layout(constraints.maxWidth, height) {
-                    placeables.forEachIndexed { i, it -> it.place(rows.left(pages.first + i, zoom), top) }
+                    placeables.forEachIndexed { i, it -> it.place(rows.left(pages.first + i, zoom), rowTop) }
                 }
             }
         }
@@ -178,7 +174,7 @@ internal fun PageView(
             LazyRow(
                 state = list,
                 flingBehavior = fling,
-                reverseLayout = state.rightToLeft,
+                reverseLayout = nav.rightToLeft,
                 horizontalArrangement = Arrangement.spacedBy(PageGap),
             ) {
                 items(rows.rowCount, key = { rows.first(it) }) { index ->
@@ -198,8 +194,8 @@ internal fun PageView(
             }
         }
 
-        // Hide FastScroller whenever annotating so it never collides with the right VerticalFloatingToolbar
-        if (!paged && document.pageCount > 3 && !state.annotating) {
+        // Hidden while annotating to avoid colliding with the right annotation toolbar.
+        if (!paged && document.pageCount > 3 && !annotations.annotating) {
             val map = remember(fitWidth, zoom.settled, rows) {
                 ScrollMap(rows, (fitWidth * zoom.settled).roundToInt(), with(density) { PageGap.roundToPx() })
             }
@@ -208,32 +204,34 @@ internal fun PageView(
                 map,
                 top = top,
                 bottom = bottom,
-                describe = { row -> describe(rows.first(row), state.labels, state.outline) },
+                describe = { rowIndex -> describe(rows.first(rowIndex), session.labels, session.outline) },
             )
         }
 
-        PageOverlays(state, clearTop = top)
+        PageOverlays(session, clearTop = top)
         over()
     }
 }
 
-/** What floats over a page: selection, polygon draft, area selection, image hit, picked annot, signature, form field */
 @Composable
-private fun BoxScope.PageOverlays(state: ReaderState, clearTop: Dp) {
-    val rows = state.rows
-    val list = state.list
-    val zoom = state.zoom
-    val document = state.document
-    val platform = state.platform
-    val scope = state.scope
+private fun BoxScope.PageOverlays(session: ReaderSession, clearTop: Dp) {
+    val nav = session.nav
+    val annotations = session.annotations
+    val editor = session.editor
+    val rows = nav.rows
+    val list = nav.list
+    val zoom = nav.zoom
+    val document = session.document
+    val platform = session.platform
+    val scope = session.scope
 
-    state.polygonDraft?.let { poly ->
+    annotations.polygonDraft?.let { poly ->
         PlacedOverlay(poly.page, rows, list, zoom) { placement ->
-            PolygonOverlay(poly, placement, state.dark)
+            PolygonOverlay(poly, placement, session.dark)
         }
     }
 
-    state.areaSelection?.let { area ->
+    annotations.areaSelection?.let { area ->
         val cx = (area.box[0] + area.box[2]) / 2f
         val cy = (area.box[1] + area.box[3]) / 2f
         PlacedOverlay(area.page, rows, list, zoom) { placement ->
@@ -242,49 +240,48 @@ private fun BoxScope.PageOverlays(state: ReaderState, clearTop: Dp) {
                 placement = placement,
                 clearTop = clearTop,
                 isPdf = document.isPdf,
-                onCopyText = { state.copyAreaText(area) },
-                onCopyImage = if (platform.copiesImages) ({ state.copyAreaImage(area) }) else null,
-                onSaveImage = { state.saveAreaImage(area) },
-                onRedact = { state.redactArea(area) },
+                onCopyText = { annotations.copyAreaText(area) },
+                onCopyImage = if (platform.copiesImages) ({ annotations.copyAreaImage(area) }) else null,
+                onSaveImage = { annotations.saveAreaImage(area) },
+                onRedact = { annotations.redactArea(area) },
                 onCopyTable = if (area.hasTable) {
                     {
-                        state.copyTableAt(area.page, cx, cy)
-                        state.areaSelection = null
+                        editor.copyTableAt(area.page, cx, cy)
+                        annotations.areaSelection = null
                     }
                 } else {
                     null
                 },
                 onSaveTableCsv = if (area.hasTable) {
                     {
-                        state.saveTableCsvAt(area.page, cx, cy)
-                        state.areaSelection = null
+                        editor.saveTableCsvAt(area.page, cx, cy)
+                        annotations.areaSelection = null
                     }
                 } else {
                     null
                 },
-                onDismiss = { state.areaSelection = null },
+                onDismiss = { annotations.areaSelection = null },
             )
         }
     }
 
-    state.imageHit?.let { hit ->
+    annotations.imageHit?.let { hit ->
         PlacedOverlay(hit.page, rows, list, zoom) { placement ->
             ImageActionOverlay(
                 hit = hit,
                 placement = placement,
                 clearTop = clearTop,
-                onCopyImage = if (platform.copiesImages) ({ state.copyEmbeddedImage(hit) }) else null,
-                onSaveImage = { state.saveEmbeddedImage(hit) },
-                onDismiss = { state.imageHit = null },
+                onCopyImage = if (platform.copiesImages) ({ annotations.copyEmbeddedImage(hit) }) else null,
+                onSaveImage = { annotations.saveEmbeddedImage(hit) },
+                onDismiss = { annotations.imageHit = null },
             )
         }
     }
 
-    state.selection?.let { selected ->
+    annotations.selection?.let { selected ->
         val midX = (selected.ax + selected.bx) / 2f
         val midY = (selected.ay + selected.by) / 2f
-        // Looked for once the selection settles, not on every move of a handle or the marker
-        val dragging = state.dragging
+        val dragging = annotations.dragging
         val hasTable by produceState(false, document, selected.page, midX, midY, dragging) {
             if (dragging) return@produceState
             delay(SelectionSettles)
@@ -298,12 +295,11 @@ private fun BoxScope.PageOverlays(state: ReaderState, clearTop: Dp) {
                 false
             }
         }
-        // What's done with the text ends the selection
         val withText: (suspend (String) -> Unit) -> () -> Unit = { use ->
             {
                 scope.launch {
                     document.text(selected)?.let { use(it) }
-                    state.selection = null
+                    annotations.selection = null
                 }
             }
         }
@@ -312,123 +308,122 @@ private fun BoxScope.PageOverlays(state: ReaderState, clearTop: Dp) {
                 selected,
                 placement,
                 clearTop = clearTop,
-                dragging = state.dragging,
-                onDrag = { end, to -> state.drags.trySend(end to to) },
-                onDragging = { state.dragging = it },
+                dragging = annotations.dragging,
+                onDrag = { end, to -> annotations.drags.trySend(end to to) },
+                onDragging = { annotations.dragging = it },
                 onHighlight = if (document.isPdf) {
                     {
-                        state.mark(selected, true)
-                        state.selection = null
+                        annotations.mark(selected, true)
+                        annotations.selection = null
                     }
                 } else {
                     null
                 },
                 onRedact = if (document.isPdf) {
                     {
-                        state.redactSelection(selected)
-                        state.selection = null
+                        annotations.redactSelection(selected)
+                        annotations.selection = null
                     }
                 } else {
                     null
                 },
                 onAddLink = if (document.isPdf) {
                     {
-                        state.linkingSelection = selected
-                        state.selection = null
+                        session.modal = ReaderModal.AddLink(selected)
+                        annotations.selection = null
                     }
                 } else {
                     null
                 },
                 onCopyTable = if (hasTable) {
                     {
-                        state.copyTableAt(selected.page, midX, midY)
-                        state.selection = null
+                        editor.copyTableAt(selected.page, midX, midY)
+                        annotations.selection = null
                     }
                 } else {
                     null
                 },
                 onSaveTableCsv = if (hasTable) {
                     {
-                        state.saveTableCsvAt(selected.page, midX, midY)
-                        state.selection = null
+                        editor.saveTableCsvAt(selected.page, midX, midY)
+                        annotations.selection = null
                     }
                 } else {
                     null
                 },
                 onCopy = withText { platform.copyText(document.name, it) },
                 onShare = withText { platform.shareText(it) },
-                onSelectPage = { scope.launch { state.selection = document.selectPage(selected.page).takeUnless { it.isEmpty } ?: selected } },
+                onSelectPage = { scope.launch { annotations.selection = document.selectPage(selected.page).takeUnless { it.isEmpty } ?: selected } },
                 onSearch = withText {
-                    state.search.query = it.replace(Whitespace, " ").trim().take(MaxSearchFromSelection)
-                    state.search.active = true
+                    session.search.query = it.replace(Whitespace, " ").trim().take(MaxSearchFromSelection)
+                    session.search.active = true
                 },
             )
         }
     }
 
-    state.picked?.let { chosen ->
+    annotations.picked?.let { chosen ->
         PlacedOverlay(chosen.page, rows, list, zoom) { placement ->
-            if (state.annotating) {
-                // While annotating, options live in AnnotateOptionsBar; draw a clean selection outline
-                if (state.placing == null) SelectedAnnotOutline(chosen, placement)
+            if (annotations.annotating) {
+                if (annotations.placing == null) SelectedAnnotOutline(chosen, placement)
             } else {
                 MarkupPicker(
                     chosen,
                     placement,
                     clearTop = clearTop,
-                    onKind = { state.restyle(it, chosen.color, chosen.width) },
-                    onWidth = { state.restyle(null, chosen.color, it) },
-                    onColor = { state.restyle(chosen.kind, it, chosen.width) },
+                    onKind = { annotations.restyle(it, chosen.color, chosen.width) },
+                    onWidth = { annotations.restyle(null, chosen.color, it) },
+                    onColor = { annotations.restyle(chosen.kind, it, chosen.width) },
                     onComment = {
-                        state.picked = null
-                        state.noting = Noting(chosen.page, chosen.id, chosen.comment, isNote = false)
+                        annotations.picked = null
+                        session.modal = ReaderModal.Note(Noting(chosen.page, chosen.id, chosen.comment, isNote = false))
                     },
                     onCopy = {
-                        state.copyAnnot(chosen.page, chosen.id)
-                        state.picked = null
+                        annotations.copyAnnot(chosen.page, chosen.id)
+                        annotations.picked = null
                     },
                     onCut = {
-                        state.cutAnnot(chosen.page, chosen.id)
-                        state.picked = null
+                        annotations.cutAnnot(chosen.page, chosen.id)
+                        annotations.picked = null
                     },
                     onDelete = {
-                        state.picked = null
-                        state.delete(chosen.page, chosen.id)
+                        annotations.picked = null
+                        editor.deleteAnnot(chosen.page, chosen.id)
                     },
                 )
             }
         }
     }
 
-    state.selectedField?.let { field ->
-        if (state.annotating) {
+    annotations.selectedField?.let { field ->
+        if (annotations.annotating) {
             PlacedOverlay(field.page, rows, list, zoom) { placement ->
                 SelectedAnnotOutline(field.annot.picked(field.page), placement)
             }
         }
     }
 
-    state.placing?.let { put ->
+    annotations.placing?.let { put ->
         PlacedOverlay(put.page, rows, list, zoom) { placement ->
             SignaturePlacer(
                 put,
                 placement,
-                state.dark,
+                session.dark,
                 clearTop = clearTop,
-                signatureInk = state.settings.signatureInk,
+                signatureInk = session.settings.signatureInk,
                 onDone = {
-                    state.endPlacing(true)
-                    state.picked = null
+                    annotations.endPlacing(true)
+                    annotations.picked = null
                 },
                 onCancel = {
-                    state.endPlacing(false)
-                    state.picked = null
+                    annotations.endPlacing(false)
+                    annotations.picked = null
                 },
                 onDelete = if (put.id != 0) {
                     {
-                        state.placing = null
-                        state.picked = null
-                        state.delete(put.page, put.id)
+                        annotations.placing = null
+                        annotations.picked = null
+                        editor.deleteAnnot(put.page, put.id)
                     }
                 } else {
                     null
@@ -437,14 +432,14 @@ private fun BoxScope.PageOverlays(state: ReaderState, clearTop: Dp) {
         }
     }
 
-    state.filling?.let { field ->
+    annotations.filling?.let { field ->
         PlacedOverlay(field.page, rows, list, zoom) { placement ->
-            FieldEditor(field, placement, state.dark) { text ->
-                // Once, though both the keyboard's Done and losing focus end it
-                if (state.filling === field) {
-                    state.filling = null
+            FieldEditor(field, placement, session.dark) { text ->
+                // Guard against both IME Done and focus loss firing for the same session.
+                if (annotations.filling === field) {
+                    annotations.filling = null
                     if (text != field.annot.contents.orEmpty()) {
-                        state.editPage(field.page) { document.fill(field.page, field.annot.id, text) }
+                        editor.editPage(field.page) { document.fill(field.page, field.annot.id, text) }
                     }
                 }
             }

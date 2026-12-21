@@ -32,7 +32,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import io.arrufat.trapezist.Tooltip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -48,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.LocalPlatform
 import io.arrufat.trapezist.Opened
+import io.arrufat.trapezist.Tooltip
 import io.arrufat.trapezist.core.AttachmentInfo
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.FontInfo
@@ -55,13 +55,13 @@ import io.arrufat.trapezist.rememberPickFile
 import io.arrufat.trapezist.resources.*
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.time.Instant
 import kotlinx.coroutines.launch
 import kotlinx.io.IOException
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-/** As the desktop's properties: what the document says of itself, then its pages and file */
 private val TextFields = listOf(
     Res.string.title to "info:Title",
     Res.string.subject to "info:Subject",
@@ -82,9 +82,10 @@ private enum class PropertiesTab(val label: StringResource) {
     Attachments(Res.string.prop_tab_attachments),
 }
 
-/**
- * Standard paper size names matching GTK `Document.paperName` plus Executive, within 2 pt tolerance.
- */
+private val MinIsoDateEpoch = Instant.parse("0000-01-01T00:00:00Z").epochSeconds
+private val MaxIsoDateEpoch = Instant.parse("9999-12-31T23:59:59Z").epochSeconds
+
+/** Returns standard paper size name for `widthPt x heightPt` within 2.5 pt tolerance, or `null`. */
 internal fun paperSizeName(widthPt: Float, heightPt: Float): String? {
     val sizes = listOf(
         Triple("A3", 842f, 1191f),
@@ -101,58 +102,31 @@ internal fun paperSizeName(widthPt: Float, heightPt: Float): String? {
     return sizes.firstOrNull { (_, s, l) -> abs(short - s) <= 2.5f && abs(long - l) <= 2.5f }?.first
 }
 
-/** Converts UTC Unix epoch seconds to ISO `YYYY-MM-DD` (Howard Hinnant civil-from-days). */
+/** Formats UTC Unix [epochSeconds] as ISO `YYYY-MM-DD`, or `""` for years outside `0000..9999`. */
 internal fun epochSecondsToIsoDate(epochSeconds: Long): String {
-    val z = epochSeconds.floorDiv(86400L) + 719468L
-    val era = (if (z >= 0) z else z - 146096L) / 146097L
-    val doe = z - era * 146097L
-    val yoe = (doe - doe / 1460L + doe / 36524L - doe / 146096L) / 365L
-    val y = yoe + era * 400L
-    val doy = doe - (365L * yoe + yoe / 4L - yoe / 100L)
-    val mp = (5L * doy + 2L) / 153L
-    val d = doy - (153L * mp + 2L) / 5L + 1L
-    val m = mp + (if (mp < 10L) 3L else -9L)
-    val year = y + (if (m <= 2L) 1L else 0L)
-    return "${year.toString().padStart(4, '0')}-${m.toString().padStart(2, '0')}-${d.toString().padStart(2, '0')}"
+    if (epochSeconds !in MinIsoDateEpoch..MaxIsoDateEpoch) return ""
+    return Instant.fromEpochSeconds(epochSeconds).toString().substring(0, 10)
 }
 
-/** Parses `YYYY-MM-DD` to UTC midnight Unix epoch seconds; returns null if malformed or out-of-range. */
+/** Parses `YYYY-MM-DD` (years `1970..9999`) to UTC midnight Unix epoch seconds, or `null` if invalid. */
 internal fun parseIsoDateToEpochSeconds(input: String): Long? {
     val trimmed = input.trim()
-    val parts = trimmed.split('-')
-    if (parts.size != 3) return null
-    val year = parts[0].toIntOrNull() ?: return null
-    val month = parts[1].toIntOrNull() ?: return null
-    val day = parts[2].toIntOrNull() ?: return null
-    if (year !in 1970..9999 || month !in 1..12 || day !in 1..31) return null
-    val leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
-    val maxDay = when (month) {
-        2 -> if (leap) 29 else 28
-        4, 6, 9, 11 -> 30
-        else -> 31
-    }
-    if (day > maxDay) return null
-    val y = year.toLong() - if (month <= 2) 1L else 0L
-    val era = (if (y >= 0) y else y - 399L) / 400L
-    val yoe = y - era * 400L
-    val doy = (153L * (month + if (month > 2) -3 else 9) + 2L) / 5L + day - 1L
-    val doe = yoe * 365L + yoe / 4L - yoe / 100L + doy
-    val days = era * 146097L + doe - 719468L
-    return days * 86400L
+    if (trimmed.length != 10 || trimmed[0] !in '0'..'9') return null
+    val instant = Instant.parseOrNull("${trimmed}T00:00:00Z") ?: return null
+    return instant.epochSeconds.takeIf { it >= 0L }
 }
 
 /**
- * 3-tab document Properties sheet: Details (metadata + paper size + editable text & dates),
- * Fonts, and Attachments (document-level & page-level).
+ * Three-tab document Properties sheet: Details (metadata and page size), Fonts, and Attachments.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun PropertiesSheet(
-    state: ReaderState,
+    editor: DocumentEditor,
     onSave: (suspend (textChanged: Map<String, String>, dateChanged: Map<String, Long?>) -> Unit)?,
     onDismiss: () -> Unit,
 ) {
-    val opened = state.opened
+    val opened = editor.opened
     val document = opened.document
     var tab by remember { mutableStateOf(PropertiesTab.Details) }
     val tabs = remember(document.isPdf) {
@@ -184,7 +158,7 @@ internal fun PropertiesSheet(
             when (tab) {
                 PropertiesTab.Details -> DetailsTab(opened, onSave)
                 PropertiesTab.Fonts -> FontsTab(document)
-                PropertiesTab.Attachments -> AttachmentsTab(state)
+                PropertiesTab.Attachments -> AttachmentsTab(editor)
             }
         }
     }
@@ -415,9 +389,9 @@ private fun FontsTab(document: Document) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun AttachmentsTab(state: ReaderState) {
-    val document = state.document
-    val attachments by produceState<List<AttachmentInfo>?>(null, document, state.opened.edits.changes) {
+private fun AttachmentsTab(editor: DocumentEditor) {
+    val document = editor.document
+    val attachments by produceState<List<AttachmentInfo>?>(null, document, editor.opened.edits.changes) {
         value = try {
             document.attachments()
         } catch (_: IOException) {
@@ -425,7 +399,7 @@ private fun AttachmentsTab(state: ReaderState) {
         }
     }
     val pickFile = rememberPickFile(listOf("*/*")) { picked ->
-        if (picked != null) state.addAttachment(picked.name, picked.bytes)
+        if (picked != null) editor.addAttachment(picked.name, picked.bytes)
     }
 
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -492,13 +466,12 @@ private fun AttachmentsTab(state: ReaderState) {
                 val detail = buildString {
                     append(origin)
                     if (attachment.size > 0) append(" · ${byteSize(attachment.size)}")
-                    if (attachment.description.isNotBlank()) append(" · ${attachment.description}")
                 }
                 Text(detail, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             Tooltip(Res.string.save_attachment) {
                 IconButton(
-                    onClick = { state.saveAttachment(attachment) },
+                    onClick = { editor.saveAttachment(attachment) },
                     shapes = IconButtonDefaults.shapes(),
                 ) {
                     Icon(painterResource(Res.drawable.ic_download), contentDescription = stringResource(Res.string.save_attachment))
@@ -506,7 +479,7 @@ private fun AttachmentsTab(state: ReaderState) {
             }
             Tooltip(Res.string.remove_attachment) {
                 IconButton(
-                    onClick = { state.removeAttachment(attachment) },
+                    onClick = { editor.removeAttachment(attachment) },
                     shapes = IconButtonDefaults.shapes(),
                 ) {
                     Icon(
@@ -519,6 +492,52 @@ private fun AttachmentsTab(state: ReaderState) {
         }
     }
     Spacer(Modifier.height(4.dp))
+}
+
+/** Page-level file attachment annotation selected on [page]. */
+internal class PageAttachmentViewing(val page: Int, val annotId: Int, val info: AttachmentInfo)
+
+/** Bottom sheet to export or delete a page-level file attachment annotation. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun PageAttachmentSheet(
+    viewing: PageAttachmentViewing,
+    onSave: () -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val info = viewing.info
+    ReaderSheet(stringResource(Res.string.attachment), onDismiss) { close ->
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(painterResource(Res.drawable.ic_attach_file), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(info.name.ifBlank { stringResource(Res.string.attachment) }, style = MaterialTheme.typography.titleMedium)
+                if (info.size > 0L) {
+                    Text(byteSize(info.size), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            TextButton(
+                onClick = { close(onDelete) },
+                shapes = ButtonDefaults.shapes(),
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) { Text(stringResource(Res.string.delete)) }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { close(onDismiss) }, shapes = ButtonDefaults.shapes()) {
+                Text(stringResource(Res.string.close))
+            }
+            Button(onClick = { close(onSave) }, shapes = ButtonDefaults.shapes()) {
+                Icon(painterResource(Res.drawable.ic_download), contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(6.dp))
+                Text(stringResource(Res.string.save_attachment))
+            }
+        }
+    }
 }
 
 @Composable
@@ -541,7 +560,7 @@ private suspend fun readProperties(document: Document, formatDate: (Long) -> Str
     document.metadata("encryption")?.takeIf { it.isNotBlank() && it != "None" }?.let { add(Res.string.encryption to it) }
 }
 
-/** In kB or MB, as file managers show sizes */
+/** Formats [bytes] in SI B, kB, or MB units. */
 internal fun byteSize(bytes: Long): String = when {
     bytes < 1000 -> "$bytes B"
     bytes < 1_000_000 -> "${(bytes / 100) / 10.0} kB"

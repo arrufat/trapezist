@@ -1,6 +1,5 @@
 package io.arrufat.trapezist.reader
 
-import io.arrufat.trapezist.resources.*
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,16 +32,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconToggleButton
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import io.arrufat.trapezist.TooltipPosition
+import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.VerticalFloatingToolbar
-import io.arrufat.trapezist.Tooltip
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,17 +49,14 @@ import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.arrufat.trapezist.Tooltip
 import io.arrufat.trapezist.core.Annot
 import io.arrufat.trapezist.core.Document
-import io.arrufat.trapezist.core.FieldKind
-import io.arrufat.trapezist.core.Markup
 import io.arrufat.trapezist.core.Selection
-import io.arrufat.trapezist.core.Shape
-import io.arrufat.trapezist.core.TextFont
 import io.arrufat.trapezist.data.AnnotColors
-import io.arrufat.trapezist.data.MarkupColors
 import io.arrufat.trapezist.data.PenColors
 import io.arrufat.trapezist.data.Settings
+import io.arrufat.trapezist.resources.*
 import io.arrufat.trapezist.statusBarsAlways
 import kotlin.math.roundToInt
 import org.jetbrains.compose.resources.DrawableResource
@@ -71,25 +64,19 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-/** What dragging on the pages does with a tool */
+/** Pointer drag gesture semantics for an annotation [Tool]. */
 enum class Drag {
-    /** Marks the text dragged over */
+    /** Selects text dragged over for markup. */
     Text,
 
-    /** Draws a stroke, joined with the next ones into one drawing */
+    /** Draws freehand ink strokes merged into one annotation after a pause. */
     Stroke,
 
-    /** Drags out a box, from corner to corner */
+    /** Drags out a rectangular box from corner to corner. */
     Box,
 }
 
-/**
- * Active annotation tool, matching GTK's `Annotator/Bar.zig` tool set:
- * - Group 1 (Selection): [Select], [SelectArea]
- * - Group 2 (Commenting): [Marker], [Note], [Caret]
- * - Group 3 (Adding): [Text], [Pen], [Shape], *(Image, Signature actions)*, [FormField]
- * - Group 4 (Page Modification): [EditText], [Redact]
- */
+/** Active annotation tool. */
 enum class Tool(val drags: Drag? = null, val opens: Int? = null) {
     Select,
     SelectArea(drags = Drag.Box),
@@ -104,7 +91,7 @@ enum class Tool(val drags: Drag? = null, val opens: Int? = null) {
     Redact(drags = Drag.Box),
 }
 
-/** An item displayed inside the right-anchored annotation toolbar, in exact GTK group order */
+/** Item displayed in [AnnotateMainToolbar] in group order. */
 enum class AnnotToolbarItem {
     Select,
     SelectArea,
@@ -137,10 +124,7 @@ enum class AnnotToolbarItem {
         }
 }
 
-/**
- * The 4 logical annotation tool groups matching GTK `src/gtk/Annotator/Bar.zig` (`tool_groups = { 2, 3, 5, 2 }`),
- * with optional Handwritten Signature inside Group 3 when the platform supports it.
- */
+/** Four logical tool groups for [AnnotateMainToolbar]. */
 object AnnotationToolGroups {
     val selection: List<AnnotToolbarItem> = listOf(
         AnnotToolbarItem.Select,
@@ -171,7 +155,7 @@ object AnnotationToolGroups {
         listOf(selection, commenting, adding(hasSignatures), pageModification)
 }
 
-/** Which contextual options bar content is currently shown */
+/** Contextual options bar variant shown in [AnnotateOptionsBar]. */
 enum class OptionsKind {
     Marker,
     Note,
@@ -186,9 +170,8 @@ enum class OptionsKind {
 }
 
 /**
- * Determines which options bar to show from active [tool], [selectedAnnotType] (even while in
- * [Tool.Select] mode, matching GTK `Annotator.zig:syncBar`), and whether a polygon draft is active.
- * Returns null when no options bar should be shown.
+ * Resolves the [OptionsKind] for active [tool], [selectedAnnotType], and [hasPolygonDraft],
+ * or `null` when no options bar applies.
  */
 fun optionsKindFor(
     tool: Tool,
@@ -251,7 +234,7 @@ internal fun Tool.label(settings: Settings): StringResource = when (this) {
     Tool.Redact -> Res.string.redact
 }
 
-/** Top app bar while annotating: active tool icon + name, undo/redo, attach file, paste, and save when modified */
+/** Top app bar shown during annotation mode with active tool, attach, undo/redo, paste, and save. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun AnnotateTopBar(
@@ -296,66 +279,47 @@ internal fun AnnotateTopBar(
         },
         actions = {
             if (placingAttachment) {
-                Tooltip(Res.string.cancel, TooltipPosition.Below) {
+                Tooltip(Res.string.cancel, TooltipAnchorPosition.Below) {
                     IconButton(onClick = onCancelAttachment, shapes = IconButtonDefaults.shapes()) {
                         Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.cancel))
                     }
                 }
             } else {
-                Tooltip(Res.string.attach_file, TooltipPosition.Below) {
+                Tooltip(Res.string.attach_file, TooltipAnchorPosition.Below) {
                     IconButton(onClick = onAttachFile, shapes = IconButtonDefaults.shapes()) {
                         Icon(painterResource(Res.drawable.ic_attach_file), contentDescription = stringResource(Res.string.attach_file))
                     }
                 }
             }
-            Tooltip(Res.string.undo, TooltipPosition.Below) {
+            Tooltip(Res.string.undo, TooltipAnchorPosition.Below) {
                 IconButton(onClick = onUndo, enabled = canUndo, shapes = IconButtonDefaults.shapes()) {
                     Icon(painterResource(Res.drawable.ic_undo), contentDescription = stringResource(Res.string.undo))
                 }
             }
-            Tooltip(Res.string.redo, TooltipPosition.Below) {
+            Tooltip(Res.string.redo, TooltipAnchorPosition.Below) {
                 IconButton(onClick = onRedo, enabled = canRedo, shapes = IconButtonDefaults.shapes()) {
                     Icon(painterResource(Res.drawable.ic_redo), contentDescription = stringResource(Res.string.redo))
                 }
             }
             if (canPaste) {
-                Tooltip(Res.string.paste, TooltipPosition.Below) {
+                Tooltip(Res.string.paste, TooltipAnchorPosition.Below) {
                     IconButton(onClick = onPaste, shapes = IconButtonDefaults.shapes()) {
                         Icon(painterResource(Res.drawable.ic_content_paste), contentDescription = stringResource(Res.string.paste))
                     }
                 }
             }
-            if (edits.unsaved) {
-                FilledTonalButton(
-                    onClick = onSave,
-                    enabled = !edits.saving,
-                    shapes = ButtonDefaults.shapes(),
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    modifier = Modifier.padding(end = 8.dp).heightIn(min = 40.dp),
-                ) {
-                    if (edits.saving) {
-                        LoadingIndicator(Modifier.size(24.dp))
-                    } else {
-                        Text(stringResource(Res.string.save))
-                    }
-                }
-            }
+            SaveButton(edits, onSave)
         },
     )
 }
 
-/**
- * Right-anchored Material 3 Expressive [VerticalFloatingToolbar] displaying all 4 GTK tool groups
- * separated by [HorizontalDivider], with a pinned Done [VibrantFloatingActionButton] in the FAB
- * slot outside the scrollable tool column.
- */
+/** Right-anchored vertical floating toolbar listing all four annotation tool groups and Done FAB. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun AnnotateMainToolbar(
     tool: Tool,
     onTool: (Tool) -> Unit,
     settings: Settings,
-    /** Null where handwritten signatures aren't available */
     onSign: (() -> Unit)?,
     onPicture: () -> Unit,
     onDone: () -> Unit,
@@ -363,7 +327,7 @@ internal fun AnnotateMainToolbar(
 ) {
     val groups = AnnotationToolGroups.groups(hasSignatures = onSign != null)
     val done: @Composable () -> Unit = {
-        Tooltip(Res.string.done, TooltipPosition.Start) {
+        Tooltip(Res.string.done, TooltipAnchorPosition.Start) {
             VibrantFloatingActionButton(onClick = onDone) {
                 Icon(painterResource(Res.drawable.ic_check), contentDescription = stringResource(Res.string.done))
             }
@@ -387,18 +351,16 @@ internal fun AnnotateMainToolbar(
                 if (itemTool != null) {
                     val icon = itemTool.icon(settings)
                     val label = itemTool.label(settings)
-                    Tooltip(label, TooltipPosition.Start) {
+                    Tooltip(label, TooltipAnchorPosition.Start) {
                         VibrantToggleButton(
                             checked = tool == itemTool,
-                            onCheckedChange = { checked ->
-                                onTool(if (checked) itemTool else Tool.Select)
-                            },
+                            onCheckedChange = { checked -> onTool(if (checked) itemTool else Tool.Select) },
                             icon = icon,
                             contentDescription = label,
                         )
                     }
                 } else if (item == AnnotToolbarItem.Image) {
-                    Tooltip(Res.string.picture, TooltipPosition.Start) {
+                    Tooltip(Res.string.picture, TooltipAnchorPosition.Start) {
                         IconButton(onClick = onPicture, shapes = IconButtonDefaults.shapes()) {
                             Icon(
                                 painterResource(Res.drawable.ic_add_photo_alternate),
@@ -407,7 +369,7 @@ internal fun AnnotateMainToolbar(
                         }
                     }
                 } else if (item == AnnotToolbarItem.Signature && onSign != null) {
-                    Tooltip(Res.string.signature, TooltipPosition.Start) {
+                    Tooltip(Res.string.signature, TooltipAnchorPosition.Start) {
                         IconButton(onClick = onSign, shapes = IconButtonDefaults.shapes()) {
                             Icon(
                                 painterResource(Res.drawable.ic_signature),
@@ -421,41 +383,11 @@ internal fun AnnotateMainToolbar(
     }
 }
 
-/** Callbacks for [AnnotateOptionsBar] */
-internal class OptionsBarActions(
-    val onMarkupKind: (Markup) -> Unit,
-    val onMarkupColor: (Int) -> Unit,
-    val onNoteColor: (Int) -> Unit,
-    val onCaretColor: (Int) -> Unit,
-    val onFreeTextFont: (TextFont) -> Unit,
-    val onFreeTextSize: (Float) -> Unit,
-    val onFreeTextColor: (Int) -> Unit,
-    val onPenWidth: (Float) -> Unit,
-    val onPenColor: (Int) -> Unit,
-    val onShapeKind: (Shape) -> Unit,
-    val onShapeWidth: (Float) -> Unit,
-    val onShapeColor: (Int) -> Unit,
-    val onPolygonUndoCorner: () -> Unit,
-    val onPolygonClose: () -> Unit,
-    val onPolygonCancel: () -> Unit,
-    val onFieldKind: (FieldKind) -> Unit,
-    val onFieldProperties: () -> Unit,
-    val onRedactColor: (Int) -> Unit,
-    val onEditOverlayText: () -> Unit,
-    val onRedactRepeat: (Boolean) -> Unit,
-    val onApplyRedactions: () -> Unit,
-    val onChangeImage: () -> Unit,
-    val onCommentSelected: () -> Unit,
-    val onCopySelected: () -> Unit,
-    val onCutSelected: () -> Unit,
-    val onDeleteSelected: () -> Unit,
-)
-
 /**
- * Contextual Tool Options Bar rendered with Material 3 Expressive [HorizontalFloatingToolbar],
- * placed at TOP on tablets/desktop and BOTTOM on phones.
+ * Contextual horizontal floating toolbar for the active annotation tool or selected annotation.
+ * Dispatches style and selection mutations directly onto [session] when non-null.
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun AnnotateOptionsBar(
     visible: Boolean,
@@ -466,7 +398,7 @@ internal fun AnnotateOptionsBar(
     selectedField: Listed?,
     polygonCorners: Int,
     fromTop: Boolean,
-    actions: OptionsBarActions,
+    session: AnnotationSession? = null,
     modifier: Modifier = Modifier,
 ) {
     val motion = MaterialTheme.motionScheme
@@ -477,7 +409,7 @@ internal fun AnnotateOptionsBar(
         exit = slideOutVertically(motion.fastSpatialSpec()) { if (fromTop) -it else it } + fadeOut(motion.fastEffectsSpec()),
     ) {
         val activeKind = kind ?: return@AnimatedVisibility
-        val tipPos = if (fromTop) TooltipPosition.Below else TooltipPosition.Above
+        val tipPos = if (fromTop) TooltipAnchorPosition.Below else TooltipAnchorPosition.Above
         HorizontalFloatingToolbar(
             expanded = true,
             modifier = Modifier.height(FloatingToolbarDefaults.ContainerSize),
@@ -490,129 +422,40 @@ internal fun AnnotateOptionsBar(
             ) {
                 when (activeKind) {
                     OptionsKind.Marker -> {
-                        val markKind = picked?.kind ?: settings.markKind
-                        val markColor = picked?.color ?: settings.markColor
-                        MarkupKindButtons(markKind, actions.onMarkupKind, tipPos)
+                        MarkupKindButtons(picked?.kind ?: settings.markKind, { session?.setMarkupKind(it) }, tipPos)
                         OptionsDivider()
-                        ColorChoices(AnnotColors, markColor, actions.onMarkupColor)
-                        if (picked != null) {
-                            OptionsDivider()
-                            SelectedActionsRow(
-                                includeComment = true,
-                                readonly = picked.readonly,
-                                tooltipPosition = tipPos,
-                                onComment = actions.onCommentSelected,
-                                onCopy = actions.onCopySelected,
-                                onCut = actions.onCutSelected,
-                                onDelete = actions.onDeleteSelected,
-                            )
-                        }
+                        ColorChoices(AnnotColors, picked?.color ?: settings.markColor) { session?.setMarkupColor(it) }
                     }
-
                     OptionsKind.Note -> {
-                        val noteColor = picked?.color ?: settings.noteColor
-                        ColorChoices(AnnotColors, noteColor, actions.onNoteColor)
-                        if (picked != null) {
-                            OptionsDivider()
-                            SelectedActionsRow(
-                                includeComment = true,
-                                readonly = picked.readonly,
-                                tooltipPosition = tipPos,
-                                onComment = actions.onCommentSelected,
-                                onCopy = actions.onCopySelected,
-                                onCut = actions.onCutSelected,
-                                onDelete = actions.onDeleteSelected,
-                            )
-                        }
+                        ColorChoices(AnnotColors, picked?.color ?: settings.noteColor) { session?.setNoteColor(it) }
                     }
-
                     OptionsKind.Caret -> {
-                        val caretColor = picked?.color ?: settings.caretColor
-                        ColorChoices(AnnotColors, caretColor, actions.onCaretColor)
-                        if (picked != null) {
-                            OptionsDivider()
-                            SelectedActionsRow(
-                                includeComment = true,
-                                readonly = picked.readonly,
-                                tooltipPosition = tipPos,
-                                onComment = actions.onCommentSelected,
-                                onCopy = actions.onCopySelected,
-                                onCut = actions.onCutSelected,
-                                onDelete = actions.onDeleteSelected,
-                            )
-                        }
+                        ColorChoices(AnnotColors, picked?.color ?: settings.caretColor) { session?.setCaretColor(it) }
                     }
-
                     OptionsKind.Text -> {
-                        val font = picked?.font ?: settings.freeTextFont
-                        val fontSize = picked?.fontSize ?: settings.freeTextSize
-                        val color = picked?.color ?: settings.freeTextColor
-                        FontFamilyButtons(font, actions.onFreeTextFont)
+                        FontFamilyButtons(picked?.font ?: settings.freeTextFont) { session?.setFreeTextFont(it) }
                         OptionsDivider()
-                        FontSizeStepper(fontSize, actions.onFreeTextSize, tipPos)
+                        FontSizeStepper(picked?.fontSize ?: settings.freeTextSize, { session?.setFreeTextSize(it) }, tipPos)
                         OptionsDivider()
-                        ColorChoices(PenColors, color, actions.onFreeTextColor)
-                        if (picked != null) {
-                            OptionsDivider()
-                            SelectedActionsRow(
-                                includeComment = false,
-                                readonly = picked.readonly,
-                                tooltipPosition = tipPos,
-                                onComment = actions.onCommentSelected,
-                                onCopy = actions.onCopySelected,
-                                onCut = actions.onCutSelected,
-                                onDelete = actions.onDeleteSelected,
-                            )
-                        }
+                        ColorChoices(PenColors, picked?.color ?: settings.freeTextColor) { session?.setFreeTextColor(it) }
                     }
-
                     OptionsKind.Pen -> {
-                        val width = picked?.width ?: settings.penWidth
-                        val color = picked?.color ?: settings.penColor
-                        StrokeWidthButtons(width, actions.onPenWidth, tipPos)
+                        StrokeWidthButtons(picked?.width ?: settings.penWidth, { session?.setPenWidth(it) }, tipPos)
                         OptionsDivider()
-                        ColorChoices(PenColors, color, actions.onPenColor)
-                        if (picked != null) {
-                            OptionsDivider()
-                            SelectedActionsRow(
-                                includeComment = true,
-                                readonly = picked.readonly,
-                                tooltipPosition = tipPos,
-                                onComment = actions.onCommentSelected,
-                                onCopy = actions.onCopySelected,
-                                onCut = actions.onCutSelected,
-                                onDelete = actions.onDeleteSelected,
-                            )
-                        }
+                        ColorChoices(PenColors, picked?.color ?: settings.penColor) { session?.setPenColor(it) }
                     }
-
                     OptionsKind.Shape -> {
                         if (picked == null && tool == Tool.Shape) {
-                            ShapeKindButtons(settings.shapeKind, actions.onShapeKind, tipPos)
+                            ShapeKindButtons(settings.shapeKind, { session?.setShapeKind(it) }, tipPos)
                             OptionsDivider()
                         }
-                        val width = picked?.width ?: settings.shapeWidth
-                        val color = picked?.color ?: settings.shapeColor
-                        StrokeWidthButtons(width, actions.onShapeWidth, tipPos)
+                        StrokeWidthButtons(picked?.width ?: settings.shapeWidth, { session?.setShapeWidth(it) }, tipPos)
                         OptionsDivider()
-                        ColorChoices(PenColors, color, actions.onShapeColor)
-                        if (picked != null) {
-                            OptionsDivider()
-                            SelectedActionsRow(
-                                includeComment = true,
-                                readonly = picked.readonly,
-                                tooltipPosition = tipPos,
-                                onComment = actions.onCommentSelected,
-                                onCopy = actions.onCopySelected,
-                                onCut = actions.onCutSelected,
-                                onDelete = actions.onDeleteSelected,
-                            )
-                        }
+                        ColorChoices(PenColors, picked?.color ?: settings.shapeColor) { session?.setShapeColor(it) }
                     }
-
                     OptionsKind.PolygonDraft -> {
                         OutlinedButton(
-                            onClick = actions.onPolygonUndoCorner,
+                            onClick = { session?.undoPolygonCorner() },
                             enabled = polygonCorners > 0,
                             shapes = ButtonDefaults.shapes(),
                             contentPadding = PaddingValues(horizontal = 12.dp),
@@ -622,7 +465,7 @@ internal fun AnnotateOptionsBar(
                             Text(stringResource(Res.string.undo_corner), maxLines = 1)
                         }
                         FilledTonalButton(
-                            onClick = actions.onPolygonClose,
+                            onClick = { session?.finishPolygon() },
                             enabled = polygonCorners >= 3,
                             shapes = ButtonDefaults.shapes(),
                             contentPadding = PaddingValues(horizontal = 12.dp),
@@ -632,18 +475,17 @@ internal fun AnnotateOptionsBar(
                             Text(stringResource(Res.string.close_polygon), maxLines = 1)
                         }
                         Tooltip(Res.string.cancel, tipPos) {
-                            IconButton(onClick = actions.onPolygonCancel, shapes = IconButtonDefaults.shapes()) {
+                            IconButton(onClick = { session?.cancelPolygon() }, shapes = IconButtonDefaults.shapes()) {
                                 Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.cancel))
                             }
                         }
                     }
-
                     OptionsKind.FormField -> {
-                        FieldKindButtons(settings.fieldKind, actions.onFieldKind, tipPos)
+                        FieldKindButtons(settings.fieldKind, { session?.setFieldKind(it) }, tipPos)
                         if (selectedField != null) {
                             OptionsDivider()
                             FilledTonalButton(
-                                onClick = actions.onFieldProperties,
+                                onClick = { session?.openFieldProperties() },
                                 shapes = ButtonDefaults.shapes(),
                                 contentPadding = PaddingValues(horizontal = 12.dp),
                             ) {
@@ -652,27 +494,18 @@ internal fun AnnotateOptionsBar(
                                 Text(stringResource(Res.string.field_properties_action), maxLines = 1)
                             }
                             if (selectedField.annot.widget != Annot.WIDGET_SIGNED) {
-                                Tooltip(Res.string.delete, tipPos) {
-                                    IconButton(
-                                        onClick = actions.onDeleteSelected,
-                                        shapes = IconButtonDefaults.shapes(),
-                                        colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                                    ) {
-                                        Icon(painterResource(Res.drawable.ic_delete), contentDescription = stringResource(Res.string.delete))
-                                    }
-                                }
+                                AnnotDeleteButton(tipPos) { session?.deleteSelected() }
                             }
                         }
                     }
-
                     OptionsKind.Redact -> {
                         val color = picked?.color ?: settings.redactColor
                         val overlayText = picked?.overlayText ?: settings.redactOverlayText
                         val overlayRepeat = picked?.overlayRepeat ?: settings.redactOverlayRepeat
-                        ColorChoices(PenColors, color, actions.onRedactColor)
+                        ColorChoices(PenColors, color) { session?.setRedactColor(it) }
                         OptionsDivider()
                         OutlinedButton(
-                            onClick = actions.onEditOverlayText,
+                            onClick = { session?.editRedactOverlayText() },
                             shapes = ButtonDefaults.shapes(),
                             contentPadding = PaddingValues(horizontal = 12.dp),
                         ) {
@@ -687,7 +520,7 @@ internal fun AnnotateOptionsBar(
                         Tooltip(Res.string.repeat_overlay_text, tipPos) {
                             IconToggleButton(
                                 checked = overlayRepeat,
-                                onCheckedChange = actions.onRedactRepeat,
+                                onCheckedChange = { session?.updateRedactOverlayRepeat(it) },
                                 shapes = IconButtonDefaults.toggleableShapes(),
                             ) {
                                 Icon(
@@ -698,7 +531,7 @@ internal fun AnnotateOptionsBar(
                         }
                         OptionsDivider()
                         FilledTonalButton(
-                            onClick = actions.onApplyRedactions,
+                            onClick = { session?.askToApplyRedactions() },
                             shapes = ButtonDefaults.shapes(),
                             colors = ButtonDefaults.filledTonalButtonColors(
                                 containerColor = MaterialTheme.colorScheme.errorContainer,
@@ -708,23 +541,10 @@ internal fun AnnotateOptionsBar(
                         ) {
                             Text(stringResource(Res.string.apply), maxLines = 1)
                         }
-                        if (picked != null) {
-                            OptionsDivider()
-                            SelectedActionsRow(
-                                includeComment = false,
-                                readonly = picked.readonly,
-                                tooltipPosition = tipPos,
-                                onComment = actions.onCommentSelected,
-                                onCopy = actions.onCopySelected,
-                                onCut = actions.onCutSelected,
-                                onDelete = actions.onDeleteSelected,
-                            )
-                        }
                     }
-
                     OptionsKind.Stamp -> {
                         FilledTonalButton(
-                            onClick = actions.onChangeImage,
+                            onClick = { session?.requestChangeStampImage() },
                             shapes = ButtonDefaults.shapes(),
                             contentPadding = PaddingValues(horizontal = 12.dp),
                         ) {
@@ -732,17 +552,22 @@ internal fun AnnotateOptionsBar(
                             Spacer(Modifier.size(6.dp))
                             Text(stringResource(Res.string.change_image), maxLines = 1)
                         }
-                        OptionsDivider()
-                        SelectedActionsRow(
-                            includeComment = true,
-                            readonly = picked?.readonly == true,
-                            tooltipPosition = tipPos,
-                            onComment = actions.onCommentSelected,
-                            onCopy = actions.onCopySelected,
-                            onCut = actions.onCutSelected,
-                            onDelete = actions.onDeleteSelected,
-                        )
                     }
+                }
+                val showSelectedActions = (picked != null || activeKind == OptionsKind.Stamp) &&
+                    activeKind != OptionsKind.PolygonDraft &&
+                    activeKind != OptionsKind.FormField
+                if (showSelectedActions) {
+                    OptionsDivider()
+                    SelectedActionsRow(
+                        includeComment = activeKind != OptionsKind.Text && activeKind != OptionsKind.Redact,
+                        readonly = picked?.readonly == true,
+                        tooltipPosition = tipPos,
+                        onComment = { session?.commentSelected() },
+                        onCopy = { session?.copySelected() },
+                        onCut = { session?.cutSelected() },
+                        onDelete = { session?.deleteSelected() },
+                    )
                 }
             }
         }
@@ -757,12 +582,12 @@ private fun OptionsDivider() {
     )
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun FontSizeStepper(
     size: Float,
     onSize: (Float) -> Unit,
-    tooltipPosition: TooltipPosition = TooltipPosition.Above,
+    tooltipPosition: TooltipAnchorPosition = TooltipAnchorPosition.Above,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         Tooltip(Res.string.decrease_font_size, tooltipPosition) {
@@ -791,53 +616,9 @@ private fun FontSizeStepper(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun SelectedActionsRow(
-    includeComment: Boolean,
-    readonly: Boolean,
-    tooltipPosition: TooltipPosition = TooltipPosition.Above,
-    onComment: () -> Unit,
-    onCopy: () -> Unit,
-    onCut: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        if (includeComment) {
-            Tooltip(Res.string.comment, tooltipPosition) {
-                IconButton(onClick = onComment, shapes = IconButtonDefaults.shapes()) {
-                    Icon(painterResource(Res.drawable.ic_add_comment), contentDescription = stringResource(Res.string.comment))
-                }
-            }
-        }
-        Tooltip(Res.string.copy, tooltipPosition) {
-            IconButton(onClick = onCopy, shapes = IconButtonDefaults.shapes()) {
-                Icon(painterResource(Res.drawable.ic_content_copy), contentDescription = stringResource(Res.string.copy))
-            }
-        }
-        if (!readonly) {
-            Tooltip(Res.string.cut, tooltipPosition) {
-                IconButton(onClick = onCut, shapes = IconButtonDefaults.shapes()) {
-                    Icon(painterResource(Res.drawable.ic_content_cut), contentDescription = stringResource(Res.string.cut))
-                }
-            }
-            Tooltip(Res.string.delete, tooltipPosition) {
-                IconButton(
-                    onClick = onDelete,
-                    shapes = IconButtonDefaults.shapes(),
-                    colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                ) {
-                    Icon(painterResource(Res.drawable.ic_delete), contentDescription = stringResource(Res.string.delete))
-                }
-            }
-        }
-    }
-}
-
 /**
- * A finger or stylus drawn across the pages, if [draws] takes its kind; [onCancel] if a second
- * finger comes to pinch or scroll. A stylus's eraser goes to [onErase]. Restarts when [key]
- * changes, as the callbacks may then.
+ * Captures single-pointer drawing gestures for pointer types accepted by [draws] and stylus eraser
+ * strokes via [onErase]; cancels when a second pointer arrives so pinch/scroll takes over.
  */
 internal fun Modifier.drawing(
     key: Any?,
@@ -875,10 +656,9 @@ internal fun Modifier.drawing(
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                     if (!change.pressed) break
                     if (change.position != change.previousPosition) {
-                        // Taken before the list scrolls with it
+                        // Consume on Initial pass before the scrollable page list claims the drag.
                         change.consume()
                         moved = true
-                        // Points between frames too, for smooth strokes
                         for (past in change.historical) onDrag(from, past.position)
                         onDrag(from, change.position)
                     }
@@ -888,7 +668,7 @@ internal fun Modifier.drawing(
         }
     }
 
-/** The text a marker drawn [from] a point [to] another goes over, on the page it began on */
+/** Returns the text selection dragged from [from] to [to] on the starting page, or `null` if empty. */
 internal suspend fun markedText(document: Document, rows: Rows, list: LazyListState, zoom: ZoomState, from: Offset, to: Offset): Selection? {
     val start = pagePointAt(rows, list, zoom, from) ?: return null
     val placement = placementOf(rows, list, zoom, start.page) ?: return null

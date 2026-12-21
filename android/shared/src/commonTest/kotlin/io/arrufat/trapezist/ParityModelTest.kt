@@ -28,6 +28,7 @@ import io.arrufat.trapezist.reader.ToolSections
 import io.arrufat.trapezist.reader.epochSecondsToIsoDate
 import io.arrufat.trapezist.reader.optionsKindFor
 import io.arrufat.trapezist.reader.paperSizeName
+import io.arrufat.trapezist.reader.parseIsoDateToEpochSeconds
 import io.arrufat.trapezist.reader.tools.computePosterLayout
 import io.arrufat.trapezist.reader.tools.formatBatesSample
 import io.arrufat.trapezist.reader.tools.formatPageNumberSample
@@ -38,13 +39,11 @@ import kotlin.test.assertTrue
 
 class ParityModelTest {
 
-    // --- R2: Tools Menu 7-group / 19-tool GTK invariant ---
-
     @Test
-    fun toolSectionsMatchGtkExactGroupsAndTools() {
+    fun toolSectionsContainExpectedGroupsAndTools() {
         val sections = ToolSections.all
-        assertEquals(7, sections.size, "GTK tool_sections has exactly 7 groups")
-        assertEquals(19, sections.sumOf { it.tools.size }, "GTK tool_sections has exactly 19 tools")
+        assertEquals(7, sections.size)
+        assertEquals(19, sections.sumOf { it.tools.size })
 
         val expected = listOf(
             ToolGroup.Export to listOf(ToolId.Export),
@@ -85,10 +84,8 @@ class ParityModelTest {
         assertEquals(listOf(ToolId.ProtectWithPassword, ToolId.RemovePassword), security)
     }
 
-    // --- R3: Annotation toolbar 4 groups & options bar kind invariant ---
-
     @Test
-    fun annotationToolGroupsMatchGtkFourGroups() {
+    fun annotationToolGroupsContainExpectedFourGroups() {
         val withoutSig = AnnotationToolGroups.groups(hasSignatures = false)
         assertEquals(listOf(2, 3, 5, 2), withoutSig.map { it.size })
         assertEquals(
@@ -110,7 +107,7 @@ class ParityModelTest {
         val withSig = AnnotationToolGroups.groups(hasSignatures = true)
         assertEquals(listOf(2, 3, 6, 2), withSig.map { it.size })
         assertTrue(AnnotToolbarItem.Signature in withSig[2])
-        assertEquals(0xFF000000.toInt(), AnnotColors.first(), "Pure black must be first swatch matching GTK")
+        assertEquals(0xFF000000.toInt(), AnnotColors.first())
         assertEquals(MarkupColors, AnnotColors.drop(1))
     }
 
@@ -133,7 +130,6 @@ class ParityModelTest {
             assertEquals(expected, optionsKindFor(tool), "Tool=$tool")
         }
 
-        // Selected annotation drives options even while Tool.Select is active (matching GTK syncBar)
         val byAnnot = listOf(
             Annot.HIGHLIGHT to OptionsKind.Marker,
             Annot.STRIKE_OUT to OptionsKind.Marker,
@@ -336,5 +332,15 @@ class ParityModelTest {
 
         assertEquals("1970-01-01", epochSecondsToIsoDate(0L))
         assertEquals("2024-02-29", epochSecondsToIsoDate(1709164800L))
+        assertEquals("", epochSecondsToIsoDate(253402300800L))
+        assertEquals("", epochSecondsToIsoDate(-62167219201L))
+
+        assertEquals(0L, parseIsoDateToEpochSeconds("1970-01-01"))
+        assertEquals(1709164800L, parseIsoDateToEpochSeconds("2024-02-29"))
+        assertNull(parseIsoDateToEpochSeconds("2023-02-29"))
+        assertNull(parseIsoDateToEpochSeconds("1969-12-31"))
+        assertNull(parseIsoDateToEpochSeconds("+10000-01-01"))
+        assertNull(parseIsoDateToEpochSeconds("2024-2-9"))
+        assertNull(parseIsoDateToEpochSeconds("not-a-date"))
     }
 }

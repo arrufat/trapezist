@@ -1,14 +1,11 @@
 package io.arrufat.trapezist.reader
 
-import io.arrufat.trapezist.resources.*
-import org.jetbrains.compose.resources.StringResource
-import org.jetbrains.compose.resources.DrawableResource
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
@@ -26,8 +23,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import io.arrufat.trapezist.LocalToggleFullscreen
-import io.arrufat.trapezist.statusBarsAlways
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ButtonDefaults
@@ -51,10 +46,9 @@ import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import io.arrufat.trapezist.TooltipPosition
+import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import io.arrufat.trapezist.Tooltip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,18 +59,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
-import org.jetbrains.compose.resources.painterResource
-import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.arrufat.trapezist.LocalToggleFullscreen
+import io.arrufat.trapezist.Tooltip
+import io.arrufat.trapezist.resources.*
+import io.arrufat.trapezist.statusBarsAlways
+import org.jetbrains.compose.resources.DrawableResource
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.stringResource
 
-/**
- * [title] at the top and [toolbar] at the bottom, sliding in and out. A function of its
- * own, so only the pages' Box scope is about: the panel's Row would claim AnimatedVisibility.
- */
+/** Top [title] and bottom [toolbar] overlays sliding vertically with [visible]. */
 @Composable
 internal fun BoxScope.Chrome(visible: Boolean, title: @Composable () -> Unit, toolbar: @Composable () -> Unit) {
     AnimatedVisibility(
@@ -97,7 +94,7 @@ internal fun BoxScope.Chrome(visible: Boolean, title: @Composable () -> Unit, to
     }
 }
 
-/** Keeps the status bar's icons legible over pages of any color, while the bar is [shown] */
+/** Top gradient scrim keeping status bar icons legible over pages while [shown]. */
 @Composable
 internal fun StatusBarScrim(height: Dp, shown: Boolean) {
     val ground = MaterialTheme.colorScheme.surfaceContainer
@@ -111,7 +108,7 @@ internal fun StatusBarScrim(height: Dp, shown: Boolean) {
     )
 }
 
-/** The page being read, as the toolbar's counter shows it: a label that says more first */
+/** Formats the page counter text, including custom [label] when distinct from `page + 1`. */
 @Composable
 internal fun pageText(page: Int, label: String?, pageCount: Int): String =
     if (label != null && label != (page + 1).toString()) {
@@ -120,10 +117,7 @@ internal fun pageText(page: Int, label: String?, pageCount: Int): String =
         stringResource(Res.string.page_of, page + 1, pageCount)
     }
 
-/**
- * [text] in a small pill above the bottom edge, popping up while [visible]; a tap does [onClick].
- * Both are read here, so only the pill follows the pages turning.
- */
+/** Transient bottom page indicator pill shown briefly after page turns while chrome is hidden. */
 @Composable
 internal fun BoxScope.PagePill(text: @Composable () -> String, visible: () -> Boolean, bottom: Dp, onClick: () -> Unit) {
     val motion = MaterialTheme.motionScheme
@@ -161,11 +155,10 @@ internal fun ReaderTopBar(
 ) {
     TopAppBar(
         modifier = modifier,
-        // Where the status bar is, shown or not, so the bar doesn't jump as it comes back
         windowInsets = WindowInsets.statusBarsAlways,
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         navigationIcon = {
-            Tooltip(Res.string.back, TooltipPosition.Below) {
+            Tooltip(Res.string.back, TooltipAnchorPosition.Below) {
                 IconButton(onClick = onBack, shapes = IconButtonDefaults.shapes()) {
                     Icon(painterResource(Res.drawable.ic_arrow_back), contentDescription = stringResource(Res.string.back))
                 }
@@ -177,7 +170,6 @@ internal fun ReaderTopBar(
     )
 }
 
-/** The document's name, after a dot while it has changes not saved */
 @Composable
 private fun UnsavedTitle(title: String, edits: Edits) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.animateContentSize()) {
@@ -196,7 +188,6 @@ private fun UnsavedTitle(title: String, edits: Edits) {
     }
 }
 
-/** The chapter being read, changing as the pages go by */
 @Composable
 private fun Chapter(chapter: String?) {
     val motion = MaterialTheme.motionScheme
@@ -212,7 +203,7 @@ private fun Chapter(chapter: String?) {
     }
 }
 
-/** While there are changes not saved */
+/** Save action button shown when [edits] has unsaved changes. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun SaveButton(edits: Edits, onSave: () -> Unit) {
@@ -232,10 +223,7 @@ internal fun SaveButton(edits: Edits, onSave: () -> Unit) {
     }
 }
 
-/**
- * As the desktop's header bar, always there: the sidebar, the document and its chapter, the page,
- * zoom, search, display, annotating, saving and the rest in a menu
- */
+/** Persistent header bar for tablet and desktop layouts. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun TabletTopBar(
@@ -261,18 +249,18 @@ internal fun TabletTopBar(
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         navigationIcon = {
             Row {
-                Tooltip(Res.string.back, TooltipPosition.Below) {
+                Tooltip(Res.string.back, TooltipAnchorPosition.Below) {
                     IconButton(onClick = onBack, shapes = IconButtonDefaults.shapes()) {
                         Icon(painterResource(Res.drawable.ic_arrow_back), contentDescription = stringResource(Res.string.back))
                     }
                 }
-                Tooltip(Res.string.sidebar, TooltipPosition.Below) {
+                Tooltip(Res.string.sidebar, TooltipAnchorPosition.Below) {
                     IconToggleButton(checked = sidebar, onCheckedChange = onSidebar, shapes = IconButtonDefaults.toggleableShapes()) {
                         Icon(painterResource(Res.drawable.ic_toc), contentDescription = stringResource(Res.string.sidebar))
                     }
                 }
                 if (canGoForward) {
-                    Tooltip(Res.string.forward, TooltipPosition.Below) {
+                    Tooltip(Res.string.forward, TooltipAnchorPosition.Below) {
                         IconButton(onClick = onForward, shapes = IconButtonDefaults.shapes()) {
                             Icon(painterResource(Res.drawable.ic_arrow_forward), contentDescription = stringResource(Res.string.forward))
                         }
@@ -284,7 +272,7 @@ internal fun TabletTopBar(
         subtitle = { Chapter(chapter) },
         actions = {
             SaveButton(edits, onSave)
-            Tooltip(Res.string.go_to_page, TooltipPosition.Below) {
+            Tooltip(Res.string.go_to_page, TooltipAnchorPosition.Below) {
                 TextButton(
                     onClick = onCounter,
                     shapes = ButtonDefaults.shapes(),
@@ -294,39 +282,39 @@ internal fun TabletTopBar(
                     Text(page, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            Tooltip(Res.string.zoom_out, TooltipPosition.Below) {
+            Tooltip(Res.string.zoom_out, TooltipAnchorPosition.Below) {
                 IconButton(onClick = { onZoom(1 / ZoomStep) }, shapes = IconButtonDefaults.shapes()) {
                     Icon(painterResource(Res.drawable.ic_zoom_out), contentDescription = stringResource(Res.string.zoom_out))
                 }
             }
-            Tooltip(Res.string.zoom_in, TooltipPosition.Below) {
+            Tooltip(Res.string.zoom_in, TooltipAnchorPosition.Below) {
                 IconButton(onClick = { onZoom(ZoomStep) }, shapes = IconButtonDefaults.shapes()) {
                     Icon(painterResource(Res.drawable.ic_zoom_in), contentDescription = stringResource(Res.string.zoom_in))
                 }
             }
-            Tooltip(Res.string.search, TooltipPosition.Below) {
+            Tooltip(Res.string.search, TooltipAnchorPosition.Below) {
                 IconButton(onClick = onSearch, shapes = IconButtonDefaults.shapes()) {
                     Icon(painterResource(Res.drawable.ic_search), contentDescription = stringResource(Res.string.search))
                 }
             }
-            Tooltip(Res.string.display_options, TooltipPosition.Below) {
+            Tooltip(Res.string.display_options, TooltipAnchorPosition.Below) {
                 IconButton(onClick = onDisplay, shapes = IconButtonDefaults.shapes()) {
                     Icon(painterResource(Res.drawable.ic_tune), contentDescription = stringResource(Res.string.display_options))
                 }
             }
             if (onAnnotate != null) {
-                Tooltip(Res.string.annotate, TooltipPosition.Below) {
+                Tooltip(Res.string.annotate, TooltipAnchorPosition.Below) {
                     IconButton(onClick = onAnnotate, shapes = IconButtonDefaults.shapes()) {
                         Icon(painterResource(Res.drawable.ic_draw), contentDescription = stringResource(Res.string.annotate))
                     }
                 }
             }
-            MoreMenu(menu, tooltipPosition = TooltipPosition.Below)
+            MoreMenu(menu, tooltipPosition = TooltipAnchorPosition.Below)
         },
     )
 }
 
-/** What the more menu offers; null where the document or platform doesn't support it */
+/** Overflow menu actions; `null` callbacks omit unsupported entries. */
 internal class MenuActions(
     val open: () -> Unit,
     val saveCopy: (() -> Unit)?,
@@ -348,18 +336,19 @@ private data class MenuEntry(
     val action: () -> Unit,
 )
 
-/**
- * Material 3 Expressive grouped menu:
- * - Group 1: File actions (Open, Save a copy, Share, Print)
- * - Group 2: Page / Form / Tools actions (Organize pages, Export/Import Form Data, Tools)
- * - Group 3: View / Info / App actions (Actual Size, Fullscreen, Properties, Keyboard Shortcuts, About)
- */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun MoreMenu(actions: MenuActions, withOpen: Boolean = true) = MoreMenuAbove(actions, withOpen)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MoreMenuAbove(actions: MenuActions, withOpen: Boolean) = MoreMenu(actions, withOpen, TooltipAnchorPosition.Above)
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun MoreMenu(
     actions: MenuActions,
     withOpen: Boolean = true,
-    tooltipPosition: TooltipPosition = TooltipPosition.Above,
+    tooltipPosition: TooltipAnchorPosition,
 ) {
     var menu by remember { mutableStateOf(false) }
     val toggleFullscreen = LocalToggleFullscreen.current
@@ -432,7 +421,6 @@ internal fun Toolbar(
         expanded = true,
         modifier = modifier,
         colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
-        // Annotating PDFs; opening another document then moves to the menu
         floatingActionButton = {
             if (onAnnotate != null) {
                 Tooltip(Res.string.annotate) {
@@ -478,12 +466,11 @@ internal fun Toolbar(
                 Icon(painterResource(Res.drawable.ic_tune), contentDescription = stringResource(Res.string.display_options))
             }
         }
-        // Open moves to the menu when the button is annotating's
         MoreMenu(menu, withOpen = onAnnotate != null)
     }
 }
 
-/** Toggle button in a vibrant toolbar, inverted when checked so the active state reads at a glance. */
+/** Toggle button styled for a vibrant toolbar, inverted when [checked]. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun VibrantToggleButton(

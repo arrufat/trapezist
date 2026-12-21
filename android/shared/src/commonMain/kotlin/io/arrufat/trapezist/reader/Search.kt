@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -32,6 +31,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CheckableDropdownMenuItem
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuPopup
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalFloatingToolbar
@@ -46,8 +46,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.TooltipAnchorPosition
 import io.arrufat.trapezist.Tooltip
-import io.arrufat.trapezist.TooltipPosition
+import io.arrufat.trapezist.home.InvalidRegexBanner
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -180,15 +181,7 @@ internal class SearchState(active: Boolean = false, query: String = "", options:
         }
     }
 
-    private fun insertionIndex(page: Int): Int {
-        var lo = 0
-        var hi = matches.size
-        while (lo < hi) {
-            val mid = (lo + hi) ushr 1
-            if (matches[mid].page <= page) lo = mid + 1 else hi = mid
-        }
-        return lo
-    }
+    private fun insertionIndex(page: Int): Int = upperBound(matches.size) { matches[it].page <= page }
 
     /** [by] matches on from the current one, round the ends; null if none */
     fun step(by: Int): SearchMatch? {
@@ -281,11 +274,8 @@ internal fun DrawScope.drawMatches(matches: List<SearchMatch>, current: SearchMa
     }
 }
 
-/**
- * In the top bar's place: the query, a way out and the options, with a wavy line along its lower
- * edge while pages are being searched
- */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+/** Search top bar with query input, progress indicator, regex error banner, and options menu. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun SearchTopBar(search: SearchState, pageCount: Int, onSubmit: () -> Unit, modifier: Modifier = Modifier) {
     val focus = remember { FocusRequester() }
@@ -294,11 +284,10 @@ internal fun SearchTopBar(search: SearchState, pageCount: Int, onSubmit: () -> U
         modifier = modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
-        // Over the lower edge, so the bar keeps its height and the pages their room
         Column(Modifier.statusBarsPadding()) {
             Box {
                 Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Tooltip(Res.string.close_search, TooltipPosition.Below) {
+                    Tooltip(Res.string.close_search, TooltipAnchorPosition.Below) {
                         IconButton(onClick = search::close, shapes = IconButtonDefaults.shapes(), modifier = Modifier.padding(start = 4.dp)) {
                             Icon(painterResource(Res.drawable.ic_arrow_back), contentDescription = stringResource(Res.string.close_search))
                         }
@@ -315,7 +304,7 @@ internal fun SearchTopBar(search: SearchState, pageCount: Int, onSubmit: () -> U
                         modifier = Modifier.weight(1f).focusRequester(focus),
                     )
                     if (search.query.isNotEmpty()) {
-                        Tooltip(Res.string.clear, TooltipPosition.Below) {
+                        Tooltip(Res.string.clear, TooltipAnchorPosition.Below) {
                             IconButton(
                                 onClick = {
                                     search.query = ""
@@ -336,30 +325,7 @@ internal fun SearchTopBar(search: SearchState, pageCount: Int, onSubmit: () -> U
                     )
                 }
             }
-            if (search.error != null) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.errorContainer)
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        painterResource(Res.drawable.ic_regular_expression),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        stringResource(Res.string.invalid_regex),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+            if (search.error != null) InvalidRegexBanner()
         }
     }
 }
@@ -375,13 +341,13 @@ internal val BarTextFieldColors: TextFieldColors
         errorIndicatorColor = Color.Transparent,
     )
 
-/** Matching case, whole words, ignoring accents, and regular expression, behind a button */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+/** Search options button and popup for case, whole-word, accent, and regex flags. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun SearchOptionsMenu(options: SearchOptions, onOptions: (SearchOptions) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Box(Modifier.padding(end = 4.dp)) {
-        Tooltip(Res.string.search_options, TooltipPosition.Below, enabled = !menu) {
+        Tooltip(Res.string.search_options, TooltipAnchorPosition.Below, enabled = !menu) {
             IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
                 Icon(painterResource(Res.drawable.ic_tune), contentDescription = stringResource(Res.string.search_options))
             }

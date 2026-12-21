@@ -2,52 +2,39 @@ package io.arrufat.trapezist.reader
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LinearWavyProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.resources.*
-import kotlinx.io.IOException
 import kotlin.math.roundToInt
+import kotlinx.io.IOException
 import org.jetbrains.compose.resources.stringResource
 
-/** Cropping this page or all */
 private val Extents = listOf(Choice(false, Res.string.this_page), Choice(true, Res.string.all_pages))
 
-/** Points in a millimetre, for sizes shown and asked in mm */
+/** PDF points per millimeter. */
 internal const val PointsPerMm = 72f / 25.4f
 
-/** Margins in millimeters, as the desktop's: around the content, or off the edges */
 private const val ContentMargin = 5f
 private const val EdgeMargin = 0f
 
-/** How to crop, as the sheet chose; [margin] in points */
+/** Crop parameters selected in [CropSheet]; [margin] is in PDF points. */
 internal class CropChoice(val pages: IntArray, val margin: Float, val toContent: Boolean, val sameSize: Boolean)
 
-/**
- * As the desktop's Crop Margins: to the content with a margin around it, or in from the edges, where
- * no margin shows the full page again; on [page] or every page. [busy] while it measures and crops.
- */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+/** Bottom sheet for cropping page margins to content or by fixed edge insets, or restoring full pages. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun CropSheet(document: Document, page: Int, busy: Boolean, onCrop: (CropChoice) -> Unit, onDismiss: () -> Unit) {
     var toContent by remember { mutableStateOf(true) }
@@ -58,12 +45,11 @@ internal fun CropSheet(document: Document, page: Int, busy: Boolean, onCrop: (Cr
     val cropped by produceState<BooleanArray?>(null, document) {
         value = try {
             document.croppedPages()
-        } catch (e: IOException) {
+        } catch (_: IOException) {
             null
         }
     }
     val restoring = !toContent && margin == 0f
-    // Unknown counts as cropped, to let it try
     val anyCropped = cropped?.let { crops -> if (all) crops.any { it } else crops.getOrElse(page) { true } } ?: true
     val nothingToRestore = restoring && !anyCropped
     ReaderSheet(stringResource(Res.string.crop_margins), onDismiss) {
@@ -83,29 +69,14 @@ internal fun CropSheet(document: Document, page: Int, busy: Boolean, onCrop: (Cr
                 margin = margins[if (it) 1 else 0]
             },
         )
-        Column {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(Res.string.margin), style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        stringResource(if (toContent) Res.string.margin_around_content else Res.string.margin_off_edges),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Text(stringResource(Res.string.size_mm_one, margin.roundToInt()), style = MaterialTheme.typography.labelLarge)
-            }
-            val marginState = rememberSliderState(margin, 0, 0f..50f)
-            LaunchedEffect(margin) { if (marginState.value != margin) marginState.value = margin }
-            Slider(
-                state = marginState,
-                onValueChange = {
-                    val rounded = it.roundToInt().toFloat()
-                    marginState.value = rounded
-                    margin = rounded
-                },
-            )
-        }
+        SliderRow(
+            label = stringResource(Res.string.margin),
+            detail = stringResource(if (toContent) Res.string.margin_around_content else Res.string.margin_off_edges),
+            valueText = stringResource(Res.string.size_mm_one, margin.roundToInt()),
+            value = margin,
+            valueRange = 0f..50f,
+            onValueChange = { margin = it.roundToInt().toFloat() },
+        )
         ConnectedChoices(Extents, all) { all = it }
         AnimatedVisibility(toContent && all) {
             SwitchRow(Res.string.same_size, Res.string.same_size_detail, sameSize, onChange = { sameSize = it })

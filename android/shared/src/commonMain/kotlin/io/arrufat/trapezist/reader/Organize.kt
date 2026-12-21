@@ -35,10 +35,10 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import io.arrufat.trapezist.Tooltip
-import io.arrufat.trapezist.TooltipPosition
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -80,7 +80,6 @@ import io.arrufat.trapezist.rememberOpenDocument
 import io.arrufat.trapezist.rememberSaveCopy
 import io.arrufat.trapezist.resources.*
 import kotlinx.io.IOException
-import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
@@ -127,7 +126,7 @@ fun OrganizePages(opened: Opened, page: Int, dark: Boolean, onDone: (Int) -> Uni
             restore = { pages -> mutableStateSetOf<Long>().apply { pages.forEach { p -> items.getOrNull(p)?.let { add(it.id) } } } },
         ),
     ) { mutableStateSetOf() }
-    val thumbs = remember { ThumbCache() }
+    val thumbs = remember { Lru<ThumbKey, ImageBitmap>(24 * 1024 * 1024) { it.width * it.height * 4 } }
     val editing = remember { Mutex() }
     var busy by remember { mutableStateOf(false) }
     // Bumped as each change begins and ends: a thumbnail drawn across one may show another page
@@ -267,13 +266,13 @@ fun OrganizePages(opened: Opened, page: Int, dark: Boolean, onDone: (Int) -> Uni
                 ),
                 navigationIcon = {
                     if (selected.isEmpty()) {
-                        Tooltip(Res.string.done, TooltipPosition.Below) {
+                        Tooltip(Res.string.done, TooltipAnchorPosition.Below) {
                             IconButton(onClick = done, shapes = IconButtonDefaults.shapes()) {
                                 Icon(painterResource(Res.drawable.ic_arrow_back), contentDescription = stringResource(Res.string.done))
                             }
                         }
                     } else {
-                        Tooltip(Res.string.deselect_all, TooltipPosition.Below) {
+                        Tooltip(Res.string.deselect_all, TooltipAnchorPosition.Below) {
                             IconButton(onClick = { selected.clear() }, shapes = IconButtonDefaults.shapes()) {
                                 Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.deselect_all))
                             }
@@ -296,19 +295,19 @@ fun OrganizePages(opened: Opened, page: Int, dark: Boolean, onDone: (Int) -> Uni
                 },
                 actions = {
                     if (selected.size == items.size && items.isNotEmpty()) {
-                        Tooltip(Res.string.deselect_all, TooltipPosition.Below) {
+                        Tooltip(Res.string.deselect_all, TooltipAnchorPosition.Below) {
                             IconButton(onClick = { selected.clear() }, shapes = IconButtonDefaults.shapes()) {
                                 Icon(painterResource(Res.drawable.ic_deselect), contentDescription = stringResource(Res.string.deselect_all))
                             }
                         }
                     } else {
-                        Tooltip(Res.string.select_all, TooltipPosition.Below) {
+                        Tooltip(Res.string.select_all, TooltipAnchorPosition.Below) {
                             IconButton(onClick = { selected.addAll(items.map { it.id }) }, shapes = IconButtonDefaults.shapes()) {
                                 Icon(painterResource(Res.drawable.ic_select_all), contentDescription = stringResource(Res.string.select_all))
                             }
                         }
                     }
-                    Tooltip(Res.string.undo, TooltipPosition.Below) {
+                    Tooltip(Res.string.undo, TooltipAnchorPosition.Below) {
                         IconButton(
                             onClick = {
                                 act {
@@ -322,7 +321,7 @@ fun OrganizePages(opened: Opened, page: Int, dark: Boolean, onDone: (Int) -> Uni
                             Icon(painterResource(Res.drawable.ic_undo), contentDescription = stringResource(Res.string.undo))
                         }
                     }
-                    Tooltip(Res.string.redo, TooltipPosition.Below) {
+                    Tooltip(Res.string.redo, TooltipAnchorPosition.Below) {
                         IconButton(
                             onClick = {
                                 act {
@@ -413,33 +412,20 @@ fun OrganizePages(opened: Opened, page: Int, dark: Boolean, onDone: (Int) -> Uni
                     }
                 },
             ) {
+                fun rotateSelected(degrees: Int) {
+                    val pages = selectedIndices()
+                    act {
+                        edits.apply(document.rotatePages(pages, degrees))
+                        for (i in pages) items[i] = items[i].copy(size = document.pageSizes[i], turn = items[i].turn + 1)
+                    }
+                }
                 Tooltip(Res.string.rotate_left) {
-                    IconButton(
-                        onClick = {
-                            val pages = selectedIndices()
-                            act {
-                                edits.apply(document.rotatePages(pages, -90))
-                                for (i in pages) items[i] = items[i].copy(size = document.pageSizes[i], turn = items[i].turn + 1)
-                            }
-                        },
-                        enabled = any,
-                        shapes = IconButtonDefaults.shapes(),
-                    ) {
+                    IconButton(onClick = { rotateSelected(-90) }, enabled = any, shapes = IconButtonDefaults.shapes()) {
                         Icon(painterResource(Res.drawable.ic_rotate_left), contentDescription = stringResource(Res.string.rotate_left))
                     }
                 }
                 Tooltip(Res.string.rotate_right) {
-                    IconButton(
-                        onClick = {
-                            val pages = selectedIndices()
-                            act {
-                                edits.apply(document.rotatePages(pages, 90))
-                                for (i in pages) items[i] = items[i].copy(size = document.pageSizes[i], turn = items[i].turn + 1)
-                            }
-                        },
-                        enabled = any,
-                        shapes = IconButtonDefaults.shapes(),
-                    ) {
+                    IconButton(onClick = { rotateSelected(90) }, enabled = any, shapes = IconButtonDefaults.shapes()) {
                         Icon(painterResource(Res.drawable.ic_rotate_right), contentDescription = stringResource(Res.string.rotate_right))
                     }
                 }
@@ -500,24 +486,10 @@ fun OrganizePages(opened: Opened, page: Int, dark: Boolean, onDone: (Int) -> Uni
     }
 }
 
-/** New ids for pages as they appear */
 private class Ids {
     private var last = 0L
 
     fun next() = ++last
-}
-
-/** Thumbnails by page, not by number, so a page moved keeps its own */
-private class ThumbCache(budget: Int = 24 * 1024 * 1024) {
-    private val cache = Lru<ThumbKey, ImageBitmap>(budget) { it.width * it.height * 4 }
-
-    fun get(key: ThumbKey): ImageBitmap? = cache[key]
-
-    fun put(key: ThumbKey, image: ImageBitmap) {
-        cache.put(key, image)
-    }
-
-    fun clear() = cache.clear()
 }
 
 @Composable
@@ -527,20 +499,15 @@ private fun PageThumb(
     index: Int,
     selected: Boolean,
     dragging: Boolean,
-    /** Drawn as the reader shows pages */
     dark: Boolean,
-    thumbs: ThumbCache,
-    /** Null while the pages change, when nothing is drawn */
+    thumbs: Lru<ThumbKey, ImageBitmap>,
     generation: Int?,
-    /** The generation now, which a change that began meanwhile has bumped */
     current: () -> Int,
 ) {
     val colors = MaterialTheme.colorScheme
     val key = ThumbKey(item.id, item.turn)
-    // Drawn by the number it has now, and kept only if no change began meanwhile: a page moved
-    // or a change ended starts it again
-    val image by produceState(remember(key) { thumbs.get(key) }, key, index, generation) {
-        thumbs.get(key)?.let {
+    val image by produceState(remember(key) { thumbs[key] }, key, index, generation) {
+        thumbs[key]?.let {
             value = it
             return@produceState
         }

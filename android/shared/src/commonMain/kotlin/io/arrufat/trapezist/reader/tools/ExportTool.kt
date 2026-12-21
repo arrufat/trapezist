@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -23,12 +22,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedListItem
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -41,9 +37,11 @@ import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.Tooltip
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.ExportFormat
+import io.arrufat.trapezist.core.zipped
 import io.arrufat.trapezist.reader.Choice
 import io.arrufat.trapezist.reader.ConnectedChoices
 import io.arrufat.trapezist.reader.Section
+import io.arrufat.trapezist.reader.SliderRow
 import io.arrufat.trapezist.reader.ToolProgress
 import io.arrufat.trapezist.resources.*
 import kotlin.math.roundToInt
@@ -51,25 +49,21 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-/** Parameters chosen in the Export tool */
+/** Export parameters: target [format], 0-based [pages] (`null` for all), and raster [dpi]. */
 class ExportRequest(
     val format: ExportFormat,
-    /** 0-based page indices, or null for all pages */
     val pages: IntArray?,
     val dpi: Int,
 ) {
-    /** Whether the exported output will be packaged into a `.zip` archive */
-    fun isZip(totalPages: Int): Boolean {
-        val count = pages?.size ?: totalPages
-        return format.perPage && count > 1
-    }
+    /** Returns `true` when exporting produces a multi-file `.zip` archive. */
+    fun isZip(totalPages: Int): Boolean = format.zipped(pages?.size ?: totalPages)
 
     fun outputExtension(totalPages: Int): String = if (isZip(totalPages)) "zip" else format.extension
 
     fun outputMimeType(totalPages: Int): String = if (isZip(totalPages)) "application/zip" else format.mimeType
 }
 
-/** Page selection scope shared across Export, OCR, and Remove Recognized Text */
+/** Page selection scope shared across Export, OCR, and Remove Recognized Text. */
 enum class PageScope { All, Current, Range }
 
 private val PageScopes = listOf(
@@ -79,8 +73,8 @@ private val PageScopes = listOf(
 )
 
 /**
- * Parses a 1-based page range specification like `"1-3, 5, 7-9"` into 0-based indices
- * within `0 until pageCount`. Returns null if the specification is empty or invalid.
+ * Parses a 1-based page range specification (e.g. `"1-3, 5, 7-9"`) into 0-based indices within
+ * `0 until pageCount`, or `null` if empty or invalid.
  */
 fun parsePageRange(spec: String, pageCount: Int): IntArray? {
     if (pageCount <= 0) return null
@@ -112,7 +106,6 @@ fun parsePageRange(spec: String, pageCount: Int): IntArray? {
     return result.takeIf { it.isNotEmpty() }?.toIntArray()
 }
 
-/** Resolves a [PageScope] and range string to 0-based indices (null for all pages when [nullForAll] is true), or empty on invalid range */
 internal fun resolvePageScope(
     scope: PageScope,
     rangeText: String,
@@ -128,23 +121,20 @@ internal fun resolvePageScope(
     }
 }
 
-/** Which of [pageCount] pages a tool works on: all, the current one, or a typed range */
 @Stable
 internal class PageScopeState(val pageCount: Int) {
     var scope by mutableStateOf(PageScope.All)
     var rangeText by mutableStateOf(wholeRange(pageCount))
 
-    /** Whether the pages chosen are valid, and which, 0-based; null for all when [nullForAll] */
     fun resolve(currentPage: Int, nullForAll: Boolean) = resolvePageScope(scope, rangeText, currentPage, pageCount, nullForAll)
 }
 
 @Composable
 internal fun rememberPageScope(pageCount: Int) = remember { PageScopeState(pageCount) }
 
-/** Every page of [pageCount], as a range to type over */
 internal fun wholeRange(pageCount: Int) = if (pageCount > 1) "1-$pageCount" else "1"
 
-/** Paper sizes matching GTK `tools.zig` (`papers`), portrait width/height in points */
+/** Standard portrait sheet dimensions in PDF points. */
 enum class PaperSize(val label: StringResource, val width: Float, val height: Float) {
     A4(Res.string.tool_paper_a4, 595.28f, 841.89f),
     A3(Res.string.tool_paper_a3, 841.89f, 1190.55f),
@@ -163,7 +153,7 @@ private val ExportFormats = listOf(
     Triple(ExportFormat.Odt, Res.string.export_format_odt, Res.string.export_format_odt_detail),
 )
 
-/** Export tool available for all document formats (PDF, EPUB, XPS, CBZ) */
+/** Document export tool supporting all document formats. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun ExportToolView(
@@ -229,7 +219,7 @@ internal fun ExportToolView(
 @Composable
 internal fun PageScopePicker(pages: PageScopeState, valid: Boolean, enabled: Boolean = true) {
     Section(Res.string.tool_pages_scope) {
-        ConnectedChoices(PageScopes, pages.scope) { if (enabled) pages.scope = it }
+        ConnectedChoices(PageScopes, pages.scope, enabled = enabled) { pages.scope = it }
         AnimatedVisibility(pages.scope == PageScope.Range, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
             PageRangeField(
                 pages.rangeText,
@@ -243,7 +233,6 @@ internal fun PageScopePicker(pages: PageScopeState, valid: Boolean, enabled: Boo
     }
 }
 
-/** Pages typed as ranges, as `1-3, 5`, saying so when they're not of [pageCount] */
 @Composable
 internal fun PageRangeField(
     rangeText: String,
@@ -267,43 +256,6 @@ internal fun PageRangeField(
         },
         modifier = modifier.fillMaxWidth(),
     )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun SliderRow(
-    label: String,
-    detail: String? = null,
-    valueText: String,
-    value: Float,
-    valueRange: ClosedFloatingPointRange<Float>,
-    onValueChange: (Float) -> Unit,
-    enabled: Boolean = true,
-    steps: Int = 0,
-) {
-    val sliderState = rememberSliderState(value, steps, valueRange)
-    LaunchedEffect(value) {
-        if (sliderState.value != value) sliderState.value = value
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(label, style = MaterialTheme.typography.bodyLarge)
-                if (detail != null) {
-                    Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            Text(valueText, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-        }
-        Slider(
-            state = sliderState,
-            onValueChange = {
-                sliderState.value = it
-                onValueChange(it)
-            },
-            enabled = enabled,
-        )
-    }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -372,7 +324,6 @@ internal fun ToolActionRow(
     onBack: () -> Unit,
     onAction: () -> Unit,
     extra: (@Composable () -> Unit)? = null,
-    /** If set, Back gives way to Cancel, calling it, while running */
     onCancel: (() -> Unit)? = null,
 ) {
     Row(

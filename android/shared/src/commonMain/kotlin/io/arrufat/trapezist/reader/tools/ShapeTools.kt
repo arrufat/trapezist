@@ -7,15 +7,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.ButtonGroupDefaults
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -26,7 +22,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.layout.padding
 import io.arrufat.trapezist.core.CutOptions
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.NUpOptions
@@ -35,13 +30,14 @@ import io.arrufat.trapezist.core.Rewrite
 import io.arrufat.trapezist.core.Size
 import io.arrufat.trapezist.reader.Choice
 import io.arrufat.trapezist.reader.ConnectedChoices
+import io.arrufat.trapezist.reader.ConnectedToggleRow
 import io.arrufat.trapezist.reader.PointsPerMm
 import io.arrufat.trapezist.reader.Section
+import io.arrufat.trapezist.reader.SliderRow
 import io.arrufat.trapezist.reader.SwitchRow
 import io.arrufat.trapezist.reader.ToolId
 import io.arrufat.trapezist.reader.ToolProgress
 import io.arrufat.trapezist.reader.ToolRun
-import io.arrufat.trapezist.reader.connectedChoiceShapes
 import io.arrufat.trapezist.resources.*
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -72,8 +68,7 @@ private val PosterPapers = listOf(
     Choice(PaperSize.Legal, Res.string.tool_paper_legal),
 )
 
-/** Pages per Sheet (N-up) tool matching GTK `tools/n_up.zig` */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+/** Pages-per-sheet (N-up) layout tool view. */
 @Composable
 internal fun PagesPerSheetToolView(
     progress: ToolProgress?,
@@ -93,27 +88,13 @@ internal fun PagesPerSheetToolView(
     )
 
     Section(Res.string.nup_per_sheet) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
-        ) {
-            NUpCounts.forEachIndexed { index, count ->
-                ToggleButton(
-                    checked = perSheet == count,
-                    onCheckedChange = { if (it && !running) perSheet = count },
-                    enabled = !running,
-                    shapes = connectedChoiceShapes(index, NUpCounts.lastIndex),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(count.toString(), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
+        ConnectedToggleRow(NUpCounts, perSheet, onChoice = { perSheet = it }, enabled = !running) { count ->
+            Text(count.toString(), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 
     Section(Res.string.tool_sheet_size) {
-        ConnectedChoices(NUpSheets, sheet) { if (!running) sheet = it }
+        ConnectedChoices(NUpSheets, sheet, enabled = !running) { sheet = it }
     }
 
     SliderRow(
@@ -167,7 +148,7 @@ private val CutModes = listOf(
     Choice(CutMode.Grid, Res.string.cut_grid),
 )
 
-/** Cut Pages tool matching GTK `tools/cut.zig` */
+/** Page-cutting tool view supporting bisection or grid slicing. */
 @Composable
 internal fun CutPagesToolView(
     progress: ToolProgress?,
@@ -190,7 +171,7 @@ internal fun CutPagesToolView(
     )
 
     Section(Res.string.cut_mode) {
-        ConnectedChoices(CutModes, mode) { if (!running) mode = it }
+        ConnectedChoices(CutModes, mode, enabled = !running) { mode = it }
     }
 
     AnimatedVisibility(mode == CutMode.Grid, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
@@ -266,7 +247,7 @@ private val PosterSizings = listOf(
     Choice(PosterSizing.Down, Res.string.poster_by_down),
 )
 
-/** Computed poster tiling layout matching `src/core/Document/Write.zig` `Poster.layout` */
+/** Computed sheet grid and final poster dimensions in millimeters. */
 data class PosterLayoutSummary(
     val cols: Int,
     val rows: Int,
@@ -277,7 +258,7 @@ data class PosterLayoutSummary(
     val totalSheets: Int get() = cols * rows
 }
 
-/** Exact sheet layout calculation matching `Write.Poster.layout` */
+/** Computes optimal portrait/landscape poster tiling layout for a page of `pageWidth x pageHeight` points. */
 fun computePosterLayout(options: PosterOptions, pageWidth: Float, pageHeight: Float): PosterLayoutSummary {
     val w = maxOf(1f, pageWidth)
     val h = maxOf(1f, pageHeight)
@@ -314,7 +295,7 @@ fun computePosterLayout(options: PosterOptions, pageWidth: Float, pageHeight: Fl
     return if (landscape.totalSheets < portrait.totalSheets) landscape else portrait
 }
 
-/** Poster tiling tool matching GTK `tools/poster.zig` with live sheet count readout */
+/** Poster tiling tool view with live sheet-count readout. */
 @Composable
 internal fun PosterToolView(
     document: Document,
@@ -351,7 +332,6 @@ internal fun PosterToolView(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 
-    // Live sheet count & poster size readout
     Surface(
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.secondaryContainer,
@@ -384,11 +364,11 @@ internal fun PosterToolView(
     }
 
     Section(Res.string.tool_sheet_size) {
-        ConnectedChoices(PosterPapers, paper) { if (!running) paper = it }
+        ConnectedChoices(PosterPapers, paper, enabled = !running) { paper = it }
     }
 
     Section(Res.string.poster_sizing) {
-        ConnectedChoices(PosterSizings, sizing) { if (!running) sizing = it }
+        ConnectedChoices(PosterSizings, sizing, enabled = !running) { sizing = it }
     }
 
     AnimatedVisibility(sizing == PosterSizing.Scale, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {

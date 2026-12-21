@@ -239,28 +239,10 @@ fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides
                                             onSearchStarted = model::searchStarted,
                                         )
                                     }
-                                    // Temporary Wave-2 bridge unpacking ViewerHost into Reader's pre-M7 signature.
                                     Reader(
                                         opened = target,
                                         settings = model.settings,
-                                        onUpdateSettings = host.onUpdateSettings,
-                                        onBack = host.onBack,
-                                        onOpen = host.onOpen,
-                                        onSave = host.onSave,
-                                        onSaveCopy = host.onSaveCopy,
-                                        onShare = host.onShare,
-                                        onMoved = host.onMoved,
-                                        onBookLayout = host.onBookLayout,
-                                        onOrganize = host.onOrganize,
-                                        onPagesChanged = host.onPagesChanged,
-                                        toolProgress = host.toolProgress(),
-                                        toolsHost = host.toolsHost,
-                                        onToolsClosed = host.onToolsClosed,
-                                        onExportFormData = host.onExportFormData,
-                                        onImportFormData = host.onImportFormData,
-                                        onRemoveLatestSignature = host.onRemoveLatestSignature,
-                                        searchOnOpen = host.searchOnOpen(),
-                                        onSearchStarted = host.onSearchStarted,
+                                        host = host,
                                     )
                                 }
                             }

@@ -66,7 +66,6 @@ import io.arrufat.trapezist.data.Recovery
 import io.arrufat.trapezist.data.Settings
 import io.arrufat.trapezist.reader.AnnotateMainToolbar
 import io.arrufat.trapezist.reader.AnnotateOptionsBar
-import io.arrufat.trapezist.reader.OptionsBarActions
 import io.arrufat.trapezist.reader.ReaderToolsCallbacks
 import io.arrufat.trapezist.reader.Tool
 import io.arrufat.trapezist.reader.ToolsHost
@@ -112,7 +111,6 @@ class UiParityRenderTest {
                             selectedField = null,
                             polygonCorners = 0,
                             fromTop = true,
-                            actions = noopOptionsActions(),
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .padding(top = 12.dp, start = 16.dp, end = 88.dp)
@@ -253,7 +251,6 @@ class UiParityRenderTest {
                         selectedField = null,
                         polygonCorners = 0,
                         fromTop = false,
-                        actions = noopOptionsActions(),
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(bottom = FloatingToolbarDefaults.ScreenOffset, start = 12.dp, end = 88.dp)
@@ -422,35 +419,6 @@ class UiParityRenderTest {
             File(dir, fileName).writeBytes(png)
         }
     }
-
-    private fun noopOptionsActions(): OptionsBarActions = OptionsBarActions(
-        onMarkupKind = {},
-        onMarkupColor = {},
-        onNoteColor = {},
-        onCaretColor = {},
-        onFreeTextFont = {},
-        onFreeTextSize = {},
-        onFreeTextColor = {},
-        onPenWidth = {},
-        onPenColor = {},
-        onShapeKind = {},
-        onShapeWidth = {},
-        onShapeColor = {},
-        onPolygonUndoCorner = {},
-        onPolygonClose = {},
-        onPolygonCancel = {},
-        onFieldKind = {},
-        onFieldProperties = {},
-        onRedactColor = {},
-        onEditOverlayText = {},
-        onRedactRepeat = {},
-        onApplyRedactions = {},
-        onChangeImage = {},
-        onCommentSelected = {},
-        onCopySelected = {},
-        onCutSelected = {},
-        onDeleteSelected = {},
-    )
 
     private class MemoryStore<T>(initial: T) : JsonStore<T> {
         private val state = MutableStateFlow(initial)

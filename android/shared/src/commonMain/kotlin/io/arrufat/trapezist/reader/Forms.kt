@@ -32,10 +32,8 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedListItem
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import io.arrufat.trapezist.Tooltip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -57,6 +55,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import io.arrufat.trapezist.Tooltip
 import io.arrufat.trapezist.core.Annot
 import io.arrufat.trapezist.core.ChoiceOption
 import io.arrufat.trapezist.core.FieldKind
@@ -87,8 +86,8 @@ internal val FieldKind.label: StringResource
     }
 
 /**
- * A form field at [point]: in reading mode, only fillable non-readonly widgets (text, checkbox,
- * radio, drop-down); with [includeAll] (in FormField tool), any widget on the page.
+ * Returns the topmost widget annotation at [point], restricted to editable fillable widgets unless
+ * [includeAll] is `true`.
  */
 internal fun fieldAt(annots: List<Annot>, point: PagePoint, includeAll: Boolean = false): Listed? {
     val annot = annots.lastOrNull {
@@ -102,14 +101,9 @@ internal fun fieldAt(annots: List<Annot>, point: PagePoint, includeAll: Boolean 
 private val Fillable = setOf(Annot.WIDGET_TEXT, Annot.WIDGET_CHECKBOX, Annot.WIDGET_RADIO, Annot.WIDGET_CHOICE)
 private val FieldDarkBackground = Color(0xFF2A2A30)
 private val FieldLightBackground = Color(0xFFEFF4FF)
-
-/** Taller than this, in points, a text field takes lines */
 private const val OneLine = 30f
 
-/**
- * Over a text [field]: its value to change, then [onDone] when the keyboard's done or it loses
- * focus
- */
+/** Inline overlay editor positioned over text form [field]; commits via [onDone] on IME Done or blur. */
 @Composable
 internal fun BoxScope.FieldEditor(field: Listed, placement: Placement, dark: Boolean, onDone: (String) -> Unit) {
     val annot = field.annot
@@ -120,10 +114,8 @@ internal fun BoxScope.FieldEditor(field: Listed, placement: Placement, dark: Boo
     }
     val focus = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
-    // On screen, turned with the page
     val area = placement.rect(annot.x0, annot.y0, annot.x1, annot.y1)
     val multiline = annot.y1 - annot.y0 > OneLine
-    // The field's own size, else most of its height
     val fontPoints = if (annot.fontSize > 0) annot.fontSize else minOf(annot.y1 - annot.y0, OneLine) * 0.65f
     val color = if (dark) DarkInk else Color.Black
     with(density) {
@@ -153,7 +145,7 @@ internal fun BoxScope.FieldEditor(field: Listed, placement: Placement, dark: Boo
     LaunchedEffect(Unit) { focus.requestFocus() }
 }
 
-/** Scrolls [field] up to the top quarter of the screen if it's well below, where the keyboard won't cover it */
+/** Scrolls or pans [field] into the upper quarter of the viewport so the IME does not obscure it. */
 internal suspend fun revealField(list: LazyListState, rows: Rows, zoom: ZoomState, field: Listed) {
     if (zoom.paged) {
         panTo(zoom, rows, field.page, field.annot.x0, field.annot.x1, field.annot.y0)
@@ -165,10 +157,10 @@ internal suspend fun revealField(list: LazyListState, rows: Rows, zoom: ZoomStat
     if (top > target * 1.5f) list.animateScrollBy(top - target)
 }
 
-/** State for filling a Drop-Down (`WIDGET_CHOICE`) form field in Reading mode */
+/** State for selecting an option of a drop-down (`WIDGET_CHOICE`) form field. */
 internal class ChoiceFilling(val field: Listed, val props: FieldProps)
 
-/** Sheet letting the reader pick an option for a PDF Drop-Down form field */
+/** Bottom sheet listing selectable options for a PDF drop-down form field. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun ChoicePickerSheet(
@@ -213,14 +205,14 @@ internal fun ChoicePickerSheet(
     }
 }
 
-/** State for editing a form field's properties via [FieldPropertiesSheet] */
+/** State for editing a form field's [FieldProps] in [FieldPropertiesSheet]. */
 internal class FieldPropsEditing(val field: Listed, val props: FieldProps)
 
 private class EditableChoiceEntry(label: String, val originalExport: String?) {
     var label by mutableStateOf(label)
 }
 
-/** Sheet editing a PDF form field's name, tooltip, flags, radio value, or drop-down entries */
+/** Bottom sheet editing a PDF form field's name, tooltip, flags, radio value, or choice options. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun FieldPropertiesSheet(
@@ -275,25 +267,10 @@ internal fun FieldPropertiesSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        FieldSwitchRow(
-            title = stringResource(Res.string.field_required),
-            detail = stringResource(Res.string.field_required_detail),
-            checked = required,
-            onCheckedChange = { required = it },
-        )
-        FieldSwitchRow(
-            title = stringResource(Res.string.field_read_only),
-            detail = stringResource(Res.string.field_read_only_detail),
-            checked = readOnly,
-            onCheckedChange = { readOnly = it },
-        )
+        SwitchRow(Res.string.field_required, Res.string.field_required_detail, required) { required = it }
+        SwitchRow(Res.string.field_read_only, Res.string.field_read_only_detail, readOnly) { readOnly = it }
         if (isText) {
-            FieldSwitchRow(
-                title = stringResource(Res.string.field_multiline),
-                detail = stringResource(Res.string.field_multiline_detail),
-                checked = multiline,
-                onCheckedChange = { multiline = it },
-            )
+            SwitchRow(Res.string.field_multiline, Res.string.field_multiline_detail, multiline) { multiline = it }
         }
         if (isChoice) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -377,20 +354,5 @@ internal fun FieldPropertiesSheet(
                 },
             ) { Text(stringResource(Res.string.apply)) }
         }
-    }
-}
-
-@Composable
-private fun FieldSwitchRow(title: String, detail: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }

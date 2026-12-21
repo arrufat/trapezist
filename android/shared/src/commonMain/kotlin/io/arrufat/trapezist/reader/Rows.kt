@@ -7,20 +7,16 @@ import kotlin.math.roundToInt
 private const val Gap = 0.012f
 
 /**
- * Pages in rows, one each, or two in [dual] rows with the first alone if [coverAlone]; the first
- * of two on the right if [rightToLeft]. Each row is a list item. In dual rows every page is scaled
- * alike, so a lone page keeps its column, as the desktop app lays them out.
+ * Organizes document pages into single or [dual]-page spread rows (with optional lone cover and
+ * [rightToLeft] ordering) rotated clockwise by [rotation] degrees.
  */
 internal class Rows(
-    /** As the pages are, unturned */
     private val pageSizes: List<Size>,
     dual: Boolean,
     coverAlone: Boolean,
     rightToLeft: Boolean = false,
-    /** Every page turned clockwise by as much, a multiple of 90 */
     val rotation: Int = 0,
 ) {
-    /** As the pages show, turned */
     private val sizes = if (rotation % 180 == 0) pageSizes else pageSizes.map { it.turned(rotation) }
     private val count = sizes.size
 
