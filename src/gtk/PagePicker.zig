@@ -14,19 +14,26 @@ which_row: *c.AdwComboRow,
 range_row: *c.GtkEditable,
 page_count: usize,
 
-pub const Which = enum { all, current, range };
+const Which = enum { all, current, range };
+
+/// Allocate the sequence `[0, 1, ..., count - 1]`.
+pub fn allPages(allocator: std.mem.Allocator, count: usize) std.mem.Allocator.Error![]usize {
+    const pages = try allocator.alloc(usize, count);
+    for (pages, 0..) |*p, i| p.* = i;
+    return pages;
+}
 
 pub const Choice = struct {
     which: Which = .all,
-    /// 1-based, as "1-3, 7"
+    /// 1-based range string (e.g. "1-3, 7").
     range: [256]u8 = @splat(0),
     range_len: usize = 0,
 
-    pub fn rangeText(self: *const Choice) []const u8 {
+    fn rangeText(self: *const Choice) []const u8 {
         return self.range[0..self.range_len];
     }
 
-    /// A range naming 0-based `indices`
+    /// Build a `.range` choice covering 0-based `indices`.
     pub fn of(indices: []const usize) Choice {
         var chosen: Choice = .{ .which = .range };
         const text = page_ranges.format(&chosen.range, indices) orelse "";
@@ -34,14 +41,10 @@ pub const Choice = struct {
         return chosen;
     }
 
-    /// Owned 0-based indices; null if they no longer exist in `count` pages
+    /// Resolve to owned 0-based page indices, or null if invalid for `count` pages.
     pub fn pages(self: *const Choice, allocator: std.mem.Allocator, current: usize, count: usize) ?[]usize {
         return switch (self.which) {
-            .all => blk: {
-                const all = allocator.alloc(usize, count) catch return null;
-                for (all, 0..) |*p, i| p.* = i;
-                break :blk all;
-            },
+            .all => allPages(allocator, count) catch null,
             .current => blk: {
                 if (current >= count) return null;
                 const one = allocator.alloc(usize, 1) catch return null;
@@ -69,8 +72,7 @@ pub fn connect(self: PagePicker, onChange: anytype, data: ?*anyopaque) void {
     ui.connect(self.range_row, "notify::text", onChange, data);
 }
 
-/// Always .all with one page
-pub fn which(self: PagePicker) Which {
+fn which(self: PagePicker) Which {
     if (self.page_count <= 1) return .all;
     return @fromBackingInt(@intCast(@min(c.adw_combo_row_get_selected(self.which_row), 2)));
 }
@@ -79,13 +81,13 @@ pub fn many(self: PagePicker) bool {
     return self.page_count > 1 and self.which() != .current;
 }
 
-/// Show the range row only when used, marked if invalid; false if the choice is unusable
+/// Update range-row visibility and error state; returns true if the current selection is valid.
 pub fn update(self: PagePicker, allocator: std.mem.Allocator) bool {
     const by_range = self.which() == .range;
     const range_w = ui.cast(*c.GtkWidget, self.range_row);
     c.gtk_widget_set_visible(range_w, @intFromBool(by_range));
     if (!by_range) return true;
-    const text = std.mem.span(c.gtk_editable_get_text(self.range_row));
+    const text = ui.textOf(self.range_row);
     const named = page_ranges.parse(allocator, text, self.page_count) catch null;
     defer if (named) |p| allocator.free(p);
     const ok = named != null and text.len <= (Choice{}).range.len;
@@ -94,7 +96,7 @@ pub fn update(self: PagePicker, allocator: std.mem.Allocator) bool {
 }
 
 pub fn choice(self: PagePicker) Choice {
-    const text = std.mem.span(c.gtk_editable_get_text(self.range_row));
+    const text = ui.textOf(self.range_row);
     var chosen: Choice = .{ .which = self.which() };
     chosen.range_len = @min(text.len, chosen.range.len);
     @memcpy(chosen.range[0..chosen.range_len], text[0..chosen.range_len]);

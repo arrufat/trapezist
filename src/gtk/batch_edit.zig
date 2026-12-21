@@ -8,6 +8,7 @@ const library = @import("core").library;
 const collection = @import("collection.zig");
 const writeback = @import("writeback.zig");
 const Window = @import("Window.zig");
+const dialogs = @import("dialogs.zig");
 const rows = @import("rows.zig");
 const ui = @import("ui.zig");
 const i18n = @import("i18n.zig");
@@ -78,36 +79,36 @@ pub fn show(window: *Window, paths: []const []const u8) void {
     }
     body.append(a, 0) catch {};
 
-    const dialog = c.adw_alert_dialog_new(heading.ptr, @ptrCast(body.items.ptr));
     const list = ui.cast(*c.AdwPreferencesGroup, c.adw_preferences_group_new());
     for (fields, &state.entries) |field, *entry| {
         entry.* = rows.entryRow(list, tr(field[1]), "");
     }
     state.append_keywords = rows.switchRow(list, tr("Add to Keywords"), tr("Keep each document's own keywords too"), true);
-    c.adw_alert_dialog_set_extra_child(@ptrCast(dialog), ui.cast(*c.GtkWidget, list));
-    c.adw_alert_dialog_add_response(@ptrCast(dialog), "cancel", tr("_Cancel"));
-    c.adw_alert_dialog_add_response(@ptrCast(dialog), "change", tr("C_hange"));
-    c.adw_alert_dialog_set_response_appearance(@ptrCast(dialog), "change", c.ADW_RESPONSE_SUGGESTED);
-    c.adw_alert_dialog_set_default_response(@ptrCast(dialog), "change");
-    c.adw_alert_dialog_set_close_response(@ptrCast(dialog), "cancel");
-    ui.connect(dialog, "response", &onResponse, state);
-    c.adw_dialog_present(@ptrCast(dialog), @ptrCast(window.window));
+    _ = dialogs.alert(ui.cast(*c.GtkWidget, window.window), .{
+        .heading = heading.ptr,
+        .body = @ptrCast(body.items.ptr),
+        .extra_child = ui.cast(*c.GtkWidget, list),
+        .responses = &.{
+            .{ .id = "cancel", .label = tr("_Cancel") },
+            .{ .id = "change", .label = tr("C_hange"), .appearance = c.ADW_RESPONSE_SUGGESTED },
+        },
+        .default_response = "change",
+    }, State, state, onResponse);
 }
 
-/// One whose details can be changed, as the collection read it or as named
+/// True if `path` supports metadata writeback, based on collection metadata or filename.
 pub fn isWritable(path: []const u8) bool {
     if (collection.get(path)) |item| if (item.probed) return item.details.writable;
     return library.writableByName(path);
 }
 
-fn onResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) callconv(.c) void {
-    const state: *State = @ptrCast(@alignCast(data orelse return));
+fn onResponse(state: *State, response: [:0]const u8) void {
     defer state.deinit();
-    if (!std.mem.eql(u8, std.mem.span(response), "change")) return;
+    if (!std.mem.eql(u8, response, "change")) return;
     var changes: [fields.len]library.Change = undefined;
     var n: usize = 0;
     for (fields, state.entries) |field, entry| {
-        const text = std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, entry)));
+        const text = ui.textOf(entry);
         if (std.mem.trim(u8, text, " \t\r\n").len == 0) continue;
         const append = field[0] == .keywords and c.adw_switch_row_get_active(state.append_keywords) != 0;
         changes[n] = .{ .field = field[0], .value = text, .mode = if (append) .append else .replace };

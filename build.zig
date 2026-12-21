@@ -9,11 +9,9 @@ pub fn build(b: *std.Build) void {
 
     const translate_c = b.dependency("translate_c", .{ .optimize = optimize });
 
-    // The web: a wasm module for the browser, with MuPDF built from source
     const wasi = target.result.os.tag == .wasi;
     const c_flags: []const []const u8 = if (wasi) &(base_c_flags ++ wasm_sjlj_flags) else &base_c_flags;
 
-    // GTK4 + Libadwaita C bindings
     const c_translator: Translator = .init(translate_c, .{
         .c_source_file = b.path("src/gtk/c.h"),
         .target = target,
@@ -49,8 +47,7 @@ pub fn build(b: *std.Build) void {
     if (!mupdf.recolor) mupdf_translator.defineCMacro("TPZ_NO_RECOLOR", null);
     if (!mupdf.ocr) mupdf_translator.defineCMacro("TPZ_NO_OCR", null);
 
-    // OpenSSL, for certificate signatures; an empty module without, which src/core/signing.zig
-    // tells by its missing declarations
+    // Empty module when OpenSSL signing is disabled; src/core/signing.zig checks for declarations.
     const signing = b.option(bool, "signing", "Sign PDFs with certificates, through OpenSSL's libcrypto (default: true but for wasm32-wasi and Android)") orelse
         (!wasi and android == null);
     const openssl_c = if (signing) Translator.init(translate_c, .{
@@ -63,7 +60,6 @@ pub fn build(b: *std.Build) void {
 
     const core: Core = .{ .mupdf = mupdf, .mupdf_c = mupdf_translator.mod, .openssl_c = openssl_c, .target = target, .optimize = optimize };
 
-    // The desktop app, in GTK
     const root_mod = b.createModule(.{
         .root_source_file = b.path("src/gtk/main.zig"),
         .target = target,
@@ -83,7 +79,6 @@ pub fn build(b: *std.Build) void {
     build_options.addOption([]const u8, "version", b.fmt("{f}", .{version}));
     build_options.addOption(bool, "has_jni", has_jni);
     root_mod.addOptions("build_options", build_options);
-    // Bundled icons, as a GResource that registers itself at startup
     const gresource = b.addSystemCommand(&.{ "glib-compile-resources", "--generate-source", "--sourcedir" });
     gresource.addDirectoryArg(b.path("data"));
     gresource.addArg("--dependency-file");
@@ -103,12 +98,10 @@ pub fn build(b: *std.Build) void {
         .name = "tpz",
         .root_module = root_mod,
     });
-    // PIE on Linux, so the executable gets ASLR as the libraries do
     exe.pie = b.option(bool, "pie", "Build a position-independent executable (default: true on Linux)") orelse
         (target.result.os.tag == .linux);
     b.installArtifact(exe);
 
-    // Translations, for the languages in po/LINGUAS
     const linguas = readLinguas(b);
     for (linguas) |lang| {
         const msgfmt = b.addSystemCommand(&.{ "msgfmt", "--check", "-o" });
@@ -116,8 +109,6 @@ pub fn build(b: *std.Build) void {
         msgfmt.addFileArg(b.path(b.fmt("po/{s}.po", .{lang})));
         b.getInstallStep().dependOn(&b.addInstallFile(mo, b.fmt("share/locale/{s}/LC_MESSAGES/trapezist.mo", .{lang})).step);
     }
-    // The settings' schema, compiled where the app looks first, next to it in every build
-    // and bundle, as compiling it into GLib's folder is the system's job
     const schemas = b.addSystemCommand(&.{ "glib-compile-schemas", "--strict", "--targetdir" });
     const schemas_dir = schemas.addOutputDirectoryArg("schemas");
     schemas.addDirectoryArg(b.path("data/schemas"));
@@ -135,7 +126,6 @@ pub fn build(b: *std.Build) void {
     pot_step.dependOn(&pot.step);
 
     if (target.result.os.tag == .windows) {
-        // No console window
         exe.subsystem = .windows;
         root_mod.addWin32ResourceFile(.{
             .file = b.path("data/windows/trapezist.rc"),
@@ -171,7 +161,6 @@ pub fn build(b: *std.Build) void {
     const check_step = b.step("check", "Check compilation without installing");
     check_step.dependOn(&exe.step);
 
-    // The document core as a C library, without GTK, for other frontends
     const lib_mod = b.createModule(.{
         .root_source_file = b.path("src/capi/capi.zig"),
         .target = target,
@@ -179,13 +168,12 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
         .strip = optimize == .fast or optimize == .small,
         .imports = &.{
-            // Only the tpz_ calls of capi.zig are the library's API, not the shim's
+            // Hide shim symbols so only capi.zig's `tpz_*` exports are visible.
             .{ .name = "core", .module = core.module(b, std.mem.concat(b.allocator, []const u8, &.{ c_flags, &.{"-fvisibility=hidden"} }) catch @panic("OOM")) },
         },
     });
     lib_mod.addOptions("build_options", build_options);
 
-    // For the web, a wasm module with no entry point that exports the tpz_ calls
     const lib = if (wasi) b.addExecutable(.{ .name = "trapezist", .root_module = lib_mod }) else b.addLibrary(.{
         .name = "trapezist",
         .linkage = .dynamic,
@@ -194,11 +182,9 @@ pub fn build(b: *std.Build) void {
     if (wasi) {
         lib.entry = .disabled;
         lib.wasi_exec_model = .reactor;
-        // Only the C API, not every symbol MuPDF's libraries make visible
         lib.root_module.export_symbol_names = cApiNames(b);
         lib_mod.addCSourceFile(.{ .file = b.path("src/capi/wasi.c"), .flags = c_flags });
 
-        // The module and web/'s worker bridge together, ready to serve
         const web_step = b.step("web", "Build the web bridge into zig-out/web (with -Dtarget=wasm32-wasi)");
         web_step.dependOn(&b.addInstallDirectory(.{
             .source_dir = b.path("web"),
@@ -245,7 +231,6 @@ pub fn build(b: *std.Build) void {
     lib_step.dependOn(&b.addInstallHeaderFile(b.path("src/capi/trapezist.h"), "trapezist.h").step);
     check_step.dependOn(&lib.step);
 
-    // Without GTK
     const test_step = b.step("test", "Run unit tests");
 
     const unit_tests = [_]struct { name: []const u8, path: []const u8 }{
@@ -261,6 +246,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "annotator-tests", .path = "src/gtk/Annotator.zig" },
         .{ .name = "signatures-tests", .path = "src/gtk/signatures.zig" },
         .{ .name = "page-picker-tests", .path = "src/gtk/PagePicker.zig" },
+        .{ .name = "settings-tests", .path = "src/gtk/settings.zig" },
     };
     for (unit_tests) |t| {
         const mod = b.createModule(.{
@@ -274,13 +260,11 @@ pub fn build(b: *std.Build) void {
         test_step.dependOn(&b.addRunArtifact(test_exe).step);
     }
 
-    // The core and the C API against MuPDF, headless
     const core_tests = b.addTest(.{ .name = "core-tests", .root_module = core.module(b, c_flags) });
     test_step.dependOn(&b.addRunArtifact(core_tests).step);
     const capi_tests = b.addTest(.{ .name = "capi-tests", .root_module = lib_mod });
     test_step.dependOn(&b.addRunArtifact(capi_tests).step);
 
-    // Upstream GTK/GSK 3D transform partial-redraw check (needs a display and GPU)
     const gsk_turn_mod = b.createModule(.{
         .root_source_file = b.path("src/gtk/Window/StartPage/gsk_turn_test.zig"),
         .target = target,

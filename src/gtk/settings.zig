@@ -14,8 +14,8 @@ const decorations = @import("decorations.zig");
 const Window = @import("Window.zig");
 const Document = @import("core").Document;
 const library = @import("core").library;
+const async = @import("async.zig");
 const collection = @import("collection.zig");
-const covers = @import("covers.zig");
 const recognize = @import("recognize.zig");
 const ocr = @import("core").ocr;
 
@@ -96,7 +96,7 @@ pub fn renamePattern(allocator: std.mem.Allocator) std.mem.Allocator.Error![:0]u
 
 pub fn setRenamePattern(pattern: []const u8) void {
     var buf: [512]u8 = undefined;
-    const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{pattern}, 0) catch return;
+    const z = ui.copyZ(&buf, pattern) orelse return;
     write("rename-pattern", c.g_variant_new_string(z.ptr));
 }
 
@@ -141,9 +141,9 @@ pub fn freeFolders(allocator: std.mem.Allocator, folders: []const [:0]u8) void {
     allocator.free(folders);
 }
 
-/// Chosen by the user: none goes back to the Documents folder
+/// Save user-selected library folders; empty reverts to the default Documents folder.
 pub fn setLibraryFolders(folders: []const []const u8) void {
-    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    var arena: std.heap.ArenaAllocator = .init(std.heap.c_allocator);
     defer arena.deinit();
     const strv = arena.allocator().alloc(?[*:0]const u8, folders.len + 1) catch return;
     for (folders, 0..) |f, i| strv[i] = (arena.allocator().dupeSentinel(u8, f, 0) catch return).ptr;
@@ -215,7 +215,7 @@ fn writeFixed(key: [:0]const u8, buf: []u8, value: []const u8) void {
     write(key, c.g_variant_new_string(@ptrCast(buf.ptr)));
 }
 
-pub const default_timestamp_server = "http://timestamp.digicert.com";
+const default_timestamp_server = "http://timestamp.digicert.com";
 
 /// The server certificate signatures are timestamped by; null for none
 pub fn timestampServer() ?[:0]const u8 {
@@ -368,9 +368,9 @@ fn open(io: std.Io) ?*c.GSettings {
     const schema = c.g_settings_schema_source_lookup(own orelse system orelse return missing(), schema_id, 1) orelse return missing();
     defer c.g_settings_schema_unref(schema);
 
-    // The registry keeps what uninstalling leaves behind, so a file as elsewhere
+    // Windows registry retains uninstalled keys; store settings in a keyfile instead.
     const backend: ?*c.GSettingsBackend = if (builtin.os.tag == .windows) blk: {
-        const dir = std.fmt.bufPrintSentinel(&path_buf, "{s}/trapezist", .{std.mem.span(c.g_get_user_config_dir())}, 0) catch return null;
+        const dir = ui.paths.configDir(&path_buf) orelse return null;
         _ = ui.makeDir(io, dir);
         const file = std.fmt.bufPrintSentinel(&dir_buf, "{s}/settings.ini", .{dir}, 0) catch return null;
         break :blk c.g_keyfile_settings_backend_new(file.ptr, "/io/arrufat/trapezist/", "General");
@@ -518,10 +518,8 @@ pub fn showDialog(parent: *c.GtkWidget) void {
     c.adw_dialog_set_title(ui.cast(*c.AdwDialog, dialog), tr("Preferences"));
     c.adw_preferences_dialog_set_search_enabled(dialog, 1);
 
-    // General
     const general_page = newPage(tr("General"), "preferences-system-symbolic");
-    // GNOME apps draw their own title bar; on GNOME the choice shows only once changed,
-    // so it can be changed back
+    // GNOME uses client-side decorations by default; show the toggle only off GNOME or if overridden.
     if (!decorations.onGnome() or current.server_decorations != null) {
         const window = rows.group(general_page, tr("Window"), null);
         const deco_row = rows.switchRow(window, tr("System Title Bar"), tr("Let the system draw the window frame"), decorations.serverSide());
@@ -535,7 +533,6 @@ pub fn showDialog(parent: *c.GtkWidget) void {
 
     const annots = rows.group(general_page, tr("Annotations"), null);
     const author_row = rows.entryRow(annots, tr("Author"), annotAuthor().ptr);
-    // Saved on apply, not at each key
     c.adw_entry_row_set_show_apply_button(author_row, 1);
     ui.connect(author_row, "apply", &onAuthorApplied, null);
 
@@ -544,14 +541,12 @@ pub fn showDialog(parent: *c.GtkWidget) void {
     ui.connect(drag_row, "notify::active", switchSaves("drag_image_data", "drag-image-data"), null);
     c.adw_preferences_dialog_add(dialog, general_page);
 
-    // Collection
     const collection_page = newPage(tr("Collection"), "folder-documents-symbolic");
     const folders_group = rows.group(collection_page, tr("Folders"), tr("The documents in these folders and in their folders are listed in the collection"));
     const add_folder = ui.iconButton("list-add-symbolic", tr("Add Folder…"), &.{"flat"});
     c.adw_preferences_group_set_header_suffix(folders_group, add_folder);
     ui.connect(add_folder, "clicked", &onAddFolder, null);
     library_group = folders_group;
-    // Forgotten as the dialog goes
     ui.connect(folders_group, "destroy", &onLibraryGroupGone, null);
     showFolders();
 
@@ -560,7 +555,6 @@ pub fn showDialog(parent: *c.GtkWidget) void {
     ui.connect(lookup_row, "notify::active", switchSaves("lookup_online", "lookup-online"), null);
     c.adw_preferences_dialog_add(dialog, collection_page);
 
-    // Signatures
     const sigs_page = newPage(tr("Signatures"), "signature-symbolic");
     const sigs = rows.group(sigs_page, tr("Signatures"), null);
     const manage_row = rows.navigationRow(sigs, tr("Handwritten Signatures"), tr("Draw, import and put them in order"));
@@ -581,11 +575,10 @@ pub fn showDialog(parent: *c.GtkWidget) void {
     ui.connect(revocation_row, "notify::active", switchSaves("check_revocation_online", "check-revocation-online"), null);
     c.adw_preferences_dialog_add(dialog, sigs_page);
 
-    // Cache
     const cache_page = newPage(tr("Cache"), "drive-harddisk-symbolic");
     const cache = rows.group(cache_page, tr("Cache"), tr("Cached files are recreated as needed. Password-protected documents are never cached."));
-    addCacheRow(cache, tr("Thumbnails"), coversFolder, &onClearCovers);
-    addCacheRow(cache, tr("Temporary Images"), imagesFolder, &onClearImages);
+    addCacheRow(cache, tr("Thumbnails"), ui.paths.covers, &onClearCovers);
+    addCacheRow(cache, tr("Temporary Images"), ui.paths.images, &onClearImages);
 
     const langs_group = rows.group(cache_page, tr("Downloaded Languages"), tr("Text recognition language models downloaded on demand. System-installed languages are not listed here."));
     const clear_all = c.gtk_button_new_with_label(tr("Clear All"));
@@ -600,14 +593,6 @@ pub fn showDialog(parent: *c.GtkWidget) void {
     c.adw_preferences_dialog_add(dialog, cache_page);
 
     c.adw_dialog_present(ui.cast(*c.AdwDialog, dialog), parent);
-}
-
-fn coversFolder(buf: []u8) ?[:0]const u8 {
-    return covers.folder(buf);
-}
-
-fn imagesFolder(buf: []u8) ?[:0]const u8 {
-    return std.fmt.bufPrintSentinel(buf, "{s}/trapezist/images", .{std.mem.span(c.g_get_user_cache_dir())}, 0) catch null;
 }
 
 fn folderSize(io: std.Io, path: []const u8) u64 {
@@ -662,19 +647,19 @@ fn addCacheRow(
 
 fn onClearCovers(btn: *c.GtkButton, _: ?*anyopaque) callconv(.c) void {
     var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    if (coversFolder(&buf)) |dir| {
+    if (ui.paths.covers(&buf)) |dir| {
         clearFolder(app_io, dir);
         Window.refreshRecents();
     }
     const row = ui.cast(*c.AdwActionRow, c.g_object_get_data(ui.cast(*c.GObject, btn), "tpz-row") orelse return);
-    updateCacheRow(row, ui.cast(*c.GtkWidget, btn), coversFolder);
+    updateCacheRow(row, ui.cast(*c.GtkWidget, btn), ui.paths.covers);
 }
 
 fn onClearImages(btn: *c.GtkButton, _: ?*anyopaque) callconv(.c) void {
     var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    if (imagesFolder(&buf)) |dir| clearFolder(app_io, dir);
+    if (ui.paths.images(&buf)) |dir| clearFolder(app_io, dir);
     const row = ui.cast(*c.AdwActionRow, c.g_object_get_data(ui.cast(*c.GObject, btn), "tpz-row") orelse return);
-    updateCacheRow(row, ui.cast(*c.GtkWidget, btn), imagesFolder);
+    updateCacheRow(row, ui.cast(*c.GtkWidget, btn), ui.paths.images);
 }
 
 var downloaded_langs_group: ?*c.AdwPreferencesGroup = null;
@@ -750,84 +735,61 @@ fn onLangsGroupGone(_: *c.GtkWidget, _: ?*anyopaque) callconv(.c) void {
 }
 
 const LangUpdate = struct {
-    done: std.atomic.Value(bool) = .init(false),
-    failed: std.atomic.Value(bool) = .init(false),
-    orphaned: std.atomic.Value(bool) = .init(false),
     progress: ocr.Progress = .{},
+    failed: bool = false,
     code: [:0]u8,
     dir: [:0]u8,
-
-    fn run(self: *LangUpdate) void {
-        ocr.downloadLanguageWithProgress(std.heap.c_allocator, app_io, self.code, self.dir, &self.progress) catch |err| {
-            std.log.warn("Couldn't update OCR language {s}: {s}", .{ self.code, @errorName(err) });
-            self.failed.store(true, .release);
-        };
-        if (self.orphaned.swap(true, .acq_rel)) {
-            std.heap.c_allocator.free(self.code);
-            std.heap.c_allocator.free(self.dir);
-            std.heap.c_allocator.destroy(self);
-            return;
-        }
-        self.done.store(true, .release);
-    }
-};
-
-const LangUpdatePoll = struct {
-    job: *LangUpdate,
     row: *c.AdwActionRow,
     btn: *c.GtkWidget,
-    poll_id: c.guint = 0,
-};
 
-fn onLangUpdatePoll(data: ?*anyopaque) callconv(.c) c.gboolean {
-    const a = std.heap.c_allocator;
-    const poll = ui.cast(*LangUpdatePoll, data.?);
-    if (!poll.job.done.load(.acquire)) {
-        if (downloaded_langs_group != null) {
-            const received = poll.job.progress.received.load(.acquire);
-            const total = poll.job.progress.total.load(.acquire);
-            if (total > 0) {
-                const rec_s = c.g_format_size(received);
-                defer c.g_free(rec_s);
-                const tot_s = c.g_format_size(total);
-                defer c.g_free(tot_s);
-                const msg = c.g_strdup_printf(tr("Updating… %s / %s"), rec_s, tot_s);
-                defer c.g_free(msg);
-                c.adw_action_row_set_subtitle(poll.row, msg);
-            }
+    fn work(self: *LangUpdate, _: *const std.atomic.Value(bool)) void {
+        ocr.downloadLanguageWithProgress(std.heap.c_allocator, app_io, self.code, self.dir, &self.progress) catch |err| {
+            std.log.warn("Couldn't update OCR language {s}: {s}", .{ self.code, @errorName(err) });
+            self.failed = true;
+        };
+    }
+
+    fn onProgress(self: *LangUpdate) void {
+        if (downloaded_langs_group == null) return;
+        const received = self.progress.received.load(.acquire);
+        const total = self.progress.total.load(.acquire);
+        if (total == 0) return;
+        const rec_s = c.g_format_size(received);
+        defer c.g_free(rec_s);
+        const tot_s = c.g_format_size(total);
+        defer c.g_free(tot_s);
+        const msg = c.g_strdup_printf(tr("Updating… %s / %s"), rec_s, tot_s);
+        defer c.g_free(msg);
+        c.adw_action_row_set_subtitle(self.row, msg);
+    }
+
+    fn onDone(self: *LangUpdate) void {
+        defer {
+            c.g_object_unref(self.row);
+            c.g_object_unref(self.btn);
         }
-        return 1;
-    }
-
-    const failed = poll.job.failed.load(.acquire);
-    const code = poll.job.code;
-    const dir = poll.job.dir;
-    defer {
-        a.free(code);
-        a.free(dir);
-        a.destroy(poll.job);
-        c.g_object_unref(poll.row);
-        c.g_object_unref(poll.btn);
-        a.destroy(poll);
-    }
-
-    if (downloaded_langs_group == null) return 0;
-    c.gtk_widget_set_sensitive(poll.btn, 1);
-    if (failed) {
-        c.adw_action_row_set_subtitle(poll.row, tr("Update failed"));
-    } else {
+        if (downloaded_langs_group == null) return;
+        c.gtk_widget_set_sensitive(self.btn, 1);
+        if (self.failed) {
+            c.adw_action_row_set_subtitle(self.row, tr("Update failed"));
+            return;
+        }
         var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
         const size: u64 = blk: {
-            const p = std.fmt.bufPrint(&path_buf, "{s}/{s}.traineddata", .{ dir, code }) catch break :blk 0;
+            const p = std.fmt.bufPrint(&path_buf, "{s}/{s}.traineddata", .{ self.dir, self.code }) catch break :blk 0;
             const stat = std.Io.Dir.cwd().statFile(app_io, p, .{}) catch break :blk 0;
             break :blk stat.size;
         };
         const size_text = c.g_format_size(size);
         defer c.g_free(size_text);
-        c.adw_action_row_set_subtitle(poll.row, size_text);
+        c.adw_action_row_set_subtitle(self.row, size_text);
     }
-    return 0;
-}
+
+    fn deinit(a: std.mem.Allocator, self: *LangUpdate) void {
+        a.free(self.code);
+        a.free(self.dir);
+    }
+};
 
 fn onUpdateLanguage(btn: *c.GtkButton, _: ?*anyopaque) callconv(.c) void {
     const a = std.heap.c_allocator;
@@ -844,36 +806,28 @@ fn onUpdateLanguage(btn: *c.GtkButton, _: ?*anyopaque) callconv(.c) void {
         a.free(code_dup);
         return;
     };
-    const job = a.create(LangUpdate) catch {
-        a.free(code_dup);
-        a.free(dir_dup);
-        return;
-    };
-    job.* = .{ .code = code_dup, .dir = dir_dup };
-    const poll = a.create(LangUpdatePoll) catch {
-        a.free(code_dup);
-        a.free(dir_dup);
-        a.destroy(job);
-        return;
-    };
     _ = c.g_object_ref(row);
     _ = c.g_object_ref(btn_w);
-    poll.* = .{ .job = job, .row = row, .btn = btn_w };
-
-    const thread = std.Thread.spawn(.{}, LangUpdate.run, .{job}) catch {
+    _ = async.Task(LangUpdate).start(a, app_io, .{
+        .code = code_dup,
+        .dir = dir_dup,
+        .row = row,
+        .btn = btn_w,
+    }, .{
+        .work = &LangUpdate.work,
+        .on_done = &LangUpdate.onDone,
+        .on_progress = &LangUpdate.onProgress,
+        .deinit = &LangUpdate.deinit,
+    }) catch {
         c.g_object_unref(row);
         c.g_object_unref(btn_w);
         a.free(code_dup);
         a.free(dir_dup);
-        a.destroy(job);
-        a.destroy(poll);
         return;
     };
-    thread.detach();
 
     c.gtk_widget_set_sensitive(btn_w, 0);
     c.adw_action_row_set_subtitle(row, tr("Updating…"));
-    poll.poll_id = c.g_timeout_add(100, &onLangUpdatePoll, poll);
 }
 
 fn onRemoveLanguage(btn: *c.GtkButton, _: ?*anyopaque) callconv(.c) void {
@@ -907,7 +861,7 @@ fn showFolders() void {
         c.adw_preferences_row_set_use_markup(ui.cast(*c.AdwPreferencesRow, row), 0);
         const name = std.Io.Dir.path.basename(folder);
         var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-        const title = std.fmt.bufPrintSentinel(&buf, "{s}", .{if (name.len > 0) name else folder}, 0) catch continue;
+        const title = ui.copyZ(&buf, if (name.len > 0) name else folder) orelse continue;
         c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), title.ptr);
         c.adw_action_row_set_subtitle(row, folder.ptr);
         c.adw_action_row_add_prefix(row, c.gtk_image_new_from_icon_name("folder-symbolic"));
@@ -972,10 +926,9 @@ fn onShowFoldersIdle(_: ?*anyopaque) callconv(.c) c.gboolean {
 }
 
 fn onTimestampServerApplied(row: *c.AdwEntryRow, _: ?*anyopaque) callconv(.c) void {
-    const text = std.mem.trim(u8, std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, row))), " \t");
-    // The default kept as none chosen, so it follows if it changes
+    const text = std.mem.trim(u8, ui.textOf(row), " \t");
+    // Store empty when matching default so future default changes take effect.
     writeFixed("timestamp-server", &current.timestamp_server, if (std.mem.eql(u8, text, default_timestamp_server)) "" else text);
-    // When emptied, show the default
     c.gtk_editable_set_text(ui.cast(*c.GtkEditable, row), timestampServerChosen().ptr);
 }
 
@@ -986,15 +939,14 @@ fn showModule(row: *c.AdwActionRow) void {
 
 fn onChooseModule(button: *c.GtkButton, row: ?*anyopaque) callconv(.c) void {
     const dialog = dialogs.fileDialog(tr("Choose Smart Card Module"), .modules);
-    // Where it is, else where the system keeps them
     const folder = if (smartCardModule()) |m| std.Io.Dir.path.dirname(m) else if (builtin.os.tag == .linux) "/usr/lib/pkcs11" else null;
     if (folder) |f| {
         var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-        if (std.fmt.bufPrintSentinel(&buf, "{s}", .{f}, 0)) |z| {
+        if (ui.copyZ(&buf, f)) |z| {
             const file = c.g_file_new_for_path(z.ptr);
             defer c.g_object_unref(file);
             if (c.g_file_query_exists(file, null) != 0) c.gtk_file_dialog_set_initial_folder(dialog, file);
-        } else |_| {}
+        }
     }
     const parent = ui.cast(*c.GtkWindow, c.gtk_widget_get_root(ui.cast(*c.GtkWidget, button)));
     const action_row = ui.cast(*c.AdwActionRow, row.?);
@@ -1019,8 +971,7 @@ fn onManageSignatures(row: *c.AdwActionRow, _: ?*anyopaque) callconv(.c) void {
 }
 
 fn onAuthorApplied(row: *c.AdwEntryRow, _: ?*anyopaque) callconv(.c) void {
-    setAnnotAuthor(std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, row))));
-    // When emptied, show the fallback name
+    setAnnotAuthor(ui.textOf(row));
     c.gtk_editable_set_text(ui.cast(*c.GtkEditable, row), annotAuthor().ptr);
 }
 

@@ -4,6 +4,7 @@ const c = @import("c");
 const Document = @import("core").Document;
 const NumberStyle = Document.NumberStyle;
 const Window = @import("Window.zig");
+const dialogs = @import("dialogs.zig");
 const rows = @import("rows.zig");
 const ui = @import("ui.zig");
 const i18n = @import("i18n.zig");
@@ -46,16 +47,6 @@ pub fn show(window: *Window, page: usize) void {
     var body_buf: [128]u8 = undefined;
     // Translators: the page Number Pages starts at, by its number or printed label
     const body = i18n.print(&body_buf, tr("Page %s and the pages after it, up to the next change in numbering"), .{ui.pageLabel(doc, page, &page_buf).ptr});
-    const alert = ui.cast(*c.AdwAlertDialog, c.adw_alert_dialog_new(tr("Number Pages"), body.ptr));
-    c.adw_alert_dialog_add_response(alert, "cancel", tr("_Cancel"));
-    if (starts_here) {
-        c.adw_alert_dialog_add_response(alert, "remove", tr("_Remove"));
-        c.adw_alert_dialog_set_response_appearance(alert, "remove", c.ADW_RESPONSE_DESTRUCTIVE);
-    }
-    c.adw_alert_dialog_add_response(alert, "apply", tr("_Number"));
-    c.adw_alert_dialog_set_response_appearance(alert, "apply", c.ADW_RESPONSE_SUGGESTED);
-    c.adw_alert_dialog_set_default_response(alert, "apply");
-    c.adw_alert_dialog_set_close_response(alert, "cancel");
 
     const group = ui.cast(*c.AdwPreferencesGroup, c.adw_preferences_group_new());
     const selected = std.mem.findScalar(NumberStyle, &styles, style) orelse 0;
@@ -67,29 +58,35 @@ pub fn show(window: *Window, page: usize) void {
         .prefix = rows.entryRow(group, tr("Prefix"), prefix),
         .start = rows.spinRow(group, tr("Start At"), null, 1, 99999, @floatFromInt(@max(1, start))),
     };
-    c.adw_alert_dialog_set_extra_child(alert, ui.cast(*c.GtkWidget, group));
-    // Freed with the dialog, as "closed" may come before "response"
-    c.g_object_set_data_full(ui.cast(*c.GObject, alert), "tpz-state", state, &freeState);
-    ui.connect(alert, "response", &onResponse, state);
-    c.adw_dialog_present(ui.cast(*c.AdwDialog, alert), ui.cast(*c.GtkWidget, window.window));
+    const responses_with_remove = [_]dialogs.AlertResponse{
+        .{ .id = "cancel", .label = tr("_Cancel") },
+        .{ .id = "remove", .label = tr("_Remove"), .appearance = c.ADW_RESPONSE_DESTRUCTIVE },
+        .{ .id = "apply", .label = tr("_Number"), .appearance = c.ADW_RESPONSE_SUGGESTED },
+    };
+    const responses_basic = [_]dialogs.AlertResponse{
+        .{ .id = "cancel", .label = tr("_Cancel") },
+        .{ .id = "apply", .label = tr("_Number"), .appearance = c.ADW_RESPONSE_SUGGESTED },
+    };
+    _ = dialogs.alert(ui.cast(*c.GtkWidget, window.window), .{
+        .heading = tr("Number Pages"),
+        .body = body.ptr,
+        .extra_child = ui.cast(*c.GtkWidget, group),
+        .responses = if (starts_here) &responses_with_remove else &responses_basic,
+        .default_response = "apply",
+    }, State, state, onResponse);
 }
 
-fn onResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) callconv(.c) void {
-    const state = ui.cast(*State, data.?);
+fn onResponse(state: *State, id: [:0]const u8) void {
+    defer gpa.destroy(state);
     const w = state.window;
     const doc = w.doc orelse return;
-    const id = std.mem.span(response);
     if (std.mem.eql(u8, id, "remove")) {
         doc.removePageNumbering(state.page) catch w.showDocError(tr("Couldn't number the pages"));
     } else if (std.mem.eql(u8, id, "apply")) {
         const i = c.adw_combo_row_get_selected(state.style);
         const style = if (i < styles.len) styles[i] else .decimal;
-        const prefix = std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, state.prefix)));
+        const prefix = ui.textOf(state.prefix);
         const start: u32 = @intFromFloat(@max(1, c.adw_spin_row_get_value(state.start)));
         doc.setPageNumbering(state.page, style, prefix, start) catch w.showDocError(tr("Couldn't number the pages"));
     }
-}
-
-fn freeState(data: ?*anyopaque) callconv(.c) void {
-    gpa.destroy(ui.cast(*State, data.?));
 }

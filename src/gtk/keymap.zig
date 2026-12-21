@@ -468,7 +468,7 @@ pub const Scope = enum {
     view,
 };
 
-pub fn scopeOf(comptime accel: []const u8) Scope {
+fn scopeOf(comptime accel: []const u8) Scope {
     const ctrl = std.mem.find(u8, accel, "<Control>") != null;
     const alt = std.mem.find(u8, accel, "<Alt>") != null;
     const key = accel[if (std.mem.findScalarLast(u8, accel, '>')) |i| i + 1 else 0..];
@@ -504,8 +504,6 @@ pub fn shownAccel(comptime action: Action) ?[:0]const u8 {
     for (bindings) |b| if (b.action == action) return if (b.scope == .app) null else b.accel;
     return null;
 }
-
-// ---------------- Unit Tests ----------------
 
 test "keymap scopes" {
     try std.testing.expectEqual(Scope.app, scopeOf("<Control>o"));

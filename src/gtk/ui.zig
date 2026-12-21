@@ -8,17 +8,17 @@ const PageCache = @import("core").cache.PageCache;
 const CacheKey = @import("core").cache.CacheKey;
 const Document = @import("core").Document;
 
-/// A turn of main-thread work in an idle callback, which yields to the UI once `over`
+/// Main-thread idle work budget; yield to the UI once `over()` is true.
 pub const Slice = struct {
     io: std.Io,
     deadline: std.Io.Timestamp,
 
-    /// For work the UI waits on as it's typed, as a search
+    /// 8 ms budget for interactive idle work (e.g. search).
     pub fn short(io: std.Io) Slice {
         return .{ .io = io, .deadline = std.Io.Clock.awake.now(io).addDuration(.fromMilliseconds(8)) };
     }
 
-    /// For work behind a progress banner, as an export
+    /// 30 ms budget for background-progress idle work (e.g. export).
     pub fn long(io: std.Io) Slice {
         return .{ .io = io, .deadline = std.Io.Clock.awake.now(io).addDuration(.fromMilliseconds(30)) };
     }
@@ -31,6 +31,153 @@ pub const Slice = struct {
 pub fn cast(comptime T: type, ptr: anytype) T {
     return @ptrCast(@alignCast(ptr));
 }
+
+pub fn isA(obj: anytype, gtype: c.GType) bool {
+    return c.g_type_check_instance_is_a(cast(*c.GTypeInstance, obj), gtype) != 0;
+}
+
+/// Copy `text` into `buf` with a NUL terminator; returns null if it does not fit.
+pub fn copyZ(buf: []u8, text: []const u8) ?[:0]const u8 {
+    if (text.len >= buf.len) return null;
+    @memcpy(buf[0..text.len], text);
+    buf[text.len] = 0;
+    return buf[0..text.len :0];
+}
+
+/// Copy `text` into `buf` with a NUL terminator, truncating to fit (`buf.len > 0`).
+pub fn copyZTrunc(buf: []u8, text: []const u8) [:0]const u8 {
+    std.debug.assert(buf.len > 0);
+    const n = @min(text.len, buf.len - 1);
+    @memcpy(buf[0..n], text[0..n]);
+    buf[n] = 0;
+    return buf[0..n :0];
+}
+
+/// Borrowed text of a `GtkEditable`.
+pub fn textOf(editable: anytype) [:0]const u8 {
+    return std.mem.span(c.gtk_editable_get_text(cast(*c.GtkEditable, editable)));
+}
+
+/// Active application window, if any.
+pub fn activeWindow() ?*c.GtkWindow {
+    const app = c.g_application_get_default() orelse return null;
+    return c.gtk_application_get_active_window(cast(*c.GtkApplication, app));
+}
+
+/// Show a transient toast message in `overlay`.
+pub fn toast(overlay: *c.AdwToastOverlay, msg: [*:0]const u8) void {
+    c.adw_toast_overlay_add_toast(overlay, c.adw_toast_new(msg));
+}
+
+pub const ScrolledOptions = struct {
+    hpolicy: c.GtkPolicyType = c.GTK_POLICY_NEVER,
+    vpolicy: c.GtkPolicyType = c.GTK_POLICY_AUTOMATIC,
+    propagate_natural_width: bool = false,
+    propagate_natural_height: bool = false,
+    max_content_height: ?c_int = null,
+    hexpand: bool = false,
+    vexpand: bool = false,
+};
+
+/// Wrap `child` in a configured `GtkScrolledWindow`.
+pub fn scrolledFor(child: *c.GtkWidget, opts: ScrolledOptions) *c.GtkScrolledWindow {
+    const sw = cast(*c.GtkScrolledWindow, c.gtk_scrolled_window_new());
+    c.gtk_scrolled_window_set_policy(sw, opts.hpolicy, opts.vpolicy);
+    if (opts.propagate_natural_width) c.gtk_scrolled_window_set_propagate_natural_width(sw, 1);
+    if (opts.propagate_natural_height) c.gtk_scrolled_window_set_propagate_natural_height(sw, 1);
+    if (opts.max_content_height) |h| c.gtk_scrolled_window_set_max_content_height(sw, h);
+    const w = cast(*c.GtkWidget, sw);
+    if (opts.hexpand) c.gtk_widget_set_hexpand(w, 1);
+    if (opts.vexpand) c.gtk_widget_set_vexpand(w, 1);
+    c.gtk_scrolled_window_set_child(sw, child);
+    return sw;
+}
+
+/// Append a selectable `.property` `AdwActionRow` displaying `value` under `title`.
+pub fn propertyRow(group: *c.AdwPreferencesGroup, title: [*:0]const u8, value: []const u8) *c.AdwActionRow {
+    const row = cast(*c.AdwActionRow, c.adw_action_row_new());
+    const pref = cast(*c.AdwPreferencesRow, row);
+    c.adw_preferences_row_set_title(pref, title);
+    // Free text, not Pango markup
+    c.adw_preferences_row_set_use_markup(pref, 0);
+    var value_buf: [1024]u8 = undefined;
+    c.adw_action_row_set_subtitle(row, copyZTrunc(&value_buf, value).ptr);
+    c.adw_action_row_set_subtitle_selectable(row, 1);
+    const widget = cast(*c.GtkWidget, row);
+    c.gtk_widget_add_css_class(widget, "property");
+    c.adw_preferences_group_add(group, widget);
+    return row;
+}
+
+/// Download `source` into packed `width * 4` RGBA rows in `dst`.
+pub fn downloadRgba(source: *c.GdkTexture, premultiplied: bool, dst: [*]u8) void {
+    const downloader = c.gdk_texture_downloader_new(source).?;
+    defer c.gdk_texture_downloader_free(downloader);
+    c.gdk_texture_downloader_set_format(downloader, if (premultiplied) c.GDK_MEMORY_R8G8B8A8_PREMULTIPLIED else c.GDK_MEMORY_R8G8B8A8);
+    c.gdk_texture_downloader_download_into(downloader, dst, @as(usize, @intCast(c.gdk_texture_get_width(source))) * 4);
+}
+
+/// Download `source` as packed RGBA, apply `transform(pixels, width, height, stride, ctx)`, and wrap as a GdkTexture.
+pub fn transformTexture(
+    source: *c.GdkTexture,
+    premultiplied: bool,
+    ctx: anytype,
+    comptime transform: fn ([]u8, usize, usize, usize, @TypeOf(ctx)) void,
+) ?*c.GdkTexture {
+    const w_i = c.gdk_texture_get_width(source);
+    const h_i = c.gdk_texture_get_height(source);
+    if (w_i <= 0 or h_i <= 0) return null;
+    const width: usize = @intCast(w_i);
+    const height: usize = @intCast(h_i);
+    const stride = width * 4;
+    const len = stride * height;
+    const buf: [*]u8 = @ptrCast(c.g_malloc(len) orelse return null);
+    downloadRgba(source, premultiplied, buf);
+    transform(buf[0..len], width, height, stride, ctx);
+    return draw.textureFromRgba(buf, len, w_i, h_i, @intCast(stride), premultiplied, &c.g_free);
+}
+
+pub const paths = struct {
+    fn join(buf: []u8, base: [*:0]const u8, sub: []const u8) ?[:0]const u8 {
+        return std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ std.mem.span(base), sub }, 0) catch null;
+    }
+
+    pub fn covers(buf: []u8) ?[:0]const u8 {
+        return join(buf, c.g_get_user_cache_dir(), "trapezist/covers");
+    }
+
+    pub fn images(buf: []u8) ?[:0]const u8 {
+        return join(buf, c.g_get_user_cache_dir(), "trapezist/images");
+    }
+
+    pub fn tessdata(buf: []u8) ?[:0]const u8 {
+        return join(buf, c.g_get_user_cache_dir(), "trapezist/tessdata");
+    }
+
+    pub fn collectionCache(buf: []u8) ?[:0]const u8 {
+        return join(buf, c.g_get_user_cache_dir(), "trapezist/collection.ini");
+    }
+
+    pub fn trustedLists(buf: []u8) ?[:0]const u8 {
+        return join(buf, c.g_get_user_cache_dir(), "trapezist/trusted-lists");
+    }
+
+    pub fn recentsFile(buf: []u8) ?[:0]const u8 {
+        return join(buf, c.g_get_user_state_dir(), "trapezist/recents.ini");
+    }
+
+    pub fn signatures(buf: []u8) ?[:0]const u8 {
+        return join(buf, c.g_get_user_data_dir(), "trapezist/signatures");
+    }
+
+    pub fn configDir(buf: []u8) ?[:0]const u8 {
+        return join(buf, c.g_get_user_config_dir(), "trapezist");
+    }
+
+    pub fn fontsDir(buf: []u8) ?[:0]const u8 {
+        return join(buf, c.g_get_user_runtime_dir(), "trapezist-fonts");
+    }
+};
 
 pub fn connect(obj: anytype, signal: [*:0]const u8, cb: anytype, data: ?*anyopaque) void {
     _ = c.g_signal_connect_data(
@@ -107,19 +254,19 @@ pub fn onContextMenu(
     c.gtk_widget_add_controller(widget, shortcuts);
 }
 
-/// What a screen reader calls a widget that draws its own content; `label` is translated
+/// Accessible label for a custom-drawn widget (`label` translated).
 pub fn setAccessibleLabel(widget: *c.GtkWidget, label: [*:0]const u8) void {
     c.gtk_accessible_update_property(cast(*c.GtkAccessible, widget), c.GTK_ACCESSIBLE_PROPERTY_LABEL, label, @as(c_int, -1));
 }
 
-/// The middle of `child`, in `widget`'s coordinates
+/// Center of `child` in `widget`'s coordinates, or null if not computable.
 pub fn centerIn(child: *c.GtkWidget, widget: *c.GtkWidget) ?[2]f64 {
     var box: c.graphene_rect_t = undefined;
     if (c.gtk_widget_compute_bounds(child, widget, &box) == 0) return null;
     return .{ box.origin.x + box.size.width / 2.0, box.origin.y + box.size.height / 2.0 };
 }
 
-/// With `capture`, runs before the children
+/// Attach a key controller to `widget` (`capture` selects `GTK_PHASE_CAPTURE`).
 pub fn onKey(widget: anytype, capture: bool, on_pressed: anytype, data: ?*anyopaque) void {
     const keys: *c.GtkEventController = c.gtk_event_controller_key_new().?;
     if (capture) c.gtk_event_controller_set_propagation_phase(keys, c.GTK_PHASE_CAPTURE);
@@ -186,17 +333,15 @@ pub fn setCursor(widget: *c.GtkWidget, name: ?[*:0]const u8) void {
     }
 }
 
-/// Asks for the height of the page's rows: otherwise its scrolled window
-/// requests no height
+/// AdwPreferencesPage's inner scrolled window otherwise requests no natural height.
 pub fn fitPage(page: *c.AdwPreferencesPage) void {
     if (c.gtk_widget_get_first_child(cast(*c.GtkWidget, page))) |child| {
-        if (c.g_type_check_instance_is_a(@ptrCast(child), c.gtk_scrolled_window_get_type()) != 0)
+        if (isA(child, c.gtk_scrolled_window_get_type()))
             c.gtk_scrolled_window_set_propagate_natural_height(cast(*c.GtkScrolledWindow, child), 1);
     }
 }
 
-/// As tall as the page's rows, scrolling past the window's height. Not an
-/// AdwPreferencesDialog, which measures the page's height at the wrong width
+/// Uses AdwDialog instead of AdwPreferencesDialog, which measures height at the wrong width.
 pub fn pageDialog(title: [*:0]const u8, bars: []const *c.GtkWidget, page: *c.AdwPreferencesPage, width: c_int) *c.AdwDialog {
     fitPage(page);
     const toolbar = cast(*c.AdwToolbarView, c.adw_toolbar_view_new());
@@ -210,7 +355,7 @@ pub fn pageDialog(title: [*:0]const u8, bars: []const *c.GtkWidget, page: *c.Adw
     return dialog;
 }
 
-/// Cancel and a suggested `action` button
+/// Header bar with Cancel and a suggested action button.
 pub const ActionHeader = struct { header: *c.GtkWidget, cancel: *c.GtkWidget, action: *c.GtkWidget };
 
 pub fn actionHeader(action: [*:0]const u8) ActionHeader {
@@ -232,7 +377,7 @@ pub fn launchUri(window: ?*c.GtkWindow, uri: [*:0]const u8) void {
     c.gtk_uri_launcher_launch(launcher, window, null, null, null);
 }
 
-/// Show the file at `path` in its folder, in the file manager
+/// Reveal `path` in its containing folder.
 pub fn showInFolder(window: ?*c.GtkWindow, path: [*:0]const u8) void {
     const file = c.g_file_new_for_path(path);
     defer c.g_object_unref(file);
@@ -241,7 +386,7 @@ pub fn showInFolder(window: ?*c.GtkWindow, path: [*:0]const u8) void {
     c.gtk_file_launcher_open_containing_folder(launcher, window, null, null, null);
 }
 
-/// Open the file or folder at `path` with its default app
+/// Launch `path` with its default application.
 pub fn launchFile(window: ?*c.GtkWindow, path: [*:0]const u8) void {
     const file = c.g_file_new_for_path(path);
     defer c.g_object_unref(file);
@@ -300,13 +445,13 @@ fn unparentIdle(data: ?*anyopaque) callconv(.c) c.gboolean {
     return c.G_SOURCE_REMOVE;
 }
 
-/// Printed label, else the page number
+/// Printed page label, or 1-based page number formatted into `buf`.
 pub fn pageLabel(doc: ?*Document, index: usize, buf: []u8) [:0]const u8 {
     if (doc) |d| if (d.pageLabel(index)) |l| return l;
     return std.fmt.bufPrintSentinel(buf, "{d}", .{index + 1}, 0) catch "";
 }
 
-/// Write `bytes` to `path`, replacing it atomically; false, logged, if it couldn't be
+/// Atomically write `bytes` to `path`; logs and returns false on failure.
 pub fn writeFile(io: std.Io, path: []const u8, bytes: []const u8) bool {
     writeAtomic(io, path, bytes) catch |err| {
         std.log.warn("Couldn't write {s}: {s}", .{ path, @errorName(err) });
@@ -322,7 +467,7 @@ fn writeAtomic(io: std.Io, path: []const u8, bytes: []const u8) !void {
     try atomic.replace(io);
 }
 
-/// All of `path`, owned; null, logged, if it couldn't be read
+/// Read `path` up to `limit`, caller-owned; logs and returns null on failure.
 pub fn readFile(allocator: std.mem.Allocator, io: std.Io, path: []const u8, limit: std.Io.Limit) ?[]u8 {
     return std.Io.Dir.cwd().readFileAlloc(io, path, allocator, limit) catch |err| {
         std.log.warn("Couldn't read {s}: {s}", .{ path, @errorName(err) });
@@ -330,37 +475,35 @@ pub fn readFile(allocator: std.mem.Allocator, io: std.Io, path: []const u8, limi
     };
 }
 
-/// Whether there is a file or folder at `path`
 pub fn exists(io: std.Io, path: []const u8) bool {
     std.Io.Dir.cwd().access(io, path, .{}) catch return false;
     return true;
 }
 
-/// Bytes
+/// File size in bytes, or null if unreadable.
 pub fn fileSize(io: std.Io, path: []const u8) ?u64 {
     return (fileStamp(io, path) orelse return null).size;
 }
 
-/// Unix time of the file's last change
+/// File mtime in Unix seconds, or null if unreadable.
 pub fn fileModified(io: std.Io, path: []const u8) ?i64 {
     return (fileStamp(io, path) orelse return null).modified;
 }
 
-/// Fire-and-forget background tasks; canceled and joined on app exit
+/// App-wide background group; canceled and joined on exit via `waitBackground`.
 var background: std.Io.Group = .init;
 
-/// Run `function(args...)` concurrently in the app's background group
+/// Spawn `function(args...)` in the app-wide background group.
 pub fn spawn(io: std.Io, function: anytype, args: std.meta.ArgsTuple(@TypeOf(function))) std.Io.ConcurrentError!void {
     return background.concurrent(io, function, args);
 }
 
-/// Cancel and wait for any background tasks still running on app exit
+/// Cancel and join all tasks spawned via `spawn` on shutdown.
 pub fn waitBackground(io: std.Io) void {
     background.cancel(io);
 }
 
-/// `work(ctx)` concurrently, then `then(ctx)` on the main thread; both at once if
-/// concurrency is unavailable. `ctx` must live until `then` runs
+/// Run `work(ctx)` concurrently then `then(ctx)` on the main thread (synchronously if concurrency is unavailable).
 pub fn inBackground(io: std.Io, comptime T: type, ctx: *T, comptime work: fn (*T) void, comptime then: fn (*T) void) void {
     const S = struct {
         fn run(t: *T) void {
@@ -378,29 +521,27 @@ pub fn inBackground(io: std.Io, comptime T: type, ctx: *T, comptime work: fn (*T
     };
 }
 
-/// For the user alone where modes exist
 const private_dir: std.Io.File.Permissions = if (@hasDecl(std.Io.File.Permissions, "fromMode")) .fromMode(0o700) else .default_dir;
 
-/// The folder at `path`, made with its parents if missing, for the user alone; false if
-/// it can't be
+/// Create `path` and parents with mode `0700` where supported.
 pub fn makeDir(io: std.Io, path: []const u8) bool {
     _ = std.Io.Dir.cwd().createDirPathStatus(io, path, private_dir) catch return false;
     return true;
 }
 
-/// The folder `path` goes in, made if missing, for the user alone; false if it can't be
+/// Create the parent directory of `path` with mode `0700` where supported.
 pub fn makeParentDir(io: std.Io, path: []const u8) bool {
     return makeDir(io, std.Io.Dir.path.dirname(path) orelse return false);
 }
 
-/// Load `kf` from `path`; false if it is missing or unreadable
+/// Load `kf` from `path` up to `limit`; returns false if missing or invalid.
 pub fn loadKeyFile(io: std.Io, kf: *c.GKeyFile, path: []const u8, limit: std.Io.Limit) bool {
     const data = std.Io.Dir.cwd().readFileAlloc(io, path, std.heap.c_allocator, limit) catch return false;
     defer std.heap.c_allocator.free(data);
     return c.g_key_file_load_from_data(kf, data.ptr, data.len, c.G_KEY_FILE_NONE, null) != 0;
 }
 
-/// Save `kf` to `path`, its folder made if missing; false, logged, if it couldn't be
+/// Atomically save `kf` to `path`, creating parent directories as needed.
 pub fn saveKeyFile(io: std.Io, kf: *c.GKeyFile, path: []const u8) bool {
     if (!makeParentDir(io, path)) return false;
     var len: usize = 0;
@@ -409,7 +550,7 @@ pub fn saveKeyFile(io: std.Io, kf: *c.GKeyFile, path: []const u8) bool {
     return writeFile(io, path, data[0..len]);
 }
 
-/// A key file's string, owned; null if missing or empty
+/// Owned NUL-terminated string from `kf`, or null if missing or empty.
 pub fn keyFileString(allocator: std.mem.Allocator, kf: *c.GKeyFile, group: [*:0]const u8, key: [*:0]const u8) ?[:0]u8 {
     const v = c.g_key_file_get_string(kf, group, key, null) orelse return null;
     defer c.g_free(v);
@@ -419,38 +560,38 @@ pub fn keyFileString(allocator: std.mem.Allocator, kf: *c.GKeyFile, group: [*:0]
 }
 
 pub const FileStamp = struct {
-    /// Unix seconds
+    /// Unix seconds.
     modified: i64,
     size: u64,
 
     pub const none: FileStamp = .{ .modified = 0, .size = 0 };
 };
 
-/// The file's last change and size, in one query
+/// File mtime and byte size in a single stat call.
 pub fn fileStamp(io: std.Io, path: []const u8) ?FileStamp {
     const stat = std.Io.Dir.cwd().statFile(io, path, .{}) catch return null;
     return .{ .modified = stat.mtime.toSeconds(), .size = stat.size };
 }
 
-/// NUL-terminated within `path`, which is
+/// NUL-terminated basename slice inside `path`.
 pub fn basename(path: [:0]const u8) [:0]const u8 {
     const name = std.Io.Dir.path.basename(path);
     return path[path.len - name.len ..];
 }
 
-/// Opaque
+/// Opaque `GdkRGBA` from RGB floats.
 pub fn rgba(rgb: [3]f32) c.GdkRGBA {
     return .{ .red = rgb[0], .green = rgb[1], .blue = rgb[2], .alpha = 1.0 };
 }
 
-/// The style's accent colour
+/// Current Libadwaita accent color.
 pub fn accentColor() c.GdkRGBA {
     const accent = c.adw_style_manager_get_accent_color_rgba(c.adw_style_manager_get_default());
     defer c.gdk_rgba_free(accent);
     return accent.*;
 }
 
-/// Unix `seconds` in the local time zone, as a date and time
+/// Format Unix `seconds` as a localized date and time in local time.
 pub fn formatDate(seconds: i64, out: []u8) ?[:0]const u8 {
     // Translators: a date and time as g_date_time_format() takes it, here "20 May 2025, 13:02"
     return formatDateAs(seconds, tr("%-e %B %Y, %H:%M"), out);
@@ -458,8 +599,7 @@ pub fn formatDate(seconds: i64, out: []u8) ?[:0]const u8 {
 
 var trim_source: c.guint = 0;
 
-/// Have glibc give freed heap back to the OS, as after closing a document or a scan: once
-/// idle, however many ask before then
+/// Schedule a coalesced low-priority `malloc_trim(0)` on glibc Linux.
 pub fn trimHeap() void {
     if (comptime !(builtin.os.tag == .linux and builtin.abi.isGnu())) return;
     if (trim_source == 0) trim_source = c.g_idle_add_full(c.G_PRIORITY_LOW, &onTrimIdle, null, null);
@@ -474,11 +614,11 @@ fn onTrimIdle(_: ?*anyopaque) callconv(.c) c.gboolean {
     return c.G_SOURCE_REMOVE;
 }
 
-/// Unix `seconds` in the local time zone, written as g_date_time_format()'s `format` says
+/// Format Unix `seconds` in local time using a `g_date_time_format` specifier.
 pub fn formatDateAs(seconds: i64, format: [*:0]const u8, out: []u8) ?[:0]const u8 {
     const local = c.g_date_time_new_from_unix_local(seconds) orelse return null;
     defer c.g_date_time_unref(local);
     const text = c.g_date_time_format(local, format) orelse return null;
     defer c.g_free(text);
-    return std.fmt.bufPrintSentinel(out, "{s}", .{std.mem.span(text)}, 0) catch null;
+    return copyZ(out, std.mem.span(text));
 }

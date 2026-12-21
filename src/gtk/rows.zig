@@ -134,7 +134,7 @@ pub fn setUnit(row: *c.AdwSpinRow, comptime unit: [:0]const u8) void {
 }
 
 fn findSpinButton(widget: *c.GtkWidget) ?*c.GtkSpinButton {
-    if (c.g_type_check_instance_is_a(@ptrCast(widget), c.gtk_spin_button_get_type()) != 0) return ui.cast(*c.GtkSpinButton, widget);
+    if (ui.isA(widget, c.gtk_spin_button_get_type())) return ui.cast(*c.GtkSpinButton, widget);
     var child = c.gtk_widget_get_first_child(widget);
     while (child) |ch| : (child = c.gtk_widget_get_next_sibling(ch)) {
         if (findSpinButton(ch)) |spin| return spin;
@@ -253,3 +253,98 @@ pub fn passwordRow(parent: anytype, title: [*:0]const u8) *c.GtkEditable {
     add(parent, row, title, null);
     return ui.cast(*c.GtkEditable, row);
 }
+
+/// Shared move-up, move-down, remove, and optional drag-and-drop reorder controls for `AdwActionRow`s.
+pub const ReorderableList = struct {
+    on_move: *const fn (?*anyopaque, from: usize, to: usize) void,
+    on_remove: *const fn (?*anyopaque, index: usize) void,
+    userdata: ?*anyopaque,
+    remove_icon: [*:0]const u8 = "list-remove-symbolic",
+    remove_tip: ?[*:0]const u8 = null,
+    drag: bool = false,
+    show_single_move: bool = true,
+
+    const index_key = "tpz-reorder-index";
+
+    pub fn dropIndex(from: usize, target: usize, after: bool) usize {
+        const slot = target + @intFromBool(after);
+        return if (from < slot) slot - 1 else slot;
+    }
+
+    /// Attach reorder and remove controls to `row`. `self` must outlive the rows.
+    pub fn attachRow(self: *const ReorderableList, row: *c.AdwActionRow, index: usize, count: usize) void {
+        const w = ui.cast(*c.GtkWidget, row);
+        c.g_object_set_data(ui.cast(*c.GObject, row), index_key, @ptrFromInt(index + 1));
+        if (self.drag) {
+            const handle = c.gtk_image_new_from_icon_name("list-drag-handle-symbolic");
+            c.gtk_widget_add_css_class(handle, "dim-label");
+            c.adw_action_row_add_prefix(row, handle);
+            if (count > 1) {
+                const source = c.gtk_drag_source_new().?;
+                c.gtk_drag_source_set_actions(source, c.GDK_ACTION_MOVE);
+                ui.connect(source, "prepare", &onDragPrepare, w);
+                ui.connect(source, "drag-begin", &onDragBegin, w);
+                c.gtk_widget_add_controller(w, ui.cast(*c.GtkEventController, source));
+                const drop = c.gtk_drop_target_new(c.G_TYPE_UINT, c.GDK_ACTION_MOVE).?;
+                ui.connect(drop, "drop", &onDrop, @constCast(self));
+                c.gtk_widget_add_controller(w, ui.cast(*c.GtkEventController, drop));
+            }
+        }
+        if (self.show_single_move or count > 1) {
+            suffixButton(row, "go-up-symbolic", tr("Move Up"), index > 0, index_key, index + 1, &onMoveUp, @constCast(self));
+            suffixButton(row, "go-down-symbolic", tr("Move Down"), index + 1 < count, index_key, index + 1, &onMoveDown, @constCast(self));
+        }
+        suffixButton(row, self.remove_icon, self.remove_tip orelse tr("Remove"), true, index_key, index + 1, &onRemove, @constCast(self));
+    }
+
+    fn indexOf(obj: *anyopaque) ?usize {
+        const raw = c.g_object_get_data(ui.cast(*c.GObject, obj), index_key) orelse return null;
+        return @intFromPtr(raw) - 1;
+    }
+
+    fn onMoveUp(btn: *c.GtkWidget, data: ?*anyopaque) callconv(.c) void {
+        const self = ui.cast(*const ReorderableList, data.?);
+        const i = indexOf(btn) orelse return;
+        if (i == 0) return;
+        self.on_move(self.userdata, i, i - 1);
+    }
+
+    fn onMoveDown(btn: *c.GtkWidget, data: ?*anyopaque) callconv(.c) void {
+        const self = ui.cast(*const ReorderableList, data.?);
+        const i = indexOf(btn) orelse return;
+        self.on_move(self.userdata, i, i + 1);
+    }
+
+    fn onRemove(btn: *c.GtkWidget, data: ?*anyopaque) callconv(.c) void {
+        const self = ui.cast(*const ReorderableList, data.?);
+        const i = indexOf(btn) orelse return;
+        self.on_remove(self.userdata, i);
+    }
+
+    fn onDragPrepare(_: *c.GtkDragSource, _: f64, _: f64, data: ?*anyopaque) callconv(.c) ?*c.GdkContentProvider {
+        const i = indexOf(data.?) orelse return null;
+        var value = std.mem.zeroes(c.GValue);
+        _ = c.g_value_init(&value, c.G_TYPE_UINT);
+        defer c.g_value_unset(&value);
+        c.g_value_set_uint(&value, @intCast(i));
+        return c.gdk_content_provider_new_for_value(&value);
+    }
+
+    fn onDragBegin(source: *c.GtkDragSource, _: *c.GdkDrag, data: ?*anyopaque) callconv(.c) void {
+        const row = ui.cast(*c.GtkWidget, data.?);
+        const paintable = c.gtk_widget_paintable_new(row);
+        defer c.g_object_unref(paintable);
+        c.gtk_drag_source_set_icon(source, ui.cast(*c.GdkPaintable, paintable), 0, 0);
+    }
+
+    fn onDrop(target: *c.GtkDropTarget, value: *const c.GValue, _: f64, y: f64, data: ?*anyopaque) callconv(.c) c.gboolean {
+        const self = ui.cast(*const ReorderableList, data.?);
+        const row = c.gtk_event_controller_get_widget(ui.cast(*c.GtkEventController, target)) orelse return 0;
+        const from: usize = c.g_value_get_uint(value);
+        const target_i = indexOf(row) orelse return 0;
+        const after = y > @as(f64, @floatFromInt(c.gtk_widget_get_height(row))) / 2;
+        const to = dropIndex(from, target_i, after);
+        if (from != to) self.on_move(self.userdata, from, to);
+        return 1;
+    }
+};

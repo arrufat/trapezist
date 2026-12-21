@@ -5,6 +5,7 @@ const std = @import("std");
 const c = @import("c");
 const core = @import("core");
 const ocr = core.ocr;
+const async = @import("async.zig");
 const ui = @import("ui.zig");
 const i18n = @import("i18n.zig");
 const tr = i18n.tr;
@@ -27,10 +28,10 @@ var app_io: std.Io = undefined;
 var cache_dir_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
 var cache_dir: ?[:0]const u8 = null;
 
-/// Whether this build reads text, and where downloaded languages are stored; once, at startup
+/// Initialize OCR cache directory and probe Tesseract availability once at startup.
 pub fn probe(io: std.Io) void {
     app_io = io;
-    cache_dir = std.fmt.bufPrintSentinel(&cache_dir_buf, "{s}/trapezist/tessdata", .{std.mem.span(c.g_get_user_cache_dir())}, 0) catch null;
+    cache_dir = ui.paths.tessdata(&cache_dir_buf);
     _ = ocr.engineAvailable();
 }
 
@@ -137,24 +138,51 @@ fn defaultLanguage() usize {
 }
 
 const Download = struct {
-    done: std.atomic.Value(bool) = .init(false),
-    failed: std.atomic.Value(bool) = .init(false),
-    canceled: std.atomic.Value(bool) = .init(false),
-    orphaned: std.atomic.Value(bool) = .init(false),
+    state: *State,
     progress: ocr.Progress = .{},
+    failed: bool = false,
     code: [:0]const u8,
     dest: [:0]const u8,
 
-    fn run(self: *Download) void {
+    fn work(self: *Download, _: *const std.atomic.Value(bool)) void {
         ocr.downloadLanguageWithProgress(std.heap.c_allocator, app_io, self.code, self.dest, &self.progress) catch |err| {
             std.log.warn("Couldn't download OCR language {s}: {s}", .{ self.code, @errorName(err) });
-            self.failed.store(true, .release);
+            self.failed = true;
         };
-        if (self.orphaned.swap(true, .acq_rel)) {
-            std.heap.c_allocator.destroy(self);
+    }
+
+    fn onProgress(self: *Download) void {
+        const state = self.state;
+        const received = self.progress.received.load(.acquire);
+        const total = self.progress.total.load(.acquire);
+        if (total > 0) {
+            const frac = @min(1.0, @as(f64, @floatFromInt(received)) / @as(f64, @floatFromInt(total)));
+            c.gtk_progress_bar_set_fraction(state.progress_bar, frac);
+            const rec_s = c.g_format_size(received);
+            defer c.g_free(rec_s);
+            const tot_s = c.g_format_size(total);
+            defer c.g_free(tot_s);
+            const msg = c.g_strdup_printf(tr("Downloading %s… (%s / %s)"), nameOf(self.code), rec_s, tot_s);
+            defer c.g_free(msg);
+            c.gtk_label_set_text(state.status, msg);
+        } else {
+            c.gtk_progress_bar_pulse(state.progress_bar);
+        }
+    }
+
+    fn onDone(self: *Download) void {
+        const state = self.state;
+        state.download = null;
+        state.downloading = false;
+        c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.progress_bar), 0);
+        if (self.failed or !isInstalled(self.code)) {
+            c.gtk_label_set_text(state.status, tr("Could not download language data. Check your connection and try again."));
+            c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.status), 1);
+            update(state);
             return;
         }
-        self.done.store(true, .release);
+        if (languageIndex(self.code)) |i| state.installed[i] = true;
+        finish(state, self.code);
     }
 };
 
@@ -169,10 +197,7 @@ const State = struct {
     progress_bar: *c.GtkProgressBar,
     installed: [known.len]bool = undefined,
     downloading: bool = false,
-    alive: bool = true,
-    poll_id: c.guint = 0,
-    download: ?*Download = null,
-    selected_code: [:0]const u8 = "",
+    download: ?*async.Task(Download) = null,
 };
 
 /// Recognize closes it and calls `onChosen`; only while `available`. For files, with no
@@ -258,17 +283,9 @@ fn onChanged(_: *c.GObject, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) v
 
 fn onClosed(_: *c.AdwDialog, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
-    state.alive = false;
-    if (state.poll_id != 0) {
-        _ = c.g_source_remove(state.poll_id);
-        state.poll_id = 0;
-    }
-    if (state.download) |dl| {
+    if (state.download) |task| {
         state.download = null;
-        dl.canceled.store(true, .release);
-        if (dl.orphaned.swap(true, .acq_rel)) {
-            std.heap.c_allocator.destroy(dl);
-        }
+        task.cancel();
     }
 }
 
@@ -279,9 +296,7 @@ fn finish(state: *State, code: [:0]const u8) void {
         .language = code,
         .skip_text = rows.isOn(state.skip_text),
     };
-    const chosen = state.chosen;
-    state.dialog.close();
-    chosen.run(last);
+    state.dialog.submit(state.chosen, last);
 }
 
 fn onRecognize(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
@@ -294,16 +309,17 @@ fn onRecognize(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
         return finish(state, code);
     }
     const dest = cache_dir orelse return;
-    const dl = std.heap.c_allocator.create(Download) catch return;
-    dl.* = .{ .code = code, .dest = dest };
-    const thread = std.Thread.spawn(.{}, Download.run, .{dl}) catch {
-        std.heap.c_allocator.destroy(dl);
-        return;
-    };
-    thread.detach();
+    const task = async.Task(Download).start(std.heap.c_allocator, app_io, .{
+        .state = state,
+        .code = code,
+        .dest = dest,
+    }, .{
+        .work = &Download.work,
+        .on_done = &Download.onDone,
+        .on_progress = &Download.onProgress,
+    }) catch return;
     state.downloading = true;
-    state.selected_code = code;
-    state.download = dl;
+    state.download = task;
     const msg = c.g_strdup_printf(tr("Downloading %s…"), tr(known[idx].name));
     defer c.g_free(msg);
     c.gtk_label_set_text(state.status, msg);
@@ -311,48 +327,4 @@ fn onRecognize(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     c.gtk_progress_bar_set_fraction(state.progress_bar, 0);
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.progress_bar), 1);
     update(state);
-    state.poll_id = c.g_timeout_add(100, &onDownloadPoll, state);
-}
-
-fn onDownloadPoll(data: ?*anyopaque) callconv(.c) c.gboolean {
-    const state = ui.cast(*State, data.?);
-    const dl = state.download orelse return c.G_SOURCE_REMOVE;
-    if (!dl.done.load(.acquire)) {
-        const received = dl.progress.received.load(.acquire);
-        const total = dl.progress.total.load(.acquire);
-        if (total > 0) {
-            const frac = @min(1.0, @as(f64, @floatFromInt(received)) / @as(f64, @floatFromInt(total)));
-            c.gtk_progress_bar_set_fraction(state.progress_bar, frac);
-            const rec_s = c.g_format_size(received);
-            defer c.g_free(rec_s);
-            const tot_s = c.g_format_size(total);
-            defer c.g_free(tot_s);
-            const msg = c.g_strdup_printf(tr("Downloading %s… (%s / %s)"), nameOf(dl.code), rec_s, tot_s);
-            defer c.g_free(msg);
-            c.gtk_label_set_text(state.status, msg);
-        } else {
-            c.gtk_progress_bar_pulse(state.progress_bar);
-        }
-        return 1;
-    }
-
-    const failed = dl.failed.load(.acquire);
-    const canceled = dl.canceled.load(.acquire);
-    const code = dl.code;
-    std.heap.c_allocator.destroy(dl);
-    state.download = null;
-    state.poll_id = 0;
-
-    if (canceled or !state.alive) return c.G_SOURCE_REMOVE;
-    state.downloading = false;
-    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.progress_bar), 0);
-    if (failed or !isInstalled(code)) {
-        c.gtk_label_set_text(state.status, tr("Could not download language data. Check your connection and try again."));
-        c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.status), 1);
-        update(state);
-        return c.G_SOURCE_REMOVE;
-    }
-    if (languageIndex(code)) |i| state.installed[i] = true;
-    finish(state, code);
-    return c.G_SOURCE_REMOVE;
 }

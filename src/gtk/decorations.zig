@@ -44,8 +44,8 @@ pub fn applyAll() void {
     var node: ?*c.GList = list;
     while (node) |n| : (node = n.next) {
         const win = ui.cast(*c.GtkWindow, n.data);
-        if (isA(win, c.adw_window_get_type()) or
-            isA(win, c.adw_application_window_get_type()))
+        if (ui.isA(win, c.adw_window_get_type()) or
+            ui.isA(win, c.adw_application_window_get_type()))
         {
             apply(win);
         }
@@ -65,11 +65,10 @@ fn apply(win: *c.GtkWindow) void {
     requestFrame(win);
 }
 
-/// GTK resets the surface to undecorated on realize and set_decorated
 fn requestFrame(win: *c.GtkWindow) void {
     if (!serverSide()) return;
     const surface = c.gtk_native_get_surface(ui.cast(*c.GtkNative, win)) orelse return;
-    if (!isA(surface, c.gdk_toplevel_get_type())) return;
+    if (!ui.isA(surface, c.gdk_toplevel_get_type())) return;
     c.gdk_toplevel_set_decorated(ui.cast(*c.GdkToplevel, surface), 1);
 }
 
@@ -102,19 +101,14 @@ const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
 extern "dwmapi" fn DwmSetWindowAttribute(hwnd: *anyopaque, attribute: u32, value: *const anyopaque, size: u32) callconv(.winapi) i32;
 extern fn gdk_win32_surface_get_handle(surface: *c.GdkSurface) callconv(.c) ?*anyopaque;
 
-/// For every header bar in the window, the sidebar's too
 fn setTitleButtons(widget: *c.GtkWidget, show: bool) void {
     // A dialog's close button closes the dialog, not the window
-    if (isA(widget, c.adw_dialog_get_type())) return;
-    if (isA(widget, c.adw_header_bar_get_type())) {
+    if (ui.isA(widget, c.adw_dialog_get_type())) return;
+    if (ui.isA(widget, c.adw_header_bar_get_type())) {
         const bar = ui.cast(*c.AdwHeaderBar, widget);
         c.adw_header_bar_set_show_start_title_buttons(bar, @intFromBool(show));
         c.adw_header_bar_set_show_end_title_buttons(bar, @intFromBool(show));
     }
     var child = c.gtk_widget_get_first_child(widget);
     while (child) |ch| : (child = c.gtk_widget_get_next_sibling(ch)) setTitleButtons(ch, show);
-}
-
-fn isA(obj: anytype, gtype: c.GType) bool {
-    return c.g_type_check_instance_is_a(ui.cast(*c.GTypeInstance, obj), gtype) != 0;
 }

@@ -67,52 +67,47 @@ pub fn show(window: *Window, path: []const u8) void {
     self.spawn(findId, askId);
 }
 
-/// The window to ask in: the one asked from may have closed while the network answered
 fn parent() ?*c.GtkWidget {
-    const app = c.g_application_get_default() orelse return null;
-    return ui.cast(*c.GtkWidget, c.gtk_application_get_active_window(@ptrCast(app)) orelse return null);
+    return if (ui.activeWindow()) |w| ui.cast(*c.GtkWidget, w) else null;
 }
 
 fn findId(self: *Lookup) void {
     self.found_id = library.identifierOf(self.allocator, self.io, self.path, &self.id_buf);
 }
 
-/// The identifier found, to look up or change, or to type if none was
 fn askId(self: *Lookup) void {
     const body = if (self.found_id != null)
         tr("Found in the document. Only it is sent, to Crossref for a DOI or to arXiv.")
     else
         tr("None was found in the document: type or paste one. Only it is sent, to Crossref for a DOI or to arXiv.");
-    const dialog: *c.AdwAlertDialog = @ptrCast(c.adw_alert_dialog_new(tr("Look Up Details"), body));
     const group = ui.cast(*c.AdwPreferencesGroup, c.adw_preferences_group_new());
     var buf: [300]u8 = undefined;
-    const text: [:0]const u8 = if (self.found_id) |id| std.fmt.bufPrintSentinel(&buf, "{s}", .{id.id}, 0) catch "" else "";
+    const text: [:0]const u8 = if (self.found_id) |id| ui.copyZ(&buf, id.id) orelse "" else "";
     self.entry = rows.entryRow(group, tr("DOI or arXiv Identifier"), text.ptr);
-    c.adw_alert_dialog_set_extra_child(dialog, ui.cast(*c.GtkWidget, group));
-    c.adw_alert_dialog_add_response(dialog, "cancel", tr("_Cancel"));
-    c.adw_alert_dialog_add_response(dialog, "look-up", tr("_Look Up"));
-    c.adw_alert_dialog_set_response_appearance(dialog, "look-up", c.ADW_RESPONSE_SUGGESTED);
-    c.adw_alert_dialog_set_default_response(dialog, "look-up");
-    c.adw_alert_dialog_set_close_response(dialog, "cancel");
     c.adw_entry_row_set_activates_default(self.entry.?, 1);
+    const dialog = dialogs.alert(parent(), .{
+        .heading = tr("Look Up Details"),
+        .body = body,
+        .extra_child = ui.cast(*c.GtkWidget, group),
+        .responses = &.{
+            .{ .id = "cancel", .label = tr("_Cancel") },
+            .{ .id = "look-up", .label = tr("_Look Up"), .appearance = c.ADW_RESPONSE_SUGGESTED },
+        },
+        .default_response = "look-up",
+    }, Lookup, self, onIdResponse);
     ui.connect(self.entry.?, "changed", &onIdChanged, dialog);
     onIdChanged(ui.cast(*c.GtkEditable, self.entry.?), dialog);
-    ui.connect(dialog, "response", &onIdResponse, self);
-    c.adw_dialog_present(@ptrCast(dialog), @ptrCast(parent()));
 }
 
 fn onIdChanged(editable: *c.GtkEditable, data: ?*anyopaque) callconv(.c) void {
     const dialog: *c.AdwAlertDialog = @ptrCast(@alignCast(data orelse return));
-    const valid = library.parseIdentifier(std.mem.span(c.gtk_editable_get_text(editable))) != null;
+    const valid = library.parseIdentifier(ui.textOf(editable)) != null;
     c.adw_alert_dialog_set_response_enabled(dialog, "look-up", @intFromBool(valid));
 }
 
-fn onIdResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) callconv(.c) void {
-    const self: *Lookup = @ptrCast(@alignCast(data orelse return));
-    if (!std.mem.eql(u8, std.mem.span(response), "look-up")) return self.deinit();
-    const text = std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, self.entry.?)));
-    const id = library.parseIdentifier(text) orelse return self.deinit();
-    // Kept past the entry
+fn onIdResponse(self: *Lookup, response: [:0]const u8) void {
+    if (!std.mem.eql(u8, response, "look-up")) return self.deinit();
+    const id = library.parseIdentifier(ui.textOf(self.entry.?)) orelse return self.deinit();
     if (id.id.len > self.id_buf.len) return self.deinit();
     std.mem.copyForwards(u8, self.id_buf[0..id.id.len], id.id);
     self.found_id = .{ .kind = id.kind, .id = self.id_buf[0..id.id.len] };
@@ -147,51 +142,37 @@ fn showFound(self: *Lookup) void {
         return showFound(self);
     }
 
-    const a = self.allocator;
-    var body: std.ArrayList(u8) = .empty;
-    defer body.deinit(a);
-    body.appendSlice(a, std.mem.span(if (self.signed)
+    const body = if (self.signed)
         tr("These are written into the file. Its signatures stay valid, but they will show that it was changed after it was signed.")
     else
-        tr("These are written into the file, in place of what it says."))) catch return self.deinit();
-    body.append(a, 0) catch return self.deinit();
-    const dialog: *c.AdwAlertDialog = @ptrCast(c.adw_alert_dialog_new(tr("Use These Details?"), @ptrCast(body.items.ptr)));
+        tr("These are written into the file, in place of what it says.");
 
     const group = ui.cast(*c.AdwPreferencesGroup, c.adw_preferences_group_new());
     for (filled) |f| {
         const value = details.get(f[0]) orelse continue;
-        const row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
-        c.adw_preferences_row_set_use_markup(ui.cast(*c.AdwPreferencesRow, row), 0);
-        c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), tr(f[1]));
-        c.adw_action_row_set_subtitle(row, value.ptr);
-        c.adw_action_row_set_subtitle_selectable(row, 1);
-        c.gtk_widget_add_css_class(ui.cast(*c.GtkWidget, row), "property");
-        c.adw_preferences_group_add(group, ui.cast(*c.GtkWidget, row));
+        _ = ui.propertyRow(group, tr(f[1]), value);
     }
     if (details.year) |y| {
         var buf: [16]u8 = undefined;
-        const row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
-        c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), tr("Year"));
-        c.adw_action_row_set_subtitle(row, (std.fmt.bufPrintSentinel(&buf, "{d}", .{y}, 0) catch return self.deinit()).ptr);
-        c.gtk_widget_add_css_class(ui.cast(*c.GtkWidget, row), "property");
-        // Shown, as it tells the paper apart; there is no field to write it in
+        const year_str = std.fmt.bufPrint(&buf, "{d}", .{y}) catch return self.deinit();
+        const row = ui.propertyRow(group, tr("Year"), year_str);
         c.gtk_widget_set_tooltip_text(ui.cast(*c.GtkWidget, row), tr("Not written: documents have no field for it"));
-        c.adw_preferences_group_add(group, ui.cast(*c.GtkWidget, row));
     }
-    c.adw_alert_dialog_set_extra_child(dialog, ui.cast(*c.GtkWidget, group));
-    c.adw_alert_dialog_add_response(dialog, "cancel", tr("_Cancel"));
-    c.adw_alert_dialog_add_response(dialog, "write", tr("_Write Details"));
-    c.adw_alert_dialog_set_response_appearance(dialog, "write", c.ADW_RESPONSE_SUGGESTED);
-    c.adw_alert_dialog_set_default_response(dialog, "write");
-    c.adw_alert_dialog_set_close_response(dialog, "cancel");
-    ui.connect(dialog, "response", &onFoundResponse, self);
-    c.adw_dialog_present(@ptrCast(dialog), @ptrCast(parent()));
+    _ = dialogs.alert(parent(), .{
+        .heading = tr("Use These Details?"),
+        .body = body,
+        .extra_child = ui.cast(*c.GtkWidget, group),
+        .responses = &.{
+            .{ .id = "cancel", .label = tr("_Cancel") },
+            .{ .id = "write", .label = tr("_Write Details"), .appearance = c.ADW_RESPONSE_SUGGESTED },
+        },
+        .default_response = "write",
+    }, Lookup, self, onFoundResponse);
 }
 
-fn onFoundResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) callconv(.c) void {
-    const self: *Lookup = @ptrCast(@alignCast(data orelse return));
+fn onFoundResponse(self: *Lookup, response: [:0]const u8) void {
     defer self.deinit();
-    if (!std.mem.eql(u8, std.mem.span(response), "write")) return;
+    if (!std.mem.eql(u8, response, "write")) return;
     const details = (self.result orelse return) catch return;
     var changes: [filled.len]library.Change = undefined;
     var n: usize = 0;

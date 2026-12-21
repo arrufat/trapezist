@@ -232,7 +232,7 @@ pub fn show(
     const g = d.group("", null);
     var text_buf: [65]u8 = undefined;
     const initial: [:0]const u8 = if (l.text_len > 0)
-        std.fmt.bufPrintSentinel(&text_buf, "{s}", .{l.text[0..l.text_len]}, 0) catch ""
+        ui.copyZ(&text_buf, l.text[0..l.text_len]) orelse ""
     else if (kind == .watermark) std.mem.span(tr("DRAFT")) else "";
     const text = rows.entryRow(g, if (kind == .watermark) tr("Text") else tr("Prefix"), initial.ptr);
     var start: ?*c.AdwSpinRow = null;
@@ -300,25 +300,20 @@ pub fn show(
     d.present(parent, State, state);
 }
 
-fn textOf(state: *State) []const u8 {
-    return std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, state.text)));
-}
-
 fn spin(row: ?*c.AdwSpinRow) u64 {
     return @intFromFloat(@max(0, c.adw_spin_row_get_value(row orelse return 0)));
 }
 
-/// A watermark needs text; Bates numbers show the first and last of the range
 fn update(state: *State) void {
     updatePreview(state);
     const pages_ok = if (state.pages) |pp|
         pp.update(state.allocator)
     else if (state.file_list) |fl| fl.items().len > 0 else true;
-    const text_ok = state.kind == .bates or std.mem.trim(u8, textOf(state), " ").len > 0;
+    const text_ok = state.kind == .bates or std.mem.trim(u8, ui.textOf(state.text), " ").len > 0;
     c.gtk_widget_set_sensitive(state.dialog.ok, @intFromBool(pages_ok and text_ok));
     if (state.kind != .bates) return;
     const row = ui.cast(*c.AdwActionRow, state.start.?);
-    const prefix = textOf(state);
+    const prefix = ui.textOf(state.text);
     const digits: u8 = @intCast(spin(state.digits));
     const first = Document.batesNumber(state.allocator, prefix, spin(state.start), digits) catch return;
     defer state.allocator.free(first);
@@ -356,7 +351,7 @@ fn onTextChanged(_: *c.GtkEditable, data: ?*anyopaque) callconv(.c) void {
 fn onAdd(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     const l = &last[@backingInt(state.kind)];
-    const text = std.mem.trim(u8, textOf(state), " ");
+    const text = std.mem.trim(u8, ui.textOf(state.text), " ");
     l.text_len = @min(text.len, l.text.len);
     @memcpy(l.text[0..l.text_len], text[0..l.text_len]);
     if (state.pages) |pp| l.pages = pp.choice();
@@ -378,10 +373,7 @@ fn onAdd(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
         .digits = l.digits,
         .mark = markOf(state),
     };
-    const chosen = state.chosen;
-    // Destroyed later, so `paths` stay valid through the callback
-    state.dialog.close();
-    chosen.run(opts);
+    state.dialog.submit(state.chosen, opts);
 }
 
 /// The Position row's index of Custom
@@ -487,10 +479,7 @@ fn updatePreview(state: *State) void {
     const at = shownPage(state);
     c.gtk_widget_set_visible(pv.name, @intFromBool(state.files.len > 1));
     if (state.files.len > 1) {
-        // The end of the path, so ended as it is
-        const path = state.files[at.file].path;
-        const name = std.Io.Dir.path.basename(path);
-        c.gtk_label_set_text(ui.cast(*c.GtkLabel, pv.name), path[path.len - name.len ..].ptr);
+        c.gtk_label_set_text(ui.cast(*c.GtkLabel, pv.name), ui.basename(state.files[at.file].path).ptr);
     }
     var buf: [64]u8 = undefined;
     pv.show(i18n.print(&buf, tr("Page %d"), .{@as(c_int, @intCast(at.page + 1))}).ptr, at.index, at.count);
@@ -501,13 +490,12 @@ fn goTo(state: *State, index: usize) void {
     updatePreview(state);
 }
 
-/// What the preview's page gets: the watermark, or its Bates number, `index` pages into
-/// the chosen ones; caller frees
 fn previewText(state: *State, index: usize) ?[:0]u8 {
-    const text = std.mem.trim(u8, textOf(state), " ");
+    const raw = ui.textOf(state.text);
+    const text = std.mem.trim(u8, raw, " ");
     return switch (state.kind) {
         .watermark => if (text.len == 0) null else state.allocator.dupeSentinel(u8, text, 0) catch null,
-        .bates => Document.batesNumber(state.allocator, textOf(state), spin(state.start) + index, @intCast(@max(1, spin(state.digits)))) catch null,
+        .bates => Document.batesNumber(state.allocator, raw, spin(state.start) + index, @intCast(@max(1, spin(state.digits)))) catch null,
     };
 }
 

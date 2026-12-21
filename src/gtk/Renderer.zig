@@ -185,8 +185,7 @@ fn endQueue(self: *Renderer, target: Target) void {
     }
 }
 
-/// Enqueue a render (a tile when `clip` is set) if it is not already queued or in-flight.
-pub fn enqueue(self: *Renderer, key: JobKey, effective_scale: f32, priority: u32, clip: ?Clip) void {
+fn enqueue(self: *Renderer, key: JobKey, effective_scale: f32, priority: u32, clip: ?Clip) void {
     self.mutex.lockUncancelable(self.io);
     defer self.mutex.unlock(self.io);
 
@@ -267,7 +266,6 @@ fn workerMain(self: *Renderer) void {
             return;
         };
 
-        // Outside the lock
         const ck = job.key.cache_key;
         const maybe_pix = self.doc.renderPage(worker_ctx, ck.page_index, job.effective_scale, ck.rotation_deg, ck.dark, job.clip, job.key.target == .view);
 

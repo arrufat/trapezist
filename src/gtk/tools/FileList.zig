@@ -1,33 +1,24 @@
-//! A boxed list of files for a tool to work on, in order: more can be added, and each
-//! moved up or down, or removed
+//! Reorderable boxed list of PDF paths with an Add button for tool dialogs.
+
 const FileList = @This();
 
 const std = @import("std");
 const c = @import("c");
 const ui = @import("../ui.zig");
 const rows = @import("../rows.zig");
-const i18n = @import("../i18n.zig");
-const tr = i18n.tr;
 const dialogs = @import("../dialogs.zig");
 
-const ROW_INDEX_KEY = "tpz-file-list-index";
-
 allocator: std.mem.Allocator,
-/// Where the file chooser opens from
 parent: *c.GtkWidget,
 list: *c.GtkListBox,
-/// Owned, in order
 paths: std.ArrayList([:0]const u8) = .empty,
-/// Shown when there are none
 empty_text: [*:0]const u8,
-/// The file chooser's title
 add_title: [*:0]const u8,
 on_change: *const fn (?*anyopaque) void,
 userdata: ?*anyopaque,
+reorder: rows.ReorderableList = undefined,
 
-/// In `group`, with an Add button in its header, `add_title` its tooltip and its file
-/// chooser's title; `on_change` follows every change,
-/// `initial` included. Free with `destroy` once the dialog is gone
+/// Attach a reorderable file list and header Add button to `group`; free with `destroy` when the dialog closes.
 pub fn create(
     allocator: std.mem.Allocator,
     parent: *c.GtkWidget,
@@ -56,6 +47,11 @@ pub fn create(
         .add_title = add_title,
         .on_change = on_change,
         .userdata = userdata,
+        .reorder = .{
+            .on_move = &onMove,
+            .on_remove = &onRemove,
+            .userdata = self,
+        },
     };
     ui.connect(add_btn, "clicked", &onAddClicked, self);
     self.addPaths(initial);
@@ -68,13 +64,12 @@ pub fn destroy(self: *FileList) void {
     self.allocator.destroy(self);
 }
 
-/// The files, in order; valid until the next change
+/// Ordered file paths; valid until the next mutation.
 pub fn items(self: *const FileList) []const [:0]const u8 {
     return self.paths.items;
 }
 
-/// Copies `new_paths` to the end
-pub fn addPaths(self: *FileList, new_paths: []const [:0]const u8) void {
+fn addPaths(self: *FileList, new_paths: []const [:0]const u8) void {
     for (new_paths) |p| {
         const dup = self.allocator.dupeSentinel(u8, p, 0) catch continue;
         self.paths.append(self.allocator, dup) catch {
@@ -106,32 +101,13 @@ fn rebuild(self: *FileList) void {
         c.adw_preferences_row_set_use_markup(ui.cast(*c.AdwPreferencesRow, row), 0);
         if (std.Io.Dir.path.dirname(path)) |dir| {
             var dir_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-            if (std.fmt.bufPrintSentinel(&dir_buf, "{s}", .{dir}, 0)) |dir_z| {
+            if (ui.copyZ(&dir_buf, dir)) |dir_z| {
                 c.adw_action_row_set_subtitle(row, dir_z.ptr);
-            } else |_| {}
+            }
         }
-        self.addButton(row, i, "go-up-symbolic", tr("Move Up"), i > 0, &onMoveUp);
-        self.addButton(row, i, "go-down-symbolic", tr("Move Down"), i + 1 < count, &onMoveDown);
-        self.addButton(row, i, "list-remove-symbolic", tr("Remove"), true, &onRemove);
+        self.reorder.attachRow(row, i, count);
         c.gtk_list_box_append(self.list, ui.cast(*c.GtkWidget, row));
     }
-}
-
-fn addButton(
-    self: *FileList,
-    row: *c.AdwActionRow,
-    index: usize,
-    icon: [*:0]const u8,
-    tip: [*:0]const u8,
-    sensitive: bool,
-    handler: *const fn (*c.GtkWidget, ?*anyopaque) callconv(.c) void,
-) void {
-    rows.suffixButton(row, icon, tip, sensitive, ROW_INDEX_KEY, index + 1, handler, self);
-}
-
-fn buttonIndex(btn: *c.GtkWidget) ?usize {
-    const raw = c.g_object_get_data(ui.cast(*c.GObject, btn), ROW_INDEX_KEY) orelse return null;
-    return @intFromPtr(raw) - 1;
 }
 
 fn onAddClicked(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
@@ -146,26 +122,17 @@ fn onAddClicked(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     );
 }
 
-fn onMoveUp(btn: *c.GtkWidget, data: ?*anyopaque) callconv(.c) void {
+fn onMove(data: ?*anyopaque, from: usize, to: usize) void {
     const self = ui.cast(*FileList, data.?);
-    const i = buttonIndex(btn) orelse return;
-    if (i == 0 or i >= self.paths.items.len) return;
-    std.mem.swap([:0]const u8, &self.paths.items[i - 1], &self.paths.items[i]);
+    if (from >= self.paths.items.len or to >= self.paths.items.len or from == to) return;
+    const item = self.paths.orderedRemove(from);
+    self.paths.insertAssumeCapacity(to, item);
     self.changed();
 }
 
-fn onMoveDown(btn: *c.GtkWidget, data: ?*anyopaque) callconv(.c) void {
+fn onRemove(data: ?*anyopaque, index: usize) void {
     const self = ui.cast(*FileList, data.?);
-    const i = buttonIndex(btn) orelse return;
-    if (i + 1 >= self.paths.items.len) return;
-    std.mem.swap([:0]const u8, &self.paths.items[i], &self.paths.items[i + 1]);
-    self.changed();
-}
-
-fn onRemove(btn: *c.GtkWidget, data: ?*anyopaque) callconv(.c) void {
-    const self = ui.cast(*FileList, data.?);
-    const i = buttonIndex(btn) orelse return;
-    if (i >= self.paths.items.len) return;
-    self.allocator.free(self.paths.orderedRemove(i));
+    if (index >= self.paths.items.len) return;
+    self.allocator.free(self.paths.orderedRemove(index));
     self.changed();
 }

@@ -11,8 +11,6 @@ const tools = @import("tools.zig");
 const Document = @import("core").Document;
 const PagePicker = @import("PagePicker.zig");
 
-const MM = @import("core").geometry.PT_PER_MM;
-
 pub const Options = struct {
     pages: PagePicker.Choice = .{ .which = .current },
     crop: Document.Crop = .{},
@@ -142,12 +140,10 @@ fn onCrop(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     last = .{
         .pages = state.pages.choice(),
         .crop = .{
-            .margin = @as(f32, @floatCast(c.adw_spin_row_get_value(state.margin))) * MM,
+            .margin = rows.points(state.margin),
             .same_size = rows.isOn(state.same_size),
             .full = !rows.isOn(state.to_content),
         },
     };
-    const chosen = state.chosen;
-    state.dialog.close();
-    chosen.run(last);
+    state.dialog.submit(state.chosen, last);
 }

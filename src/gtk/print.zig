@@ -5,6 +5,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const c = @import("c");
 const ui = @import("ui.zig");
+const PagePicker = @import("PagePicker.zig");
 const RenderedPixmap = @import("core").Document.RenderedPixmap;
 
 const gpa = std.heap.c_allocator;
@@ -178,17 +179,15 @@ fn dismissed(e: *c.GError) bool {
         (e.code == c.GTK_DIALOG_ERROR_DISMISSED or e.code == c.GTK_DIALOG_ERROR_CANCELLED);
 }
 
-/// The pages the settings ask for, in their order and each once: the print job sends a
-/// file whole, whatever pages are chosen
 fn chosenPages(settings: ?*c.GtkPrintSettings, page_count: usize, current_page: usize) ![]usize {
-    const s = settings orelse return allPages(page_count);
+    const s = settings orelse return PagePicker.allPages(gpa, page_count);
     switch (c.gtk_print_settings_get_print_pages(s)) {
         c.GTK_PRINT_PAGES_CURRENT => return gpa.dupe(usize, &.{@min(current_page, page_count - 1)}),
         c.GTK_PRINT_PAGES_RANGES => {},
-        else => return allPages(page_count),
+        else => return PagePicker.allPages(gpa, page_count),
     }
     var n: c_int = 0;
-    const ranges = c.gtk_print_settings_get_page_ranges(s, &n) orelse return allPages(page_count);
+    const ranges = c.gtk_print_settings_get_page_ranges(s, &n) orelse return PagePicker.allPages(gpa, page_count);
     defer c.g_free(ranges);
 
     const seen = try gpa.alloc(bool, page_count);
@@ -206,10 +205,4 @@ fn chosenPages(settings: ?*c.GtkPrintSettings, page_count: usize, current_page: 
         }
     }
     return pages.toOwnedSlice(gpa);
-}
-
-fn allPages(page_count: usize) ![]usize {
-    const pages = try gpa.alloc(usize, page_count);
-    for (pages, 0..) |*p, i| p.* = i;
-    return pages;
 }

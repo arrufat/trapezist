@@ -9,7 +9,7 @@ const rows = @import("../rows.zig");
 const tools = @import("../tools.zig");
 const PagePicker = @import("../PagePicker.zig");
 
-pub const Mode = enum {
+const Mode = enum {
     range,
     every_n,
     each_page,
@@ -117,9 +117,8 @@ fn update(state: *State) void {
     c.gtk_widget_set_sensitive(state.dialog.ok, @intFromBool(valid));
 }
 
-/// The range typed; null if too long to keep
 fn rangeOf(state: *State) ?PagePicker.Choice {
-    const text = std.mem.span(c.gtk_editable_get_text(state.range_row));
+    const text = ui.textOf(state.range_row);
     var range: PagePicker.Choice = .{ .which = .range };
     if (text.len > range.range.len) return null;
     range.range_len = text.len;

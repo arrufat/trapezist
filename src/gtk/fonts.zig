@@ -105,7 +105,7 @@ pub fn editorFontMap() ?*c.PangoFontMap {
     if (builtin.os.tag == .windows) return null;
     if (editor_map) |map| return map;
     const map = c.pango_cairo_font_map_new() orelse return null;
-    if (c.g_type_check_instance_is_a(@ptrCast(map), c.pango_fc_font_map_get_type()) == 0) {
+    if (!ui.isA(map, c.pango_fc_font_map_get_type())) {
         c.g_object_unref(map);
         return null;
     }
@@ -165,10 +165,9 @@ fn register(path: [:0]const u8, index: c_int, as: ?[:0]const u8) ?[:0]const u8 {
     return registered.get(key);
 }
 
-/// `bytes`, a font program, in a file of its own under the user's runtime folder
 fn writeFont(io: std.Io, bytes: []const u8) ?[:0]u8 {
     var dir_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const dir = std.fmt.bufPrint(&dir_buf, "{s}/trapezist-fonts", .{std.mem.span(c.g_get_user_runtime_dir())}) catch return null;
+    const dir = ui.paths.fontsDir(&dir_buf) orelse return null;
     if (!ui.makeDir(io, dir)) return null;
     var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/{x:0>16}.ttf", .{ dir, std.hash.Wyhash.hash(0, bytes) }, 0) catch return null;

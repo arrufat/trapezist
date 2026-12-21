@@ -187,7 +187,6 @@ pub fn besideSettings(d: tools.Dialog, parent: *c.GtkWidget) Preview {
     c.gtk_drawing_area_set_content_height(area, 220);
     c.gtk_widget_set_vexpand(preview, 1);
 
-    // Through the chosen pages, by their place among them
     const slider = c.gtk_scale_new_with_range(c.GTK_ORIENTATION_HORIZONTAL, 0, 1, 1);
     c.gtk_scale_set_draw_value(ui.cast(*c.GtkScale, slider), 0);
     c.gtk_range_set_round_digits(ui.cast(*c.GtkRange, slider), 0);
@@ -218,7 +217,6 @@ pub fn besideSettings(d: tools.Dialog, parent: *c.GtkWidget) Preview {
     c.gtk_box_append(ui.cast(*c.GtkBox, column), name);
     c.gtk_box_append(ui.cast(*c.GtkBox, column), nav);
 
-    // Halves, so the preview grows with the dialog
     const box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
     c.gtk_box_set_homogeneous(ui.cast(*c.GtkBox, box), 1);
     c.gtk_widget_set_hexpand(column, 1);
@@ -226,16 +224,13 @@ pub fn besideSettings(d: tools.Dialog, parent: *c.GtkWidget) Preview {
     c.gtk_widget_set_hexpand(page, 1);
     c.gtk_box_append(ui.cast(*c.GtkBox, box), page);
     c.adw_toolbar_view_set_content(toolbar, box);
-    // The dialog's own width, not its content's, so it narrows with the window and
-    // the breakpoint below can tell
+    // Use AdwDialog content-width instead of widget size-request so the breakpoint triggers on narrow windows.
     const wide: c_int = 800;
     c.gtk_widget_set_size_request(ui.cast(*c.GtkWidget, toolbar), 360, -1);
-    // The breakpoint below needs one
     c.gtk_widget_set_size_request(ui.cast(*c.GtkWidget, d.dialog), 360, 400);
     c.adw_dialog_set_follows_content_size(d.dialog, 0);
     c.adw_dialog_set_content_width(d.dialog, wide);
 
-    // Narrow: stacked
     const bp = c.adw_breakpoint_new(c.adw_breakpoint_condition_new_length(c.ADW_BREAKPOINT_CONDITION_MAX_WIDTH, 640, c.ADW_LENGTH_UNIT_SP));
     var vertical = std.mem.zeroes(c.GValue);
     _ = c.g_value_init(&vertical, c.gtk_orientation_get_type());

@@ -86,14 +86,10 @@ pub const List = struct {
     }
 };
 
-fn filePath(buf: []u8) ?[:0]const u8 {
-    return std.fmt.bufPrintSentinel(buf, "{s}/trapezist/recents.ini", .{std.mem.span(c.g_get_user_state_dir())}, 0) catch null;
-}
-
-/// When the list was last written, by whichever process
+/// Last-modified timestamp of `recents.ini` in microseconds, or 0 if absent.
 pub fn listVersion(io: std.Io) i64 {
     var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    return covers.modified(io, filePath(&buf) orelse return 0) orelse 0;
+    return covers.modified(io, ui.paths.recentsFile(&buf) orelse return 0) orelse 0;
 }
 
 /// Both pictures of `path`
@@ -120,11 +116,11 @@ fn dupeZ(allocator: Allocator, text: ?[]const u8) ?[:0]u8 {
     return allocator.dupeSentinel(u8, t, 0) catch null;
 }
 
-/// Empty when there is no file
+/// Load recent entries; returns an empty list if missing or unreadable.
 pub fn load(allocator: Allocator, io: std.Io) List {
     var list: List = .{ .allocator = allocator };
     var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const path = filePath(&buf) orelse return list;
+    const path = ui.paths.recentsFile(&buf) orelse return list;
     const kf = c.g_key_file_new().?;
     defer c.g_key_file_free(kf);
     if (!ui.loadKeyFile(io, kf, path, .limited(16 << 20))) return list;
@@ -175,7 +171,7 @@ pub fn load(allocator: Allocator, io: std.Io) List {
 
 fn save(io: std.Io, list: *const List) void {
     var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const path = filePath(&buf) orelse return;
+    const path = ui.paths.recentsFile(&buf) orelse return;
 
     const kf = c.g_key_file_new().?;
     defer c.g_key_file_free(kf);
@@ -302,11 +298,7 @@ pub fn renamed(allocator: Allocator, io: std.Io, moves: []const Move) void {
     if (changed) save(io, &list);
 }
 
-pub fn remove(allocator: Allocator, io: std.Io, path: []const u8) void {
-    removeMany(allocator, io, &.{path});
-}
-
-/// Forget `paths`, in one write
+/// Remove `paths` and their cached covers in a single write.
 pub fn removeMany(allocator: Allocator, io: std.Io, paths: []const []const u8) void {
     var list = load(allocator, io);
     defer list.deinit();

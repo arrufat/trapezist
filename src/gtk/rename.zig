@@ -103,7 +103,6 @@ pub fn show(window: *Window, paths: []const []const u8) void {
     var heading_buf: [128]u8 = undefined;
     const n = docs.items.len;
     const heading = i18n.print(&heading_buf, i18n.trn("Rename %d Document", "Rename %d Documents", n), .{@as(c_int, @intCast(n))});
-    const dialog: *c.AdwAlertDialog = @ptrCast(c.adw_alert_dialog_new(heading.ptr, tr("Names are made from each document's details: {title}, {author}, {year} and {subject} stand for them.")));
 
     const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 12);
     const group = ui.cast(*c.AdwPreferencesGroup, c.adw_preferences_group_new());
@@ -115,19 +114,11 @@ pub fn show(window: *Window, paths: []const []const u8) void {
     const preview = ui.cast(*c.GtkListBox, c.gtk_list_box_new());
     c.gtk_list_box_set_selection_mode(preview, c.GTK_SELECTION_NONE);
     c.gtk_widget_add_css_class(ui.cast(*c.GtkWidget, preview), "boxed-list");
-    const scrolled = c.gtk_scrolled_window_new();
-    c.gtk_scrolled_window_set_policy(ui.cast(*c.GtkScrolledWindow, scrolled), c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
-    c.gtk_scrolled_window_set_propagate_natural_height(ui.cast(*c.GtkScrolledWindow, scrolled), 1);
-    c.gtk_scrolled_window_set_max_content_height(ui.cast(*c.GtkScrolledWindow, scrolled), 320);
-    c.gtk_scrolled_window_set_child(ui.cast(*c.GtkScrolledWindow, scrolled), ui.cast(*c.GtkWidget, preview));
-    c.gtk_box_append(ui.cast(*c.GtkBox, box), scrolled);
-    c.adw_alert_dialog_set_extra_child(dialog, box);
-
-    c.adw_alert_dialog_add_response(dialog, "cancel", tr("_Cancel"));
-    c.adw_alert_dialog_add_response(dialog, "rename", tr("_Rename"));
-    c.adw_alert_dialog_set_response_appearance(dialog, "rename", c.ADW_RESPONSE_SUGGESTED);
-    c.adw_alert_dialog_set_default_response(dialog, "rename");
-    c.adw_alert_dialog_set_close_response(dialog, "cancel");
+    const scrolled = ui.scrolledFor(ui.cast(*c.GtkWidget, preview), .{
+        .propagate_natural_height = true,
+        .max_content_height = 320,
+    });
+    c.gtk_box_append(ui.cast(*c.GtkBox, box), ui.cast(*c.GtkWidget, scrolled));
 
     state.* = .{
         .window = window,
@@ -136,13 +127,13 @@ pub fn show(window: *Window, paths: []const []const u8) void {
             a.destroy(state);
             return;
         },
-        .dialog = dialog,
+        .dialog = undefined,
         .pattern = pattern,
         .preview = preview,
     };
     state.rows = a.alloc(*c.AdwActionRow, state.docs.len) catch {
-        _ = c.g_object_ref_sink(dialog);
-        c.g_object_unref(dialog);
+        _ = c.g_object_ref_sink(box);
+        c.g_object_unref(box);
         return state.deinit();
     };
     for (state.rows) |*row| {
@@ -150,6 +141,16 @@ pub fn show(window: *Window, paths: []const []const u8) void {
         c.adw_preferences_row_set_use_markup(ui.cast(*c.AdwPreferencesRow, row.*), 0);
         c.gtk_list_box_append(preview, ui.cast(*c.GtkWidget, row.*));
     }
+    state.dialog = dialogs.alert(ui.cast(*c.GtkWidget, window.window), .{
+        .heading = heading.ptr,
+        .body = tr("Names are made from each document's details: {title}, {author}, {year} and {subject} stand for them."),
+        .extra_child = box,
+        .responses = &.{
+            .{ .id = "cancel", .label = tr("_Cancel") },
+            .{ .id = "rename", .label = tr("_Rename"), .appearance = c.ADW_RESPONSE_SUGGESTED },
+        },
+        .default_response = "rename",
+    }, State, state, onResponse);
     const unread = for (state.docs) |d| {
         if (d.unread) break true;
     } else false;
@@ -162,8 +163,6 @@ pub fn show(window: *Window, paths: []const []const u8) void {
     };
     update(state);
     ui.connect(pattern, "changed", &onPatternChanged, state);
-    ui.connect(dialog, "response", &onResponse, state);
-    c.adw_dialog_present(@ptrCast(dialog), @ptrCast(window.window));
 }
 
 /// On a thread: the details of the documents the collection hasn't read, into `read`.
@@ -195,10 +194,9 @@ fn onPatternChanged(_: *c.GtkEditable, data: ?*anyopaque) callconv(.c) void {
     update(state);
 }
 
-/// Each name made again from the pattern, and shown
 fn update(self: *State) void {
     const a = self.window.allocator;
-    const pattern = std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, self.pattern)));
+    const pattern = ui.textOf(self.pattern);
     // The new paths taken so far, lower-cased, as a name differing only in case is the
     // same file on some file systems
     var arena: std.heap.ArenaAllocator = .init(a);
@@ -244,12 +242,10 @@ fn taken(io: std.Io, path: []const u8, name: []const u8, claimed: *std.StringHas
 fn showPreview(self: *State) void {
     var renamed: usize = 0;
     for (self.docs, self.rows) |d, row| {
-        const old = std.Io.Dir.path.basename(d.path);
+        const old = ui.basename(d.path);
         var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-        var old_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-        const old_z = std.fmt.bufPrintSentinel(&old_buf, "{s}", .{old}, 0) catch "";
         if (d.skip) |skip| {
-            c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), old_z.ptr);
+            c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), old.ptr);
             c.adw_action_row_set_subtitle(row, skip.text());
             c.gtk_widget_add_css_class(ui.cast(*c.GtkWidget, row), "dim-label");
         } else {
@@ -257,22 +253,19 @@ fn showPreview(self: *State) void {
             c.gtk_widget_remove_css_class(ui.cast(*c.GtkWidget, row), "dim-label");
             c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), d.name.?.ptr);
             // Translators: a file's name before renaming
-            const was = i18n.print(&buf, tr("Was %s"), .{old_z.ptr});
+            const was = i18n.print(&buf, tr("Was %s"), .{old.ptr});
             c.adw_action_row_set_subtitle(row, was.ptr);
         }
     }
-    // Not until all are read
     c.adw_alert_dialog_set_response_enabled(self.dialog, "rename", @intFromBool(renamed > 0 and self.read == null));
 }
 
-fn onResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) callconv(.c) void {
-    const state: *State = @ptrCast(@alignCast(data orelse return));
-    // The reading frees it once done
+fn onResponse(state: *State, response: [:0]const u8) void {
     defer if (state.read != null) {
         state.closed = true;
     } else state.deinit();
-    if (!std.mem.eql(u8, std.mem.span(response), "rename")) return;
-    settings.setRenamePattern(std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, state.pattern))));
+    if (!std.mem.eql(u8, response, "rename")) return;
+    settings.setRenamePattern(ui.textOf(state.pattern));
     const a = state.window.allocator;
     var failed: usize = 0;
     var moves: std.ArrayList(recents.Move) = .empty;

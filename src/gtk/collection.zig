@@ -13,6 +13,7 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
 const library = @import("core").library;
+const async = @import("async.zig");
 const covers = @import("covers.zig");
 const draw = @import("draw.zig");
 const dialogs = @import("dialogs.zig");
@@ -79,20 +80,14 @@ var items: std.ArrayList(Item) = .empty;
 /// Path → position in `items`
 var positions: std.StringHashMapUnmanaged(u32) = .empty;
 var listeners: std.ArrayList(Listener) = .empty;
-var scan: ?*Scan = null;
-/// A scan was asked for while one ran
+var scan: ?*ScanChannel = null;
 var rescan_pending = false;
-/// Scanned since the app started
 var scanned = false;
 var progress_now: Progress = .{};
-/// Details being written into files, if any
 var writing_now: ?Progress = null;
-/// The library folders, as last scanned or read
 var roots: [][:0]u8 = &.{};
-/// The idle that saves the cache, if one is queued
 var save_source: c_uint = 0;
 
-/// Before any window; what was found last time is read once the collection is used
 pub fn init(allocator: Allocator, app_io: Io) void {
     gpa = allocator;
     io = app_io;
@@ -103,8 +98,7 @@ pub fn isLoaded() bool {
     return cache_loaded;
 }
 
-/// The library folders and what was found last time, read once
-pub fn ensureLoaded() void {
+fn ensureLoaded() void {
     if (!started or cache_loaded) return;
     cache_loaded = true;
     readRoots();
@@ -112,12 +106,10 @@ pub fn ensureLoaded() void {
     if (items.items.len > 0) tell(.{ .splice = .{ .pos = 0, .removed = 0, .added = @intCast(items.items.len) } });
 }
 
-/// Stop scanning, and keep what was found
 pub fn deinit() void {
     if (!started) return;
     if (scan) |s| {
-        s.cancel.store(true, .release);
-        s.finish();
+        s.cancelAndWait();
         scan = null;
     }
     if (save_source != 0) {
@@ -215,7 +207,6 @@ pub fn ensureScanned() void {
     if (!scanned) rescan();
 }
 
-/// Walk the folders again, for new, changed and gone documents
 pub fn rescan() void {
     if (!started) return;
     ensureLoaded();
@@ -223,10 +214,10 @@ pub fn rescan() void {
     readRoots();
     if (scan) |s| {
         rescan_pending = true;
-        s.cancel.store(true, .release);
+        s.requestCancel();
         return;
     }
-    scan = Scan.start() catch |e| {
+    scan = startScan() catch |e| {
         log.warn("can't scan the library: {s}", .{@errorName(e)});
         return;
     };
@@ -257,30 +248,24 @@ pub fn renamed(old: []const u8, new: []const u8) void {
     gpa.free(item.path);
     item.path = path;
     positions.put(gpa, item.path, pos) catch {};
-    // Listed again under its new path
     tell(.{ .splice = .{ .pos = pos, .removed = 1, .added = 1 } });
     saveCacheSoon();
 }
-
-// ---- Merging what a scan found ----
 
 const Found = struct {
     path: [:0]u8,
     modified: i64,
     size: u64,
-    /// `path` went to an item
     taken: bool = false,
 };
 
-/// The folders were walked: what isn't there any more goes, what's new comes, and what
-/// changed is read again
 fn applyListing(found: []Found) void {
     var seen: std.StringHashMapUnmanaged(void) = .empty;
     defer seen.deinit(gpa);
     seen.ensureTotalCapacity(gpa, @intCast(found.len)) catch return;
     for (found) |f| seen.putAssumeCapacity(f.path, {});
 
-    // Gone, in one pass, told as runs from the end so the positions before stay
+    // Emit removal runs in reverse index order so earlier splice positions remain valid.
     const Run = struct { pos: u32, removed: u32 };
     var runs: std.ArrayList(Run) = .empty;
     defer runs.deinit(gpa);
@@ -357,85 +342,31 @@ fn setDetails(pos: u32, details: library.Details) *Item {
     return item;
 }
 
-// ---- The scan, on its thread ----
-
 const Message = union(enum) {
-    /// Every document in the folders, owned, and how many of them will be read
     listing: struct { found: []Found, to_probe: u32 },
     probed: struct { path: [:0]u8, details: library.Details },
-    done,
 };
+
+const ScanChannel = async.BatchChannel(Scan, Message);
 
 const Scan = struct {
     folders: [][:0]u8,
-    /// Path → when it was last read, and its size then; keys owned
     known: std.StringHashMapUnmanaged(Stamp),
-    cancel: std.atomic.Value(bool) = .init(false),
-    mutex: Io.Mutex = .init,
-    /// Handed over on the main thread
-    messages: std.ArrayList(Message) = .empty,
-    /// The idle that hands them over, if one is queued
-    idle: c_uint = 0,
-    future: Io.Future(void) = undefined,
-    joined: bool = false,
 
-    fn start() !*Scan {
-        const self = try gpa.create(Scan);
-        errdefer gpa.destroy(self);
-        const folders = try settings.libraryFolders(gpa);
-        errdefer settings.freeFolders(gpa, folders);
-        self.* = .{ .folders = folders, .known = .empty };
-        errdefer self.freeKnown();
-        try self.known.ensureTotalCapacity(gpa, @intCast(items.items.len));
-        for (items.items) |item| {
-            if (!item.probed) continue;
-            const key = try gpa.dupe(u8, item.path);
-            self.known.putAssumeCapacity(key, .{ .modified = item.modified, .size = item.size });
-        }
-        self.future = try io.concurrent(run, .{self});
-        return self;
-    }
-
-    /// Wait for the task and free all, nothing more handed over
-    fn finish(self: *Scan) void {
-        if (!self.joined) self.future.cancel(io);
-        self.mutex.lockUncancelable(io);
-        if (self.idle != 0) _ = c.g_source_remove(self.idle);
-        self.idle = 0;
-        self.mutex.unlock(io);
-        for (self.messages.items) |m| freeMessage(m);
-        self.messages.deinit(gpa);
-        self.freeKnown();
-        settings.freeFolders(gpa, self.folders);
-        gpa.destroy(self);
-    }
-
-    fn freeKnown(self: *Scan) void {
+    fn deinit(allocator: Allocator, self: *Scan) void {
         var keys = self.known.keyIterator();
-        while (keys.next()) |k| gpa.free(k.*);
-        self.known.deinit(gpa);
+        while (keys.next()) |k| allocator.free(k.*);
+        self.known.deinit(allocator);
+        settings.freeFolders(allocator, self.folders);
     }
 
-    fn post(self: *Scan, message: Message) void {
-        self.mutex.lockUncancelable(io);
-        defer self.mutex.unlock(io);
-        self.messages.append(gpa, message) catch return freeMessage(message);
-        if (self.idle == 0) self.idle = c.g_idle_add_full(c.G_PRIORITY_DEFAULT_IDLE, &drain, self, null);
-    }
-
-    fn cancelled(self: *Scan) bool {
-        return self.cancel.load(.acquire);
-    }
-
-    fn run(self: *Scan) void {
-        defer self.post(.done);
+    fn run(self: *Scan, ch: *ScanChannel) void {
         var found: std.ArrayList(Found) = .empty;
         for (self.folders) |folder| {
-            if (self.cancelled()) break;
-            walk(self, folder, &found, 0);
+            if (ch.isCanceled()) break;
+            walk(ch, folder, &found, 0);
         }
-        // Read the new and changed ones first in the order listed, newest first, so that
-        // what was just added shows soonest
+        // Probe newest files first so recently added documents show metadata soonest.
         std.mem.sort(Found, found.items, {}, struct {
             fn lessThan(_: void, a: Found, b: Found) bool {
                 return a.modified > b.modified;
@@ -451,7 +382,7 @@ const Scan = struct {
             if (known != null and known.?.modified == f.modified and known.?.size == f.size) continue;
             to_probe.append(gpa, gpa.dupeSentinel(u8, f.path, 0) catch continue) catch {};
         }
-        if (self.cancelled()) {
+        if (ch.isCanceled()) {
             for (found.items) |f| gpa.free(f.path);
             found.deinit(gpa);
             return;
@@ -461,23 +392,22 @@ const Scan = struct {
             found.deinit(gpa);
             return;
         };
-        self.post(.{ .listing = .{ .found = listed, .to_probe = @intCast(to_probe.items.len) } });
+        ch.send(.{ .listing = .{ .found = listed, .to_probe = @intCast(to_probe.items.len) } });
 
         for (to_probe.items) |path| {
-            if (self.cancelled()) return;
+            if (ch.isCanceled()) return;
             const probe = library.probe(gpa, io, path, .{ .w = covers.cover_px.w, .h = covers.cover_px.h }) catch |e| {
                 log.info("can't read {s}: {s}", .{ path, @errorName(e) });
-                self.post(.{ .probed = .{ .path = gpa.dupeSentinel(u8, path, 0) catch continue, .details = .{} } });
+                ch.send(.{ .probed = .{ .path = gpa.dupeSentinel(u8, path, 0) catch continue, .details = .{} } });
                 continue;
             };
             if (probe.cover) |pix| {
-                // The texture takes the pixels
                 if (draw.textureFromRgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, true, &Document.freeSamples)) |texture| {
                     defer draw.unref(texture);
                     covers.save(io, path, .cover, texture);
                 }
             }
-            self.post(.{ .probed = .{ .path = gpa.dupeSentinel(u8, path, 0) catch {
+            ch.send(.{ .probed = .{ .path = gpa.dupeSentinel(u8, path, 0) catch {
                 probe.details.deinit(gpa);
                 continue;
             }, .details = probe.details } });
@@ -485,24 +415,41 @@ const Scan = struct {
     }
 };
 
-/// Folders this deep and deeper are left alone, as a link loop could go on forever
+fn startScan() !*ScanChannel {
+    const folders = try settings.libraryFolders(gpa);
+    var s: Scan = .{ .folders = folders, .known = .empty };
+    errdefer Scan.deinit(gpa, &s);
+    try s.known.ensureTotalCapacity(gpa, @intCast(items.items.len));
+    for (items.items) |item| {
+        if (!item.probed) continue;
+        const key = try gpa.dupe(u8, item.path);
+        s.known.putAssumeCapacity(key, .{ .modified = item.modified, .size = item.size });
+    }
+    return ScanChannel.start(gpa, io, s, .{
+        .work = &Scan.run,
+        .on_batch = &onScanBatch,
+        .free_msg = &freeMessage,
+        .deinit = &Scan.deinit,
+    });
+}
+
+/// Cap recursion depth to guard against symlink cycles.
 const max_depth = 16;
 
-fn walk(scan_: *Scan, folder: [:0]const u8, found: *std.ArrayList(Found), depth: usize) void {
-    if (depth > max_depth or scan_.cancelled()) return;
+fn walk(ch: *ScanChannel, folder: [:0]const u8, found: *std.ArrayList(Found), depth: usize) void {
+    if (depth > max_depth or ch.isCanceled()) return;
     var dir = Io.Dir.openDirAbsolute(io, folder, .{ .iterate = true }) catch return;
     defer dir.close(io);
     var it = dir.iterate();
     while (it.next(io) catch null) |entry| {
-        if (scan_.cancelled()) return;
+        if (ch.isCanceled()) return;
         const name = entry.name;
         if (name.len == 0 or name[0] == '.') continue;
         var path_buf: [Io.Dir.max_path_bytes]u8 = undefined;
         const path = std.fmt.bufPrintSentinel(&path_buf, "{s}{c}{s}", .{ folder, Io.Dir.path.sep, name }, 0) catch continue;
-        // Where the folder doesn't say what kind each entry is, asked of each
         const known: ?Io.Dir.Stat = if (entry.kind == .unknown) dir.statFile(io, name, .{ .follow_symlinks = false }) catch continue else null;
         switch (if (known) |s| s.kind else entry.kind) {
-            .directory => walk(scan_, path, found, depth + 1),
+            .directory => walk(ch, path, found, depth + 1),
             .file => {
                 if (!dialogs.isDocumentName(name)) continue;
                 const stat = known orelse dir.statFile(io, name, .{ .follow_symlinks = false }) catch continue;
@@ -517,39 +464,24 @@ fn walk(scan_: *Scan, folder: [:0]const u8, found: *std.ArrayList(Found), depth:
     }
 }
 
-fn freeMessage(message: Message) void {
+fn freeMessage(allocator: Allocator, message: Message) void {
     switch (message) {
         .listing => |l| {
-            for (l.found) |f| if (!f.taken) gpa.free(f.path);
-            gpa.free(l.found);
+            for (l.found) |f| if (!f.taken) allocator.free(f.path);
+            allocator.free(l.found);
         },
         .probed => |p| {
-            gpa.free(p.path);
-            p.details.deinit(gpa);
+            allocator.free(p.path);
+            p.details.deinit(allocator);
         },
-        .done => {},
     }
 }
 
-/// On the main thread
-fn drain(data: ?*anyopaque) callconv(.c) c.gboolean {
-    const self: *Scan = @ptrCast(@alignCast(data orelse return 0));
-    self.mutex.lockUncancelable(io);
-    self.idle = 0;
-    const messages = self.messages;
-    self.messages = .empty;
-    self.mutex.unlock(io);
-    defer {
-        var m = messages;
-        m.deinit(gpa);
-    }
-
-    var done = false;
-    for (messages.items) |message| switch (message) {
+fn onScanBatch(_: *Scan, messages: []Message, finished: bool) void {
+    for (messages) |message| switch (message) {
         .listing => |l| {
-            // The known paths borrowed from `items` are no longer looked at
             applyListing(l.found);
-            freeMessage(message);
+            freeMessage(gpa, message);
             progress_now = .{ .total = l.to_probe };
             tell(.progress);
         },
@@ -558,15 +490,11 @@ fn drain(data: ?*anyopaque) callconv(.c) c.gboolean {
             gpa.free(p.path);
             progress_now.done += 1;
         },
-        .done => done = true,
     };
     if (progress_now.total > 0) tell(.progress);
-    if (!done) return 0;
+    if (!finished) return;
 
-    self.joined = true;
-    self.future.await(io);
     scan = null;
-    self.finish();
     progress_now = .{};
     saveCache();
     ui.trimHeap();
@@ -575,21 +503,13 @@ fn drain(data: ?*anyopaque) callconv(.c) c.gboolean {
         rescan_pending = false;
         rescan();
     }
-    return 0;
 }
 
-// ---- What was found, kept for next time ----
-
-fn cachePath(buf: []u8) ?[:0]const u8 {
-    return std.fmt.bufPrintSentinel(buf, "{s}/trapezist/collection.ini", .{std.mem.span(c.g_get_user_cache_dir())}, 0) catch null;
-}
-
-/// Raised when what a probe reads changes, so documents read before are read again
 const cache_version = 2;
 
 fn loadCache() void {
     var buf: [Io.Dir.max_path_bytes]u8 = undefined;
-    const path = cachePath(&buf) orelse return;
+    const path = ui.paths.collectionCache(&buf) orelse return;
     const kf = c.g_key_file_new().?;
     defer c.g_key_file_free(kf);
     if (!ui.loadKeyFile(io, kf, path, .limited(64 << 20))) return;
@@ -648,13 +568,12 @@ fn onSaveIdle(_: ?*anyopaque) callconv(.c) c.gboolean {
 
 fn saveCache() void {
     var buf: [Io.Dir.max_path_bytes]u8 = undefined;
-    const path = cachePath(&buf) orelse return;
+    const path = ui.paths.collectionCache(&buf) orelse return;
     const kf = c.g_key_file_new().?;
     defer c.g_key_file_free(kf);
     c.g_key_file_set_integer(kf, "Collection", "version", cache_version);
     var n: usize = 0;
     for (items.items) |item| {
-        // Read again next time
         if (!item.probed) continue;
         var group_buf: [32]u8 = undefined;
         const group = std.fmt.bufPrintSentinel(&group_buf, "Document {d}", .{n}, 0) catch continue;

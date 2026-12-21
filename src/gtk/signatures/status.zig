@@ -6,12 +6,12 @@ const i18n = @import("../i18n.zig");
 const ui = @import("../ui.zig");
 const tr = i18n.tr;
 
-/// The certificate's name, else the one the signature gives, else its field's
+/// Signer display name, falling back to "Unknown Signer".
 pub fn signer(sig: Document.Signature) [*:0]const u8 {
     return if (sig.signerName()) |n| n.ptr else tr("Unknown Signer");
 }
 
-/// Whether `sig` holds, and how far its certificate is trusted; null if unchecked
+/// Primary validity/trust status line for `sig`, or null if unchecked.
 pub fn line(buf: []u8, sig: Document.Signature) ?[:0]const u8 {
     const ch = sig.check orelse return null;
     const issuer: [*:0]const u8 = if (ch.signer) |s| s.issuer.ptr else "";
@@ -36,8 +36,7 @@ pub fn line(buf: []u8, sig: Document.Signature) ?[:0]const u8 {
     };
 }
 
-/// The lines describing `sig`, to `emit(ctx, line, more)`: whether it holds, when, why,
-/// where, and whether the file changed since
+/// Emit status, timestamp, revocation, reason, optional location, and post-sign change lines via `emit(ctx, line, secondary)`.
 pub fn eachLine(sig: Document.Signature, where: bool, ctx: anytype, comptime emit: fn (@TypeOf(ctx), [:0]const u8, bool) void) void {
     var buf: [256]u8 = undefined;
     if (line(&buf, sig)) |l| emit(ctx, l, false);
@@ -50,7 +49,6 @@ pub fn eachLine(sig: Document.Signature, where: bool, ctx: anytype, comptime emi
     if (changedLine(sig)) |l| emit(ctx, l, true);
 }
 
-/// When timestamp `t` says the signature was made, and by whom; or that it doesn't hold
 fn timestampLine(buf: []u8, t: signing.Timestamp) [:0]const u8 {
     if (!t.holds) return std.mem.span(tr("Its timestamp can't be trusted"));
     var date_buf: [128]u8 = undefined;
@@ -60,7 +58,6 @@ fn timestampLine(buf: []u8, t: signing.Timestamp) [:0]const u8 {
     return i18n.print(buf, tr("Timestamped %s"), .{when.ptr});
 }
 
-/// Whether its certificates were revoked, unless `line` says so or none is trusted
 fn revocationLine(buf: []u8, sig: Document.Signature) ?[:0]const u8 {
     return std.mem.span(switch (sig.revocationNote() orelse return null) {
         .revoked_after => blk: {
@@ -77,26 +74,34 @@ fn revocationLine(buf: []u8, sig: Document.Signature) ?[:0]const u8 {
     });
 }
 
-/// For signatures made without revocation status
+/// Toast text when a signature was created without revocation status.
 pub fn unrevoked() [*:0]const u8 {
     return tr("Signed without the certificate's revocation status, as its issuer couldn't be reached");
 }
 
-/// For signatures made without the timestamp asked for
+/// Toast text when a signature was created without a timestamp.
 pub fn unstamped() [*:0]const u8 {
     return tr("Signed without a timestamp, as the timestamp server couldn't be reached");
 }
 
-/// Whether the file was saved again since, unless broken, where that reads as untouched
-pub fn changedLine(sig: Document.Signature) ?[:0]const u8 {
+/// User-facing error message for a `Document.SignError`.
+pub fn signErrorMessage(err: Document.SignError) [:0]const u8 {
+    return std.mem.span(switch (err) {
+        error.WouldBreakSignatures => tr("This document can only be saved whole, which would break its signatures"),
+        error.SaveFailed => tr("Couldn't save the signed copy"),
+        error.Revoked => tr("The certificate was revoked by its issuer, so it can't sign"),
+        error.SignedAlready, error.SignFailed, error.NotPdf, error.OutOfMemory => tr("Couldn't sign the document"),
+    });
+}
+
+fn changedLine(sig: Document.Signature) ?[:0]const u8 {
     return std.mem.span(if (sig.changeNote() orelse return null)
         tr("The document was changed after this signature")
     else
         tr("The document is unchanged since this signature"));
 }
 
-/// Error if broken or revoked, warning if not fully trusted or changed since, else a
-/// check mark; none if unchecked and unchanged
+/// Status icon name for `sig`, or null if unchecked and unchanged.
 pub fn icon(sig: Document.Signature) ?[*:0]const u8 {
     return switch (sig.severity()) {
         .none => null,

@@ -238,7 +238,7 @@ fn sizeAllocate(widget: *c.GtkWidget, width: c_int, height: c_int, _: c_int) cal
 
     var child = c.gtk_widget_get_first_child(widget);
     while (child) |ch| : (child = c.gtk_widget_get_next_sibling(ch)) {
-        if (c.g_type_check_instance_is_a(@ptrCast(ch), c.gtk_popover_get_type()) != 0) {
+        if (ui.isA(ch, c.gtk_popover_get_type())) {
             c.gtk_popover_present(ui.cast(*c.GtkPopover, ch));
         }
     }
@@ -257,8 +257,6 @@ fn snapshot(widget: *c.GtkWidget, snap: *c.GtkSnapshot) callconv(.c) void {
     if (s.cb) |cb| cb.on_snapshot(s.userdata, snap, w, h);
     if (s.overlay) |o| c.gtk_widget_snapshot_child(widget, o, snap);
 }
-
-// ---------------- Public API ----------------
 
 pub fn create(cb: Callbacks, userdata: ?*anyopaque) *c.GtkWidget {
     const widget = ui.cast(*c.GtkWidget, c.g_object_new(getType(), null));

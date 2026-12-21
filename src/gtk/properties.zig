@@ -90,23 +90,22 @@ pub fn buildSidebarGroups(
     actionRow(file, tr("Name"), std.Io.Dir.path.basename(path), path, "adw-external-link-symbolic", tr("Open With…"), &onOpenWith);
     actionRow(file, tr("Folder"), std.Io.Dir.path.basename(dir), path, "folder-open-symbolic", tr("Open File Location"), &onOpenLocation);
     pathAndSize(io, toasts, file, path);
-    if (extra.last_read) |lr| _ = addRow(file, tr("Last Read"), lr);
+    if (extra.last_read) |lr| _ = ui.propertyRow(file, tr("Last Read"), lr);
     if (extra.annotations) |n| if (n > 0) {
         var abuf: [16]u8 = undefined;
         if (std.fmt.bufPrint(&abuf, "{d}", .{n})) |s| {
-            _ = addRow(file, tr("Annotations"), s);
+            _ = ui.propertyRow(file, tr("Annotations"), s);
         } else |_| {}
     };
     c.gtk_box_append(container, ui.cast(*c.GtkWidget, file));
 }
 
-/// The rows the sidebar and the dialog share
 fn pathAndSize(io: std.Io, toasts: *c.AdwToastOverlay, g: *c.AdwPreferencesGroup, path: []const u8) void {
     copyRow(toasts, g, tr("Path"), path, path, tr("Copy Path"), i18n.mark("Path copied"));
     const size = ui.fileSize(io, path) orelse return;
     const text = c.g_format_size(size);
     defer c.g_free(text);
-    _ = addRow(g, tr("Size"), std.mem.span(text));
+    _ = ui.propertyRow(g, tr("Size"), std.mem.span(text));
 }
 
 fn actionRow(
@@ -118,30 +117,29 @@ fn actionRow(
     tip: [*:0]const u8,
     cb: *const fn (*c.GtkButton, ?*anyopaque) callconv(.c) void,
 ) void {
-    const row = addRow(g, title, value);
+    const row = ui.propertyRow(g, title, value);
     const btn = ui.iconButton(icon, tip, &.{"flat"});
     c.gtk_widget_set_valign(btn, c.GTK_ALIGN_CENTER);
     setText(btn, action_path);
     ui.connect(btn, "clicked", cb, null);
-    c.adw_action_row_add_suffix(ui.cast(*c.AdwActionRow, row), btn);
+    c.adw_action_row_add_suffix(row, btn);
 }
 
-/// `copied`, the toast's message, is marked for translation
 fn copyRow(toasts: *c.AdwToastOverlay, g: *c.AdwPreferencesGroup, title: [*:0]const u8, value: []const u8, copy: []const u8, tip: [*:0]const u8, comptime copied: [:0]const u8) void {
-    const row = addRow(g, title, value);
+    const row = ui.propertyRow(g, title, value);
     const btn = ui.iconButton("edit-copy-symbolic", tip, &.{"flat"});
     c.g_object_set_data(ui.cast(*c.GObject, btn), COPIED_KEY, @constCast(copied.ptr));
     c.gtk_widget_set_valign(btn, c.GTK_ALIGN_CENTER);
     setText(btn, copy);
     ui.connect(btn, "clicked", &onCopyClicked, toasts);
-    c.adw_action_row_add_suffix(ui.cast(*c.AdwActionRow, row), btn);
+    c.adw_action_row_add_suffix(row, btn);
 }
 
 fn onCopyClicked(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const toasts = ui.cast(*c.AdwToastOverlay, data.?);
     ui.setClipboardText(ui.cast(*c.GtkWidget, btn), getText(btn));
     const copied: [*:0]const u8 = @ptrCast(c.g_object_get_data(ui.cast(*c.GObject, btn), COPIED_KEY).?);
-    c.adw_toast_overlay_add_toast(toasts, c.adw_toast_new(tr(copied)));
+    ui.toast(toasts, tr(copied));
 }
 
 /// The toast's message, untranslated, on a copy button
@@ -188,17 +186,16 @@ pub fn show(
     copyRow(state.toasts, file, tr("Folder"), std.Io.Dir.path.basename(dir), dir, tr("Copy Folder Path"), i18n.mark("Folder path copied"));
     pathAndSize(doc.io, state.toasts, file, path);
 
-    // Fields show when set, all of them when editing
     const content = rows.group(page, tr("Content"), null);
     state.content_group = ui.cast(*c.GtkWidget, content);
     for (text_fields, 0..) |field, i| {
-        state.text_views[i] = addRow(content, tr(field[0]), "");
+        state.text_views[i] = ui.cast(*c.GtkWidget, ui.propertyRow(content, tr(field[0]), ""));
         state.text_edits[i] = entryRow(content, tr(field[0]));
     }
     const dates = rows.group(page, tr("Date &amp; Time"), null);
     state.dates_group = ui.cast(*c.GtkWidget, dates);
     for (date_fields, 0..) |field, i| {
-        state.date_views[i] = addRow(dates, tr(field[0]), "");
+        state.date_views[i] = ui.cast(*c.GtkWidget, ui.propertyRow(dates, tr(field[0]), ""));
         state.date_edits[i] = DateRow.create(tr(field[0]));
         c.adw_preferences_group_add(dates, state.date_edits[i].row);
     }
@@ -208,17 +205,17 @@ pub fn show(
     const yes = std.mem.span(tr("Yes"));
     const no = std.mem.span(tr("No"));
     const format = rows.group(page, tr("Format"), null);
-    if (doc.metadata("format", &buf)) |value| _ = addRow(format, tr("Format"), value);
+    if (doc.metadata("format", &buf)) |value| _ = ui.propertyRow(format, tr("Format"), value);
     var count_buf: [32]u8 = undefined;
-    _ = addRow(format, tr("Pages"), std.fmt.bufPrint(&count_buf, "{d}", .{doc.pageCount()}) catch "?");
-    if (doc.isPdf()) _ = addRow(format, tr("Optimized"), if (doc.isLinearized()) yes else no);
-    if (doc.metadata("encryption", &buf)) |value| _ = addRow(format, tr("Security"), value);
+    _ = ui.propertyRow(format, tr("Pages"), std.fmt.bufPrint(&count_buf, "{d}", .{doc.pageCount()}) catch "?");
+    if (doc.isPdf()) _ = ui.propertyRow(format, tr("Optimized"), if (doc.isLinearized()) yes else no);
+    if (doc.metadata("encryption", &buf)) |value| _ = ui.propertyRow(format, tr("Security"), value);
     if (doc.pageCount() > 0) {
         var size_buf: [96]u8 = undefined;
         const sz = doc.page_sizes[0];
-        _ = addRow(format, tr("Paper Size"), paperSize(sz.width, sz.height, &size_buf));
+        _ = ui.propertyRow(format, tr("Paper Size"), paperSize(sz.width, sz.height, &size_buf));
     }
-    if (doc.isPdf()) _ = addRow(format, tr("Contains JavaScript"), if (doc.hasJavaScript()) yes else no);
+    if (doc.isPdf()) _ = ui.propertyRow(format, tr("Contains JavaScript"), if (doc.hasJavaScript()) yes else no);
     addSignatures(page, doc, checked);
 
     const header = c.adw_header_bar_new();
@@ -468,14 +465,12 @@ fn onAttachFile(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
 }
 
 fn onAttachChosen(state: *State, path: [:0]const u8) void {
-    const file = attachments.Picked.load(state.allocator, state.doc.io, path) orelse return toast(state, tr("Couldn't read the file"));
+    const file = attachments.Picked.load(state.allocator, state.doc.io, path) orelse return ui.toast(state.toasts, tr("Couldn't read the file"));
     defer file.deinit();
     state.doc.addAttachment(file.name, file.mime, file.data) catch return attachmentError(state, tr("Couldn't attach the file"));
-    // Once the dialog has given focus back
     scheduleRereadAttachments(state);
 }
 
-/// Read the attachments again once idle, unless that's to happen already
 fn scheduleRereadAttachments(state: *State) void {
     if (state.reread_idle == 0) state.reread_idle = c.g_idle_add(&rereadAttachments, state);
 }
@@ -484,11 +479,7 @@ fn attachmentError(state: *State, msg: [*:0]const u8) void {
     const reason = state.doc.lastError();
     if (reason.len > 0) std.log.warn("{s}: {s}", .{ msg, reason });
     state.doc.clearError();
-    toast(state, msg);
-}
-
-fn toast(state: *State, msg: [*:0]const u8) void {
-    c.adw_toast_overlay_add_toast(state.toasts, c.adw_toast_new(msg));
+    ui.toast(state.toasts, msg);
 }
 
 fn rereadAttachments(data: ?*anyopaque) callconv(.c) c.gboolean {
@@ -601,7 +592,7 @@ fn stateReload(state: *State) void {
         var date_buf: [128]u8 = undefined;
         const shown: []const u8 = if (date) |d| ui.formatDate(d, &date_buf) orelse "" else state.doc.metadata(field[1], &buf) orelse "";
         var shown_buf: [128]u8 = undefined;
-        const shown_z = std.fmt.bufPrintSentinel(&shown_buf, "{s}", .{shown}, 0) catch "";
+        const shown_z = ui.copyZ(&shown_buf, shown) orelse "";
         c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, state.date_views[i]), shown_z.ptr);
         c.gtk_widget_set_visible(state.date_views[i], @intFromBool(!state.editing and shown.len > 0));
         state.date_edits[i].set(date);
@@ -617,7 +608,7 @@ fn stateReload(state: *State) void {
 
 fn stateApply(state: *State) void {
     for (text_fields, 0..) |field, i| {
-        const text = std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, state.text_edits[i])));
+        const text = ui.textOf(state.text_edits[i]);
         if (std.mem.eql(u8, text, state.texts[i][0..state.text_lens[i]])) continue;
         state.doc.setMetadata(field[1], text) catch {};
     }
@@ -629,7 +620,7 @@ fn stateApply(state: *State) void {
 }
 
 fn findClamp(w: *c.GtkWidget) ?*c.AdwClamp {
-    if (c.g_type_check_instance_is_a(@ptrCast(w), c.adw_clamp_get_type()) != 0) return ui.cast(*c.AdwClamp, w);
+    if (ui.isA(w, c.adw_clamp_get_type())) return ui.cast(*c.AdwClamp, w);
     var child = c.gtk_widget_get_first_child(w);
     while (child) |ch| : (child = c.gtk_widget_get_next_sibling(ch)) {
         if (findClamp(ch)) |found| return found;
@@ -667,24 +658,6 @@ fn rootWindow(w: *c.GtkButton) ?*c.GtkWindow {
     return ui.cast(*c.GtkWindow, c.gtk_widget_get_root(ui.cast(*c.GtkWidget, w)) orelse return null);
 }
 
-/// Selectable value under a small title
-fn addRow(g: *c.AdwPreferencesGroup, title: [*:0]const u8, value: []const u8) *c.GtkWidget {
-    const row = c.adw_action_row_new();
-    const pref = ui.cast(*c.AdwPreferencesRow, row);
-    c.adw_preferences_row_set_title(pref, title);
-    // Metadata is free text, not markup
-    c.adw_preferences_row_set_use_markup(pref, 0);
-    var value_buf: [1024]u8 = undefined;
-    const shown = value[0..@min(value.len, value_buf.len - 1)];
-    const value_z = std.fmt.bufPrintSentinel(&value_buf, "{s}", .{shown}, 0) catch unreachable;
-    c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, row), value_z.ptr);
-    c.adw_action_row_set_subtitle_selectable(ui.cast(*c.AdwActionRow, row), 1);
-    c.gtk_widget_add_css_class(row, "property");
-    c.adw_preferences_group_add(g, row);
-    return row;
-}
-
-/// Button whose popover picks the day and time; unset until a date is given
 const DateRow = struct {
     row: *c.GtkWidget,
     button: *c.GtkMenuButton,
@@ -837,7 +810,7 @@ fn paperSize(w: f32, h: f32, out: []u8) []const u8 {
     const h_c: c_int = @intCast(h_mm);
     if (Document.paperName(w, h)) |name| {
         var name_buf: [32]u8 = undefined;
-        const name_z = std.fmt.bufPrintSentinel(&name_buf, "{s}", .{name}, 0) catch return "";
+        const name_z = ui.copyZ(&name_buf, name) orelse return "";
         // Translators: width × height, the paper's name, as "A4", and its orientation
         return i18n.print(out, tr("%d × %d mm (%s, %s)"), .{ w_c, h_c, name_z.ptr, orientation });
     }

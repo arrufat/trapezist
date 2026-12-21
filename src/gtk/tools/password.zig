@@ -113,23 +113,17 @@ pub fn show(
     d.present(parent, State, state);
 }
 
-fn text(e: *c.GtkEditable) []const u8 {
-    return std.mem.span(c.gtk_editable_get_text(e));
-}
-
 fn markError(e: *c.GtkEditable, wrong: bool) void {
     const w = ui.cast(*c.GtkWidget, e);
     if (wrong) c.gtk_widget_add_css_class(w, "error") else c.gtk_widget_remove_css_class(w, "error");
 }
 
-/// Needs a confirmed password, or restrictions with an owner password that differs from
-/// the user password, which would lift them too
 fn validate(state: *State) void {
     const require = rows.isEnabled(state.require);
     const restrict = rows.isEnabled(state.restrict);
-    const pw = text(state.password);
-    const confirm = text(state.confirm);
-    const owner = text(state.owner);
+    const pw = ui.textOf(state.password);
+    const confirm = ui.textOf(state.confirm);
+    const owner = ui.textOf(state.owner);
     const max = Document.Files.MAX_PASSWORD;
 
     const mismatch = confirm.len > 0 and !std.mem.eql(u8, pw, confirm);
@@ -153,8 +147,8 @@ fn onProtect(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
         .allow = .{ .print = rows.isOn(state.print), .copy = rows.isOn(state.copy), .edit = rows.isOn(state.edit) },
     };
     var opts: Options = .{ .allow = if (restrict) last.allow else .{} };
-    if (last.require) opts.user.set(text(state.password));
-    if (restrict) opts.owner.set(text(state.owner));
+    if (last.require) opts.user.set(ui.textOf(state.password));
+    if (restrict) opts.owner.set(ui.textOf(state.owner));
     state.dialog.submit(state.chosen, opts);
     opts.clear();
 }

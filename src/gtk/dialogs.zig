@@ -68,11 +68,54 @@ fn present(dialog: anytype, parent: *c.GtkWidget) void {
     c.adw_dialog_present(ui.cast(*c.AdwDialog, dialog), parent);
 }
 
-/// Error message with only a Close button
+pub const AlertResponse = struct {
+    id: [*:0]const u8,
+    label: [*:0]const u8,
+    appearance: c.AdwResponseAppearance = c.ADW_RESPONSE_DEFAULT,
+};
+
+pub const AlertOptions = struct {
+    heading: [*:0]const u8,
+    body: ?[*:0]const u8 = null,
+    extra_child: ?*c.GtkWidget = null,
+    responses: []const AlertResponse,
+    default_response: ?[*:0]const u8 = null,
+    close_response: [*:0]const u8 = "cancel",
+    prefer_wide_layout: bool = false,
+};
+
+/// Present an AdwAlertDialog via `adw_alert_dialog_choose`; `onResponse` runs once on choice or close.
+pub fn alert(
+    parent: ?*c.GtkWidget,
+    opts: AlertOptions,
+    comptime T: type,
+    target: *T,
+    comptime onResponse: fn (*T, [:0]const u8) void,
+) *c.AdwAlertDialog {
+    const Handler = struct {
+        fn cb(source: ?*c.GObject, res: ?*c.GAsyncResult, data: ?*anyopaque) callconv(.c) void {
+            const id = c.adw_alert_dialog_choose_finish(ui.cast(*c.AdwAlertDialog, source.?), res);
+            onResponse(ui.cast(*T, data.?), std.mem.span(id));
+        }
+    };
+    const dialog = alertDialog(opts.heading, opts.body);
+    if (opts.extra_child) |child| c.adw_alert_dialog_set_extra_child(dialog, child);
+    for (opts.responses) |r| {
+        c.adw_alert_dialog_add_response(dialog, r.id, r.label);
+        if (r.appearance != c.ADW_RESPONSE_DEFAULT) c.adw_alert_dialog_set_response_appearance(dialog, r.id, r.appearance);
+    }
+    if (opts.default_response) |d| c.adw_alert_dialog_set_default_response(dialog, d);
+    c.adw_alert_dialog_set_close_response(dialog, opts.close_response);
+    if (opts.prefer_wide_layout) c.adw_alert_dialog_set_prefer_wide_layout(dialog, 1);
+    c.adw_alert_dialog_choose(dialog, parent, null, &Handler.cb, target);
+    return dialog;
+}
+
+/// Modal error/info alert with a single Close button.
 pub fn showMessage(parent: *c.GtkWidget, heading: [*:0]const u8, body: [*:0]const u8) void {
-    const alert = alertDialog(heading, body);
-    c.adw_alert_dialog_add_response(alert, "close", tr("_Close"));
-    present(alert, parent);
+    const dlg = alertDialog(heading, body);
+    c.adw_alert_dialog_add_response(dlg, "close", tr("_Close"));
+    present(dlg, parent);
 }
 
 /// Ask for a document's password, saying why in `body`
@@ -194,24 +237,24 @@ fn prompt(
         }
 
         fn activate(_: *c.GtkWidget, data: ?*anyopaque) callconv(.c) void {
-            const alert = ui.cast(*c.AdwAlertDialog, data.?);
-            if (c.adw_alert_dialog_get_response_enabled(alert, "accept") == 0) return;
-            c.g_signal_emit_by_name(alert, "response", "accept");
-            _ = c.adw_dialog_force_close(ui.cast(*c.AdwDialog, alert));
+            const dlg = ui.cast(*c.AdwAlertDialog, data.?);
+            if (c.adw_alert_dialog_get_response_enabled(dlg, "accept") == 0) return;
+            c.g_signal_emit_by_name(dlg, "response", "accept");
+            _ = c.adw_dialog_force_close(ui.cast(*c.AdwDialog, dlg));
         }
 
         fn changed(entry: *c.GtkEditable, data: ?*anyopaque) callconv(.c) void {
-            const alert = ui.cast(*c.AdwAlertDialog, data.?);
-            c.adw_alert_dialog_set_response_enabled(alert, "accept", @intFromBool(c.gtk_editable_get_text(entry)[0] != 0));
+            const dlg = ui.cast(*c.AdwAlertDialog, data.?);
+            c.adw_alert_dialog_set_response_enabled(dlg, "accept", @intFromBool(c.gtk_editable_get_text(entry)[0] != 0));
         }
     };
     const state = gpa.create(State) catch return;
-    const alert = alertDialog(p.heading, p.body);
-    c.adw_alert_dialog_add_response(alert, "cancel", tr("_Cancel"));
-    c.adw_alert_dialog_add_response(alert, "accept", p.accept);
-    c.adw_alert_dialog_set_response_appearance(alert, "accept", c.ADW_RESPONSE_SUGGESTED);
-    c.adw_alert_dialog_set_default_response(alert, "accept");
-    c.adw_alert_dialog_set_close_response(alert, "cancel");
+    const dlg = alertDialog(p.heading, p.body);
+    c.adw_alert_dialog_add_response(dlg, "cancel", tr("_Cancel"));
+    c.adw_alert_dialog_add_response(dlg, "accept", p.accept);
+    c.adw_alert_dialog_set_response_appearance(dlg, "accept", c.ADW_RESPONSE_SUGGESTED);
+    c.adw_alert_dialog_set_default_response(dlg, "accept");
+    c.adw_alert_dialog_set_close_response(dlg, "cancel");
 
     const entry = if (p.password) entry: {
         const e = c.gtk_password_entry_new();
@@ -219,33 +262,28 @@ fn prompt(
         break :entry e;
     } else c.gtk_entry_new();
     c.gtk_editable_set_text(ui.cast(*c.GtkEditable, entry), p.text);
-    c.adw_alert_dialog_set_response_enabled(alert, "accept", @intFromBool(p.text[0] != 0));
-    c.adw_alert_dialog_set_extra_child(alert, entry);
+    c.adw_alert_dialog_set_response_enabled(dlg, "accept", @intFromBool(p.text[0] != 0));
+    c.adw_alert_dialog_set_extra_child(dlg, entry);
     state.* = .{ .entry = entry, .target = target };
 
-    c.g_object_set_data_full(ui.cast(*c.GObject, alert), "tpz-prompt", state, &State.free);
-    ui.connect(alert, "response", &State.response, state);
-    ui.connect(alert, "closed", &State.closed, state);
-    ui.connect(entry, "activate", &State.activate, alert);
-    ui.connect(entry, "changed", &State.changed, alert);
-    present(alert, parent);
+    c.g_object_set_data_full(ui.cast(*c.GObject, dlg), "tpz-prompt", state, &State.free);
+    ui.connect(dlg, "response", &State.response, state);
+    ui.connect(dlg, "closed", &State.closed, state);
+    ui.connect(entry, "activate", &State.activate, dlg);
+    ui.connect(entry, "changed", &State.changed, dlg);
+    present(dlg, parent);
     _ = c.gtk_widget_grab_focus(entry);
     c.gtk_editable_select_region(ui.cast(*c.GtkEditable, entry), 0, -1);
 }
 
 pub const UnsavedChoice = enum { cancel, discard, save };
 
-/// A document with unsaved changes, listed in `promptUnsavedChanges`
 pub const UnsavedDocument = struct {
-    /// Shown as the row's title
     name: []const u8,
-    /// Its file, whose folder is shown under the name
     path: ?[]const u8 = null,
 };
 
-/// Asks, as GNOME Text Editor does, whether to save the documents listed, each with a
-/// check box; Save is off with none checked. `onChoice` gets, for `.save`, whether each
-/// document in `docs` was left checked, in their order; the slice lasts the call
+/// Prompt to save or discard unsaved documents. For `.save`, `onChoice` receives per-document check states (borrowed).
 pub fn promptUnsavedChanges(
     parent: *c.GtkWidget,
     docs: []const UnsavedDocument,
@@ -254,9 +292,9 @@ pub fn promptUnsavedChanges(
     comptime onChoice: fn (*T, UnsavedChoice, []const bool) void,
 ) void {
     const Handler = struct {
-        fn response(alert: *c.AdwAlertDialog, name: [*:0]const u8, data: ?*anyopaque) callconv(.c) void {
+        fn response(dlg: *c.AdwAlertDialog, name: [*:0]const u8, data: ?*anyopaque) callconv(.c) void {
             const choice = std.meta.stringToEnum(UnsavedChoice, std.mem.span(name)) orelse .cancel;
-            const list = ui.cast(*c.GtkWidget, c.adw_alert_dialog_get_extra_child(alert));
+            const list = ui.cast(*c.GtkWidget, c.adw_alert_dialog_get_extra_child(dlg));
             var count: usize = 0;
             var row = c.gtk_widget_get_first_child(list);
             while (row) |r| : (row = c.gtk_widget_get_next_sibling(r)) count += 1;
@@ -280,26 +318,26 @@ pub fn promptUnsavedChanges(
         }
 
         fn toggled(_: *c.GtkCheckButton, data: ?*anyopaque) callconv(.c) void {
-            const alert = ui.cast(*c.AdwAlertDialog, data.?);
-            const list = ui.cast(*c.GtkWidget, c.adw_alert_dialog_get_extra_child(alert));
+            const dlg = ui.cast(*c.AdwAlertDialog, data.?);
+            const list = ui.cast(*c.GtkWidget, c.adw_alert_dialog_get_extra_child(dlg));
             var any = false;
             var row = c.gtk_widget_get_first_child(list);
             while (row) |r| : (row = c.gtk_widget_get_next_sibling(r)) any = any or rowChecked(r);
-            c.adw_alert_dialog_set_response_enabled(alert, "save", @intFromBool(any));
+            c.adw_alert_dialog_set_response_enabled(dlg, "save", @intFromBool(any));
         }
     };
     const several = docs.len > 1;
-    const alert = alertDialog(tr("Save Changes?"), if (several)
+    const dlg = alertDialog(tr("Save Changes?"), if (several)
         tr("Open documents contain unsaved changes. Changes which are not saved will be permanently lost.")
     else
         tr("The document has unsaved changes. Changes which are not saved will be permanently lost."));
-    c.adw_alert_dialog_add_response(alert, "cancel", tr("_Cancel"));
-    c.adw_alert_dialog_add_response(alert, "discard", if (several) tr("_Discard All") else tr("_Discard"));
-    c.adw_alert_dialog_add_response(alert, "save", tr("_Save"));
-    c.adw_alert_dialog_set_response_appearance(alert, "discard", c.ADW_RESPONSE_DESTRUCTIVE);
-    c.adw_alert_dialog_set_response_appearance(alert, "save", c.ADW_RESPONSE_SUGGESTED);
-    c.adw_alert_dialog_set_default_response(alert, "save");
-    c.adw_alert_dialog_set_close_response(alert, "cancel");
+    c.adw_alert_dialog_add_response(dlg, "cancel", tr("_Cancel"));
+    c.adw_alert_dialog_add_response(dlg, "discard", if (several) tr("_Discard All") else tr("_Discard"));
+    c.adw_alert_dialog_add_response(dlg, "save", tr("_Save"));
+    c.adw_alert_dialog_set_response_appearance(dlg, "discard", c.ADW_RESPONSE_DESTRUCTIVE);
+    c.adw_alert_dialog_set_response_appearance(dlg, "save", c.ADW_RESPONSE_SUGGESTED);
+    c.adw_alert_dialog_set_default_response(dlg, "save");
+    c.adw_alert_dialog_set_close_response(dlg, "cancel");
 
     const list = c.gtk_list_box_new();
     c.gtk_list_box_set_selection_mode(ui.cast(*c.GtkListBox, list), c.GTK_SELECTION_NONE);
@@ -307,7 +345,7 @@ pub fn promptUnsavedChanges(
     for (docs) |doc| {
         const row = c.adw_action_row_new();
         var title_buf: [256]u8 = undefined;
-        const title = std.fmt.bufPrintSentinel(&title_buf, "{s}", .{doc.name[0..@min(doc.name.len, title_buf.len - 1)]}, 0) catch unreachable;
+        const title = ui.copyZTrunc(&title_buf, doc.name);
         c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), title.ptr);
         c.adw_preferences_row_set_use_markup(ui.cast(*c.AdwPreferencesRow, row), 0);
         if (doc.path) |path| {
@@ -320,17 +358,16 @@ pub fn promptUnsavedChanges(
         c.adw_action_row_add_prefix(ui.cast(*c.AdwActionRow, row), check);
         c.adw_action_row_set_activatable_widget(ui.cast(*c.AdwActionRow, row), check);
         c.g_object_set_data(ui.cast(*c.GObject, row), "tpz-check", check);
-        ui.connect(check, "toggled", &Handler.toggled, alert);
+        ui.connect(check, "toggled", &Handler.toggled, dlg);
         c.gtk_list_box_append(ui.cast(*c.GtkListBox, list), row);
     }
-    c.adw_alert_dialog_set_extra_child(alert, list);
-    // Wide enough for the folder and the buttons side by side, as in GNOME Text Editor
-    c.adw_alert_dialog_set_prefer_wide_layout(alert, 1);
-    ui.connect(alert, "response", &Handler.response, target);
-    present(alert, parent);
+    c.adw_alert_dialog_set_extra_child(dlg, list);
+    c.adw_alert_dialog_set_prefer_wide_layout(dlg, 1);
+    ui.connect(dlg, "response", &Handler.response, target);
+    present(dlg, parent);
 }
 
-/// The folder of `path`, with the home folder as `~`; null if it doesn't fit
+/// Parent directory of `path` with home abbreviated to `~`, or null if it does not fit in `buf`.
 pub fn folderForDisplay(buf: []u8, path: []const u8) ?[:0]const u8 {
     const dir = std.Io.Dir.path.dirname(path) orelse return null;
     const home = std.mem.span(c.g_get_home_dir());
@@ -339,10 +376,10 @@ pub fn folderForDisplay(buf: []u8, path: []const u8) ?[:0]const u8 {
     return if (in_home)
         std.fmt.bufPrintSentinel(buf, "~{s}", .{dir[home.len..]}, 0) catch null
     else
-        std.fmt.bufPrintSentinel(buf, "{s}", .{dir}, 0) catch null;
+        ui.copyZ(buf, dir);
 }
 
-/// Redaction removes what lies under the marks
+/// Confirm destructive redaction application.
 pub fn confirmRedaction(
     parent: *c.GtkWidget,
     comptime T: type,
@@ -360,8 +397,7 @@ pub fn confirmRedaction(
     );
 }
 
-/// Ask before `onConfirm(target)` does what can't be undone, named by `action`; Cancel is
-/// the default
+/// Destructive confirmation alert (Cancel is default).
 pub fn confirmDestructive(
     parent: *c.GtkWidget,
     heading: [*:0]const u8,
@@ -374,7 +410,7 @@ pub fn confirmDestructive(
     ask(parent, heading, body, action, c.ADW_RESPONSE_DESTRUCTIVE, "cancel", T, target, onConfirm, null);
 }
 
-/// Ask before `onConfirm(target)` does `action`, the default; else `onCancel(target)`
+/// Suggested confirmation alert (`action` is default); calls `onConfirm` or `onCancel`.
 pub fn confirm(
     parent: *c.GtkWidget,
     heading: [*:0]const u8,
@@ -401,20 +437,21 @@ fn ask(
     comptime onCancel: ?fn (*T) void,
 ) void {
     const Handler = struct {
-        fn response(_: *c.AdwAlertDialog, name: [*:0]const u8, data: ?*anyopaque) callconv(.c) void {
-            if (std.mem.eql(u8, std.mem.span(name), "confirm"))
-                onConfirm(ui.cast(*T, data.?))
-            else if (onCancel) |f| f(ui.cast(*T, data.?));
+        fn done(t: *T, id: [:0]const u8) void {
+            if (std.mem.eql(u8, id, "confirm"))
+                onConfirm(t)
+            else if (onCancel) |f| f(t);
         }
     };
-    const alert = alertDialog(heading, body);
-    c.adw_alert_dialog_add_response(alert, "cancel", tr("_Cancel"));
-    c.adw_alert_dialog_add_response(alert, "confirm", action);
-    c.adw_alert_dialog_set_response_appearance(alert, "confirm", appearance);
-    c.adw_alert_dialog_set_default_response(alert, default);
-    c.adw_alert_dialog_set_close_response(alert, "cancel");
-    ui.connect(alert, "response", &Handler.response, target);
-    present(alert, parent);
+    _ = alert(parent, .{
+        .heading = heading,
+        .body = body,
+        .responses = &.{
+            .{ .id = "cancel", .label = tr("_Cancel") },
+            .{ .id = "confirm", .label = action, .appearance = appearance },
+        },
+        .default_response = default,
+    }, T, target, Handler.done);
 }
 
 const app_version = @import("build_options").version;
