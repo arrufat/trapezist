@@ -131,9 +131,10 @@ pub fn create(allocator: Allocator, window: *Window) !*PageGrid {
     c.gtk_action_bar_pack_end(bar, barButton("object-rotate-right-symbolic", tr("Rotate Right"), "grid.rotate-right"));
     c.gtk_action_bar_pack_end(bar, barButton("object-rotate-left-symbolic", tr("Rotate Left"), "grid.rotate-left"));
 
-    const box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0));
-    c.gtk_box_append(box, cast(*c.GtkWidget, scrolled));
-    c.gtk_box_append(box, cast(*c.GtkWidget, bar));
+    const toolbar_view: *c.AdwToolbarView = cast(*c.AdwToolbarView, c.adw_toolbar_view_new());
+    c.adw_toolbar_view_set_content(toolbar_view, cast(*c.GtkWidget, scrolled));
+    c.adw_toolbar_view_add_bottom_bar(toolbar_view, cast(*c.GtkWidget, bar));
+    c.adw_toolbar_view_set_bottom_bar_style(toolbar_view, c.ADW_TOOLBAR_RAISED);
 
     const group = c.g_simple_action_group_new().?;
     inline for (grid_actions) |a| {
@@ -147,13 +148,13 @@ pub fn create(allocator: Allocator, window: *Window) !*PageGrid {
         connect(act, "activate", &Handler.activate, self);
         c.g_action_map_add_action(cast(*c.GActionMap, group), cast(*c.GAction, act));
     }
-    c.gtk_widget_insert_action_group(cast(*c.GtkWidget, box), "grid", cast(*c.GActionGroup, group));
+    c.gtk_widget_insert_action_group(cast(*c.GtkWidget, toolbar_view), "grid", cast(*c.GActionGroup, group));
     c.g_object_unref(group);
 
     self.* = .{
         .allocator = allocator,
         .window = window,
-        .root = cast(*c.GtkWidget, box),
+        .root = cast(*c.GtkWidget, toolbar_view),
         .canvas = canvas,
         .labels = .init(allocator, canvas),
         .badge = c.gtk_widget_create_pango_layout(canvas, null).?,

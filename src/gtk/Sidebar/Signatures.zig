@@ -17,7 +17,7 @@ const cast = ui.cast;
 const ABOVE_PT = 24.0;
 
 allocator: std.mem.Allocator,
-page: *c.GtkStackPage,
+page: *c.AdwViewStackPage,
 list: *c.GtkListBox,
 /// Where each row's signature is, in order
 targets: std.ArrayList(Target) = .empty,
@@ -37,7 +37,7 @@ pub const Checked = struct {
 const Target = struct { page: ?usize, widget: ?i32 };
 
 /// Create the tab in `stack`, hidden until a signed document is shown
-pub fn create(allocator: std.mem.Allocator, stack: *c.GtkStack) Signatures {
+pub fn create(allocator: std.mem.Allocator, stack: *c.AdwViewStack) Signatures {
     const tab = Sidebar.listTab(stack, @tagName(Sidebar.Tab.signatures), tr("Signatures"), "signature-symbolic", c.GTK_SELECTION_SINGLE);
     return .{ .allocator = allocator, .page = tab.page, .list = tab.list };
 }
@@ -106,13 +106,13 @@ fn dropChecking(self: *Signatures) void {
 fn show(self: *Signatures, sigs: []const Document.Signature) void {
     self.targets.clearRetainingCapacity();
     c.gtk_list_box_remove_all(self.list);
-    const doc = self.doc orelse return c.gtk_stack_page_set_visible(self.page, 0);
-    self.targets.ensureTotalCapacity(self.allocator, sigs.len) catch return c.gtk_stack_page_set_visible(self.page, 0);
+    const doc = self.doc orelse return c.adw_view_stack_page_set_visible(self.page, 0);
+    self.targets.ensureTotalCapacity(self.allocator, sigs.len) catch return c.adw_view_stack_page_set_visible(self.page, 0);
     for (sigs) |sig| {
         c.gtk_list_box_append(self.list, row(doc, sig));
         self.targets.appendAssumeCapacity(.{ .page = sig.page, .widget = sig.widget });
     }
-    c.gtk_stack_page_set_visible(self.page, @intFromBool(sigs.len > 0));
+    c.adw_view_stack_page_set_visible(self.page, @intFromBool(sigs.len > 0));
 }
 
 /// A file's signatures checked on another thread, shown on the main one if still wanted

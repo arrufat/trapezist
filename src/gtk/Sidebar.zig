@@ -86,7 +86,7 @@ results_view: *c.GtkListView,
 search: ?*const Search = null,
 /// Set while selecting programmatically, so it isn't taken for a click
 selecting_result: bool = false,
-stack: *c.GtkStack,
+stack: *c.AdwViewStack,
 outline_stack: *c.GtkStack,
 outline_list: *c.GtkListBox,
 annot_stack: *c.GtkStack,
@@ -173,24 +173,25 @@ pub fn create(
     const search_toggle_w = ui.iconToggle("system-search-symbolic", if (details == null) tr("Search Document") else tr("Search Text in Documents"));
     c.adw_header_bar_pack_start(header, search_toggle_w);
 
-    const stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
+    const stack: *c.AdwViewStack = cast(*c.AdwViewStack, c.adw_view_stack_new());
     c.gtk_widget_set_vexpand(cast(*c.GtkWidget, stack), 1);
 
     // View switcher along the bottom, buttons sharing the width
-    const switcher: *c.GtkStackSwitcher = cast(*c.GtkStackSwitcher, c.gtk_stack_switcher_new());
-    c.gtk_stack_switcher_set_stack(switcher, stack);
+    const switcher: *c.AdwInlineViewSwitcher = cast(*c.AdwInlineViewSwitcher, c.adw_inline_view_switcher_new());
+    c.adw_inline_view_switcher_set_stack(switcher, stack);
+    c.adw_inline_view_switcher_set_display_mode(switcher, c.ADW_INLINE_VIEW_SWITCHER_ICONS);
+    c.adw_inline_view_switcher_set_homogeneous(switcher, 1);
     const switcher_w = cast(*c.GtkWidget, switcher);
+    c.gtk_widget_add_css_class(switcher_w, "flat");
     c.gtk_widget_set_hexpand(switcher_w, 1);
     c.gtk_widget_set_margin_start(switcher_w, 6);
     c.gtk_widget_set_margin_end(switcher_w, 6);
     c.gtk_widget_set_margin_top(switcher_w, 6);
     c.gtk_widget_set_margin_bottom(switcher_w, 6);
     c.adw_toolbar_view_add_bottom_bar(toolbar_view, switcher_w);
-    c.adw_toolbar_view_set_bottom_bar_style(toolbar_view, c.ADW_TOOLBAR_RAISED);
 
     if (details) |w| {
-        const page = c.gtk_stack_add_titled(stack, w, @tagName(Tab.details), tr("Details"));
-        c.gtk_stack_page_set_icon_name(page, "document-properties-symbolic");
+        _ = c.adw_view_stack_add_titled_with_icon(stack, w, @tagName(Tab.details), tr("Details"), "document-properties-symbolic");
     }
 
     // Thumbnails
@@ -207,8 +208,7 @@ pub fn create(
     c.gtk_scrolled_window_set_policy(thumb_scrolled, c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
     c.gtk_scrolled_window_set_kinetic_scrolling(thumb_scrolled, 1);
     c.gtk_scrolled_window_set_child(thumb_scrolled, thumb_canvas);
-    const pages_page = c.gtk_stack_add_titled(stack, cast(*c.GtkWidget, thumb_scrolled), @tagName(Tab.pages), tr("Pages"));
-    c.gtk_stack_page_set_icon_name(pages_page, "view-grid-symbolic");
+    _ = c.adw_view_stack_add_titled_with_icon(stack, cast(*c.GtkWidget, thumb_scrolled), @tagName(Tab.pages), tr("Pages"), "view-grid-symbolic");
 
     // Outline
     const outline_tab = createListTab(
@@ -621,13 +621,13 @@ pub fn showDocumentTabs(self: *Sidebar, shown: bool) void {
 /// One of the document's tabs is shown, not a preview's Details
 pub fn documentTabShown(self: *const Sidebar) bool {
     if (!self.visible) return false;
-    const name = c.gtk_stack_get_visible_child_name(self.stack) orelse return false;
+    const name = c.adw_view_stack_get_visible_child_name(self.stack) orelse return false;
     return !std.mem.eql(u8, std.mem.span(name), @tagName(Tab.details));
 }
 
 fn tabShown(self: *const Sidebar, tab: Tab) bool {
     if (!self.visible) return false;
-    const name = c.gtk_stack_get_visible_child_name(self.stack) orelse return false;
+    const name = c.adw_view_stack_get_visible_child_name(self.stack) orelse return false;
     return std.mem.eql(u8, std.mem.span(name), @tagName(tab));
 }
 
@@ -640,7 +640,7 @@ pub fn refreshSignatures(self: *Sidebar, io: std.Io, path: [:0]const u8, passwor
 
 /// Show the Signatures tab, if the document has any
 pub fn showSignatures(self: *Sidebar) void {
-    if (c.gtk_stack_page_get_visible(self.signatures.page) != 0) self.showTab(.signatures);
+    if (c.adw_view_stack_page_get_visible(self.signatures.page) != 0) self.showTab(.signatures);
 }
 
 /// Tell the window what the signatures checked say together
@@ -654,33 +654,31 @@ pub fn jumpTo(self: *Sidebar, page: usize, y_pt: f32) void {
 }
 
 /// A tab of a list in `stack`, hidden until shown, as layers and signatures have
-pub fn listTab(stack: *c.GtkStack, name: [*:0]const u8, title: [*:0]const u8, icon: [*:0]const u8, mode: c.GtkSelectionMode) struct { page: *c.GtkStackPage, list: *c.GtkListBox } {
+pub fn listTab(stack: *c.AdwViewStack, name: [*:0]const u8, title: [*:0]const u8, icon: [*:0]const u8, mode: c.GtkSelectionMode) struct { page: *c.AdwViewStackPage, list: *c.GtkListBox } {
     const list: *c.GtkListBox = cast(*c.GtkListBox, c.gtk_list_box_new());
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, list), "navigation-sidebar");
     c.gtk_list_box_set_selection_mode(list, mode);
     const scrolled: *c.GtkScrolledWindow = cast(*c.GtkScrolledWindow, c.gtk_scrolled_window_new());
     c.gtk_scrolled_window_set_policy(scrolled, c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
     c.gtk_scrolled_window_set_child(scrolled, cast(*c.GtkWidget, list));
-    const page = c.gtk_stack_add_titled(stack, cast(*c.GtkWidget, scrolled), name, title).?;
-    c.gtk_stack_page_set_icon_name(page, icon);
-    c.gtk_stack_page_set_visible(page, 0);
+    const page = c.adw_view_stack_add_titled_with_icon(stack, cast(*c.GtkWidget, scrolled), name, title, icon).?;
+    c.adw_view_stack_page_set_visible(page, 0);
     return .{ .page = page, .list = list };
 }
 
 /// A view of the window's own beside the document's, shown at once
 pub fn addView(self: *Sidebar, child: *c.GtkWidget, name: [*:0]const u8, title: [*:0]const u8, icon_name: [*:0]const u8) void {
-    const page = c.gtk_stack_add_titled(self.stack, child, name, title);
-    c.gtk_stack_page_set_icon_name(page, icon_name);
-    c.gtk_stack_set_visible_child(self.stack, child);
+    _ = c.adw_view_stack_add_titled_with_icon(self.stack, child, name, title, icon_name);
+    c.adw_view_stack_set_visible_child(self.stack, child);
 }
 
 pub fn removeView(self: *Sidebar, child: *c.GtkWidget) void {
-    if (c.gtk_stack_get_visible_child(self.stack) == child) self.showTab(.pages);
-    c.gtk_stack_remove(self.stack, child);
+    if (c.adw_view_stack_get_visible_child(self.stack) == child) self.showTab(.pages);
+    c.adw_view_stack_remove(self.stack, child);
 }
 
 fn showTab(self: *Sidebar, tab: Tab) void {
-    c.gtk_stack_set_visible_child_name(self.stack, @tagName(tab));
+    c.adw_view_stack_set_visible_child_name(self.stack, @tagName(tab));
 }
 
 fn rebuildAnnotationsIfShown(self: *Sidebar) void {
@@ -904,7 +902,7 @@ const ListTab = struct {
 };
 
 fn createListTab(
-    parent_stack: *c.GtkStack,
+    parent_stack: *c.AdwViewStack,
     tab: Tab,
     title: [*:0]const u8,
     icon_name: [*:0]const u8,
@@ -928,8 +926,7 @@ fn createListTab(
     _ = c.gtk_stack_add_named(inner_stack, cast(*c.GtkWidget, scrolled), "list");
     c.gtk_stack_set_visible_child_name(inner_stack, "empty");
 
-    const page = c.gtk_stack_add_titled(parent_stack, cast(*c.GtkWidget, inner_stack), @tagName(tab), title);
-    c.gtk_stack_page_set_icon_name(page, icon_name);
+    _ = c.adw_view_stack_add_titled_with_icon(parent_stack, cast(*c.GtkWidget, inner_stack), @tagName(tab), title, icon_name);
     return .{ .stack = inner_stack, .list = list };
 }
 
@@ -1163,7 +1160,7 @@ fn setResultText(label: *c.GtkLabel, line: [:0]const u8, match_start: usize, mat
 
 // ---------------- Callbacks ----------------
 
-fn onStackVisibleChildNotify(_: *c.GtkStack, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
+fn onStackVisibleChildNotify(_: *c.AdwViewStack, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Sidebar = cast(*Sidebar, userdata orelse return);
     self.rebuildOutlineIfShown();
     self.rebuildAnnotationsIfShown();

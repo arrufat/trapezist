@@ -16,7 +16,7 @@ const INDEX_KEY = "tpz-layer-index";
 const INDENT = 18;
 
 allocator: std.mem.Allocator,
-page: *c.GtkStackPage,
+page: *c.AdwViewStackPage,
 list: *c.GtkListBox,
 /// One per list entry, in order; no button for a heading
 entries: std.ArrayList(Entry) = .empty,
@@ -30,7 +30,7 @@ const Entry = struct {
 };
 
 /// Create the tab in `stack`, hidden until a document with layers is shown
-pub fn create(allocator: std.mem.Allocator, stack: *c.GtkStack) Layers {
+pub fn create(allocator: std.mem.Allocator, stack: *c.AdwViewStack) Layers {
     const tab = Sidebar.listTab(stack, "layers", tr("Layers"), "layers-symbolic", c.GTK_SELECTION_NONE);
     return .{ .allocator = allocator, .page = tab.page, .list = tab.list };
 }
@@ -46,7 +46,7 @@ pub fn load(self: *Layers, doc: ?*Document) void {
     c.gtk_list_box_remove_all(self.list);
     const items: []Document.Layer = if (doc) |d| d.layers(self.allocator) catch &.{} else &.{};
     defer if (items.len > 0) Document.freeLayers(self.allocator, items);
-    self.entries.ensureTotalCapacity(self.allocator, items.len) catch return c.gtk_stack_page_set_visible(self.page, 0);
+    self.entries.ensureTotalCapacity(self.allocator, items.len) catch return c.adw_view_stack_page_set_visible(self.page, 0);
 
     self.syncing = true;
     defer self.syncing = false;
@@ -86,7 +86,7 @@ pub fn load(self: *Layers, doc: ?*Document) void {
             .kind = it.kind,
         });
     }
-    c.gtk_stack_page_set_visible(self.page, @intFromBool(items.len > 0));
+    c.adw_view_stack_page_set_visible(self.page, @intFromBool(items.len > 0));
 }
 
 /// Set the check boxes from the document, as toggling one can change others
