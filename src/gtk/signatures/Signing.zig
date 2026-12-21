@@ -1,6 +1,4 @@
-//! Signing the window's document with a certificate, the card and the network off the
-//! main thread: ask the issuers, save a copy with a placeholder, sign and timestamp it,
-//! move it into place. Stopped, the threads finish on their own and leave no file.
+//! Background certificate signing pipeline: issuer preparation, placeholder save, signing/timestamping, and commit.
 const Signing = @This();
 
 const std = @import("std");
@@ -9,6 +7,7 @@ const core = @import("core");
 const Document = core.Document;
 const signing = core.signing;
 const Window = @import("../Window.zig");
+const async = @import("../async.zig");
 const SignWithCertificate = @import("SignWithCertificate.zig");
 const settings = @import("../settings.zig");
 const status = @import("status.zig");
@@ -18,28 +17,33 @@ const tr = i18n.tr;
 
 const gpa = std.heap.c_allocator;
 
-/// Null once the document closed
+const Phase = struct {
+    signing: *Signing,
+    /// True once phase 1 hands `signing` ownership to phase 2.
+    handoff: bool = false,
+};
+const PhaseTask = async.Task(Phase);
+
+/// Null after detachment or document close.
 window: ?*Window,
 job: *SignWithCertificate.Job,
 io: std.Io,
 dest: [:0]u8,
-/// Owned; null for no timestamp
+/// Owned timestamp server URL, or null for no timestamp.
 url: ?[:0]u8,
 own_file: bool,
-future: ?std.Io.Future(void) = null,
+task: ?*PhaseTask = null,
 signer: SignError!signing.Prepared = error.SignFailed,
-/// Saved with its placeholder beside `dest`, signed, then moved there
 pending: ?Document.PendingSignature = null,
-/// The document holds the placeholder signature: it reloads if this goes no further
+/// True once the document holds a placeholder signature (requires reload on abort/failure).
 saved: bool = false,
-/// Why signing the saved copy failed, if it did
 failure: ?SignError = null,
-/// Set by Stop: network waits are canceled and the copy isn't moved into place
+/// Signals cancellation of network waits and blocks final commit.
 stop: signing.Stop,
 
 const SignError = Document.SignError;
 
-/// Sign `job` into `dest`; the job is now ours
+/// Start signing `job` into `dest`. Takes ownership of `job`.
 pub fn start(job: *SignWithCertificate.Job, dest: [:0]const u8) void {
     const w = job.window;
     if (w.signing != null) {
@@ -69,48 +73,52 @@ fn begin(job: *SignWithCertificate.Job, dest: [:0]const u8) !void {
         .url = url,
         .own_file = if (w.tab.session.path) |p| std.mem.eql(u8, p, dest) else false,
     };
-    try self.spawn(prepare);
+    self.task = try PhaseTask.start(gpa, self.io, .{ .signing = self }, .{
+        .work = &prepareWork,
+        .on_done = &onPrepared,
+        .deinit = &deinitPhase,
+    });
     w.signing = self;
     c.gtk_widget_set_sensitive(ui.cast(*c.GtkWidget, w.split_view), 0);
     w.progress.show(self, tr("Signing"), &onStop);
 }
 
-fn spawn(self: *Signing, comptime f: fn (*Signing) void) !void {
-    if (self.future) |*prev| prev.await(self.io);
-    self.future = try self.io.concurrent(f, .{self});
-}
-
-/// On a thread: the issuers asked
-fn prepare(self: *Signing) void {
+fn prepareWork(p: *Phase, _: *const std.atomic.Value(bool)) void {
+    const self = p.signing;
     self.signer = self.stop.run(Document.prepareSigner, .{ self.io, self.job.chosen.cert });
-    _ = c.g_idle_add_once(&prepared, self);
 }
 
-fn prepared(data: ?*anyopaque) callconv(.c) void {
-    const self: *Signing = @ptrCast(@alignCast(data.?));
-    const w = self.window orelse return self.destroy();
+fn onPrepared(p: *Phase) void {
+    const self = p.signing;
+    self.task = null;
+    const w = self.window orelse return;
     const signer = self.signer catch |err| return self.fail(err);
     const doc = w.doc orelse return self.finish();
     if (doc != self.job.doc) return self.finish();
     var text_buf: [1024]u8 = undefined;
-    // Writing its own file, it mustn't reload as if changed elsewhere
+    // Suspend file monitor while writing the open file so it does not trigger an external-change reload.
     if (self.own_file) w.tab.session.watch(null);
     self.pending = Document.PendingSignature.save(doc, self.job.page, self.job.target, self.job.chosen.cert, signer, self.job.options(&text_buf), self.dest) catch |err| {
-        // It holds a signature that was never made, which saving would make
+        // `SaveFailed` leaves an unsigned placeholder in `doc`; reload restores the prior state.
         if (err == error.SaveFailed) self.saved = true;
         self.restore(w);
         return self.fail(err);
     };
     self.saved = true;
-    self.spawn(complete) catch {
+    self.task = PhaseTask.start(gpa, self.io, .{ .signing = self }, .{
+        .work = &completeWork,
+        .on_done = &onCompleted,
+        .deinit = &deinitPhase,
+    }) catch {
         self.pending.?.abandon(self.io);
         self.restore(w);
         return self.fail(error.SignFailed);
     };
+    p.handoff = true;
 }
 
-/// On a thread: the saved copy signed, timestamped, and moved into place unless stopped
-fn complete(self: *Signing) void {
+fn completeWork(p: *Phase, _: *const std.atomic.Value(bool)) void {
+    const self = p.signing;
     const signer = self.signer catch unreachable;
     const pending = &self.pending.?;
     if (self.stop.run(Document.PendingSignature.complete, .{ pending, gpa, .{ .io = self.io }, signer, self.url })) {
@@ -121,12 +129,12 @@ fn complete(self: *Signing) void {
         self.failure = err;
         pending.abandon(self.io);
     }
-    _ = c.g_idle_add_once(&completed, self);
 }
 
-fn completed(data: ?*anyopaque) callconv(.c) void {
-    const self: *Signing = @ptrCast(@alignCast(data.?));
-    const w = self.window orelse return self.destroy();
+fn onCompleted(p: *Phase) void {
+    const self = p.signing;
+    self.task = null;
+    const w = self.window orelse return;
     if (self.failure) |err| {
         self.restore(w);
         return self.fail(err);
@@ -134,18 +142,21 @@ fn completed(data: ?*anyopaque) callconv(.c) void {
     self.finish();
 }
 
-/// The banner's Stop: the window back at once, the thread left to finish alone
+fn deinitPhase(_: std.mem.Allocator, p: *Phase) void {
+    if (!p.handoff) p.signing.destroy();
+}
+
 fn onStop(owner: *anyopaque) void {
     const self: *Signing = @ptrCast(@alignCast(owner));
-    // Already moving the copy into place: done in a moment
+    // Returns false once commit has started and cannot be aborted.
     if (!self.stop.set()) return;
     const w = self.window orelse return;
-    self.release(true);
+    const task = self.detach(true);
     self.restore(w);
+    if (task) |t| t.cancel();
     w.showToast(tr("Signing stopped"));
 }
 
-/// The document as before signing: without the placeholder, watched again
 fn restore(self: *Signing, w: *Window) void {
     if (w.doc != self.job.doc) return;
     if (self.saved) w.tab.session.reload() else if (self.own_file) w.tab.session.watch(w.tab.session.path);
@@ -154,21 +165,12 @@ fn restore(self: *Signing, w: *Window) void {
 fn fail(self: *Signing, err: SignError) void {
     const w = self.window.?;
     self.release(true);
-    w.showDocError(switch (err) {
-        error.WouldBreakSignatures => tr("This document can only be saved whole, which would break its signatures"),
-        error.SaveFailed => tr("Couldn't save the signed copy"),
-        error.Revoked => tr("The certificate was revoked by its issuer, so it can't sign"),
-        // Not asked to sign once
-        error.SignedAlready, error.SignFailed, error.NotPdf, error.OutOfMemory => tr("Couldn't sign the document"),
-    });
-    self.destroy();
+    w.showDocError(status.signErrorMessage(err).ptr);
 }
 
-/// The signed copy opened, in its signed state, and what went without said
 fn finish(self: *Signing) void {
     const w = self.window.?;
     self.release(true);
-    defer self.destroy();
     if (w.doc == null or w.doc != self.job.doc) return;
     w.tab.session.openCopy(self.dest);
     const r = self.pending.?.result;
@@ -177,22 +179,27 @@ fn finish(self: *Signing) void {
     if (r.revocation_failed) w.showToast(status.unrevoked());
 }
 
-/// Done with the window, which is closing unless `update_ui`; the threads finish alone
-pub fn release(self: *Signing, update_ui: bool) void {
-    const w = self.window orelse return;
+fn detach(self: *Signing, update_ui: bool) ?*PhaseTask {
+    const w = self.window orelse return null;
     self.window = null;
     w.signing = null;
-    if (!update_ui) {
-        if (self.pending == null) _ = self.stop.set();
-        return;
+    if (update_ui) {
+        c.gtk_widget_set_sensitive(ui.cast(*c.GtkWidget, w.split_view), 1);
+        w.progress.hide(self);
+    } else if (self.pending == null) {
+        _ = self.stop.set();
     }
-    c.gtk_widget_set_sensitive(ui.cast(*c.GtkWidget, w.split_view), 1);
-    w.progress.hide(self);
+    const t = self.task;
+    self.task = null;
+    return t;
+}
+
+/// Detach from the window; cancels preparation if closing before commit (`update_ui == false`).
+pub fn release(self: *Signing, update_ui: bool) void {
+    if (self.detach(update_ui)) |t| t.cancel();
 }
 
 fn destroy(self: *Signing) void {
-    // Its task has queued this, its last step
-    if (self.future) |*f| f.await(self.io);
     if (self.signer) |s| signing.releaseSigner(s) else |_| {}
     self.job.deinit();
     if (self.url) |u| gpa.free(u);

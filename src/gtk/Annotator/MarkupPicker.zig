@@ -1,5 +1,4 @@
-//! Markup kind and colour rows for the selected-text menu. Either marks the text at once;
-//! further choices change that markup until the menu closes.
+//! Markup kind and color swatch rows for the selected-text context menu.
 const std = @import("std");
 const c = @import("c");
 const ui = @import("../ui.zig");
@@ -8,7 +7,6 @@ const tr = i18n.tr;
 const Document = @import("core").Document;
 const Annotator = @import("../Annotator.zig");
 
-/// Yellow, orange, red, purple, blue, green, as in Papers
 pub const colors = [_][3]f32{
     .{ 0.96, 0.83, 0.18 },
     .{ 0.96, 0.47, 0.0 },
@@ -18,7 +16,7 @@ pub const colors = [_][3]f32{
     .{ 0.2, 0.82, 0.48 },
 };
 
-/// Name (marked with `i18n.mark`, translate where shown), toolbar icon and menu sample of each markup kind
+/// Translatable name (`i18n.mark`), icon name, and Pango sample per markup kind.
 pub const kinds = std.enums.EnumArray(Document.Markup, struct { name: [*:0]const u8, icon: [*:0]const u8, sample: [*:0]const u8 }).init(.{
     .highlight = .{ .name = i18n.mark("Highlight"), .icon = "marker-symbolic", .sample = "<span background='#f6d32d80'>Aa</span>" },
     .strike_out = .{ .name = i18n.mark("Strikeout"), .icon = "format-text-strikethrough-symbolic", .sample = "<s>Aa</s>" },
@@ -26,7 +24,6 @@ pub const kinds = std.enums.EnumArray(Document.Markup, struct { name: [*:0]const
     .squiggly = .{ .name = i18n.mark("Squiggly Underline"), .icon = "tools-check-spelling-symbolic", .sample = "<span underline='error'>Aa</span>" },
 });
 
-/// The rows' buttons, freed with the box
 const Rows = struct {
     annotator: *Annotator,
     kinds: [kinds.values.len]*c.GtkWidget = undefined,
@@ -36,7 +33,6 @@ const Rows = struct {
         std.heap.c_allocator.destroy(ui.cast(*Rows, data.?));
     }
 
-    /// Mark the text and update both rows
     fn mark(self: *Rows, kind: Document.Markup, rgb: [3]f32) void {
         self.annotator.markSelectionAs(kind, rgb);
         for (self.kinds, 0..) |k, i| {
@@ -46,6 +42,7 @@ const Rows = struct {
     }
 };
 
+/// Build the markup kind + color swatch picker box bound to `annotator`.
 pub fn create(annotator: *Annotator) ?*c.GtkWidget {
     const rows = std.heap.c_allocator.create(Rows) catch return null;
     rows.* = .{ .annotator = annotator };
@@ -81,7 +78,6 @@ pub fn create(annotator: *Annotator) ?*c.GtkWidget {
         slot.* = dot;
     }
     c.gtk_box_append(ui.cast(*c.GtkBox, box), swatches);
-    // Once closed, the next menu adds a new markup
     ui.connect(box, "unmap", &onUnmap, annotator);
     return box;
 }
@@ -109,8 +105,7 @@ fn drawSwatch(area: ?*c.GtkDrawingArea, cr: ?*c.cairo_t, w: c_int, h: c_int, dat
     drawDot(area.?, cr, w, h, colors[i], std.meta.eql(colors[i], rows.annotator.highlightColor()));
 }
 
-/// A round flat button around a `size` drawing area, which it returns for a draw func
-/// calling `drawDot`
+/// Create a circular flat button wrapping a `size`x`size` drawing area (returned for `drawDot`).
 pub fn swatch(size: c_int) *c.GtkWidget {
     const dot = c.gtk_drawing_area_new();
     c.gtk_widget_set_size_request(dot, size, size);
@@ -121,7 +116,7 @@ pub fn swatch(size: c_int) *c.GtkWidget {
     return dot;
 }
 
-/// A dot of `rgb` filling the area, ringed when it is the current colour, as in Papers
+/// Draw a circular color swatch dot in `cr`, ringed with the widget foreground color when `current`.
 pub fn drawDot(area: *c.GtkDrawingArea, cr: ?*c.cairo_t, w: c_int, h: c_int, rgb: [3]f32, current: bool) void {
     const cx = @as(f64, @floatFromInt(w)) / 2.0;
     const cy = @as(f64, @floatFromInt(h)) / 2.0;
@@ -129,12 +124,10 @@ pub fn drawDot(area: *c.GtkDrawingArea, cr: ?*c.cairo_t, w: c_int, h: c_int, rgb
     c.cairo_set_source_rgb(cr, rgb[0], rgb[1], rgb[2]);
     c.cairo_arc(cr, cx, cy, if (current) r - 5.0 else r - 1.0, 0, 2 * std.math.pi);
     c.cairo_fill_preserve(cr);
-    // Dark colours show on a dark background by their edge
     c.cairo_set_source_rgba(cr, 0.5, 0.5, 0.5, 0.6);
     c.cairo_set_line_width(cr, 1.0);
     c.cairo_stroke(cr);
     if (current) {
-        // In the text colour, as the selection ring
         var fg: c.GdkRGBA = undefined;
         c.gtk_widget_get_color(ui.cast(*c.GtkWidget, area), &fg);
         c.cairo_set_source_rgba(cr, fg.red, fg.green, fg.blue, fg.alpha);

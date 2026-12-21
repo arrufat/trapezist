@@ -1,12 +1,9 @@
-//! The text editor's undo history: the state before each step, to go back to, and the
-//! states undone, to go forth to again. Typing joins the step it continues, as text
-//! buffers group it: characters typed one after another, up to the start of a new word,
-//! and characters deleted one after another. Offsets count in characters.
+//! Undo/redo history stack and typing coalescer for `InlineText` (character offsets).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
-/// States of the editor, each with `deinit(Allocator)`, taken and given back whole
+/// Bounded undo/redo stack taking and returning owned `State` values (must define `deinit(Allocator)`).
 pub fn Stack(comptime State: type) type {
     return struct {
         undos: std.ArrayList(State) = .empty,
@@ -14,7 +11,6 @@ pub fn Stack(comptime State: type) type {
 
         const Self = @This();
 
-        /// Steps kept; the oldest go first
         pub const limit = 200;
 
         pub fn deinit(self: *Self, gpa: Allocator) void {
@@ -33,7 +29,7 @@ pub fn Stack(comptime State: type) type {
             return self.redos.items.len > 0;
         }
 
-        /// Start a step from `before`, which the stack takes; the steps undone are dropped
+        /// Record `before` as a new undo step and clear the redo stack. Takes ownership of `before`.
         pub fn push(self: *Self, gpa: Allocator, before: State) void {
             for (self.redos.items) |s| s.deinit(gpa);
             self.redos.clearRetainingCapacity();
@@ -41,12 +37,12 @@ pub fn Stack(comptime State: type) type {
             self.undos.append(gpa, before) catch before.deinit(gpa);
         }
 
-        /// The state to go back to, if any, keeping `now` to redo; the caller owns it
+        /// Pop the previous state and push `now` onto the redo stack. Caller owns the returned state.
         pub fn undo(self: *Self, gpa: Allocator, now: State) ?State {
             return move(gpa, &self.undos, &self.redos, now);
         }
 
-        /// The state to go forth to, if any, keeping `now` to undo; the caller owns it
+        /// Pop the next state and push `now` onto the undo stack. Caller owns the returned state.
         pub fn redo(self: *Self, gpa: Allocator, now: State) ?State {
             return move(gpa, &self.redos, &self.undos, now);
         }
@@ -62,23 +58,20 @@ pub fn Stack(comptime State: type) type {
     };
 }
 
-/// Which typing starts a new step, and which joins the one before
+/// Coalesces consecutive single-character inserts (up to word boundaries) and single-character deletes.
 pub const Typing = struct {
     last: ?Last = null,
 
     const Last = struct {
         deleting: bool,
-        /// Where the next character typed or deleted joins
         at: usize,
-        /// The last character typed is a space
         space: bool = false,
     };
 
-    /// Whether inserting `text` at `at` starts a new step
+    /// Returns true if inserting `text` at character offset `at` starts a new undo step.
     pub fn insert(self: *Typing, at: usize, text: []const u8) bool {
         const one = (std.unicode.utf8CountCodepoints(text) catch 0) == 1 and text[0] != '\n';
         if (!one) {
-            // Pasted or a line break: a step of its own
             self.last = null;
             return true;
         }
@@ -88,19 +81,19 @@ pub const Typing = struct {
         return !joins;
     }
 
-    /// Whether deleting characters `from`..`to` starts a new step
+    /// Returns true if deleting character range `from..to` starts a new undo step.
     pub fn delete(self: *Typing, from: usize, to: usize) bool {
         if (to != from + 1) {
             self.last = null;
             return true;
         }
-        // Backspace ends where the last one started; Delete starts where it did
+        // Backspace ends at `l.at`; forward Delete starts at `l.at`.
         const joins = if (self.last) |l| l.deleting and (l.at == to or l.at == from) else false;
         self.last = .{ .deleting = true, .at = from };
         return !joins;
     }
 
-    /// After a step that isn't typing, the next typing starts one
+    /// Break any active typing run so the next edit starts a new undo step.
     pub fn reset(self: *Typing) void {
         self.last = null;
     }
@@ -108,7 +101,6 @@ pub const Typing = struct {
 
 const testing = std.testing;
 
-/// A state for the tests: some text
 const Text = struct {
     s: []u8,
 
@@ -121,7 +113,6 @@ const Text = struct {
     }
 };
 
-/// Type `s` at `at` character by character, as one step per new word, and return the steps
 fn typeAll(t: *Typing, at: usize, s: []const u8) usize {
     var steps: usize = 0;
     for (s, 0..) |_, i| {
@@ -134,7 +125,6 @@ test "history: typing joins within a word, and a new word starts a step" {
     var t: Typing = .{};
     try testing.expectEqual(1, typeAll(&t, 0, "hello"));
     var u: Typing = .{};
-    // "hello ", "world ", "again"
     try testing.expectEqual(3, typeAll(&u, 0, "hello world again"));
 }
 
@@ -142,30 +132,24 @@ test "history: typing elsewhere, a line break or a paste starts a step" {
     var t: Typing = .{};
     try testing.expect(t.insert(0, "a"));
     try testing.expect(!t.insert(1, "b"));
-    // The cursor moved
     try testing.expect(t.insert(0, "c"));
     try testing.expect(t.insert(1, "\n"));
     try testing.expect(t.insert(2, "d"));
     try testing.expect(t.insert(3, "pasted"));
     try testing.expect(t.insert(9, "e"));
-    // A character of several bytes is still one
     try testing.expect(!t.insert(10, "é"));
 }
 
 test "history: deleting joins Backspace and Delete runs, not typing" {
     var t: Typing = .{};
     try testing.expect(t.insert(0, "a"));
-    // Backspace three times from 5
     try testing.expect(t.delete(4, 5));
     try testing.expect(!t.delete(3, 4));
     try testing.expect(!t.delete(2, 3));
-    // Delete twice at 2
     try testing.expect(!t.delete(2, 3));
     try testing.expect(!t.delete(2, 3));
-    // Typing after deleting starts a step, as does deleting after typing
     try testing.expect(t.insert(2, "x"));
     try testing.expect(t.delete(2, 3));
-    // A selection deleted
     try testing.expect(t.delete(0, 2));
     try testing.expect(t.delete(0, 1));
 }
@@ -182,7 +166,6 @@ test "history: undo and redo go back and forth, and a new step drops the redos" 
     var h: Stack(Text) = .{};
     defer h.deinit(gpa);
     try testing.expect(!h.canUndo());
-    // "" -> "a" -> "ab"
     h.push(gpa, .of(""));
     h.push(gpa, .of("a"));
     const back = h.undo(gpa, .of("ab")).?;
@@ -197,7 +180,6 @@ test "history: undo and redo go back and forth, and a new step drops the redos" 
     defer again.deinit(gpa);
     try testing.expectEqualStrings("a", again.s);
     try testing.expect(h.canRedo());
-    // A change now drops "ab"
     h.push(gpa, .of("a"));
     try testing.expect(!h.canRedo());
     try testing.expectEqual(2, h.undos.items.len);

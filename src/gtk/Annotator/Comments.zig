@@ -1,5 +1,4 @@
-//! Popover with an annotation's comment thread and a reply box; closing it saves. Only our
-//! own texts are editable, as in an Acrobat shared review.
+//! Annotation comment thread popover; edits own/unsigned comments and replies on close.
 const std = @import("std");
 const c = @import("c");
 const ui = @import("../ui.zig");
@@ -10,31 +9,23 @@ const Document = @import("core").Document;
 const PageAnnot = Document.PageAnnot;
 const Comments = @This();
 
-/// `err` is set if saving failed
 pub const OnDone = *const fn (owner: ?*anyopaque, err: ?[]const u8) void;
 
-/// Editable text of annotation `obj_num`
 const Text = struct {
     obj_num: i32,
     view: *c.GtkTextView,
-    /// Text when the popover opened; owned
     initial: [:0]u8,
 };
 
 const Reply = struct {
     obj_num: i32,
-    /// Object number of the annotation it answers
     parent: i32,
-    /// Separator, header and text; hidden once deleted
     box: *c.GtkWidget,
     gone: bool = false,
 };
 
 const allocator = std.heap.c_allocator;
-
 const INDEX_KEY = "tpz-index";
-
-/// Max editable texts (the annotation's and its replies') and replies shown
 const MAX_TEXTS = 64;
 
 popover: ?*c.GtkWidget = null,
@@ -46,16 +37,10 @@ n_texts: usize = 0,
 replies: [MAX_TEXTS]Reply = undefined,
 n_replies: usize = 0,
 reply: ?*c.GtkWidget = null,
-/// Our author name; owned
 me: ?[:0]u8 = null,
 on_done: ?OnDone = null,
 owner: ?*anyopaque = null,
 
-pub fn isActive(self: *const Comments) bool {
-    return self.popover != null;
-}
-
-/// Whether `a`'s contents are a comment, not page text or a picture's file name
 fn commentable(a: PageAnnot) bool {
     return switch (a.annot_type.kind()) {
         .free_text, .stamp, .redact, .widget => false,
@@ -63,12 +48,12 @@ fn commentable(a: PageAnnot) bool {
     };
 }
 
+/// True if `a` supports a comment/reply thread.
 pub fn answerable(a: PageAnnot) bool {
     return a.annot_type != .redact and a.annot_type != .widget;
 }
 
-/// Show `ref`'s comments in a popover pointing at `at`. `fresh`: just added; `to_reply`:
-/// focus the reply box. Texts signed by `me`, or unsigned, are editable.
+/// Show the comment popover for `ref` pointing at `at`. `fresh` merges edits into the preceding add step.
 pub fn begin(
     self: *Comments,
     doc: *Document,
@@ -105,7 +90,6 @@ pub fn begin(
     var first: ?*c.GtkWidget = null;
     if (commentable(annot)) first = self.addText(thread, annot, 80);
 
-    // Replies, and replies to them, in document order
     for (doc.getPageAnnots(ref.page_index)) |a| {
         if (a.in_reply_to == 0 or self.n_replies == self.replies.len) continue;
         if (a.in_reply_to != annot.obj_num and self.replyIndex(a.in_reply_to) == null) continue;
@@ -123,17 +107,15 @@ pub fn begin(
     ui.connect(reply, "activate", &onReplyActivate, self);
     self.reply = reply;
 
-    const scroller = c.gtk_scrolled_window_new();
-    const sw = ui.cast(*c.GtkScrolledWindow, scroller);
-    c.gtk_scrolled_window_set_policy(sw, c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
-    c.gtk_scrolled_window_set_propagate_natural_height(sw, 1);
-    c.gtk_scrolled_window_set_max_content_height(sw, 360);
-    c.gtk_scrolled_window_set_child(sw, ui.cast(*c.GtkWidget, thread));
+    const scroller = ui.scrolledFor(ui.cast(*c.GtkWidget, thread), .{
+        .propagate_natural_height = true,
+        .max_content_height = 360,
+    });
 
     const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 8);
-    // A fixed width makes GTK move the popover to fit rather than squeeze the text view
+    // Fixed width causes GTK to reposition the popover instead of shrinking the text view.
     c.gtk_widget_set_size_request(box, 300, -1);
-    c.gtk_box_append(ui.cast(*c.GtkBox, box), scroller);
+    c.gtk_box_append(ui.cast(*c.GtkBox, box), ui.cast(*c.GtkWidget, scroller));
     c.gtk_box_append(ui.cast(*c.GtkBox, box), reply);
     c.gtk_popover_set_child(pop, box);
 
@@ -144,14 +126,12 @@ pub fn begin(
     _ = c.gtk_widget_grab_focus(if (to_reply) reply else first orelse reply);
 }
 
-/// Whether we wrote `a`, or it is unsigned
 fn ours(self: *const Comments, a: PageAnnot) bool {
     const author = a.author orelse return true;
     const me = self.me orelse return false;
     return std.mem.eql(u8, author, me);
 }
 
-/// Append an editable text view for `a`, or a label if someone else wrote it; returns the view
 fn addText(self: *Comments, thread: *c.GtkBox, a: PageAnnot, min_height: c_int) ?*c.GtkWidget {
     const text = if (a.contents) |s| s else "";
     if (!self.ours(a)) {
@@ -189,7 +169,6 @@ fn replyIndex(self: *const Comments, obj_num: i32) ?usize {
     return null;
 }
 
-/// Author and modification date; for our own reply (index `reply`), a delete button
 fn header(self: *Comments, annot: PageAnnot, reply: ?usize) *c.GtkWidget {
     const row = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 12);
     c.gtk_widget_set_margin_start(row, 4);
@@ -201,15 +180,12 @@ fn header(self: *Comments, annot: PageAnnot, reply: ?usize) *c.GtkWidget {
     c.gtk_label_set_xalign(ui.cast(*c.GtkLabel, name), 0.0);
     c.gtk_widget_set_hexpand(name, 1);
     c.gtk_box_append(ui.cast(*c.GtkBox, row), name);
-    if (annot.modified > 0) if (c.g_date_time_new_from_unix_local(annot.modified)) |dt| {
-        defer c.g_date_time_unref(dt);
-        if (c.g_date_time_format(dt, "%x %R")) |s| {
-            defer c.g_free(s);
-            const date = c.gtk_label_new(s);
-            c.gtk_widget_add_css_class(date, "dim-label");
-            c.gtk_widget_add_css_class(date, "caption");
-            c.gtk_box_append(ui.cast(*c.GtkBox, row), date);
-        }
+    var date_buf: [128]u8 = undefined;
+    if (annot.modified > 0) if (ui.formatDateAs(annot.modified, "%x %R", &date_buf)) |s| {
+        const date = c.gtk_label_new(s.ptr);
+        c.gtk_widget_add_css_class(date, "dim-label");
+        c.gtk_widget_add_css_class(date, "caption");
+        c.gtk_box_append(ui.cast(*c.GtkBox, row), date);
     };
     if (reply) |index| if (self.ours(annot)) {
         const btn = ui.iconButton("user-trash-symbolic", tr("Delete Reply"), &.{ "flat", "circular" });
@@ -221,24 +197,22 @@ fn header(self: *Comments, annot: PageAnnot, reply: ?usize) *c.GtkWidget {
     return row;
 }
 
-/// Close the popover, keeping what was written
+/// Close the popover and save changes.
 pub fn finish(self: *Comments) void {
     if (self.popover) |p| c.gtk_popover_popdown(ui.cast(*c.GtkPopover, p));
 }
 
-/// Close the popover without saving, e.g. when the document closes
+/// Close the popover without saving.
 pub fn cancel(self: *Comments) void {
     self.on_done = null;
     self.finish();
 }
 
-/// Mark a reply and its descendants for deletion when the popover closes
 fn onDeleteClicked(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const self = ui.cast(*Comments, data.?);
     const index = @intFromPtr(c.g_object_get_data(ui.cast(*c.GObject, btn), INDEX_KEY)) - 1;
     if (index >= self.n_replies) return;
     self.replies[index].gone = true;
-    // Replies come after what they answer, so one pass suffices
     for (self.replies[index + 1 .. self.n_replies]) |*r| {
         if (self.replyIndex(r.parent)) |p| if (self.replies[p].gone) {
             r.gone = true;
@@ -284,25 +258,23 @@ fn onClosed(pop: *c.GtkPopover, data: ?*anyopaque) callconv(.c) void {
     ui.unparentLater(pop);
 }
 
-/// Save changed texts, deletions and the reply in one undo step (begun by adding a fresh annotation)
 fn save(self: *Comments, texts: []const Text, replies: []const Reply) !void {
     var wrote = false;
     for (texts) |t| {
         if (goneIn(replies, t.obj_num)) continue;
-        const text = try textOf(t.view);
+        const text = try textOfView(t.view);
         defer allocator.free(text);
         if (std.mem.eql(u8, text, t.initial)) continue;
         try self.doc.setAnnotContents(self.ref.page_index, t.obj_num, text, self.fresh or wrote);
         wrote = true;
     }
-    // Delete only the topmost deleted replies; descendants go with them
+    // Delete only top-level removed replies; descendants cascade in PDF.
     for (replies) |r| {
         if (!r.gone or goneIn(replies, r.parent)) continue;
         try self.doc.deleteAnnot(self.ref.page_index, r.obj_num, self.fresh or wrote);
         wrote = true;
     }
-    const entry = ui.cast(*c.GtkEditable, self.reply.?);
-    const reply = std.mem.trim(u8, std.mem.span(c.gtk_editable_get_text(entry)), " \t\r\n");
+    const reply = std.mem.trim(u8, ui.textOf(self.reply.?), " \t\r\n");
     if (reply.len > 0) {
         const z = try allocator.dupeSentinel(u8, reply, 0);
         defer allocator.free(z);
@@ -315,7 +287,7 @@ fn goneIn(replies: []const Reply, obj_num: i32) bool {
     return false;
 }
 
-fn textOf(view: *c.GtkTextView) ![:0]u8 {
+fn textOfView(view: *c.GtkTextView) ![:0]u8 {
     const buffer = c.gtk_text_view_get_buffer(view);
     var start: c.GtkTextIter = undefined;
     var end: c.GtkTextIter = undefined;

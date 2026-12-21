@@ -1,18 +1,18 @@
-//! Sign with Certificate, from a PKCS#12 file or a smart card: in a box placed after the
-//! dialog, in a signature field, or on no page, into a new file that then opens. The
-//! password or PIN isn't kept, but for a card asking at each signature.
+//! Sign with Certificate dialog (PKCS#12 file or smart card) for page placement, signature fields, or batch tools.
 const std = @import("std");
 const c = @import("c");
 const core = @import("core");
 const Document = core.Document;
 const signing = core.signing;
 const Window = @import("../Window.zig");
+const async = @import("../async.zig");
 const rows = @import("../rows.zig");
 const ui = @import("../ui.zig");
 const dialogs = @import("../dialogs.zig");
 const settings = @import("../settings.zig");
 const signatures = @import("../signatures.zig");
 const Signing = @import("Signing.zig");
+const CardSession = @import("CardSession.zig");
 const draw = @import("../draw.zig");
 const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
@@ -20,15 +20,14 @@ const Secret = @import("../tools/password.zig").Secret;
 
 const gpa = std.heap.c_allocator;
 
-/// The signature's box, in points: room for a name and three lines of details
+/// Default signature box dimensions in PDF points.
 const box_size: Document.SelectionRect = .{ .x0 = 0, .y0 = 0, .x1 = 220, .y1 = 70 };
 
-/// What signing needs, past the dialog
+/// Signing parameters carried past the dialog into placement, save prompt, and background signing.
 pub const Job = struct {
     window: *Window,
-    /// Kept while the save dialog is open over it
+    /// Window reference held while the save dialog is open.
     win_ref: ?*c.GtkWindow = null,
-    /// The document the dialog opened on, which may close meanwhile
     doc: *Document,
     page: usize,
     target: Document.SignTarget,
@@ -47,7 +46,7 @@ pub const Job = struct {
         gpa.destroy(job);
     }
 
-    /// How it signs and shows, its details written in `buf`
+    /// Build `Document.SignOptions` for this job, formatting detail lines into `buf`.
     pub fn options(job: *const Job, buf: []u8) Document.SignOptions {
         const shown = signOptions(job.appearance, job.image_path, job.ink, details(job.window.io, job.holder, job.chosen.reason, job.chosen.location, buf));
         var opts = job.chosen.options();
@@ -62,19 +61,15 @@ pub const Job = struct {
 
 const Appearance = settings.SignatureAppearance;
 
-/// What MuPDF draws for `appearance`: the handwritten signature at `image`, else the
-/// name, and `text` beside it
 fn signOptions(appearance: Appearance, image: ?[:0]const u8, ink: ?[3]u8, text: [:0]const u8) Document.SignOptions {
     return switch (appearance) {
         .full => .{ .image_path = image, .ink = ink, .text = text },
         .handwritten => .{ .image_path = image, .ink = ink },
         .details => .{ .show_name = false, .text = text },
-        // Drawn by no one
         .invisible => .{},
     };
 }
 
-/// The Appearance row's entries, in its order
 const appearances = [_]struct { Appearance, [:0]const u8 }{
     .{ .full, i18n.mark("Signature and Details") },
     .{ .handwritten, i18n.mark("Signature Only") },
@@ -82,14 +77,13 @@ const appearances = [_]struct { Appearance, [:0]const u8 }{
     .{ .invisible, i18n.mark("Invisible") },
 };
 
-/// The certificate and the signature's details, as chosen; owned. All the Tools need
+/// Owned certificate and metadata selected in the dialog.
 pub const Chosen = struct {
     cert: signing.Certificate,
     reason: [:0]u8,
     location: [:0]u8,
     timestamp_url: ?[:0]u8,
 
-    /// The dialog's, the certificate taken from it
     fn take(state: *State, cert: signing.Certificate) error{OutOfMemory}!Chosen {
         const reason = try gpa.dupeSentinel(u8, trimmed(state.reason), 0);
         errdefer gpa.free(reason);
@@ -107,13 +101,12 @@ pub const Chosen = struct {
         if (chosen.timestamp_url) |u| gpa.free(u);
     }
 
-    /// Shown on no page, so only what the signature says of itself
+    /// Options for invisible/batch signing (metadata and timestamp URL only).
     pub fn options(chosen: *const Chosen) Document.SignOptions {
         return .{ .reason = chosen.reason, .location = chosen.location, .timestamp_url = chosen.timestamp_url };
     }
 };
 
-/// What the dialog signs: `target` on page `page` of the document, or the Tools' files
 const Subject = union(enum) {
     document: struct { doc: *Document, page: usize, target: Document.SignTarget },
     files: usize,
@@ -126,54 +119,65 @@ const Subject = union(enum) {
     }
 };
 
+const SignedCheckWork = struct {
+    state: *State,
+    alert: *c.AdwAlertDialog,
+    io: std.Io,
+    cert: signing.Certificate,
+    count: u32,
+    files: std.ArrayList(struct { path: [:0]u8, password: Secret }) = .empty,
+    found: usize = 0,
+    before: Document.SignedBefore = .{ .date = null },
+
+    fn deinitData(work: *SignedCheckWork) void {
+        work.cert.deinit();
+        for (work.files.items) |*f| {
+            gpa.free(f.path);
+            f.password.clear();
+        }
+        work.files.deinit(gpa);
+    }
+};
+const SignedCheckTask = async.Task(SignedCheckWork);
+
 const State = struct {
     window: *Window,
     subject: Subject,
     alert: *c.AdwAlertDialog,
     file_row: *c.AdwActionRow,
     password: *c.GtkEditable,
-    /// Unlocks with what's typed, a spinner while a card checks; `lock_button` brings it back
     unlock_button: *c.GtkWidget,
     lock_button: *c.GtkWidget,
     spinner: *c.GtkWidget,
-    /// A card is checking the PIN
-    unlocking: bool = false,
-    /// Whose the certificate is, or why it can't sign
     status: *c.AdwActionRow,
-    /// The handwritten signature and its button; none for an invisible signature
     image: ?[:0]u8 = null,
     image_button: ?*c.GtkMenuButton = null,
     image_row: ?*c.GtkWidget = null,
-    /// The ink it was last shown in
     image_ink: ?[3]u8 = null,
-    /// What shows on the page, but for an invisible signature
     appearance: Appearance = .full,
-    /// The newest saved signature when the manager opened
     newest_seen: ?[:0]u8 = null,
-    /// How the signature will look, but for an invisible one
     preview: ?*c.GtkPicture = null,
-    /// Once every row is made, the preview draws
     built: bool = false,
     reason: *c.AdwEntryRow,
     location: *c.AdwEntryRow,
-    /// With form fields only
     lock: ?*c.AdwSwitchRow = null,
-    /// The PKCS#12 file chosen
     path: ?[:0]u8 = null,
-    /// Unlocked and fit to sign with
     cert: ?signing.Certificate = null,
-    /// Counts the certificates taken, so a check of what an earlier one signed is let go
     cert_count: u32 = 0,
-    /// What signs: the file, or one of the certificates on the cards present, once found
-    source: *c.AdwComboRow,
-    cards: []signing.pkcs11.Found = &.{},
-    /// Index in `cards` of the one chosen; null for the file
-    card: ?usize = null,
+    cards: CardSession = undefined,
+    signed_check: ?*SignedCheckTask = null,
     holder: ?[:0]u8 = null,
-    /// The dialog closed: work on other threads ends without showing what it found
     closed: bool = false,
 
+    fn cancelSignedCheck(state: *State) void {
+        if (state.signed_check) |t| {
+            state.signed_check = null;
+            t.cancel();
+        }
+    }
+
     fn dropCert(state: *State) void {
+        state.cancelSignedCheck();
         if (state.cert) |cert| cert.deinit();
         state.cert_count +%= 1;
         if (state.holder) |h| gpa.free(h);
@@ -183,7 +187,6 @@ const State = struct {
         state.showLock();
     }
 
-    /// The document signed, if it's the one open, as the Tools' may be
     fn openDocument(state: *const State) ?*Document {
         return switch (state.subject) {
             .document => |d| if (state.window.doc == d.doc) d.doc else null,
@@ -191,18 +194,17 @@ const State = struct {
         };
     }
 
-    /// The password row while locked, the padlock once unlocked. It stays editable while a
-    /// card checks, as libadwaita dims a read-only row.
+    /// Password row stays editable while checking a card PIN because Libadwaita dims read-only rows.
     fn showLock(state: *State) void {
         const open = state.cert != null;
         c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.password), @intFromBool(!open));
-        c.gtk_widget_set_visible(state.spinner, @intFromBool(state.unlocking));
-        c.gtk_widget_set_visible(state.unlock_button, @intFromBool(!state.unlocking));
+        c.gtk_widget_set_visible(state.spinner, @intFromBool(state.cards.unlocking));
+        c.gtk_widget_set_visible(state.unlock_button, @intFromBool(!state.cards.unlocking));
         c.gtk_widget_set_visible(state.lock_button, @intFromBool(open));
     }
 };
 
-/// Ask for a certificate to sign page `page` of the window's document with, at `at`
+/// Present the dialog to sign `page` at `at` (PDF points).
 pub fn show(window: *Window, page: usize, at: core.geometry.PointPt) void {
     if (page >= window.layout.page_sizes_pt.len) return;
     presentOn(window, page, .{ .rect = (Document.SelectionRect{
@@ -213,7 +215,7 @@ pub fn show(window: *Window, page: usize, at: core.geometry.PointPt) void {
     }).shiftedOnto(window.layout.page_sizes_pt[page]) });
 }
 
-/// Ask for a certificate to sign signature field `obj_num` on page `page` with
+/// Present the dialog to sign existing signature field `obj_num` on `page`.
 pub fn showField(window: *Window, page: usize, obj_num: i32) void {
     presentOn(window, page, .{ .field = obj_num });
 }
@@ -223,7 +225,7 @@ fn presentOn(window: *Window, page: usize, target: Document.SignTarget) void {
     present(window, .{ .document = .{ .doc = doc, .page = page, .target = target } });
 }
 
-/// Ask for a certificate to sign the Tools' `count` files with, on no page, each into a copy
+/// Present the dialog to invisibly sign `count` files queued in Tools.
 pub fn showBatch(window: *Window, count: usize) void {
     present(window, .{ .files = count });
 }
@@ -236,7 +238,6 @@ fn present(window: *Window, subject: Subject) void {
             tr("The signed copy is saved as a new file, with the changes not yet saved here.")
         else
             tr("The signed copy is saved as a new file."),
-        // The Tools save the document first
         .files => |n| if (n > 1) tr("The signed copies are saved as new files.") else tr("The signed copy is saved as a new file."),
     };
     var body_buf: [512]u8 = undefined;
@@ -251,13 +252,11 @@ fn present(window: *Window, subject: Subject) void {
     c.adw_alert_dialog_set_response_appearance(alert, "sign", c.ADW_RESPONSE_SUGGESTED);
     c.adw_alert_dialog_set_response_enabled(alert, "sign", 0);
     c.adw_alert_dialog_set_close_response(alert, "cancel");
-    // Room for a card certificate's holder in the source row
     c.adw_alert_dialog_set_prefer_wide_layout(alert, 1);
 
     const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 18);
     const cert_group = ui.cast(*c.AdwPreferencesGroup, c.adw_preferences_group_new());
     c.gtk_box_append(ui.cast(*c.GtkBox, box), ui.cast(*c.GtkWidget, cert_group));
-    // Shown once cards are found
     const source = ui.cast(*c.AdwComboRow, c.adw_combo_row_new());
     c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, source), tr("Sign With"));
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, source), 0);
@@ -289,14 +288,17 @@ fn present(window: *Window, subject: Subject) void {
         .lock_button = lock_button,
         .spinner = spinner,
         .status = status,
-        .source = source,
         .reason = undefined,
         .location = undefined,
     };
-    // Freed with the dialog, as "closed" may come before "response"
+    state.cards = .init(window.io, alert, source, state, .{
+        .on_source_changed = &onCardSourceChanged,
+        .on_unlocking = &onCardUnlocking,
+        .on_unlocked = &onCardUnlocked,
+    });
+    // Owned by `alert` because "closed" may precede "response" and child dialogs/tasks ref `alert`.
     c.g_object_set_data_full(ui.cast(*c.GObject, alert), "tpz-state", state, &freeState);
 
-    // Nothing shows of an invisible one
     if (target != .invisible) {
         state.preview = previewPicture(boxSize(state));
         c.gtk_box_append(ui.cast(*c.GtkBox, box), ui.cast(*c.GtkWidget, state.preview));
@@ -313,8 +315,9 @@ fn present(window: *Window, subject: Subject) void {
     state.reason = rows.entryRow(look, tr("Reason"), "");
     // Translators: where the document is signed, as a city
     state.location = rows.entryRow(look, tr("Location"), "");
-    // A field of the document's locks what it says itself
-    if (subject == .document and target != .field and subject.document.doc.hasFormFields()) state.lock = rows.switchRow(look, tr("Lock Form Fields"), tr("The fields can't be changed after signing"), false);
+    if (subject == .document and target != .field and subject.document.doc.hasFormFields()) {
+        state.lock = rows.switchRow(look, tr("Lock Form Fields"), tr("The fields can't be changed after signing"), false);
+    }
 
     c.adw_alert_dialog_set_extra_child(alert, box);
     ui.connect(file.button, "clicked", &onChooseClicked, state);
@@ -328,12 +331,11 @@ fn present(window: *Window, subject: Subject) void {
     c.adw_dialog_present(ui.cast(*c.AdwDialog, alert), ui.cast(*c.GtkWidget, window.window));
 
     state.built = true;
-    if (settings.certificatePath()) |last| if (!std.mem.startsWith(u8, last, card_scheme)) setFile(state, last);
+    if (settings.certificatePath()) |last| if (!std.mem.startsWith(u8, last, CardSession.scheme)) setFile(state, last);
     showAppearance(state);
-    findCards(state);
+    state.cards.startSearch(settings.smartCardModule());
 }
 
-/// Choosing what shows on the page; a field of the document's can't be invisible
 fn appearanceRow(state: *State, group: *c.AdwPreferencesGroup) void {
     const field = state.subject.target() == .field;
     const count = if (field) appearances.len - 1 else appearances.len;
@@ -358,14 +360,12 @@ fn onAppearanceChosen(row: *c.AdwComboRow, _: ?*anyopaque, data: ?*anyopaque) ca
     showAppearance(state);
 }
 
-/// Show what the appearance uses: the handwritten signature, and the preview
 fn showAppearance(state: *State) void {
     if (state.image_row) |r| c.gtk_widget_set_visible(r, @intFromBool(state.appearance == .full or state.appearance == .handwritten));
     if (state.preview) |p| c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, p), @intFromBool(state.appearance != .invisible));
     updatePreview(state);
 }
 
-/// The size of the box the signature fills, in points
 fn boxSize(state: *State) core.geometry.PointPt {
     const r: core.geometry.RectPt = switch (state.subject.target()) {
         .rect => |r| r,
@@ -380,7 +380,6 @@ fn boxSize(state: *State) core.geometry.PointPt {
     return .{ .x = r.x1 - r.x0, .y = r.y1 - r.y0 };
 }
 
-/// Shown this wide, in pixels
 const preview_width = 320;
 
 fn previewPicture(size: core.geometry.PointPt) *c.GtkPicture {
@@ -393,7 +392,6 @@ fn previewPicture(size: core.geometry.PointPt) *c.GtkPicture {
     return ui.cast(*c.GtkPicture, picture);
 }
 
-/// Draw the signature again as signing would, with what the dialog says now
 fn updatePreview(state: *State) void {
     const picture = state.preview orelse return;
     if (!state.built or state.appearance == .invisible) return;
@@ -405,7 +403,6 @@ fn updatePreview(state: *State) void {
     var text_buf: [1024]u8 = undefined;
     const holder: [:0]const u8 = state.holder orelse std.mem.span(tr("Your Name"));
     const text = details(state.window.io, holder, trimmed(state.reason), trimmed(state.location), &text_buf);
-    // Sharp on a screen of twice the density
     const scale = 2.0 * preview_width / size.x;
     const pix = doc.signaturePreview(size, signOptions(state.appearance, state.image, settings.current.signature_ink, text), holder, scale, 0) orelse return;
     const texture = draw.textureFromRgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, false, &Document.freeSamples) orelse return;
@@ -417,25 +414,20 @@ fn onDetailsChanged(_: *c.GtkEditable, data: ?*anyopaque) callconv(.c) void {
     updatePreview(ui.cast(*State, data.?));
 }
 
-/// Use the PKCS#12 file at `path`, unlocking it at once if it has no password
 fn setFile(state: *State, path: [:0]const u8) void {
     state.dropCert();
     const copy = gpa.dupeSentinel(u8, path, 0) catch return;
     if (state.path) |old| gpa.free(old);
     state.path = copy;
-    const name = c.g_path_get_basename(copy.ptr);
-    defer c.g_free(name);
-    c.adw_action_row_set_subtitle(state.file_row, name);
+    c.adw_action_row_set_subtitle(state.file_row, ui.basename(copy).ptr);
     c.gtk_editable_set_text(state.password, "");
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.status), 0);
     unlock(state, "", true);
     if (state.cert == null) _ = c.gtk_widget_grab_focus(ui.cast(*c.GtkWidget, state.password));
 }
 
-/// Open the chosen file with `password`; `quietly` says nothing of a wrong one
 fn unlock(state: *State, password: [:0]const u8, quietly: bool) void {
     state.dropCert();
-    // The holder's name, or none
     defer updatePreview(state);
     const path = state.path orelse return;
     const contents = std.Io.Dir.cwd().readFileAlloc(state.window.io, path, gpa, .limited(16 << 20)) catch return setStatus(state, tr("The certificate file can't be read"), null, true);
@@ -453,9 +445,7 @@ fn unlock(state: *State, password: [:0]const u8, quietly: bool) void {
     accept(state, cert, path);
 }
 
-/// Sign with `cert` if it may, remembering it as `remember`; owns `cert`
 fn accept(state: *State, cert: signing.Certificate, remember: [:0]const u8) void {
-    // Kept only if fit to sign with
     var kept = false;
     defer if (!kept) cert.deinit();
     const info = cert.info(gpa) catch return setStatus(state, tr("The certificate can't be read"), null, true);
@@ -470,10 +460,8 @@ fn accept(state: *State, cert: signing.Certificate, remember: [:0]const u8) void
     c.adw_alert_dialog_set_response_enabled(state.alert, "sign", 1);
 }
 
-/// Say whose the certificate is, and until when; false, saying why, if it can't sign
 fn describe(state: *State, info: signing.Info) bool {
     var until_buf: [64]u8 = undefined;
-    // As the user's locale writes dates
     const until = ui.formatDateAs(info.not_after, "%x", &until_buf) orelse "";
     var buf: [512]u8 = undefined;
     const now = std.Io.Clock.real.now(state.window.io).toSeconds();
@@ -489,7 +477,7 @@ fn describe(state: *State, info: signing.Info) bool {
         setStatus(state, p, info.name.ptr, true);
         return false;
     }
-    if (!info.for_documents and state.card != null and cardForDocuments(state)) {
+    if (!info.for_documents and state.cards.selected != null and state.cards.hasDocumentCard()) {
         setStatus(state, tr("This certificate is for logging in"), tr("Signatures made with it aren't qualified: choose the signing certificate for documents"), false);
         c.gtk_widget_add_css_class(ui.cast(*c.GtkWidget, state.status), "warning");
         return true;
@@ -499,60 +487,58 @@ fn describe(state: *State, info: signing.Info) bool {
     return true;
 }
 
-/// Say so if `cert` signed it already: the open document at once, files on another thread
 fn noteSignedBefore(state: *State, cert: signing.Certificate) void {
     if (state.openDocument()) |doc| return if (doc.signedBy(cert)) |before| showSignedBefore(state, 1, 1, before);
     if (state.subject != .files) return;
     const tools = &state.window.tools;
     const n = tools.sources.items.len;
     if (n == 0) return;
-    var check: SignedCheck = .{ .io = state.window.io, .cert = cert.share() catch return, .count = state.cert_count };
-    check.files.ensureTotalCapacity(gpa, n) catch return check.deinit();
+    state.cancelSignedCheck();
+    var work: SignedCheckWork = .{
+        .state = state,
+        .alert = state.alert,
+        .io = state.window.io,
+        .cert = cert.share() catch return,
+        .count = state.cert_count,
+    };
+    work.files.ensureTotalCapacity(gpa, n) catch return work.deinitData();
     for (tools.sources.items, tools.passwords.items) |path, pw| {
-        const copy = gpa.dupeSentinel(u8, path, 0) catch return check.deinit();
-        check.files.appendAssumeCapacity(.{ .path = copy, .password = pw });
+        const copy = gpa.dupeSentinel(u8, path, 0) catch return work.deinitData();
+        work.files.appendAssumeCapacity(.{ .path = copy, .password = pw });
     }
-    _ = inBackground(state, check);
+    _ = c.g_object_ref(state.alert);
+    state.signed_check = SignedCheckTask.start(gpa, state.window.io, work, .{
+        .work = &runSignedCheck,
+        .on_done = &onSignedCheckDone,
+        .deinit = &deinitSignedCheck,
+    }) catch {
+        work.deinitData();
+        c.g_object_unref(state.alert);
+        return;
+    };
 }
 
-/// Which of the Tools' files the certificate taken signed already, for `noteSignedBefore`
-const SignedCheck = struct {
-    io: std.Io,
-    /// Shared with the dialog's
-    cert: signing.Certificate,
-    /// The dialog's `cert_count` then
-    count: u32,
-    files: std.ArrayList(struct { path: [:0]u8, password: Secret }) = .empty,
-    found: usize = 0,
-    /// When it last signed the one found last
-    before: Document.SignedBefore = .{ .date = null },
-
-    fn run(check: *SignedCheck) void {
-        for (check.files.items) |*f| {
-            const before = Document.signedByFile(gpa, check.io, f.path, f.password.nonEmpty(), check.cert) catch null orelse continue;
-            check.found += 1;
-            check.before = before;
-        }
+fn runSignedCheck(check: *SignedCheckWork, cancel: *const std.atomic.Value(bool)) void {
+    for (check.files.items) |*f| {
+        if (cancel.load(.acquire)) return;
+        const before = Document.signedByFile(gpa, check.io, f.path, f.password.nonEmpty(), check.cert) catch null orelse continue;
+        check.found += 1;
+        check.before = before;
     }
+}
 
-    fn done(check: *SignedCheck, state: *State) void {
-        // Another certificate taken meanwhile, or none
-        if (state.cert_count != check.count or state.cert == null or check.found == 0) return;
-        showSignedBefore(state, check.found, check.files.items.len, check.before);
-    }
+fn onSignedCheckDone(check: *SignedCheckWork) void {
+    const state = check.state;
+    state.signed_check = null;
+    if (state.closed or state.cert_count != check.count or state.cert == null or check.found == 0) return;
+    showSignedBefore(state, check.found, check.files.items.len, check.before);
+}
 
-    fn deinit(check: *SignedCheck) void {
-        check.cert.deinit();
-        for (check.files.items) |*f| {
-            gpa.free(f.path);
-            f.password.clear();
-        }
-        check.files.deinit(gpa);
-    }
-};
+fn deinitSignedCheck(_: std.mem.Allocator, check: *SignedCheckWork) void {
+    check.deinitData();
+    ui.unrefLater(check.alert);
+}
 
-/// Say the certificate signed `found` of the `of` PDFs already, unless warned of something
-/// else; a batch skips them
 fn showSignedBefore(state: *State, found: usize, of: usize, before: Document.SignedBefore) void {
     const row = ui.cast(*c.GtkWidget, state.status);
     if (c.gtk_widget_has_css_class(row, "warning") != 0) return;
@@ -570,153 +556,19 @@ fn showSignedBefore(state: *State, found: usize, of: usize, before: Document.Sig
     c.gtk_widget_add_css_class(row, "warning");
 }
 
-/// Whether a card present has a certificate for signing documents
-fn cardForDocuments(state: *State) bool {
-    for (state.cards) |f| if (f.for_documents) return true;
-    return false;
-}
-
-const card_scheme = "pkcs11:";
-
-/// `job.run()` on another thread, as a card may be slow, then on the main one `job.done(state)`,
-/// or `job.drop()` if the dialog closed, then `job.deinit()`. The state is kept till then.
-/// Whether it started; else `job.deinit()` runs at once.
-fn inBackground(state: *State, job: anytype) bool {
-    const Work = @TypeOf(job);
-    const Task = struct {
-        alert: *c.AdwAlertDialog,
-        job: Work,
-
-        fn run(task: *@This()) void {
-            task.job.run();
-            _ = c.g_idle_add_once(&done, task);
-        }
-
-        fn done(data: ?*anyopaque) callconv(.c) void {
-            const task: *@This() = @ptrCast(@alignCast(data.?));
-            defer {
-                task.job.deinit();
-                c.g_object_unref(task.alert);
-                gpa.destroy(task);
-            }
-            const st = c.g_object_get_data(ui.cast(*c.GObject, task.alert), "tpz-state") orelse {
-                if (@hasDecl(Work, "drop")) task.job.drop();
-                return;
-            };
-            const s = ui.cast(*State, st);
-            if (s.closed) {
-                if (@hasDecl(Work, "drop")) task.job.drop();
-                return;
-            }
-            task.job.done(s);
-        }
-    };
-    var j = job;
-    const task = gpa.create(Task) catch {
-        j.deinit();
-        return false;
-    };
-    task.* = .{ .alert = state.alert, .job = job };
-    _ = c.g_object_ref(state.alert);
-    ui.spawn(state.window.io, Task.run, .{task}) catch {
-        task.job.deinit();
-        c.g_object_unref(task.alert);
-        gpa.destroy(task);
-        return false;
-    };
-    return true;
-}
-
-/// Looking for the cards present, for `findCards`
-const CardSearch = struct {
-    io: std.Io,
-    module: ?[:0]u8,
-    found: []signing.pkcs11.Found = &.{},
-
-    fn run(search: *CardSearch) void {
-        search.found = signing.cardCertificates(gpa, search.io, search.module) catch &.{};
-    }
-
-    fn done(search: *CardSearch, state: *State) void {
-        showCards(state, search.found);
-    }
-
-    fn drop(search: *CardSearch) void {
-        signing.pkcs11.freeFound(gpa, search.found);
-    }
-
-    fn deinit(search: *CardSearch) void {
-        if (search.module) |m| gpa.free(m);
-    }
-};
-
-fn findCards(state: *State) void {
-    const module = if (settings.smartCardModule()) |m| gpa.dupeSentinel(u8, m, 0) catch return else null;
-    _ = inBackground(state, CardSearch{ .io = state.window.io, .module = module });
-}
-
-/// Offer `found`, owned, beside the file, choosing the card last signed with if it's in
-fn showCards(state: *State, found: []signing.pkcs11.Found) void {
-    if (found.len == 0) return signing.pkcs11.freeFound(gpa, found);
-    // Those for signing documents first
-    std.mem.sort(signing.pkcs11.Found, found, {}, struct {
-        fn before(_: void, a: signing.pkcs11.Found, b: signing.pkcs11.Found) bool {
-            return a.for_documents and !b.for_documents;
-        }
-    }.before);
-    state.cards = found;
-    const names = c.gtk_string_list_new(null);
-    defer c.g_object_unref(names);
-    c.gtk_string_list_append(names, tr("Certificate File"));
-    var chosen: c_uint = 0;
-    const last = settings.certificatePath() orelse "";
-    for (found, 1..) |*f, i| {
-        var buf: [512]u8 = undefined;
-        c.gtk_string_list_append(names, cardName(&buf, f).ptr);
-        var uri_buf: [256]u8 = undefined;
-        if (signing.cardUri(f, &uri_buf)) |uri| if (std.mem.eql(u8, uri, last)) {
-            chosen = @intCast(i);
-        };
-    }
-    c.adw_combo_row_set_model(state.source, ui.cast(*c.GListModel, names));
-    c.adw_combo_row_set_selected(state.source, chosen);
-    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.source), 1);
-    ui.connect(state.source, "notify::selected", &onSourceChosen, state);
-    if (chosen != 0) chooseSource(state);
-}
-
-/// A card certificate's name in the list, its purpose first as narrow rows cut the end
-fn cardName(buf: []u8, f: *const signing.pkcs11.Found) [:0]const u8 {
-    const info = signing.cardInfo(gpa, f) catch return f.label;
-    defer info.deinit(gpa);
-    return i18n.print(buf, if (f.for_documents)
-        // Translators: a card certificate for signing documents, then its holder
-        tr("Sign: %s")
-    else
-        // Translators: a card certificate for logging in, as a DNIe's, then its holder
-        tr("Auth: %s"), .{info.display_name.ptr});
-}
-
-fn onSourceChosen(_: *c.AdwComboRow, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
-    chooseSource(ui.cast(*State, data.?));
-}
-
-/// The file or card chosen, unlocked at once if it asks for no PIN here
-fn chooseSource(state: *State) void {
-    const i = c.adw_combo_row_get_selected(state.source);
+fn onCardSourceChanged(data: *anyopaque) void {
+    const state = ui.cast(*State, data);
     state.dropCert();
     c.gtk_editable_set_text(state.password, "");
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.status), 0);
-    state.card = if (i >= 1 and i <= state.cards.len) i - 1 else null;
-    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.file_row), @intFromBool(state.card == null));
-    c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, state.password), if (state.card == null) tr("Password") else tr("PIN"));
+    const card = state.cards.current();
+    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.file_row), @intFromBool(card == null));
+    c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, state.password), if (card == null) tr("Password") else tr("PIN"));
     defer updatePreview(state);
-    const f = &state.cards[
-        state.card orelse {
-            if (state.path != null) unlock(state, "", true);
-            return;
-        }
-    ];
+    const f = card orelse {
+        if (state.path != null) unlock(state, "", true);
+        return;
+    };
     if (signing.cardInfo(gpa, f)) |info| {
         defer info.deinit(gpa);
         _ = describe(state, info);
@@ -725,63 +577,28 @@ fn chooseSource(state: *State) void {
     _ = c.gtk_widget_grab_focus(ui.cast(*c.GtkWidget, state.password));
 }
 
-/// Log in to `found`'s card with `pin`, null for none or a keypad, on another thread, as
-/// it can be slow
 fn unlockCard(state: *State, found: *const signing.pkcs11.Found, pin: ?[]const u8) void {
-    if (state.unlocking) return;
+    if (state.cards.unlocking) return;
     state.dropCert();
     updatePreview(state);
-    const pin_copy = if (pin) |p| gpa.dupe(u8, p) catch return else null;
-    if (inBackground(state, CardUnlock{ .io = state.window.io, .found = found, .pin = pin_copy })) setUnlocking(state, true);
+    _ = state.cards.unlock(found, pin);
 }
 
-/// Logging in to a card, for `unlockCard`
-const CardUnlock = struct {
-    io: std.Io,
-    /// In the state, kept with it
-    found: *const signing.pkcs11.Found,
-    pin: ?[]u8 = null,
-    result: signing.CardError!signing.Certificate = error.TokenFailed,
+fn onCardUnlocking(data: *anyopaque, _: bool) void {
+    ui.cast(*State, data).showLock();
+}
 
-    fn run(job: *CardUnlock) void {
-        job.result = signing.Certificate.openCard(job.io, job.found, job.pin);
-    }
-
-    fn done(job: *CardUnlock, state: *State) void {
-        setUnlocking(state, false);
-        defer updatePreview(state);
-        const cert = job.result catch |err| return setStatus(state, switch (err) {
-            error.WrongPin => tr("Wrong PIN"),
-            error.PinLocked => tr("The card's PIN is locked"),
-            error.NoKey => tr("The card has no key for this certificate"),
-            else => tr("The card can't be read"),
-        }, null, true);
-        var buf: [256]u8 = undefined;
-        accept(state, cert, signing.cardUri(job.found, &buf) orelse "");
-    }
-
-    fn drop(job: *CardUnlock) void {
-        if (job.result) |cert| cert.deinit() else |_| {}
-    }
-
-    fn deinit(job: *CardUnlock) void {
-        if (job.pin) |p| {
-            std.crypto.secureZero(u8, p);
-            gpa.free(p);
-        }
-    }
-};
-
-/// While a card checks the PIN: a spinner for the padlock, and nothing to change
-fn setUnlocking(state: *State, on: bool) void {
-    state.unlocking = on;
-    state.showLock();
-    c.gtk_widget_set_sensitive(ui.cast(*c.GtkWidget, state.source), @intFromBool(!on));
+fn onCardUnlocked(data: *anyopaque, found: *const signing.pkcs11.Found, result: signing.CardError!signing.Certificate) void {
+    const state = ui.cast(*State, data);
+    defer updatePreview(state);
+    const cert = result catch |err| return setStatus(state, CardSession.errorMessage(err), null, true);
+    var buf: [256]u8 = undefined;
+    accept(state, cert, signing.cardUri(found, &buf) orelse "");
 }
 
 fn setStatus(state: *State, title: [*:0]const u8, subtitle: ?[*:0]const u8, failed: bool) void {
     const row = ui.cast(*c.GtkWidget, state.status);
-    // Titles are markup; names may have ampersands
+    // Names may contain ampersands, so disable Pango markup.
     c.adw_preferences_row_set_use_markup(ui.cast(*c.AdwPreferencesRow, state.status), 0);
     c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, state.status), title);
     c.adw_action_row_set_subtitle(state.status, subtitle orelse "");
@@ -798,7 +615,7 @@ fn onChooseClicked(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
         defer c.g_object_unref(f);
         c.gtk_file_dialog_set_initial_file(dialog, f);
     }
-    // The dialog, and the state with it, lives until the file is chosen or not
+    // Keep `alert` and `state` alive until the file dialog settles.
     _ = c.g_object_ref(state.alert);
     const parent = c.gtk_widget_get_root(ui.cast(*c.GtkWidget, state.alert));
     dialogs.showOpenDialog(ui.cast(*c.GtkWindow, parent), dialog, State, state, onFileChosen);
@@ -813,8 +630,7 @@ fn onFileChosen(state: *State, path: ?[:0]const u8) void {
 fn padlock(icon: [*:0]const u8, tooltip: [*:0]const u8) *c.GtkWidget {
     const button = ui.iconButton(icon, tooltip, &.{"flat"});
     c.gtk_widget_set_valign(button, c.GTK_ALIGN_CENTER);
-    // As libadwaita's apply button: the field keeps the focus, so its edit icon and a
-    // selection of all the text don't flash
+    // Keep focus on the password entry so Libadwaita's edit indicator does not flash.
     c.gtk_widget_set_focus_on_click(button, 0);
     return button;
 }
@@ -823,14 +639,12 @@ fn onUnlockClicked(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     applyPassword(ui.cast(*State, data.?));
 }
 
-/// Lock again, to type another password or PIN
 fn onLockClicked(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     state.dropCert();
     c.gtk_editable_set_text(state.password, "");
-    // A card's certificate is still described: it's read without the PIN
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.status), 0);
-    if (state.card) |i| if (signing.cardInfo(gpa, &state.cards[i])) |info| {
+    if (state.cards.current()) |card| if (signing.cardInfo(gpa, card)) |info| {
         defer info.deinit(gpa);
         _ = describe(state, info);
     } else |_| {};
@@ -842,16 +656,17 @@ fn onPasswordApplied(_: *c.AdwEntryRow, data: ?*anyopaque) callconv(.c) void {
     applyPassword(ui.cast(*State, data.?));
 }
 
-/// Open the file or log in to the card with what's typed
 fn applyPassword(state: *State) void {
     if (state.cert != null) return;
-    const text = std.mem.span(c.gtk_editable_get_text(state.password));
-    if (state.card) |i| unlockCard(state, &state.cards[i], text) else unlock(state, text, false);
+    const text = ui.textOf(state.password);
+    if (state.cards.current()) |card| unlockCard(state, card, text) else unlock(state, text, false);
 }
 
-/// For `inBackground`, as the state is kept till its jobs end
 fn onClosed(_: *c.AdwDialog, data: ?*anyopaque) callconv(.c) void {
-    ui.cast(*State, data.?).closed = true;
+    const state = ui.cast(*State, data.?);
+    state.closed = true;
+    state.cards.cancel();
+    state.cancelSignedCheck();
 }
 
 fn onResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) callconv(.c) void {
@@ -859,20 +674,16 @@ fn onResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) 
     if (!std.mem.eql(u8, std.mem.span(response), "sign")) return;
     const cert = state.cert orelse return;
     const job = switch (state.subject) {
-        // Now the Tools'
         .files => return state.window.tools.signChosen(Chosen.take(state, cert) catch return),
         .document => |d| newJob(state, d.doc, d.page, d.target, cert) catch return,
     };
-    // Shown on no page after all
     if (job.target == .rect and job.appearance == .invisible) job.target = .invisible;
     switch (job.target) {
-        // Placed first, then saved
         .rect => |r| state.window.annotator.signature_placement.begin(job, r),
         .field, .invisible => askWhereToSave(job),
     }
 }
 
-/// Signing the dialog's document as chosen, its certificate and holder taken from it
 fn newJob(state: *State, doc: *Document, page: usize, target: Document.SignTarget, cert: signing.Certificate) error{ OutOfMemory, Closed }!*Job {
     const holder = state.holder orelse return error.Closed;
     const job = try gpa.create(Job);
@@ -895,13 +706,13 @@ fn newJob(state: *State, doc: *Document, page: usize, target: Document.SignTarge
     return job;
 }
 
-/// Sign `job` in `rect`, asking where to save; the job is now ours
+/// Prompt for a destination path and sign `job` into `rect`. Takes ownership of `job`.
 pub fn save(job: *Job, rect: Document.SelectionRect) void {
     job.target = .{ .rect = rect };
     askWhereToSave(job);
 }
 
-/// `job`'s signature in a box of `size` points, at `scale`, turned `rotation_deg` clockwise
+/// Render `job`'s signature preview into a box of `size` points at `scale`, rotated `rotation_deg` clockwise.
 pub fn preview(job: *const Job, size: core.geometry.PointPt, scale: f32, rotation_deg: i32) ?Document.RenderedPixmap {
     if (job.window.doc != job.doc) return null;
     var text_buf: [1024]u8 = undefined;
@@ -912,7 +723,7 @@ fn askWhereToSave(job: *Job) void {
     const w = job.window;
     var name_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     var stem_buf: [256]u8 = undefined;
-    const stem = std.fmt.bufPrintSentinel(&stem_buf, "{s}", .{std.Io.Dir.path.stem(w.tab.session.path orelse "document.pdf")}, 0) catch "document";
+    const stem = ui.copyZ(&stem_buf, std.Io.Dir.path.stem(w.tab.session.path orelse "document.pdf")) orelse "document";
     // Translators: the signed copy's file name, from the document's
     const name = i18n.print(&name_buf, tr("%s-signed.pdf"), .{stem.ptr});
     const win = ui.cast(*c.GtkWindow, w.window);
@@ -931,7 +742,6 @@ fn onSaveChosen(job: *Job, path: ?[:0]const u8) void {
     Signing.start(job, dest);
 }
 
-/// The lines beside the signature: who, when, why and where
 fn details(io: std.Io, holder: [:0]const u8, reason: []const u8, location: []const u8, buf: []u8) [:0]const u8 {
     var w: std.Io.Writer = .fixed(buf[0 .. buf.len - 1]);
     var line: [512]u8 = undefined;
@@ -942,23 +752,22 @@ fn details(io: std.Io, holder: [:0]const u8, reason: []const u8, location: []con
         w.print("\n{s}", .{i18n.print(&line, tr("Date: %s"), .{when.ptr})}) catch {};
     }
     var arg: [256]u8 = undefined;
-    if (reason.len > 0) w.print("\n{s}", .{i18n.print(&line, tr("Reason: %s"), .{sentinel(&arg, reason)})}) catch {};
-    if (location.len > 0) w.print("\n{s}", .{i18n.print(&line, tr("Location: %s"), .{sentinel(&arg, location)})}) catch {};
+    if (reason.len > 0) {
+        const z: [:0]const u8 = ui.copyZ(&arg, reason) orelse "";
+        w.print("\n{s}", .{i18n.print(&line, tr("Reason: %s"), .{z.ptr})}) catch {};
+    }
+    if (location.len > 0) {
+        const z: [:0]const u8 = ui.copyZ(&arg, location) orelse "";
+        w.print("\n{s}", .{i18n.print(&line, tr("Location: %s"), .{z.ptr})}) catch {};
+    }
     buf[w.end] = 0;
     return buf[0..w.end :0];
 }
 
-fn sentinel(buf: []u8, text: []const u8) [*:0]const u8 {
-    const z: [:0]const u8 = std.fmt.bufPrintSentinel(buf, "{s}", .{text}, 0) catch "";
-    return z.ptr;
-}
-
-/// The row's text without spaces around it
 fn trimmed(row: *c.AdwEntryRow) []const u8 {
-    return std.mem.trim(u8, std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, row))), " ");
+    return std.mem.trim(u8, ui.textOf(row), " ");
 }
 
-/// A row choosing the handwritten signature, the newest first, with None and Draw/Import
 fn handwrittenRow(state: *State, group: *c.AdwPreferencesGroup) void {
     const row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
     c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), tr("Handwritten Signature"));
@@ -975,7 +784,6 @@ fn handwrittenRow(state: *State, group: *c.AdwPreferencesGroup) void {
     setImage(state, if (saved.len > 0) saved[0] else null);
 }
 
-/// Show `path`'s signature, or with none saved, the name typed large
 fn setImage(state: *State, path: ?[:0]const u8) void {
     const copy: ?[:0]u8 = if (path) |p| gpa.dupeSentinel(u8, p, 0) catch return else null;
     if (state.image) |old| gpa.free(old);
@@ -990,7 +798,6 @@ fn setImage(state: *State, path: ?[:0]const u8) void {
     updatePreview(state);
 }
 
-/// Built on each opening, as signatures may have been added or removed
 fn createPopover(button: ?*c.GtkMenuButton, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 6);
@@ -1006,13 +813,11 @@ fn createPopover(button: ?*c.GtkMenuButton, data: ?*anyopaque) callconv(.c) void
     const popover = c.gtk_popover_new();
     c.gtk_popover_set_child(ui.cast(*c.GtkPopover, popover), box);
     c.gtk_menu_button_set_popover(button, popover);
-    // The ink may have changed in it
     ui.connect(popover, "closed", &onPopoverClosed, state);
 }
 
 fn onPopoverClosed(_: *c.GtkPopover, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
-    // Another ink may have been chosen in it
     if (!std.meta.eql(state.image_ink, settings.current.signature_ink)) setImage(state, state.image);
 }
 
@@ -1024,7 +829,7 @@ fn onManageClicked(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     if (state.image_button) |b| c.gtk_menu_button_popdown(b);
     const manager = signatures.showManager(gpa, state.window.io, ui.cast(*c.GtkWidget, state.alert)) orelse return;
-    // The dialog, and the state with it, lives until the manager closes
+    // Keep `alert` and `state` alive until the manager closes.
     _ = c.g_object_ref(state.alert);
     const saved = signatures.list(gpa, state.window.io);
     defer signatures.freeList(gpa, saved);
@@ -1033,7 +838,6 @@ fn onManageClicked(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     ui.connect(manager, "closed", &onManagerClosed, state);
 }
 
-/// A signature just drawn or imported is likely the one wanted; one deleted can't be
 fn onManagerClosed(_: *c.AdwDialog, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     defer c.g_object_unref(state.alert);
@@ -1050,11 +854,12 @@ fn onManagerClosed(_: *c.AdwDialog, data: ?*anyopaque) callconv(.c) void {
 
 fn freeState(data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
+    state.cancelSignedCheck();
+    state.cards.deinit();
     if (state.cert) |cert| cert.deinit();
     if (state.holder) |h| gpa.free(h);
     if (state.path) |p| gpa.free(p);
     if (state.image) |i| gpa.free(i);
     if (state.newest_seen) |n| gpa.free(n);
-    if (state.cards.len > 0) signing.pkcs11.freeFound(gpa, state.cards);
     gpa.destroy(state);
 }

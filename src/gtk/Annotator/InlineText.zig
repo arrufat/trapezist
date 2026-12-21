@@ -1,6 +1,4 @@
-//! On-page text editor: a transparent GtkTextView over the canvas, laid out to match the
-//! FreeText annotation MuPDF will draw, or the page text being retyped. Page text keeps
-//! each run's look in tags, and takes changes to the selected words in tags of its own.
+//! Transparent on-page `GtkTextView` editor for FreeText annotations and rich page-text retyping.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const c = @import("c");
@@ -8,19 +6,25 @@ const ui = @import("../ui.zig");
 const fonts = @import("../fonts.zig");
 const Canvas = @import("../Canvas.zig");
 const Document = @import("core").Document;
-const dark = @import("core").dark;
 const geometry = @import("core").geometry;
 const RectPt = geometry.RectPt;
 const lists = Document.lists;
 pub const history = @import("InlineText/history.zig");
+pub const RichTags = @import("InlineText/RichTags.zig");
 const InlineText = @This();
 
-/// MuPDF puts FreeText's first baseline 0.8 em below the rectangle top, lines 1.2 em apart
+/// MuPDF places FreeText's first baseline 0.8 em below the rect top, with lines 1.2 em apart.
 pub const BASELINE_EM = 0.8;
 const LINE_HEIGHT_EM = Document.FREE_TEXT_LINE_EM;
 
 const Alignment = Document.Wrap.Alignment;
 const gpa = std.heap.c_allocator;
+
+pub const Run = RichTags.Run;
+pub const Decoration = RichTags.Decoration;
+pub const CharLook = RichTags.CharLook;
+const Kind = RichTags.Kind;
+const Change = RichTags.Change;
 
 pub const Target = struct {
     page_index: usize,
@@ -29,33 +33,25 @@ pub const Target = struct {
     font: Document.FreeTextFont,
     font_size: f32,
     color: [3]f32,
-    /// FreeText annotation being edited, or 0 for a new one
+    /// Existing FreeText annotation object number, or 0 for a new annotation.
     obj_num: i32 = 0,
-    /// Page line being retyped: covered while editing; text overlapping `band` is removed on commit
+    /// Page text being retyped; text overlapping `band` is replaced on commit.
     replaces: ?Replaced = null,
 };
 
-/// A page line as found, before any change
+/// Original page line/paragraph geometry and style prior to retyping.
 pub const Replaced = struct {
     bbox: RectPt,
     band: RectPt,
-    /// Where its first baseline starts
     origin: geometry.PointPt,
-    /// Its exact size, and as the editor shows it, rounded
     size: f32,
     shown_size: f32,
-    /// The family closest to its font
     family: Document.FreeTextFont,
-    /// Its first character's colour
     color: [3]f32,
-    /// How it wraps, if a paragraph
     wrap: ?Document.Wrap = null,
-    /// Recognized text, retyped unseen where it was
     recognized: bool = false,
-    /// From one baseline to the next, in ems, as found
     spacing: f32 = Document.RETYPED_LINE_EM,
 
-    /// Where the editor starts, at the left of a paragraph, else at the line
     fn left(self: Replaced) f32 {
         return if (self.wrap) |w| w.left else self.origin.x;
     }
@@ -63,16 +59,14 @@ pub const Replaced = struct {
 
 pub const Committed = struct {
     target: Target,
-    /// Allocated with the allocator given to `finish`, as all here
+    /// Owned by caller (allocated with the allocator passed to `finish`/`peek`).
     text: [:0]u8,
-    /// Text or style changed since the editor opened
     modified: bool,
-    /// Typed text size, page points
     width_pt: f32,
     height_pt: f32,
-    /// Retyped text's changes, one for each character; null for none
+    /// Per-character style overrides for rich text, or null if unchanged.
     styles: ?[]Document.CharStyle = null,
-    /// The named families `styles` sets
+    /// Owned named-family strings referenced by `styles`.
     names: [][:0]u8 = &.{},
     alignment: ?Alignment = null,
     spacing: ?f32 = null,
@@ -86,12 +80,9 @@ pub const Committed = struct {
 
     pub fn annotRect(self: Committed) RectPt {
         const t = self.target;
-        // The editor never wraps, as MuPDF wraps only lines that don't fit
         return Document.freeTextRect(t.x_pt, t.y_pt, self.width_pt, self.height_pt, t.font_size);
     }
 
-    /// The retyped line: in its own fonts, sizes, colours and place, but for the changes
-    /// made to its characters, or to its family, size, colour or place
     pub fn retype(self: Committed) Document.Retype {
         const t = self.target;
         const r = t.replaces.?;
@@ -117,152 +108,57 @@ pub const Committed = struct {
     }
 };
 
-/// A run of a retyped line's text in one font, size, colour and decoration
-pub const Run = struct {
-    /// Its first character's index in the initial text, counted in characters
-    start: usize,
-    /// Pango families, in fallback order
-    families: [:0]const u8,
-    /// Its family's own name, which the font choice lists
-    family_name: [:0]const u8,
-    /// Its font's id among the document's, 0 if none
-    doc_font: i32 = 0,
-    /// The standard family closest to it
-    family: Document.FreeTextFont,
-    bold: bool,
-    italic: bool,
-    /// Capitals shown as small capitals
-    small_caps: bool,
-    /// Its size over the line's
-    scale: f32,
-    /// Page points
-    size: f32,
-    color: [3]f32,
-    underline: bool = false,
-    strikethrough: bool = false,
-    highlight: ?[3]f32 = null,
-};
-
-pub const Decoration = enum { bold, italic, underline, strikethrough };
-
-/// One character's look, as its tags give it. Named families are valid until the editor
-/// closes.
-pub const CharLook = struct {
-    family: Document.FontFamily,
-    size: f32,
-    color: [3]f32,
-    bold: bool = false,
-    italic: bool = false,
-    underline: bool = false,
-    strikethrough: bool = false,
-    highlight: ?[3]f32 = null,
-
-    pub fn decorated(self: CharLook, d: Decoration) bool {
-        return switch (d) {
-            .bold => self.bold,
-            .italic => self.italic,
-            .underline => self.underline,
-            .strikethrough => self.strikethrough,
-        };
-    }
-};
-
-/// How text looks: the selection's first character, and the decorations all of it has;
-/// else the text typed next
+/// Effective appearance at the selection or caret.
 pub const Look = struct {
     char: CharLook,
     alignment: Alignment = .left,
-    /// In ems
     spacing: f32 = Document.RETYPED_LINE_EM,
     list: lists.Kind = .none,
 };
 
-/// What a change tag changes; its tag is named "tpz:" ++ kind ++ ":" ++ value
-const Kind = enum(u8) {
-    family = 'f',
-    size = 'z',
-    color = 'c',
-    bold = 'b',
-    italic = 'i',
-    underline = 'u',
-    strikethrough = 's',
-    highlight = 'h',
-
-    fn of(d: Decoration) Kind {
-        return switch (d) {
-            .bold => .bold,
-            .italic => .italic,
-            .underline => .underline,
-            .strikethrough => .strikethrough,
-        };
-    }
-};
-
-/// Kinds the text typed next can take without a selection, in this order
 const pending_kinds = [_]Kind{ .bold, .italic, .underline, .strikethrough, .highlight };
 
 canvas: ?*c.GtkWidget = null,
-/// GtkTextView while editing; owned reference
+/// Owned reference to the active `GtkTextView`.
 view: ?*c.GtkWidget = null,
 css: ?*c.GtkCssProvider = null,
 target: Target = undefined,
-/// Pango families of the text without tags: the first run's, if retyping a line in its own
-/// fonts, whose tags change it
 family: [:0]const u8 = undefined,
 rgb: [3]u8 = .{ 0, 0, 0 },
-/// Page text, retyped with changes to its characters: runs' looks, and changes, in tags
 rich: bool = false,
-/// The runs' looks, their names owned, `rich` only
 runs: []Run = &.{},
-/// Colours shown as the dark page draws them
+tags: RichTags = .{},
 dark_mode: bool = false,
-/// The document's font families, which text can be set in; the caller's, set after `begin`
-/// and kept while the editor lives
+/// Borrowed from `Annotator`; must outlive the active editor.
 doc_families: []const fonts.DocFamily = &.{},
-/// Changes to the whole text; null keeps its own
 alignment: ?Alignment = null,
 spacing: ?f32 = null,
-/// The selection when the editor lost the focus, which a spin button's text, taking the
-/// primary selection, clears: toolbar changes still apply to it
+/// Saved selection while toolbar focus steals primary selection.
 kept: ?[2]c_int = null,
-/// Where text typed next takes `pending`'s tags, else -1
 pending_at: c_int = -1,
 pending: [pending_kinds.len]?*c.GtkTextTag = @splat(null),
-/// The list items' hanging indents as tagged: where each starts, and how wide
 hangs_hash: u64 = 0,
-/// An idle call will update them
 hangs_later: bool = false,
-/// The last change to the text put them on anew
 hangs_tagged: bool = false,
-/// An idle call will tell the owner the look changed
 look_later: bool = false,
-/// The states before each step, for Ctrl+Z, and those undone, for Ctrl+Shift+Z
 steps: history.Stack(State) = .{},
 typing: history.Typing = .{},
-/// Changes the editor makes itself, in a step it took already
 quiet: bool = false,
-/// A user action, as one key typed over a selection, is under way, and has its step
 in_action: bool = false,
 action_stepped: bool = false,
-/// Font size the CSS was built for, its ascent, and line spacing (CSS px)
 font_px: f64 = 0.0,
 ascent_px: f64 = 0.0,
 line_px: f64 = 0.0,
-/// Cached `textSize()` for the current buffer text and style
 cached_size: ?Size = null,
 on_finish: ?*const fn (?*anyopaque) void = null,
-/// The cursor moved, or the look at it changed
 on_look: ?*const fn (?*anyopaque) void = null,
 owner: ?*anyopaque = null,
 
 const Size = struct { w: f64, h: f64 };
 
-/// The editor as it was before a step
 const State = struct {
     text: [:0]u8,
-    /// Every tag but the hanging indents, set anew from the text
     spans: []Span,
-    /// The cursor and the selection's other end
     sel: [2]c_int,
     alignment: ?Alignment,
     spacing: ?f32,
@@ -279,19 +175,16 @@ const State = struct {
     }
 };
 
-/// Characters `start`..`end` have `tag`, which the tag table keeps while the editor lives
 const Span = struct { tag: *c.GtkTextTag, start: c_int, end: c_int };
 
 pub fn isActive(self: *const InlineText) bool {
     return self.view != null;
 }
 
-/// Whether the text or its look changed since the editor opened, which saving commits
 pub fn isModified(self: *const InlineText) bool {
     return self.view != null and c.gtk_text_buffer_get_modified(self.textBuffer()) != 0;
 }
 
-/// Retyping page text, whose words can be restyled one by one
 pub fn isRich(self: *const InlineText) bool {
     return self.view != null and self.rich;
 }
@@ -300,7 +193,7 @@ pub fn grabFocus(self: *InlineText) void {
     if (self.view) |view| _ = c.gtk_widget_grab_focus(view);
 }
 
-/// Restyle the whole text, shown in `display_rgb`; counts as a modification
+/// Restyle the entire plain/FreeText editor and mark it modified.
 pub fn setStyle(self: *InlineText, font: Document.FreeTextFont, font_size: f32, color: [3]f32, display_rgb: [3]f32) void {
     if (self.view == null) return;
     self.step();
@@ -312,14 +205,12 @@ pub fn setStyle(self: *InlineText, font: Document.FreeTextFont, font_size: f32, 
     self.changed();
 }
 
-/// Show an editor for `target`. The canvas calls `place` on every allocation, scroll and
-/// redraw, which must answer with `allocate` or `hide`. Esc and Ctrl+Enter call `on_finish`.
+/// Open the overlay editor on `canvas`. `place` is called on layout/scroll/redraw to invoke `allocate` or `hide`.
 pub fn begin(
     self: *InlineText,
     canvas: *c.GtkWidget,
     target: Target,
     initial_text: []const u8,
-    /// The initial text's looks, to retype a line in; empty for the target's
     runs: []const Run,
     display_rgb: [3]f32,
     dark_mode: bool,
@@ -338,7 +229,6 @@ pub fn begin(
     if (std.fmt.bufPrintSentinel(&class_buf, "tpz-inline-{x}", .{@intFromPtr(self)}, 0)) |class| {
         c.gtk_widget_add_css_class(view, class.ptr);
     } else |_| {}
-    // A paragraph wraps within its width, as it will on the page
     const wrap = if (target.replaces) |r| r.wrap else null;
     c.gtk_text_view_set_wrap_mode(tv, if (wrap != null) c.GTK_WRAP_WORD else c.GTK_WRAP_NONE);
     if (wrap) |wr| c.gtk_text_view_set_justification(tv, justification(wr.alignment));
@@ -349,7 +239,7 @@ pub fn begin(
 
     const rich = if (target.replaces) |r| !r.recognized else false;
     const buffer = c.gtk_text_view_get_buffer(tv);
-    // The editor keeps its own undo history, of restyling too
+    // GtkTextBuffer's built-in undo omits GtkTextTag changes, so InlineText maintains its own history stack.
     c.gtk_text_buffer_set_enable_undo(buffer, 0);
     c.gtk_text_buffer_set_text(buffer, initial_text.ptr, @intCast(initial_text.len));
     const font_map = if (runs.len > 0) fonts.editorFontMap() else null;
@@ -357,7 +247,7 @@ pub fn begin(
     var styles: []Run = &.{};
     if (rich) {
         styles = keepRuns(runs);
-        tagRuns(buffer, runs, dark_mode);
+        RichTags.tagRuns(buffer, runs, dark_mode);
     }
     c.gtk_text_buffer_set_modified(buffer, 0);
     var end: c.GtkTextIter = undefined;
@@ -365,16 +255,13 @@ pub fn begin(
     c.gtk_text_buffer_place_cursor(buffer, &end);
 
     ui.onKey(view, true, &onKeyPressed, self);
-    // The view doesn't request more room as it fills, so re-place it on every edit
     ui.connect(buffer, "changed", &onBufferChanged, self);
-    // Save follows it
     ui.connect(buffer, "modified-changed", &onModifiedChanged, self);
     ui.connect(buffer, "insert-text", &onBeforeInsert, self);
     ui.connect(buffer, "delete-range", &onBeforeDelete, self);
     ui.connect(buffer, "begin-user-action", &onBeginUserAction, self);
     ui.connect(buffer, "end-user-action", &onEndUserAction, self);
     if (rich) {
-        // Typed text takes the style of the text before it
         _ = c.g_signal_connect_data(buffer, "insert-text", @ptrCast(&onInsertText), self, null, c.G_CONNECT_AFTER);
         ui.connect(buffer, "mark-set", &onMarkSet, self);
         const focus = c.gtk_event_controller_focus_new();
@@ -409,7 +296,6 @@ pub fn begin(
     _ = c.gtk_widget_grab_focus(view);
 }
 
-/// The runs, their names copied for the editor's life; empty if out of memory
 fn keepRuns(runs: []const Run) []Run {
     const out = gpa.dupe(Run, runs) catch return &.{};
     for (out, 0..) |*o, i| {
@@ -434,54 +320,9 @@ fn freeRuns(runs: []Run) void {
     if (runs.len > 0) gpa.free(runs);
 }
 
-/// The first run's weight and slant, the base the runs' tags change
 fn baseStyle(self: *const InlineText) struct { bold: bool, italic: bool } {
     if (self.runs.len == 0) return .{ .bold = false, .italic = false };
     return .{ .bold = self.runs[0].bold, .italic = self.runs[0].italic };
-}
-
-/// Tag each run of `buffer`'s text with its look
-fn tagRuns(buffer: *c.GtkTextBuffer, runs: []const Run, dark_mode: bool) void {
-    const chars = c.gtk_text_buffer_get_char_count(buffer);
-    for (runs, 0..) |run, i| {
-        const start: c_int = @intCast(@min(run.start, @as(usize, @intCast(chars))));
-        const end: c_int = if (i + 1 < runs.len) @intCast(@min(runs[i + 1].start, @as(usize, @intCast(chars)))) else chars;
-        if (end <= start) continue;
-        const fg = ui.rgba(shown(run.color, dark_mode));
-        const tag = c.gtk_text_buffer_create_tag(
-            buffer,
-            null,
-            "family",
-            run.families.ptr,
-            "weight",
-            @as(c_int, if (run.bold) c.PANGO_WEIGHT_BOLD else c.PANGO_WEIGHT_NORMAL),
-            "style",
-            @as(c_int, if (run.italic) c.PANGO_STYLE_ITALIC else c.PANGO_STYLE_NORMAL),
-            "scale",
-            @as(f64, run.scale),
-            "font-features",
-            @as([*:0]const u8, if (run.small_caps) "c2sc" else ""),
-            "foreground-rgba",
-            &fg,
-            @as(?*anyopaque, null),
-        );
-        if (run.underline) c.g_object_set(tag, "underline", @as(c_int, c.PANGO_UNDERLINE_SINGLE), @as(?*anyopaque, null));
-        if (run.strikethrough) c.g_object_set(tag, "strikethrough", @as(c_int, 1), @as(?*anyopaque, null));
-        if (run.highlight) |h| {
-            const bg = ui.rgba(shown(h, dark_mode));
-            c.g_object_set(tag, "background-rgba", &bg, @as(?*anyopaque, null));
-        }
-        c.g_object_set_data(ui.cast(*c.GObject, tag), "tpz-run", @ptrFromInt(i + 1));
-        var a: c.GtkTextIter = undefined;
-        var b: c.GtkTextIter = undefined;
-        c.gtk_text_buffer_get_iter_at_offset(buffer, &a, start);
-        c.gtk_text_buffer_get_iter_at_offset(buffer, &b, end);
-        c.gtk_text_buffer_apply_tag(buffer, tag, &a, &b);
-    }
-}
-
-fn shown(rgb: [3]f32, dark_mode: bool) [3]f32 {
-    return if (dark_mode) dark.color(rgb) else rgb;
 }
 
 fn justification(a: Alignment) c.GtkJustification {
@@ -498,7 +339,6 @@ fn onInsertText(buffer: *c.GtkTextBuffer, location: *c.GtkTextIter, text: [*c]co
     const inserted: c_int = @intCast(c.g_utf8_strlen(text, len));
     const end = c.gtk_text_iter_get_offset(location);
     const start = end - inserted;
-    // The character before, else the one after
     var from: c.GtkTextIter = undefined;
     c.gtk_text_buffer_get_iter_at_offset(buffer, &from, if (start > 0) start - 1 else end);
     const tags = c.gtk_text_iter_get_tags(&from);
@@ -507,33 +347,29 @@ fn onInsertText(buffer: *c.GtkTextBuffer, location: *c.GtkTextIter, text: [*c]co
     var b: c.GtkTextIter = undefined;
     c.gtk_text_buffer_get_iter_at_offset(buffer, &a, start);
     c.gtk_text_buffer_get_iter_at_offset(buffer, &b, end);
-    // Hanging indents are the paragraph's, which "changed" put on anew if an item changed;
-    // else the text starts no item, and takes none
     const own = c.gtk_text_iter_get_tags(&a);
     defer c.g_slist_free(own);
     var node = own;
     while (node) |n| : (node = n.*.next) {
         const tag: *c.GtkTextTag = @ptrCast(@alignCast(n.*.data));
-        if (!isHang(tag) or !self.hangs_tagged) c.gtk_text_buffer_remove_tag(buffer, tag, &a, &b);
+        if (!RichTags.isHang(tag) or !self.hangs_tagged) c.gtk_text_buffer_remove_tag(buffer, tag, &a, &b);
     }
     node = tags;
     while (node) |n| : (node = n.*.next) {
         const tag: *c.GtkTextTag = @ptrCast(@alignCast(n.*.data));
-        if (!isHang(tag)) c.gtk_text_buffer_apply_tag(buffer, tag, &a, &b);
+        if (!RichTags.isHang(tag)) c.gtk_text_buffer_apply_tag(buffer, tag, &a, &b);
     }
-    // Typed where a style was chosen with nothing selected
     if (self.pending_at == start) {
-        for (self.pending, pending_kinds) |tag, kind| if (tag) |t| self.tagRange(kind, t, start, end);
+        for (self.pending, pending_kinds) |tag, kind| if (tag) |t| self.tags.applyRange(buffer, kind, t, start, end);
         self.pending_at = end;
     }
-    // Tagging invalidates iterators; later handlers expect it at the inserted text's end
+    // Revalidate `location` after tag mutations for subsequent signal handlers.
     c.gtk_text_buffer_get_iter_at_offset(buffer, location, end);
 }
 
 fn onMarkSet(buffer: *c.GtkTextBuffer, at: *const c.GtkTextIter, mark: *c.GtkTextMark, userdata: ?*anyopaque) callconv(.c) void {
     const self: *InlineText = ui.cast(*InlineText, userdata orelse return);
     if (mark != c.gtk_text_buffer_get_insert(buffer) and mark != c.gtk_text_buffer_get_selection_bound(buffer)) return;
-    // A style chosen for typing holds only where it was chosen
     if (self.pending_at >= 0 and c.gtk_text_iter_get_offset(at) != self.pending_at) self.clearPending();
     self.notifyLook();
 }
@@ -553,13 +389,11 @@ fn onFocusEnter(_: *c.GtkEventControllerFocus, userdata: ?*anyopaque) callconv(.
     var a: c.GtkTextIter = undefined;
     var b: c.GtkTextIter = undefined;
     if (c.gtk_text_buffer_get_selection_bounds(buf, &a, &b) != 0) return;
-    // Selected again, as it was
     c.gtk_text_buffer_get_iter_at_offset(buf, &a, kept[0]);
     c.gtk_text_buffer_get_iter_at_offset(buf, &b, kept[1]);
     c.gtk_text_buffer_select_range(buf, &b, &a);
 }
 
-/// Tell the owner the look changed, once, after the change under way has its tags
 fn notifyLook(self: *InlineText) void {
     if (self.view == null or self.look_later) return;
     self.look_later = true;
@@ -579,7 +413,7 @@ fn clearPending(self: *InlineText) void {
     self.pending = @splat(null);
 }
 
-/// Place the text's top-left at widget (x, y), rotated clockwise by `rotation_deg` with the page
+/// Position the editor at widget `(x, y)` scaled to `font_px` and rotated `rotation_deg` clockwise.
 pub fn allocate(self: *InlineText, x: f64, y: f64, font_px: f64, rotation_deg: i32) void {
     const view = self.view orelse return;
     if (font_px <= 0.0) return self.hide();
@@ -587,10 +421,9 @@ pub fn allocate(self: *InlineText, x: f64, y: f64, font_px: f64, rotation_deg: i
     if (@abs(font_px - self.font_px) > 0.001) self.applyStyle(font_px);
 
     const size = self.textSize();
-    // Room for the caret, and a visible box while empty
     const width: c_int = @intFromFloat(@ceil(if (self.wrapPx()) |wp| wp.width else if (self.alignedLinePx()) |band| @max(band, size.w + 2.0) else @max(size.w + 2.0, font_px * 0.5)));
     const height: c_int = @intFromFloat(@ceil(size.h));
-    // Shift the view so its first baseline lands where MuPDF's will
+    // Shift vertically so Pango's first baseline aligns with MuPDF's 0.8 em baseline.
     const baseline_shift: f32 = @floatCast(font_px * BASELINE_EM - self.ascent_px);
     var t = c.gsk_transform_translate(null, &c.graphene_point_t{ .x = @floatCast(x), .y = @floatCast(y) });
     t = c.gsk_transform_rotate(t, @floatFromInt(rotation_deg));
@@ -602,7 +435,7 @@ pub fn hide(self: *InlineText) void {
     if (self.view) |view| c.gtk_widget_set_child_visible(view, 0);
 }
 
-/// Whether widget point (x, y) is on the editor, with a small margin
+/// True if widget point `(x, y)` lies within the editor bounds (plus a 4 px margin).
 pub fn contains(self: *const InlineText, x: f64, y: f64) bool {
     const view = self.view orelse return false;
     const canvas = self.canvas orelse return false;
@@ -614,14 +447,14 @@ pub fn contains(self: *const InlineText, x: f64, y: f64) bool {
         y >= b.origin.y - m and y <= b.origin.y + b.size.height + m;
 }
 
-/// Close the editor and return its text; null if not open or out of memory
+/// Close the editor and return the committed result, or null if inactive or OOM.
 pub fn finish(self: *InlineText, allocator: Allocator) ?Committed {
     if (self.view == null) return null;
     defer self.cancel(true);
     return self.peek(allocator);
 }
 
-/// The text `finish` would return, the editor left open
+/// Snapshot the committed result without closing the editor.
 pub fn peek(self: *InlineText, allocator: Allocator) ?Committed {
     if (self.view == null) return null;
     return self.committed(allocator) catch null;
@@ -635,7 +468,6 @@ fn committed(self: *InlineText, allocator: Allocator) Allocator.Error!Committed 
     const raw = c.gtk_text_buffer_get_text(buf, &start, &end, 0);
     defer c.g_free(raw);
 
-    // CSS px back to page points
     const pt_per_px: f32 = if (self.font_px > 0.0) self.target.font_size / @as(f32, @floatCast(self.font_px)) else 1.0;
     const size = self.textSize();
     var out: Committed = .{
@@ -654,20 +486,19 @@ fn committed(self: *InlineText, allocator: Allocator) Allocator.Error!Committed 
             for (names.items) |n| allocator.free(n);
             names.deinit(allocator);
         }
-        // Without its changes if out of memory
         out.styles = self.charStyles(allocator, &names) catch null;
         out.names = try names.toOwnedSlice(allocator);
     }
     return out;
 }
 
-/// Pass `detach` false when the canvas is being destroyed
+/// Dismiss the editor without committing; pass `detach == false` during canvas teardown.
 pub fn cancel(self: *InlineText, detach: bool) void {
     const view = self.view orelse return;
     freeRuns(self.runs);
     self.steps.deinit(gpa);
+    self.tags.deinit(gpa);
     if (self.css) |css| {
-        // The view is ours until `unrefLater`; the canvas may be freed already
         c.gtk_style_context_remove_provider_for_display(c.gtk_widget_get_display(view), ui.cast(*c.GtkStyleProvider, css));
         c.g_object_unref(css);
     }
@@ -675,7 +506,7 @@ pub fn cancel(self: *InlineText, detach: bool) void {
         if (c.gtk_widget_has_focus(view) != 0) _ = c.gtk_widget_grab_focus(canvas);
         Canvas.setOverlay(canvas, null, null, null);
     };
-    // May run inside the view's own key handler, so release it later
+    // May run from the view's own key handler, so defer unref.
     ui.unrefLater(view);
     self.* = .{ .canvas = self.canvas };
 }
@@ -684,7 +515,6 @@ fn textBuffer(self: *const InlineText) *c.GtkTextBuffer {
     return c.gtk_text_view_get_buffer(ui.cast(*c.GtkTextView, self.view.?)).?;
 }
 
-/// Rebuild the style and layout at the next placement, and count it as a modification
 fn changed(self: *InlineText) void {
     self.font_px = 0.0;
     self.cached_size = null;
@@ -692,119 +522,19 @@ fn changed(self: *InlineText) void {
     if (self.canvas) |canvas| Canvas.queueDraw(canvas);
 }
 
-// ---------------- Restyling words ----------------
-
-/// The tag changing `kind` to `value`, made the first time
-fn changeTag(self: *InlineText, kind: Kind, value: []const u8) ?*c.GtkTextTag {
-    const table = c.gtk_text_buffer_get_tag_table(self.textBuffer());
-    var name_buf: [256]u8 = undefined;
-    const name = std.fmt.bufPrintSentinel(&name_buf, "tpz:{c}:{s}", .{ @backingInt(kind), value }, 0) catch return null;
-    if (c.gtk_text_tag_table_lookup(table, name.ptr)) |tag| return tag;
-    const tag = c.gtk_text_tag_new(name.ptr) orelse return null;
-    defer c.g_object_unref(tag);
-    const obj = ui.cast(*c.GObject, tag);
-    switch (kind) {
-        .family => {
-            var families_buf: [512]u8 = undefined;
-            var value_buf: [256]u8 = undefined;
-            const value_z = std.fmt.bufPrintSentinel(&value_buf, "{s}", .{value}, 0) catch return null;
-            const families: [*:0]const u8 = switch (parseFamily(value_z)) {
-                .standard => |f| fonts.standardFamilies(f).ptr,
-                // A run's own font if it is that family, else the installed one
-                .named => |n| for (self.runs) |r| {
-                    if (std.mem.eql(u8, r.family_name, n)) break r.families.ptr;
-                } else (std.fmt.bufPrintSentinel(&families_buf, "{s}, {s}", .{ n, fonts.standardFamilies(.sans) }, 0) catch return null).ptr,
-                // In its faces as the document embeds them, or installed
-                .document => |id| if (fonts.docFamilyOf(self.doc_families, id)) |i| self.doc_families[i].families.ptr else fonts.standardFamilies(self.target.font).ptr,
-            };
-            c.g_object_set(obj, "family", families, @as(?*anyopaque, null));
-        },
-        .size => {
-            const size = std.fmt.parseFloat(f32, value) catch return null;
-            c.g_object_set(obj, "scale", @as(f64, size / self.target.font_size), @as(?*anyopaque, null));
-        },
-        .color => {
-            const fg = ui.rgba(shown(parseRgb(value) orelse return null, self.dark_mode));
-            c.g_object_set(obj, "foreground-rgba", &fg, @as(?*anyopaque, null));
-        },
-        .bold => c.g_object_set(obj, "weight", @as(c_int, if (isOn(value)) c.PANGO_WEIGHT_BOLD else c.PANGO_WEIGHT_NORMAL), @as(?*anyopaque, null)),
-        .italic => c.g_object_set(obj, "style", @as(c_int, if (isOn(value)) c.PANGO_STYLE_ITALIC else c.PANGO_STYLE_NORMAL), @as(?*anyopaque, null)),
-        .underline => c.g_object_set(obj, "underline", @as(c_int, if (isOn(value)) c.PANGO_UNDERLINE_SINGLE else c.PANGO_UNDERLINE_NONE), @as(?*anyopaque, null)),
-        .strikethrough => c.g_object_set(obj, "strikethrough", @as(c_int, @intFromBool(isOn(value))), @as(?*anyopaque, null)),
-        .highlight => {
-            // None hides a run's own
-            const bg: c.GdkRGBA = if (parseRgb(value)) |rgb| ui.rgba(shown(rgb, self.dark_mode)) else .{ .red = 0, .green = 0, .blue = 0, .alpha = 0 };
-            c.g_object_set(obj, "background-rgba", &bg, @as(?*anyopaque, null));
-        },
-    }
-    c.g_object_set_data(obj, "tpz-kind", @ptrFromInt(@backingInt(kind)));
-    c.g_object_set_data_full(obj, "tpz-value", c.g_strndup(value.ptr, value.len), &c.g_free);
-    if (c.gtk_text_tag_table_add(table, tag) == 0) return null;
-    return tag;
+fn changeTag(self: *InlineText, change: Change) ?*c.GtkTextTag {
+    return self.tags.getOrCreate(
+        gpa,
+        self.textBuffer(),
+        change,
+        self.runs,
+        self.doc_families,
+        self.target.font,
+        self.target.font_size,
+        self.dark_mode,
+    );
 }
 
-/// A change tag's kind and value
-fn changeOf(tag: *c.GtkTextTag) ?struct { kind: Kind, value: [:0]const u8 } {
-    const obj = ui.cast(*c.GObject, tag);
-    const kind = @intFromPtr(c.g_object_get_data(obj, "tpz-kind"));
-    if (kind == 0) return null;
-    const value: [*:0]const u8 = @ptrCast(c.g_object_get_data(obj, "tpz-value") orelse return null);
-    return .{ .kind = @fromBackingInt(@intCast(@as(u8, @intCast(kind)))), .value = std.mem.span(value) };
-}
-
-fn isOn(value: []const u8) bool {
-    return std.mem.eql(u8, value, "1");
-}
-
-fn parseFamily(value: [:0]const u8) Document.FontFamily {
-    if (value.len == 2 and value[0] == 's' and value[1] >= '0' and value[1] <= '2') return .{ .standard = @fromBackingInt(@intCast(value[1] - '0')) };
-    if (value.len > 1 and value[0] == 'd') if (std.fmt.parseInt(i32, value[1..], 10)) |id| return .{ .document = id } else |_| {};
-    return .{ .named = value[@min(1, value.len)..] };
-}
-
-/// "rrggbb", else null for none
-fn parseRgb(value: []const u8) ?[3]f32 {
-    if (value.len != 6) return null;
-    var rgb: [3]f32 = undefined;
-    for (&rgb, 0..) |*v, i| v.* = @as(f32, @floatFromInt(std.fmt.parseInt(u8, value[i * 2 ..][0..2], 16) catch return null)) / 255.0;
-    return rgb;
-}
-
-fn rgbValue(buf: *[6]u8, rgb: [3]f32) []const u8 {
-    return std.fmt.bufPrint(buf, "{x:0>2}{x:0>2}{x:0>2}", .{ toByte(rgb[0]), toByte(rgb[1]), toByte(rgb[2]) }) catch unreachable;
-}
-
-/// Take `kind`'s other changes off characters `start`..`end`, then put `tag` on
-fn tagRange(self: *InlineText, kind: Kind, tag: *c.GtkTextTag, start: c_int, end: c_int) void {
-    const buf = self.textBuffer();
-    var ctx: RemoveKind = .{ .buffer = buf, .kind = kind, .start = start, .end = end };
-    c.gtk_text_tag_table_foreach(c.gtk_text_buffer_get_tag_table(buf), &RemoveKind.each, &ctx);
-    var a: c.GtkTextIter = undefined;
-    var b: c.GtkTextIter = undefined;
-    c.gtk_text_buffer_get_iter_at_offset(buf, &a, start);
-    c.gtk_text_buffer_get_iter_at_offset(buf, &b, end);
-    c.gtk_text_buffer_apply_tag(buf, tag, &a, &b);
-}
-
-const RemoveKind = struct {
-    buffer: *c.GtkTextBuffer,
-    kind: Kind,
-    start: c_int,
-    end: c_int,
-
-    fn each(tag: ?*c.GtkTextTag, data: ?*anyopaque) callconv(.c) void {
-        const self: *RemoveKind = @ptrCast(@alignCast(data.?));
-        const change = changeOf(tag.?) orelse return;
-        if (change.kind != self.kind) return;
-        var a: c.GtkTextIter = undefined;
-        var b: c.GtkTextIter = undefined;
-        c.gtk_text_buffer_get_iter_at_offset(self.buffer, &a, self.start);
-        c.gtk_text_buffer_get_iter_at_offset(self.buffer, &b, self.end);
-        c.gtk_text_buffer_remove_tag(self.buffer, tag, &a, &b);
-    }
-};
-
-/// The selection's characters; else all, if `all`, or null
 fn selected(self: *InlineText, all: bool) ?[2]c_int {
     const buf = self.textBuffer();
     var a: c.GtkTextIter = undefined;
@@ -817,29 +547,26 @@ fn selected(self: *InlineText, all: bool) ?[2]c_int {
     return .{ c.gtk_text_iter_get_offset(&a), c.gtk_text_iter_get_offset(&b) };
 }
 
-/// Change `kind` to `value` for the selection, else all the text
-fn restyleSelectedOrAll(self: *InlineText, kind: Kind, value: []const u8) void {
+fn restyleSelectedOrAll(self: *InlineText, change: Change) void {
     if (!self.isRich()) return;
     const range = self.selected(true).?;
-    const tag = self.changeTag(kind, value) orelse return;
+    const tag = self.changeTag(change) orelse return;
     self.step();
-    self.tagRange(kind, tag, range[0], range[1]);
+    self.tags.applyRange(self.textBuffer(), @as(Kind, change), tag, range[0], range[1]);
     self.changed();
 }
 
-/// Change `kind` to `value` for the selection, else for the text typed next
-fn restyleSelectedOrNext(self: *InlineText, kind: Kind, value: []const u8) void {
+fn restyleSelectedOrNext(self: *InlineText, change: Change) void {
     if (!self.isRich()) return;
-    const tag = self.changeTag(kind, value) orelse return;
+    const kind: Kind = @as(Kind, change);
+    const tag = self.changeTag(change) orelse return;
     if (self.selected(false)) |range| {
         self.step();
-        self.tagRange(kind, tag, range[0], range[1]);
+        self.tags.applyRange(self.textBuffer(), kind, tag, range[0], range[1]);
         self.changed();
         return;
     }
-    var at: c.GtkTextIter = undefined;
-    c.gtk_text_buffer_get_iter_at_mark(self.textBuffer(), &at, c.gtk_text_buffer_get_insert(self.textBuffer()));
-    const offset = c.gtk_text_iter_get_offset(&at);
+    const offset = self.caret();
     if (self.pending_at != offset) self.clearPending();
     self.pending_at = offset;
     const i = std.mem.findScalar(Kind, &pending_kinds, kind).?;
@@ -847,39 +574,33 @@ fn restyleSelectedOrNext(self: *InlineText, kind: Kind, value: []const u8) void 
 }
 
 pub fn setFamily(self: *InlineText, family: Document.FontFamily) void {
-    var buf: [200]u8 = undefined;
-    const value = switch (family) {
-        .standard => |f| std.fmt.bufPrint(&buf, "s{d}", .{@backingInt(f)}) catch return,
-        .named => |n| std.fmt.bufPrint(&buf, "n{s}", .{n}) catch return,
-        .document => |id| std.fmt.bufPrint(&buf, "d{d}", .{id}) catch return,
-    };
-    self.restyleSelectedOrAll(.family, value);
+    self.restyleSelectedOrAll(.{ .family = family });
 }
 
 pub fn setSize(self: *InlineText, size_pt: f32) void {
-    var buf: [32]u8 = undefined;
-    self.restyleSelectedOrAll(.size, std.fmt.bufPrint(&buf, "{d:.2}", .{size_pt}) catch return);
+    self.restyleSelectedOrAll(.{ .size = size_pt });
 }
 
 pub fn setColor(self: *InlineText, rgb: [3]f32) void {
-    var buf: [6]u8 = undefined;
-    self.restyleSelectedOrAll(.color, rgbValue(&buf, rgb));
+    self.restyleSelectedOrAll(.{ .color = rgb });
 }
 
 pub fn setDecoration(self: *InlineText, d: Decoration, on: bool) void {
-    self.restyleSelectedOrNext(.of(d), if (on) "1" else "0");
+    self.restyleSelectedOrNext(switch (d) {
+        .bold => .{ .bold = on },
+        .italic => .{ .italic = on },
+        .underline => .{ .underline = on },
+        .strikethrough => .{ .strikethrough = on },
+    });
 }
 
-/// Turn `d` off if the selection, or the text typed next, has it, else on
-pub fn toggleDecoration(self: *InlineText, d: Decoration) void {
+fn toggleDecoration(self: *InlineText, d: Decoration) void {
     const now = self.look() orelse return;
     self.setDecoration(d, !now.char.decorated(d));
 }
 
-/// Null for none
 pub fn setHighlight(self: *InlineText, rgb: ?[3]f32) void {
-    var buf: [6]u8 = undefined;
-    self.restyleSelectedOrNext(.highlight, if (rgb) |v| rgbValue(&buf, v) else "none");
+    self.restyleSelectedOrNext(.{ .highlight = rgb });
 }
 
 pub fn setAlignment(self: *InlineText, alignment: Alignment) void {
@@ -890,17 +611,15 @@ pub fn setAlignment(self: *InlineText, alignment: Alignment) void {
     self.changed();
 }
 
-/// Lay the text out as `alignment` aligns it, else as found
 fn showAlignment(self: *InlineText) void {
     const tv = ui.cast(*c.GtkTextView, self.view.?);
     const wrap = if (self.target.replaces) |r| r.wrap else null;
     const alignment = self.alignment orelse if (wrap) |w| w.alignment else .left;
     c.gtk_text_view_set_justification(tv, justification(alignment));
-    // A line aligns within its band, which wrapping lays out
     if (wrap == null) c.gtk_text_view_set_wrap_mode(tv, if (alignment == .left) c.GTK_WRAP_NONE else c.GTK_WRAP_WORD);
 }
 
-/// In ems of the largest text
+/// Set line spacing in ems of the largest character size.
 pub fn setSpacing(self: *InlineText, spacing: f32) void {
     if (!self.isRich()) return;
     self.step();
@@ -908,7 +627,7 @@ pub fn setSpacing(self: *InlineText, spacing: f32) void {
     self.changed();
 }
 
-/// Turn the paragraphs the selection or the cursor touches into `kind` items, or back
+/// Toggle `kind` list markers on the paragraphs overlapping the selection or caret.
 pub fn toggleList(self: *InlineText, kind: lists.Kind) void {
     if (!self.isRich()) return;
     const range = self.selectedOrCaret();
@@ -919,7 +638,6 @@ pub fn toggleList(self: *InlineText, kind: lists.Kind) void {
     self.applyListEdits(edits);
 }
 
-/// Make list `edits`, and renumber the items about them, as one step
 fn applyListEdits(self: *InlineText, edits: []const lists.Replacement) void {
     self.step();
     self.quiet = true;
@@ -929,7 +647,6 @@ fn applyListEdits(self: *InlineText, edits: []const lists.Replacement) void {
     self.changed();
 }
 
-/// The selection's characters, else the cursor's place
 fn selectedOrCaret(self: *InlineText) [2]c_int {
     if (self.selected(false)) |range| return range;
     const at = self.caret();
@@ -942,7 +659,6 @@ fn caret(self: *InlineText) c_int {
     return c.gtk_text_iter_get_offset(&at);
 }
 
-/// Renumber the numbered items about the selection or the cursor
 fn renumber(self: *InlineText) void {
     const sel = self.selectedOrCaret();
     const text = self.codepoints() orelse return;
@@ -973,7 +689,6 @@ fn applyEdits(self: *InlineText, edits: []const lists.Replacement) void {
     }
 }
 
-/// The kind of list item the paragraph at `at` is
 fn listKindAt(self: *InlineText, at: c_int) lists.Kind {
     var a: c.GtkTextIter = undefined;
     c.gtk_text_buffer_get_iter_at_offset(self.textBuffer(), &a, at);
@@ -985,7 +700,6 @@ fn listKindAt(self: *InlineText, at: c_int) lists.Kind {
     return lists.kindAt(text, 0);
 }
 
-/// The buffer's text, a character each; null if out of memory
 fn codepoints(self: *InlineText) ?[]u21 {
     var a: c.GtkTextIter = undefined;
     var b: c.GtkTextIter = undefined;
@@ -993,7 +707,6 @@ fn codepoints(self: *InlineText) ?[]u21 {
     return codepointsIn(&a, &b);
 }
 
-/// Text `a`..`b`, a character each; null if out of memory
 fn codepointsIn(a: *const c.GtkTextIter, b: *const c.GtkTextIter) ?[]u21 {
     const raw = c.gtk_text_iter_get_text(a, b);
     defer c.g_free(raw);
@@ -1014,43 +727,23 @@ fn charLook(self: *const InlineText, at: *const c.GtkTextIter) CharLook {
     const tags = c.gtk_text_iter_get_tags(at);
     defer c.g_slist_free(tags);
     var node = tags;
-    // Lowest priority first: changes come after the runs
+    // Lowest priority first: change tags override run tags.
     while (node) |n| : (node = n.*.next) {
         const tag: *c.GtkTextTag = @ptrCast(@alignCast(n.*.data));
-        const run = @intFromPtr(c.g_object_get_data(ui.cast(*c.GObject, tag), "tpz-run"));
-        if (run > 0 and run <= self.runs.len) {
-            const r = self.runs[run - 1];
-            const family: Document.FontFamily = if (r.doc_font > 0) .{ .document = r.doc_font } else .{ .named = r.family_name };
-            l = .{ .family = family, .size = r.size, .color = r.color, .bold = r.bold, .italic = r.italic, .underline = r.underline, .strikethrough = r.strikethrough, .highlight = r.highlight };
-            continue;
+        if (RichTags.runIndex(tag)) |idx| {
+            if (idx < self.runs.len) {
+                const r = self.runs[idx];
+                const family: Document.FontFamily = if (r.doc_font > 0) .{ .document = r.doc_font } else .{ .named = r.family_name };
+                l = .{ .family = family, .size = r.size, .color = r.color, .bold = r.bold, .italic = r.italic, .underline = r.underline, .strikethrough = r.strikethrough, .highlight = r.highlight };
+                continue;
+            }
         }
-        if (changeOf(tag)) |ch| apply(&l, styleOf(ch.kind, ch.value));
+        if (self.tags.changeOf(tag)) |ch| RichTags.apply(&l, RichTags.toCharStyle(ch));
     }
     return l;
 }
 
-/// The change a tag of `kind` and `value` makes, as a style setting that alone
-fn styleOf(kind: Kind, value: [:0]const u8) Document.CharStyle {
-    return switch (kind) {
-        .family => .{ .family = parseFamily(value) },
-        .size => .{ .size = std.fmt.parseFloat(f32, value) catch null },
-        .color => .{ .color = parseRgb(value) },
-        .bold => .{ .bold = isOn(value) },
-        .italic => .{ .italic = isOn(value) },
-        .underline => .{ .underline = isOn(value) },
-        .strikethrough => .{ .strikethrough = isOn(value) },
-        .highlight => .{ .highlight = @as(?[3]f32, parseRgb(value)) },
-    };
-}
-
-/// What `change` sets, set on `to`, a `CharLook` or `Document.CharStyle`
-fn apply(to: anytype, change: Document.CharStyle) void {
-    inline for (@typeInfo(Document.CharStyle).@"struct".field_names) |name| {
-        if (@field(change, name)) |v| @field(to, name) = v;
-    }
-}
-
-/// How the selection, else the text typed next, looks; null unless retyping page text
+/// Appearance at the selection (decorations active only if uniform across selection) or next typed char; null unless rich.
 pub fn look(self: *InlineText) ?Look {
     if (!self.isRich()) return null;
     const buf = self.textBuffer();
@@ -1061,7 +754,6 @@ pub fn look(self: *InlineText) ?Look {
     var first: CharLook = undefined;
     if (has_selection) {
         first = self.charLook(&a);
-        // A decoration shows on if all of it has it
         var it = a;
         while (c.gtk_text_iter_compare(&it, &b) < 0) {
             const l = self.charLook(&it);
@@ -1072,11 +764,10 @@ pub fn look(self: *InlineText) ?Look {
             if (c.gtk_text_iter_forward_to_tag_toggle(&it, null) == 0) break;
         }
     } else {
-        // The character before, which typed text takes after
         var probe: c.GtkTextIter = undefined;
         c.gtk_text_buffer_get_iter_at_offset(buf, &probe, if (at > 0) at - 1 else 0);
         first = self.charLook(&probe);
-        if (self.pending_at == at) for (self.pending) |tag| if (tag) |t| if (changeOf(t)) |ch| apply(&first, styleOf(ch.kind, ch.value));
+        if (self.pending_at == at) for (self.pending) |tag| if (tag) |t| if (self.tags.changeOf(t)) |ch| RichTags.apply(&first, RichTags.toCharStyle(ch));
     }
     const r = self.target.replaces.?;
     return .{
@@ -1087,7 +778,6 @@ pub fn look(self: *InlineText) ?Look {
     };
 }
 
-/// One change for each character, as their tags give them; null if none changed
 fn charStyles(self: *InlineText, allocator: Allocator, names: *std.ArrayList([:0]u8)) !?[]Document.CharStyle {
     const buf = self.textBuffer();
     const count: usize = @intCast(c.gtk_text_buffer_get_char_count(buf));
@@ -1104,11 +794,10 @@ fn charStyles(self: *InlineText, allocator: Allocator, names: *std.ArrayList([:0
         defer c.g_slist_free(tags);
         var node = tags;
         while (node) |n| : (node = n.*.next) {
-            const ch = changeOf(@ptrCast(@alignCast(n.*.data))) orelse continue;
+            const ch = self.tags.changeOf(@ptrCast(@alignCast(n.*.data))) orelse continue;
             any = true;
-            apply(&style, styleOf(ch.kind, ch.value));
+            RichTags.apply(&style, RichTags.toCharStyle(ch));
         }
-        // A name the tag keeps, for the caller to keep
         if (style.family) |f| if (f == .named) {
             style.family = .{ .named = try keepName(allocator, names, f.named) };
         };
@@ -1132,11 +821,6 @@ fn keepName(allocator: Allocator, names: *std.ArrayList([:0]u8), name: []const u
     return copy;
 }
 
-// ---------------- Layout ----------------
-
-/// Tag list items with a hanging indent, their marker's width, so lines wrap under their
-/// text, as a negative indent indents the lines after the first; unless `force`, only if
-/// an item, its width or its paragraph's end changed. Returns whether any did.
 fn updateHangs(self: *InlineText, force: bool) bool {
     if (!self.rich or self.font_px <= 0.0) return false;
     const view = self.view orelse return false;
@@ -1154,7 +838,6 @@ fn updateHangs(self: *InlineText, force: bool) bool {
         c.gtk_text_buffer_get_iter_at_offset(buf, &a, @intCast(m[0]));
         c.gtk_text_buffer_get_iter_at_offset(buf, &b, @intCast(m[1]));
         width.* = @intFromFloat(@round(self.measure(view, &a, &b, null).w));
-        // Text typed in it, or joined to it, takes its indent
         const end = std.mem.findScalarPos(u21, text, m[1], '\n') orelse text.len;
         hash.update(std.mem.asBytes(&m));
         hash.update(std.mem.asBytes(&end));
@@ -1164,11 +847,10 @@ fn updateHangs(self: *InlineText, force: bool) bool {
     if (!force and sum == self.hangs_hash) return false;
     self.hangs_hash = sum;
 
-    // Paragraph indents are no change to the text
     const modified = c.gtk_text_buffer_get_modified(buf);
     defer c.gtk_text_buffer_set_modified(buf, modified);
     const table = c.gtk_text_buffer_get_tag_table(buf);
-    c.gtk_text_tag_table_foreach(table, &removeHang, buf);
+    c.gtk_text_tag_table_foreach(table, &RichTags.removeHang, buf);
     for (items, widths) |m, width| {
         var a: c.GtkTextIter = undefined;
         var b: c.GtkTextIter = undefined;
@@ -1180,7 +862,6 @@ fn updateHangs(self: *InlineText, force: bool) bool {
             c.g_object_set_data(ui.cast(*c.GObject, t), "tpz-hang", @ptrFromInt(@as(usize, @intCast(width))));
             break :tag t;
         };
-        // The whole paragraph, its line break too
         c.gtk_text_buffer_get_iter_at_offset(buf, &b, @intCast(m[0]));
         if (c.gtk_text_iter_ends_line(&b) == 0) _ = c.gtk_text_iter_forward_to_line_end(&b);
         _ = c.gtk_text_iter_forward_char(&b);
@@ -1190,7 +871,6 @@ fn updateHangs(self: *InlineText, force: bool) bool {
     return true;
 }
 
-/// Update the hanging indents once the layout in progress is done, as tagging changes it
 fn updateHangsLater(self: *InlineText) void {
     if (self.hangs_later or !self.rich) return;
     self.hangs_later = true;
@@ -1207,31 +887,6 @@ fn onHangsIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
     return 0;
 }
 
-fn isHang(tag: *c.GtkTextTag) bool {
-    return c.g_object_get_data(ui.cast(*c.GObject, tag), "tpz-hang") != null;
-}
-
-fn hangOf(at: *const c.GtkTextIter) c_int {
-    const tags = c.gtk_text_iter_get_tags(at);
-    defer c.g_slist_free(tags);
-    var node = tags;
-    while (node) |n| : (node = n.*.next) {
-        const width = @intFromPtr(c.g_object_get_data(@ptrCast(@alignCast(n.*.data)), "tpz-hang"));
-        if (width > 0) return @intCast(width);
-    }
-    return 0;
-}
-
-fn removeHang(tag: ?*c.GtkTextTag, data: ?*anyopaque) callconv(.c) void {
-    if (!isHang(tag.?)) return;
-    const buf: *c.GtkTextBuffer = @ptrCast(@alignCast(data.?));
-    var a: c.GtkTextIter = undefined;
-    var b: c.GtkTextIter = undefined;
-    c.gtk_text_buffer_get_bounds(buf, &a, &b);
-    c.gtk_text_buffer_remove_tag(buf, tag, &a, &b);
-}
-
-/// A line's width in CSS px when it aligns other than left, as its band is
 fn alignedLinePx(self: *const InlineText) ?f64 {
     const r = self.target.replaces orelse return null;
     if (r.wrap != null) return null;
@@ -1268,7 +923,6 @@ fn applyStyle(self: *InlineText, font_px: f64) void {
     }, 0) catch return;
     c.gtk_css_provider_load_from_string(css, rule.ptr);
 
-    // Pad lines to MuPDF's line height, or the paragraph's, and note the first baseline
     const tv = ui.cast(*c.GtkTextView, view);
     const wrap = self.wrapPx();
     const desc = self.fontDescription();
@@ -1278,7 +932,6 @@ fn applyStyle(self: *InlineText, font_px: f64) void {
     const ascent = @as(f64, @floatFromInt(c.pango_font_metrics_get_ascent(metrics))) / c.PANGO_SCALE;
     const descent = @as(f64, @floatFromInt(c.pango_font_metrics_get_descent(metrics))) / c.PANGO_SCALE;
     const line_height = if (self.spacing) |s|
-        // In ems of the largest text, as the page will space it
         s * font_px * self.largestScale()
     else if (wrap) |wp| wp.line else font_px * LINE_HEIGHT_EM;
     const gap: c_int = @intFromFloat(@round(@max(0.0, line_height - (ascent + descent))));
@@ -1290,8 +943,7 @@ fn applyStyle(self: *InlineText, font_px: f64) void {
     self.updateHangsLater();
 }
 
-/// Pango's comma-separated `families` as a CSS font-family value: each a quoted string
-/// but the generic ones, as a name such as "Tpz Document Font 3" is no CSS identifier
+/// Format comma-separated Pango `families` as a CSS `font-family` list (quoting non-generic names).
 fn cssFamilies(out: *std.Io.Writer, families: []const u8) std.Io.Writer.Error!void {
     var it = std.mem.splitScalar(u8, families, ',');
     var first = true;
@@ -1323,7 +975,6 @@ test cssFamilies {
     try std.testing.expectEqualStrings("\"Tpz Document Font 3\", \"Liberation Serif\", serif, \"A\\\"b\"", out.buffered());
 }
 
-/// The largest text's size over the base size
 fn largestScale(self: *InlineText) f64 {
     var largest: f64 = 0.0;
     var it: c.GtkTextIter = undefined;
@@ -1336,8 +987,6 @@ fn largestScale(self: *InlineText) f64 {
     return if (largest > 0.0 and base > 0.0) largest / base else 1.0;
 }
 
-/// A paragraph's wrapping in CSS px: its width, first-line indent and line height; null
-/// for a line, or before the style is built
 fn wrapPx(self: *const InlineText) ?struct { width: f64, indent: f64, line: f64 } {
     const r = self.target.replaces orelse return null;
     const w = r.wrap orelse return null;
@@ -1347,7 +996,6 @@ fn wrapPx(self: *const InlineText) ?struct { width: f64, indent: f64, line: f64 
     return .{
         .width = (w.right - w.left) * px_per_pt,
         .indent = if (indented) (r.origin.x - w.left) * px_per_pt else 0.0,
-        // Its spacing in ems, so a new size scales it as the page will
         .line = w.pitch / r.size * self.font_px,
     };
 }
@@ -1362,8 +1010,6 @@ fn fontDescription(self: *const InlineText) ?*c.PangoFontDescription {
     return desc;
 }
 
-/// Text `a`..`b` laid out as the view does, in CSS px: its width, and its line count,
-/// within `width` if given
 fn measure(self: *const InlineText, view: *c.GtkWidget, a: *const c.GtkTextIter, b: *const c.GtkTextIter, width: ?f64) struct { w: f64, lines: usize } {
     const text = c.gtk_text_iter_get_text(a, b);
     defer c.g_free(text);
@@ -1376,12 +1022,11 @@ fn measure(self: *const InlineText, view: *c.GtkWidget, a: *const c.GtkTextIter,
     if (width) |wd| {
         c.pango_layout_set_width(pl, @intFromFloat(wd * c.PANGO_SCALE));
         c.pango_layout_set_wrap(pl, c.PANGO_WRAP_WORD);
-        // A list item's lines wrap under its text, others start at the paragraph's indent
-        const hang = hangOf(a);
+        const hang = RichTags.hangOf(a);
         const indent: f64 = if (hang > 0) -@as(f64, @floatFromInt(hang)) else if (self.wrapPx()) |wp| wp.indent else 0.0;
         c.pango_layout_set_indent(pl, @intFromFloat(indent * c.PANGO_SCALE));
     }
-    const attrs = tagAttributes(a, b);
+    const attrs = RichTags.tagAttributes(a, b);
     defer c.pango_attr_list_unref(attrs);
     c.pango_layout_set_attributes(pl, attrs);
     var w: c_int = 0;
@@ -1390,14 +1035,12 @@ fn measure(self: *const InlineText, view: *c.GtkWidget, a: *const c.GtkTextIter,
     return .{ .w = @floatFromInt(w), .lines = @intCast(@max(1, c.pango_layout_get_line_count(pl))) };
 }
 
-/// Typed text size in CSS px: widest line, and line count at MuPDF's spacing
 fn textSize(self: *InlineText) Size {
     const view = self.view orelse return .{ .w = 0.0, .h = 0.0 };
     if (self.font_px <= 0.0) return .{ .w = 0.0, .h = 0.0 };
     if (self.cached_size) |size| return size;
     const buf = self.textBuffer();
     const width: ?f64 = if (self.wrapPx()) |wp| wp.width else null;
-    // Paragraph by paragraph, as each has its own indent
     var w: f64 = 0.0;
     var lines: usize = 0;
     var start: c.GtkTextIter = undefined;
@@ -1410,7 +1053,6 @@ fn textSize(self: *InlineText) Size {
         lines += m.lines;
         const line = c.gtk_text_iter_get_line(&start);
         if (c.gtk_text_iter_forward_line(&start) == 0) {
-            // An empty last line, after a line break
             if (c.gtk_text_iter_get_line(&start) != line) lines += 1;
             break;
         }
@@ -1420,65 +1062,17 @@ fn textSize(self: *InlineText) Size {
     return size;
 }
 
-/// The tags' fonts and sizes over `a`..`b` as Pango attributes, from `a`
-fn tagAttributes(a: *const c.GtkTextIter, b: *const c.GtkTextIter) *c.PangoAttrList {
-    const attrs = c.pango_attr_list_new().?;
-    var it = a.*;
-    var byte: c_uint = 0;
-    while (c.gtk_text_iter_compare(&it, b) < 0) {
-        var next = it;
-        _ = c.gtk_text_iter_forward_to_tag_toggle(&next, null);
-        if (c.gtk_text_iter_compare(&next, b) > 0) next = b.*;
-        const seg = c.gtk_text_iter_get_text(&it, &next);
-        const len: c_uint = @intCast(std.mem.len(seg));
-        c.g_free(seg);
-        const tags = c.gtk_text_iter_get_tags(&it);
-        defer c.g_slist_free(tags);
-        var node = tags;
-        // Lowest priority first, so the last inserted wins
-        while (node) |n| : (node = n.*.next) {
-            var desc: ?*c.PangoFontDescription = null;
-            var scale: f64 = 1.0;
-            var scale_set: c.gboolean = 0;
-            var features: [*c]u8 = null;
-            c.g_object_get(n.*.data, "font-desc", &desc, "scale", &scale, "scale-set", &scale_set, "font-features", &features, @as(?*anyopaque, null));
-            if (features) |f| {
-                defer c.g_free(f);
-                insertAttr(attrs, c.pango_attr_font_features_new(f), byte, len);
-            }
-            if (desc) |d| {
-                defer c.pango_font_description_free(d);
-                insertAttr(attrs, c.pango_attr_font_desc_new(d), byte, len);
-            }
-            if (scale_set != 0) insertAttr(attrs, c.pango_attr_scale_new(scale), byte, len);
-        }
-        byte += len;
-        it = next;
-    }
-    return attrs;
-}
-
-fn insertAttr(attrs: *c.PangoAttrList, attr: [*c]c.PangoAttribute, byte: c_uint, len: c_uint) void {
-    const a: *c.PangoAttribute = attr orelse return;
-    a.start_index = byte;
-    a.end_index = byte + len;
-    c.pango_attr_list_insert(attrs, a);
-}
-
 fn onBufferChanged(_: *c.GtkTextBuffer, userdata: ?*anyopaque) callconv(.c) void {
     const self: *InlineText = ui.cast(*InlineText, userdata orelse return);
     self.cached_size = null;
     self.hangs_tagged = self.updateHangs(false);
     if (self.canvas) |canvas| Canvas.queueDraw(canvas);
-    // Undo may have become possible
     if (!self.quiet) self.notifyLook();
 }
 
 fn onModifiedChanged(_: *c.GtkTextBuffer, userdata: ?*anyopaque) callconv(.c) void {
     ui.cast(*InlineText, userdata orelse return).notifyLook();
 }
-
-// ---------------- Undo ----------------
 
 pub fn canUndo(self: *const InlineText) bool {
     return self.view != null and self.steps.canUndo();
@@ -1504,7 +1098,6 @@ pub fn redo(self: *InlineText) void {
     self.restore(after);
 }
 
-/// Start a step that isn't typing: keep the editor as it is, to go back to
 fn step(self: *InlineText) void {
     self.typing.reset();
     self.record();
@@ -1514,7 +1107,6 @@ fn record(self: *InlineText) void {
     self.steps.push(gpa, self.capture() orelse return);
 }
 
-/// Typing that `starts` a step takes one, unless the user action it is part of has
 fn typed(self: *InlineText, starts: bool) void {
     const joins_action = self.in_action and self.action_stepped;
     self.action_stepped = true;
@@ -1549,7 +1141,6 @@ fn onEndUserAction(_: *c.GtkTextBuffer, userdata: ?*anyopaque) callconv(.c) void
     self.in_action = false;
 }
 
-/// The editor as it is now; null if out of memory
 fn capture(self: *InlineText) ?State {
     const buf = self.textBuffer();
     var a: c.GtkTextIter = undefined;
@@ -1592,8 +1183,7 @@ fn tagSpans(self: *InlineText) Allocator.Error![]Span {
         var node = tags;
         while (node) |n| : (node = n.*.next) {
             const tag: *c.GtkTextTag = @ptrCast(@alignCast(n.*.data));
-            if (isHang(tag)) continue;
-            // Continuing its span before, else a new one
+            if (RichTags.isHang(tag)) continue;
             for (spans.items) |*s| {
                 if (s.tag == tag and s.end == from) {
                     s.end = to;
@@ -1606,7 +1196,6 @@ fn tagSpans(self: *InlineText) Allocator.Error![]Span {
     return spans.toOwnedSlice(gpa);
 }
 
-/// The cursor and the selection's other end, as kept while the toolbar has the focus
 fn selectionEnds(self: *InlineText) [2]c_int {
     if (self.kept) |kept| if (c.gtk_widget_has_focus(self.view.?) == 0) return .{ kept[1], kept[0] };
     const buf = self.textBuffer();
@@ -1617,7 +1206,6 @@ fn selectionEnds(self: *InlineText) [2]c_int {
     return .{ c.gtk_text_iter_get_offset(&a), c.gtk_text_iter_get_offset(&b) };
 }
 
-/// Put the editor back as `s` was
 fn restore(self: *InlineText, s: State) void {
     const buf = self.textBuffer();
     self.clearPending();
@@ -1643,7 +1231,6 @@ fn restore(self: *InlineText, s: State) void {
     self.rgb = s.rgb;
     self.family = s.family;
     self.typing.reset();
-    // The hanging indents go on anew with the layout
     self.hangs_hash = 0;
     self.changed();
     c.gtk_text_buffer_set_modified(buf, @intFromBool(s.modified));
@@ -1670,7 +1257,6 @@ fn onKeyPressed(
     const shift = (state & c.GDK_SHIFT_MASK) != 0;
     if (ctrl and (state & c.GDK_ALT_MASK) == 0) {
         const decoration: ?Decoration = switch (c.gdk_keyval_to_lower(keyval)) {
-            // The editor's own history, which the document's takes as one step when it closes
             c.GDK_KEY_z => {
                 if (shift) self.redo() else self.undo();
                 return 1;
@@ -1693,7 +1279,6 @@ fn onKeyPressed(
     }
     if (!self.isRich()) return 0;
     const plain = (state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK | c.GDK_SHIFT_MASK | c.GDK_SUPER_MASK)) == 0;
-    // In a list, Enter starts the next item and Backspace takes the marker off
     if (plain and (enter or keyval == c.GDK_KEY_BackSpace) and self.selected(false) == null) {
         const text = self.codepoints() orelse return 0;
         defer gpa.free(text);

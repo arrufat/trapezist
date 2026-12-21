@@ -1,4 +1,4 @@
-//! Visual signatures: transparent PNGs in the app's data folder, and their manager dialog
+//! Visual signatures: transparent PNGs in the app's data folder and their manager dialog.
 
 const std = @import("std");
 const c = @import("c");
@@ -9,24 +9,22 @@ const rows = @import("rows.zig");
 const dialogs = @import("dialogs.zig");
 const settings = @import("settings.zig");
 const Document = @import("core").Document;
-pub const Pad = @import("signatures/Pad.zig");
+const Pad = @import("signatures/Pad.zig");
 
-/// Made if missing
 fn dirPath(io: std.Io, buf: []u8) ?[:0]const u8 {
-    const path = std.fmt.bufPrintSentinel(buf, "{s}/trapezist/signatures", .{std.mem.span(c.g_get_user_data_dir())}, 0) catch return null;
+    const path = ui.paths.signatures(buf) orelse return null;
     if (!ui.makeDir(io, path)) return null;
     return path;
 }
 
-/// Named for the time, so names sort by age
+/// New timestamped PNG path in the signatures directory (sorts by age).
 pub fn newPath(io: std.Io, buf: []u8) ?[:0]const u8 {
     var dir_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const dir = dirPath(io, &dir_buf) orelse return null;
     return std.fmt.bufPrintSentinel(buf, "{s}/{d}.png", .{ dir, std.Io.Clock.real.now(io).toMicroseconds() }, 0) catch null;
 }
 
-/// In the order the user set, with any added since first, newest first; free with
-/// `freeList`
+/// Saved signature paths in user-configured order (unlisted additions newest first). Free with `freeList`.
 pub fn list(allocator: std.mem.Allocator, io: std.Io) [][:0]u8 {
     var dir_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const dir_path = dirPath(io, &dir_buf) orelse return &.{};
@@ -49,15 +47,13 @@ pub fn list(allocator: std.mem.Allocator, io: std.Io) [][:0]u8 {
     return items;
 }
 
-/// The file keeping the order, one signature's file name a line
 fn orderPath(io: std.Io, buf: []u8) ?[:0]const u8 {
     var dir_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const dir = dirPath(io, &dir_buf) orelse return null;
     return std.fmt.bufPrintSentinel(buf, "{s}/order", .{dir}, 0) catch null;
 }
 
-/// Keep `paths` in this order; names deleted since just drop out of it
-pub fn setOrder(io: std.Io, paths: []const [:0]const u8) void {
+fn setOrder(io: std.Io, paths: []const [:0]const u8) void {
     var order_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const order = orderPath(io, &order_buf) orelse return;
     var text: std.ArrayList(u8) = .empty;
@@ -70,10 +66,8 @@ pub fn setOrder(io: std.Io, paths: []const [:0]const u8) void {
 }
 
 const Order = struct {
-    /// File names, a line each
     text: []const u8,
 
-    /// Where `path` is in the order, or null for one added since
     fn rank(o: Order, path: []const u8) ?usize {
         const name = std.Io.Dir.path.basename(path);
         var lines = std.mem.splitScalar(u8, o.text, '\n');
@@ -96,27 +90,11 @@ test "signatures keep their order, with new ones first" {
     try std.testing.expectEqualStrings("/s/100.png", paths[1]);
     try std.testing.expectEqualStrings("/s/300.png", paths[2]);
     try std.testing.expectEqualStrings("/s/200.png", paths[3]);
-    // With no order yet, newest first
     std.mem.sort([:0]u8, &paths, Order{ .text = "" }, Order.lessThan);
     try std.testing.expectEqualStrings("/s/400.png", paths[0]);
     try std.testing.expectEqualStrings("/s/100.png", paths[3]);
 }
 
-/// Where an item at `from` goes when dropped before, or else after, the one at `target`
-fn dropIndex(from: usize, target: usize, after: bool) usize {
-    const to = target + @intFromBool(after);
-    return if (from < to) to - 1 else to;
-}
-
-test "a dropped signature lands beside the one it is dropped on" {
-    try std.testing.expectEqual(@as(usize, 2), dropIndex(0, 2, false) + 1);
-    try std.testing.expectEqual(@as(usize, 2), dropIndex(0, 2, true));
-    try std.testing.expectEqual(@as(usize, 0), dropIndex(3, 0, false));
-    try std.testing.expectEqual(@as(usize, 1), dropIndex(3, 0, true));
-    try std.testing.expectEqual(@as(usize, 1), dropIndex(1, 1, false));
-}
-
-/// Move the signature at `from` in `list`'s order to `to`
 fn move(allocator: std.mem.Allocator, io: std.Io, from: usize, to: usize) void {
     const paths = list(allocator, io);
     defer freeList(allocator, paths);
@@ -132,18 +110,19 @@ fn move(allocator: std.mem.Allocator, io: std.Io, from: usize, to: usize) void {
 }
 
 fn newerFirst(_: void, a: [:0]u8, b: [:0]u8) bool {
-    // Names are digits: longer, or else greater, is newer
+    // Names are microsecond digits: longer or lexicographically greater is newer.
     if (a.len != b.len) return a.len > b.len;
     return std.mem.order(u8, a, b) == .gt;
 }
 
+/// Free a slice returned by `list`.
 pub fn freeList(allocator: std.mem.Allocator, paths: []const [:0]u8) void {
     for (paths) |p| allocator.free(p);
     if (paths.len > 0) allocator.free(paths);
 }
 
-/// Keys out the white background of a scan or photo, and crops to the ink
-pub fn import(io: std.Io, src: [:0]const u8) bool {
+/// Import a signature image by keying out light background pixels and cropping to the ink bounds.
+fn import(io: std.Io, src: [:0]const u8) bool {
     const file = c.g_file_new_for_path(src.ptr) orelse return false;
     defer c.g_object_unref(file);
     const texture = c.gdk_texture_new_from_file(file, null) orelse return false;
@@ -152,7 +131,7 @@ pub fn import(io: std.Io, src: [:0]const u8) bool {
     const h = c.gdk_texture_get_height(texture);
     if (w <= 0 or h <= 0) return false;
 
-    // Same as GTK's default memory format: premultiplied, native byte order
+    // Premultiplied native-endian ARGB32 matches GTK's default download format.
     const surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, w, h) orelse return false;
     defer c.cairo_surface_destroy(surface);
     const stride: usize = @intCast(c.cairo_image_surface_get_stride(surface));
@@ -164,7 +143,7 @@ pub fn import(io: std.Io, src: [:0]const u8) bool {
 
     const cut = c.cairo_surface_create_for_rectangle(surface, @floatFromInt(box.x), @floatFromInt(box.y), @floatFromInt(box.w), @floatFromInt(box.h)) orelse return false;
     defer c.cairo_surface_destroy(cut);
-    // A sub-surface can't be written out directly
+    // Cairo sub-surfaces cannot be written directly to PNG.
     const out = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, @intCast(box.w), @intCast(box.h)) orelse return false;
     defer c.cairo_surface_destroy(out);
     const cr = c.cairo_create(out) orelse return false;
@@ -179,9 +158,8 @@ pub fn import(io: std.Io, src: [:0]const u8) bool {
 
 const Box = struct { x: usize, y: usize, w: usize, h: usize };
 
-/// Fade light pixels of premultiplied BGRA, keeping smooth edges; returns the ink's box
+/// Fade light pixels of premultiplied BGRA and return the bounding box of remaining ink.
 fn keyOutWhite(pixels: []u8, w: usize, h: usize, stride: usize) ?Box {
-    // Lighter than `clear` is gone, darker than `solid` is kept
     const clear = 235.0;
     const solid = 180.0;
     var x0: usize = w;
@@ -192,7 +170,7 @@ fn keyOutWhite(pixels: []u8, w: usize, h: usize, stride: usize) ?Box {
         const px = pixels[y * stride + x * 4 ..][0..4];
         const a: f32 = @floatFromInt(px[3]);
         if (a == 0) continue;
-        // Unpremultiplied luminance
+        // Unpremultiplied luminance (BGRA byte order).
         const lum = (0.114 * @as(f32, @floatFromInt(px[0])) + 0.587 * @as(f32, @floatFromInt(px[1])) + 0.299 * @as(f32, @floatFromInt(px[2]))) * 255.0 / a;
         const keep = std.math.clamp((clear - lum) / (clear - solid), 0.0, 1.0);
         for (px) |*ch| ch.* = @intFromFloat(@round(@as(f32, @floatFromInt(ch.*)) * keep));
@@ -207,7 +185,6 @@ fn keyOutWhite(pixels: []u8, w: usize, h: usize, stride: usize) ?Box {
 }
 
 test "keyOutWhite clears white, keeps ink and boxes it" {
-    // 3x2 BGRA: white, black, white / white, grey 128, white
     var px = [_]u8{
         255, 255, 255, 255, 0,   0,   0,   255, 255, 255, 255, 255,
         255, 255, 255, 255, 128, 128, 128, 255, 255, 255, 255, 255,
@@ -219,72 +196,47 @@ test "keyOutWhite clears white, keeps ink and boxes it" {
     try std.testing.expectEqual(@as(u8, 255), px[19]);
 }
 
-// ---------------- The Manage Signatures dialog ----------------
-
 const Manager = struct {
     allocator: std.mem.Allocator,
     io: std.Io,
     dialog: *c.AdwDialog,
     group: *c.AdwPreferencesGroup,
     rows: std.ArrayList(*c.GtkWidget) = .empty,
+    reorder: rows.ReorderableList = undefined,
+    refresh_id: c.guint = 0,
 };
 
 const PATH_KEY = "tpz-signature-path";
-const INDEX_KEY = "tpz-signature-index";
 
-/// Moving without dragging, as in the tools' file lists: up and down a place
-fn moveButton(m: *Manager, row: *c.AdwActionRow, from: usize, to: usize, icon: [*:0]const u8, tip: [*:0]const u8) void {
-    // The first can't go up, nor the last down. Both places, plus one, packed in the pointer
-    rows.suffixButton(row, icon, tip, to != from, INDEX_KEY, (from + 1) << 16 | (to + 1), &onMoveClicked, m);
-}
-
-fn onMoveClicked(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
-    const m = ui.cast(*Manager, data.?);
-    const packed_places = @intFromPtr(c.g_object_get_data(ui.cast(*c.GObject, btn), INDEX_KEY));
-    move(m.allocator, m.io, (packed_places >> 16) - 1, (packed_places & 0xffff) - 1);
-    refresh(m);
+fn scheduleRefresh(m: *Manager) void {
+    if (m.refresh_id == 0) m.refresh_id = c.g_idle_add_once(&refreshLater, m);
 }
 
 fn refreshLater(data: ?*anyopaque) callconv(.c) void {
-    refresh(ui.cast(*Manager, data.?));
-}
-
-fn rowIndex(row: *anyopaque) usize {
-    return @intFromPtr(c.g_object_get_data(ui.cast(*c.GObject, row), INDEX_KEY)) - 1;
-}
-
-/// Dragging a row carries its place in the list
-fn onDragPrepare(_: *c.GtkDragSource, _: f64, _: f64, data: ?*anyopaque) callconv(.c) ?*c.GdkContentProvider {
-    var value = std.mem.zeroes(c.GValue);
-    _ = c.g_value_init(&value, c.G_TYPE_UINT);
-    defer c.g_value_unset(&value);
-    c.g_value_set_uint(&value, @intCast(rowIndex(data.?)));
-    return c.gdk_content_provider_new_for_value(&value);
-}
-
-/// The row itself follows the pointer
-fn onDragBegin(source: *c.GtkDragSource, _: *c.GdkDrag, data: ?*anyopaque) callconv(.c) void {
-    const row = ui.cast(*c.GtkWidget, data.?);
-    const paintable = c.gtk_widget_paintable_new(row);
-    defer c.g_object_unref(paintable);
-    c.gtk_drag_source_set_icon(source, ui.cast(*c.GdkPaintable, paintable), 0, 0);
-}
-
-fn onDrop(target: *c.GtkDropTarget, value: *const c.GValue, _: f64, y: f64, data: ?*anyopaque) callconv(.c) c.gboolean {
     const m = ui.cast(*Manager, data.?);
-    const row = c.gtk_event_controller_get_widget(ui.cast(*c.GtkEventController, target)) orelse return 0;
-    const from: usize = c.g_value_get_uint(value);
-    const after = y > @as(f64, @floatFromInt(c.gtk_widget_get_height(row))) / 2;
-    move(m.allocator, m.io, from, dropIndex(from, rowIndex(row), after));
-    _ = c.g_idle_add_once(&refreshLater, m);
-    return 1;
+    m.refresh_id = 0;
+    refresh(m);
 }
 
+fn onMove(data: ?*anyopaque, from: usize, to: usize) void {
+    const m = ui.cast(*Manager, data.?);
+    move(m.allocator, m.io, from, to);
+    scheduleRefresh(m);
+}
+
+fn onRemove(data: ?*anyopaque, index: usize) void {
+    const m = ui.cast(*Manager, data.?);
+    const paths = list(m.allocator, m.io);
+    defer freeList(m.allocator, paths);
+    if (index < paths.len) std.Io.Dir.deleteFileAbsolute(m.io, paths[index]) catch {};
+    scheduleRefresh(m);
+}
+
+/// Present the Manage Signatures dialog attached to `parent`.
 pub fn showManager(allocator: std.mem.Allocator, io: std.Io, parent: *c.GtkWidget) ?*c.AdwDialog {
     const m = allocator.create(Manager) catch return null;
     const page = ui.cast(*c.AdwPreferencesPage, c.adw_preferences_page_new());
     const group = rows.group(page, tr("Signatures"), null);
-    // Text buttons would stretch to the title and description beside them
     const actions = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
     c.gtk_widget_set_valign(actions, c.GTK_ALIGN_CENTER);
     const draw_btn = ui.iconButton("signature-symbolic", tr("Draw a Signature"), &.{"flat"});
@@ -295,7 +247,21 @@ pub fn showManager(allocator: std.mem.Allocator, io: std.Io, parent: *c.GtkWidge
 
     const dialog = ui.pageDialog(tr("Manage Signatures"), &.{c.adw_header_bar_new()}, page, 440);
 
-    m.* = .{ .allocator = allocator, .io = io, .dialog = dialog, .group = group };
+    m.* = .{
+        .allocator = allocator,
+        .io = io,
+        .dialog = dialog,
+        .group = group,
+        .reorder = .{
+            .on_move = &onMove,
+            .on_remove = &onRemove,
+            .userdata = m,
+            .remove_icon = "user-trash-symbolic",
+            .remove_tip = tr("Delete Signature"),
+            .drag = true,
+            .show_single_move = false,
+        },
+    };
     refresh(m);
     ui.connect(draw_btn, "clicked", &onDraw, m);
     ui.connect(import_btn, "clicked", &onImport, m);
@@ -311,43 +277,20 @@ fn refresh(m: *Manager) void {
     defer freeList(m.allocator, paths);
     c.adw_preferences_group_set_description(m.group, if (paths.len == 0) tr("Draw a signature or import a picture of one") else null);
     for (paths, 0..) |path, i| {
-        const row = c.adw_action_row_new();
-        // Its place in the list, plus one, for moving it
-        c.g_object_set_data(ui.cast(*c.GObject, row), INDEX_KEY, @ptrFromInt(i + 1));
-        if (paths.len > 1) {
-            const drag = c.gtk_drag_source_new().?;
-            c.gtk_drag_source_set_actions(drag, c.GDK_ACTION_MOVE);
-            ui.connect(drag, "prepare", &onDragPrepare, row);
-            ui.connect(drag, "drag-begin", &onDragBegin, row);
-            c.gtk_widget_add_controller(row, ui.cast(*c.GtkEventController, drag));
-            const drop = c.gtk_drop_target_new(c.G_TYPE_UINT, c.GDK_ACTION_MOVE).?;
-            ui.connect(drop, "drop", &onDrop, m);
-            c.gtk_widget_add_controller(row, ui.cast(*c.GtkEventController, drop));
-        }
+        const row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
         const pic = thumbnail(path, 240, 72);
         c.gtk_widget_set_hexpand(pic, 1);
         c.gtk_widget_set_margin_top(pic, 6);
         c.gtk_widget_set_margin_bottom(pic, 6);
-        c.adw_action_row_add_prefix(ui.cast(*c.AdwActionRow, row), pic);
-        // Before the picture: each prefix goes first
-        const handle = c.gtk_image_new_from_icon_name("list-drag-handle-symbolic");
-        c.gtk_widget_add_css_class(handle, "dim-label");
-        c.adw_action_row_add_prefix(ui.cast(*c.AdwActionRow, row), handle);
-        const del = ui.iconButton("user-trash-symbolic", tr("Delete Signature"), &.{"flat"});
-        c.gtk_widget_set_valign(del, c.GTK_ALIGN_CENTER);
-        c.g_object_set_data_full(ui.cast(*c.GObject, del), PATH_KEY, c.g_strdup(path.ptr), &c.g_free);
-        ui.connect(del, "clicked", &onDelete, m);
-        if (paths.len > 1) {
-            moveButton(m, ui.cast(*c.AdwActionRow, row), i, i -| 1, "go-up-symbolic", tr("Move Up"));
-            moveButton(m, ui.cast(*c.AdwActionRow, row), i, @min(i + 1, paths.len - 1), "go-down-symbolic", tr("Move Down"));
-        }
-        c.adw_action_row_add_suffix(ui.cast(*c.AdwActionRow, row), del);
-        c.adw_preferences_group_add(m.group, row);
-        m.rows.append(m.allocator, row) catch {};
+        c.adw_action_row_add_prefix(row, pic);
+        // `attachRow` prepends the drag handle before `pic`.
+        m.reorder.attachRow(row, i, paths.len);
+        const w = ui.cast(*c.GtkWidget, row);
+        c.adw_preferences_group_add(m.group, w);
+        m.rows.append(m.allocator, w) catch {};
     }
 }
 
-/// The inks offered beside As Drawn, those of common pens: forms often ask for blue
 const inks = [_]struct { [3]u8, [:0]const u8, [:0]const u8 }{
     .{ .{ 0, 0, 0 }, i18n.mark("Black"), "tpz-ink-black" },
     .{ .{ 0x1a, 0x3c, 0x8c }, i18n.mark("Blue"), "tpz-ink-blue" },
@@ -355,8 +298,7 @@ const inks = [_]struct { [3]u8, [:0]const u8, [:0]const u8 }{
     .{ .{ 0x1d, 0x5e, 0x36 }, i18n.mark("Dark Green"), "tpz-ink-green" },
 };
 
-/// The ink choices, then a button for each saved signature in `paths`, in order, each
-/// calling `on_click` with `data`; `pickedPath` says which was clicked
+/// Build ink swatches followed by a button for each saved signature in `paths`; read selection via `pickedPath`.
 pub fn pickerButtons(paths: []const [:0]u8, on_click: *const fn (*c.GtkButton, ?*anyopaque) callconv(.c) void, data: ?*anyopaque) *c.GtkWidget {
     const outer = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 6);
     const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 2);
@@ -375,8 +317,6 @@ pub fn pickerButtons(paths: []const [:0]u8, on_click: *const fn (*c.GtkButton, ?
 
 const INK_KEY = "tpz-ink";
 
-/// Round swatches: As Drawn and the `inks`; choosing one keeps it in the settings and
-/// shows `thumbs`' signatures in it
 fn inkChooser(thumbs: *c.GtkWidget) *c.GtkWidget {
     const row = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
     c.gtk_widget_set_halign(row, c.GTK_ALIGN_CENTER);
@@ -387,7 +327,6 @@ fn inkChooser(thumbs: *c.GtkWidget) *c.GtkWidget {
         const btn = ui.cast(*c.GtkToggleButton, c.gtk_toggle_button_new());
         const w = ui.cast(*c.GtkWidget, btn);
         c.gtk_widget_add_css_class(w, "tpz-ink");
-        // Round, not stretched by the row
         c.gtk_widget_set_valign(w, c.GTK_ALIGN_CENTER);
         if (i == 0) {
             c.gtk_widget_add_css_class(w, "tpz-ink-drawn");
@@ -397,7 +336,6 @@ fn inkChooser(thumbs: *c.GtkWidget) *c.GtkWidget {
             const ink = inks[i - 1];
             c.gtk_widget_add_css_class(w, ink[2].ptr);
             c.gtk_widget_set_tooltip_text(w, tr(ink[1].ptr));
-            // Its place in the swatches, as drawn being zero
             c.g_object_set_data(ui.cast(*c.GObject, btn), INK_KEY, @ptrFromInt(i));
         }
         if (group) |g| c.gtk_toggle_button_set_group(btn, g) else group = btn;
@@ -416,7 +354,6 @@ fn onInkToggled(btn: *c.GtkToggleButton, data: ?*anyopaque) callconv(.c) void {
     retint(ui.cast(*c.GtkWidget, data.?));
 }
 
-/// Show the signatures of `pickerButtons`' list in the ink chosen now
 fn retint(thumbs: *c.GtkWidget) void {
     var child = c.gtk_widget_get_first_child(thumbs);
     while (child) |btn| : (child = c.gtk_widget_get_next_sibling(btn)) {
@@ -425,26 +362,17 @@ fn retint(thumbs: *c.GtkWidget) void {
     }
 }
 
-/// The signature at `path` in `ink`; null if it can't be read
 fn inkedTexture(path: [:0]const u8, ink: [3]u8) ?*c.GdkTexture {
     const texture = c.gdk_texture_new_from_filename(path.ptr, null) orelse return null;
     defer c.g_object_unref(texture);
-    const downloader = c.gdk_texture_downloader_new(texture) orelse return null;
-    defer c.gdk_texture_downloader_free(downloader);
-    c.gdk_texture_downloader_set_format(downloader, c.GDK_MEMORY_R8G8B8A8_PREMULTIPLIED);
-    var stride: usize = 0;
-    const bytes = c.gdk_texture_downloader_download_bytes(downloader, &stride) orelse return null;
-    var len: usize = 0;
-    const data: [*]u8 = @ptrCast(c.g_bytes_unref_to_data(bytes, &len) orelse return null);
-    const w = c.gdk_texture_get_width(texture);
-    const h = c.gdk_texture_get_height(texture);
-    Document.tintPremultiplied(data[0..len], @intCast(w), @intCast(h), stride, ink);
-    const tinted = c.g_bytes_new_take(data, len);
-    defer c.g_bytes_unref(tinted);
-    return c.gdk_memory_texture_new(w, h, c.GDK_MEMORY_R8G8B8A8_PREMULTIPLIED, tinted, stride);
+    return ui.transformTexture(texture, true, ink, struct {
+        fn tint(pixels: []u8, w: usize, h: usize, stride: usize, color: [3]u8) void {
+            Document.tintPremultiplied(pixels, w, h, stride, color);
+        }
+    }.tint);
 }
 
-/// The signature a `pickerButtons` button stands for, after closing its popover
+/// Path attached to a `pickerButtons` button, after popping down any ancestor popover.
 pub fn pickedPath(btn: *c.GtkButton) ?[:0]const u8 {
     const ptr: [*:0]const u8 = @ptrCast(c.g_object_get_data(ui.cast(*c.GObject, btn), PATH_KEY) orelse return null);
     if (c.gtk_widget_get_ancestor(ui.cast(*c.GtkWidget, btn), c.gtk_popover_get_type())) |popover| {
@@ -453,8 +381,7 @@ pub fn pickedPath(btn: *c.GtkButton) ?[:0]const u8 {
     return std.mem.span(ptr);
 }
 
-/// Fitted to `w` x `h`, on light paper even in a dark theme, as on pages, in the ink
-/// chosen in the settings
+/// Signature preview clamped to `w` x `h` on a light paper background, tinted with the configured ink.
 pub fn thumbnail(path: [:0]const u8, w: c_int, h: c_int) *c.GtkWidget {
     const inked = if (settings.current.signature_ink) |ink| inkedTexture(path, ink) else null;
     defer if (inked) |t| c.g_object_unref(t);
@@ -463,7 +390,7 @@ pub fn thumbnail(path: [:0]const u8, w: c_int, h: c_int) *c.GtkWidget {
     c.gtk_picture_set_can_shrink(ui.cast(*c.GtkPicture, pic), 1);
     c.gtk_widget_set_size_request(pic, w, h);
     c.gtk_widget_add_css_class(pic, "tpz-signature");
-    // Clamp both ways, or a picture asks for its full size and widens its menu
+    // Clamp both axes so the picture does not request its natural pixel size and widen menus.
     var widget = pic;
     for ([_]struct { c.GtkOrientation, c_int }{ .{ c.GTK_ORIENTATION_HORIZONTAL, w }, .{ c.GTK_ORIENTATION_VERTICAL, h } }) |dim| {
         const clamp = c.adw_clamp_new();
@@ -475,13 +402,6 @@ pub fn thumbnail(path: [:0]const u8, w: c_int, h: c_int) *c.GtkWidget {
         widget = clamp;
     }
     return widget;
-}
-
-fn onDelete(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
-    const m = ui.cast(*Manager, data.?);
-    const path: [*:0]const u8 = @ptrCast(c.g_object_get_data(ui.cast(*c.GObject, btn), PATH_KEY) orelse return);
-    std.Io.Dir.deleteFileAbsolute(m.io, std.mem.span(path)) catch {};
-    refresh(m);
 }
 
 fn onDraw(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
@@ -502,6 +422,7 @@ fn onImportChosen(m: *Manager, path: [:0]const u8) void {
 
 fn onManagerClosed(_: *c.AdwDialog, data: ?*anyopaque) callconv(.c) void {
     const m = ui.cast(*Manager, data.?);
+    if (m.refresh_id != 0) _ = c.g_source_remove(m.refresh_id);
     m.rows.deinit(m.allocator);
     m.allocator.destroy(m);
 }

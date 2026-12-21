@@ -1,6 +1,4 @@
-//! A certificate signature being placed: drawn on the page as it will be signed, it is
-//! moved and resized until confirmed, then saved signed; nothing is added to the document
-//! before then
+//! Interactive placement overlay for certificate signatures prior to saving.
 const SignaturePlacement = @This();
 
 const std = @import("std");
@@ -11,6 +9,7 @@ const geometry = core.geometry;
 const SelectionRect = Document.SelectionRect;
 const PointPt = geometry.PointPt;
 const Annotator = @import("../Annotator.zig");
+const Transform = @import("Transform.zig");
 const Window = @import("../Window.zig");
 const Canvas = @import("../Canvas.zig");
 const SignWithCertificate = @import("../signatures/SignWithCertificate.zig");
@@ -21,23 +20,18 @@ const tr = i18n.tr;
 const ACCENT = draw.accent;
 const HANDLE_REACH = 7.0;
 const BUTTON_RADIUS = 11.0;
-/// Smallest box, in points, that still holds a legible signature
 const MIN_SIZE: PointPt = .{ .x = 60, .y = 20 };
 
-/// The signing waiting on a place; null when not placing
 job: ?*SignWithCertificate.Job = null,
 page: usize = 0,
 rect: SelectionRect = .{ .x0 = 0, .y0 = 0, .x1 = 0, .y1 = 0 },
-/// The signature drawn at `rect`'s size, turned as the pages are
 texture: ?draw.Texture = null,
 rotation_deg: i32 = 0,
 drag: ?Drag = null,
 hover: ?Part = null,
-/// Saying what to do, until placing ends
 hint: ?*c.AdwToast = null,
 
 const Drag = struct {
-    /// Moving from `from`; resizing from the corner opposite `anchor`
     kind: union(enum) { move: PointPt, resize: PointPt },
     start: SelectionRect,
 };
@@ -56,7 +50,7 @@ pub fn active(self: *const SignaturePlacement) bool {
     return self.job != null;
 }
 
-/// Place `job`'s signature, at first in `rect` on its page; the job is now ours
+/// Begin placing `job` at `rect` on `job.page`. Takes ownership of `job`.
 pub fn begin(self: *SignaturePlacement, job: *SignWithCertificate.Job, rect: SelectionRect) void {
     const page = job.page;
     self.cancel();
@@ -69,7 +63,7 @@ pub fn begin(self: *SignaturePlacement, job: *SignWithCertificate.Job, rect: Sel
     c.adw_toast_overlay_add_toast(w.toast_overlay, hint);
     w.updateCanvasCursor();
     Canvas.queueDraw(w.canvas);
-    // For Enter and Esc; once the dialog that began this has given focus back
+    // Focus canvas on idle after the closing dialog returns focus.
     _ = c.g_idle_add(&focusCanvas, c.g_object_ref(w.canvas));
 }
 
@@ -80,14 +74,14 @@ fn focusCanvas(data: ?*anyopaque) callconv(.c) c.gboolean {
     return c.G_SOURCE_REMOVE;
 }
 
-/// Drop the signature, and with it the unlocked certificate
+/// Abort placement and release the held signing job.
 pub fn cancel(self: *SignaturePlacement) void {
     const job = self.job orelse return;
     self.clear();
     job.deinit();
 }
 
-/// Free what placing holds, without drawing, as the window goes
+/// Free placement resources without redrawing (used during window teardown).
 pub fn release(self: *SignaturePlacement) void {
     if (self.texture) |t| draw.unref(t);
     if (self.hint) |h| c.g_object_unref(h);
@@ -114,12 +108,10 @@ fn clear(self: *SignaturePlacement) void {
     Canvas.queueDraw(w.canvas);
 }
 
-/// Draw the signature again at the box's size, as text flows anew
 fn render(self: *SignaturePlacement) void {
     const job = self.job orelse return;
     const w = self.window();
     const size: PointPt = .{ .x = self.rect.x1 - self.rect.x0, .y = self.rect.y1 - self.rect.y0 };
-    // Sharp at the screen's density
     const scale: f32 = @floatCast(@min(8.0, w.layout.pxPerPt() * Canvas.getSurfaceScale(w.canvas)));
     self.rotation_deg = w.layout.rotation_deg;
     const pix = SignWithCertificate.preview(job, size, scale, self.rotation_deg) orelse return;
@@ -128,9 +120,6 @@ fn render(self: *SignaturePlacement) void {
     self.texture = tex;
 }
 
-// ---------------- Pointer and keys ----------------
-
-/// True if placing, which takes every drag
 pub fn dragBegin(self: *SignaturePlacement, x: f64, y: f64) bool {
     if (!self.active()) return false;
     const part = self.partAt(x, y) orelse return true;
@@ -141,7 +130,7 @@ pub fn dragBegin(self: *SignaturePlacement, x: f64, y: f64) bool {
         .body => self.drag = .{ .kind = .{ .move = w.viewportToPagePt(self.page, x, y) }, .start = self.rect },
         .corner => |i| {
             const r = self.outline() orelse return true;
-            const far = Annotator.cornerPoint(r, i +% 2);
+            const far = Transform.cornerPoint(r, i +% 2);
             self.drag = .{ .kind = .{ .resize = w.viewportToPagePt(self.page, far[0], far[1]) }, .start = self.rect };
         },
     }
@@ -162,7 +151,6 @@ pub fn dragUpdate(self: *SignaturePlacement, x: f64, y: f64) bool {
         },
         .resize => |anchor| {
             var r: SelectionRect = .spanning(anchor, pt);
-            // Grown from the anchor, whichever way the pointer went
             if (r.x1 - r.x0 < MIN_SIZE.x) {
                 if (pt.x < anchor.x) r.x0 = anchor.x - MIN_SIZE.x else r.x1 = anchor.x + MIN_SIZE.x;
             }
@@ -183,7 +171,6 @@ pub fn dragEnd(self: *SignaturePlacement) bool {
     return true;
 }
 
-/// Track what is under the pointer, for the cursor and the buttons' hover
 pub fn pointerMoved(self: *SignaturePlacement, x: f64, y: f64) void {
     if (!self.active() or self.drag != null) return;
     const part = self.partAt(x, y);
@@ -194,8 +181,6 @@ pub fn pointerMoved(self: *SignaturePlacement, x: f64, y: f64) void {
     Canvas.queueDraw(w.canvas);
 }
 
-/// Enter signs, Esc drops, and arrows move it 1 pt, or 1 px with Ctrl or Alt, 10 times
-/// as far with Shift, as they move annotations; true if handled
 pub fn onKey(self: *SignaturePlacement, keyval: c.guint, state: c.GdkModifierType) bool {
     if (!self.active()) return false;
     const dir: [2]f64 = switch (keyval) {
@@ -214,16 +199,13 @@ pub fn onKey(self: *SignaturePlacement, keyval: c.guint, state: c.GdkModifierTyp
         else => return false,
     };
     const w = self.window();
-    const px: f64 = Annotator.nudgeStep(w, state) * w.layout.pxPerPt();
-    // On screen, whichever way the page is turned
+    const px: f64 = Transform.nudgeStep(w, state) * w.layout.pxPerPt();
     const r = self.outline() orelse return true;
     const cx: f64 = r.x + r.w / 2.0;
     const cy: f64 = r.y + r.h / 2.0;
     const from = w.viewportToPagePt(self.page, cx, cy);
     const to = w.viewportToPagePt(self.page, cx + dir[0] * px, cy + dir[1] * px);
-    const dx = to.x - from.x;
-    const dy = to.y - from.y;
-    self.rect = self.rect.offset(dx, dy).shiftedOnto(w.layout.page_sizes_pt[self.page]);
+    self.rect = self.rect.offset(to.x - from.x, to.y - from.y).shiftedOnto(w.layout.page_sizes_pt[self.page]);
     Canvas.queueDraw(w.canvas);
     return true;
 }
@@ -247,46 +229,39 @@ fn partAt(self: *SignaturePlacement, x: f64, y: f64) ?Part {
     if (std.math.hypot(px - b.confirm[0], py - b.confirm[1]) <= BUTTON_RADIUS + 2) return .confirm;
     if (std.math.hypot(px - b.cancel[0], py - b.cancel[1]) <= BUTTON_RADIUS + 2) return .cancel;
     for (corners) |i| {
-        const p = Annotator.cornerPoint(r, i);
+        const p = Transform.cornerPoint(r, i);
         if (@abs(p[0] - px) <= HANDLE_REACH and @abs(p[1] - py) <= HANDLE_REACH) return .{ .corner = i };
     }
     if (px >= r.x and px <= r.x + r.w and py >= r.y and py <= r.y + r.h) return .body;
     return null;
 }
 
-// ---------------- Drawing ----------------
-
-/// The top corners hold the buttons
+/// Bottom corners hold resize handles; top corners hold cancel/confirm buttons.
 const corners = [_]u2{ 2, 3 };
 
 fn outline(self: *SignaturePlacement) ?geometry.ViewRect {
     return self.window().screenRect(self.page, self.rect, 0.0);
 }
 
-/// Centres of the two buttons, on the top corners: cancel on the left, confirm on the
-/// right, the box's width apart so that one isn't hit for the other
 fn buttons(r: geometry.ViewRect) struct { confirm: [2]f32, cancel: [2]f32 } {
     return .{ .confirm = .{ r.x + r.w, r.y }, .cancel = .{ r.x, r.y } };
 }
 
 pub fn drawOver(self: *SignaturePlacement, snapshot: draw.Snapshot) void {
     if (!self.active()) return;
-    // The view turned since
     if (self.rotation_deg != self.window().layout.rotation_deg) self.render();
     const r = self.outline() orelse return;
     if (self.texture) |t| draw.texture(snapshot, t, r.x, r.y, r.w, r.h, true);
     draw.border(snapshot, r.x, r.y, r.w, r.h, 1.5, draw.rgba3(ACCENT, 0.9));
-    for (corners) |i| Annotator.drawHandle(snapshot, Annotator.cornerPoint(r, i));
+    for (corners) |i| Transform.drawHandle(snapshot, Transform.cornerPoint(r, i));
     const b = buttons(r);
     self.drawButton(snapshot, b.cancel, .cancel, draw.rgba3(.{ 0.36, 0.36, 0.40 }, 1.0));
     self.drawButton(snapshot, b.confirm, .confirm, draw.rgba3(ACCENT, 1.0));
 }
 
-/// A round button with a cross or a check, as the selection's delete button
 fn drawButton(self: *SignaturePlacement, snapshot: draw.Snapshot, p: [2]f32, part: Part, fill: draw.Color) void {
     const R = BUTTON_RADIUS;
     const hovered = std.meta.eql(self.hover, @as(?Part, part));
-    // White ring for contrast on dark pages
     draw.roundedRect(snapshot, p[0] - R - 1.5, p[1] - R - 1.5, 2 * R + 3, 2 * R + 3, R + 1.5, .{ 1, 1, 1, 1 });
     var f = fill;
     if (hovered) for (0..3) |i| {

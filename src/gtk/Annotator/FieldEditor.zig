@@ -1,6 +1,4 @@
-//! On-page form field editor: a text box over a text field, a menu of its entries over a
-//! choice field, or a focus ring around a checkbox or radio button. Tab and Shift+Tab move
-//! between fields.
+//! On-page form field overlay editor (text entry, choice menu, or checkbox/radio focus ring).
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const c = @import("c");
@@ -18,49 +16,32 @@ pub const Field = struct {
     page_index: usize,
     obj_num: i32,
     kind: Kind,
-    /// Its text's size in points; 0 for sized to fit
+    /// Font size in PDF points, or 0 for auto-sized.
     font_pt: f32 = 0,
 };
 
-/// Key actions reported to the owner
-pub const Action = enum {
-    /// Tab: keep the text, go to the next field
-    next,
-    /// Shift+Tab: keep the text, go to the previous field
-    previous,
-    /// Enter, or an entry chosen: keep the text
-    done,
-    /// Esc: drop the text
-    cancel,
-    /// Space on a checkbox or radio button
-    toggle,
-};
+pub const Action = enum { next, previous, done, cancel, toggle };
 
 pub const OnAction = *const fn (?*anyopaque, Action) void;
 
 pub const Committed = struct {
     field: Field,
-    /// Allocated with the allocator given to `finish`
+    /// Caller owns with the allocator passed to `finish`.
     text: [:0]u8,
-    /// Text differs from the field's
     modified: bool,
 };
 
 canvas: ?*c.GtkWidget = null,
-/// Overlay box while editing; owned reference
+/// Owned overlay widget reference while active.
 box: ?*c.GtkWidget = null,
-/// Text fields only
 entry: ?*c.GtkWidget = null,
-/// Choice fields only: the button opening the entries
 choice_btn: ?*c.GtkWidget = null,
-/// Choice fields only: its state is the chosen value, "" for none; owned
+/// Owned stateful action storing the selected choice value.
 choose: ?*c.GSimpleAction = null,
-/// Choice fields only: what is chosen
 label: ?*c.GtkWidget = null,
 field: Field = undefined,
-/// Text when the editor opened; owned
+/// Owned initial value when opened.
 initial: ?[:0]u8 = null,
-/// Text size, CSS px
 font_px: f64 = 0.0,
 on_action: ?OnAction = null,
 owner: ?*anyopaque = null,
@@ -69,9 +50,7 @@ pub fn isActive(self: *const FieldEditor) bool {
     return self.box != null;
 }
 
-/// Show an editor for `field`. The canvas calls `place` on every allocation, scroll and
-/// redraw, which must answer with `allocate` or `hide`. Takes `options`, a choice
-/// field's entries.
+/// Show an overlay editor for `field` on `canvas`. Takes ownership of `options` (freed internally).
 pub fn begin(
     self: *FieldEditor,
     allocator: Allocator,
@@ -105,7 +84,6 @@ pub fn begin(
             c.gtk_box_append(ui.cast(*c.GtkBox, box), e);
             entry = e;
 
-            // Other ways to fill the field besides typing
             const menu = c.g_menu_new().?;
             defer c.g_object_unref(menu);
             c.g_menu_append(menu, tr("_Clear"), "field.clear");
@@ -127,17 +105,14 @@ pub fn begin(
             c.gtk_widget_insert_action_group(box, "field", ui.cast(*c.GActionGroup, group));
         },
         .choice => {
-            // A menu rather than a GtkDropDown, which always shows an entry: so no
-            // entry is checked until one is chosen, and Clear empties the field
+            // Menu button instead of GtkDropDown so an unset field has no checked item and supports Clear.
             const menu = c.g_menu_new().?;
             defer c.g_object_unref(menu);
             const entries = c.g_menu_new().?;
             defer c.g_object_unref(entries);
             var label_text: [*:0]const u8 = "";
             for (options) |o| {
-                // An empty value would look chosen while none is
                 if (o.value.len == 0) continue;
-                // An underscore in a menu label marks a mnemonic; doubled it shows
                 const parts = c.g_strsplit(o.label.ptr, "_", -1);
                 defer c.g_strfreev(parts);
                 const escaped = c.g_strjoinv("__", parts);
@@ -185,7 +160,6 @@ pub fn begin(
             c.gtk_widget_insert_action_group(box, "field", ui.cast(*c.GActionGroup, group));
         },
         .toggle => {
-            // A focus ring; the box is transparent
             c.gtk_widget_set_focusable(box, 1);
             c.gtk_widget_add_css_class(box, "tpz-field-toggle");
         },
@@ -214,7 +188,7 @@ pub fn grabFocus(self: *FieldEditor) void {
     _ = c.gtk_widget_grab_focus(target);
 }
 
-/// Show a choice field's entries, once the editor is laid out
+/// Schedule opening the choice popover once the overlay widget is mapped.
 pub fn popup(self: *FieldEditor) void {
     const btn = self.choice_btn orelse return;
     _ = c.g_idle_add(&onPopupIdle, c.g_object_ref(btn));
@@ -227,12 +201,11 @@ fn onPopupIdle(data: ?*anyopaque) callconv(.c) c.gboolean {
     return 0;
 }
 
-/// Lay the editor over widget rectangle `r`, on a page shown at `px_per_pt`
+/// Position the overlay over widget rect `r` at page scale `px_per_pt`.
 pub fn allocate(self: *FieldEditor, r: geometry.ViewRect, px_per_pt: f32) void {
     const box = self.box orelse return;
     if (r.w <= 0 or r.h <= 0) return self.hide();
     c.gtk_widget_set_child_visible(box, 1);
-    // The field's own size, or near MuPDF's for text sized to fit
     const font_px: f64 = if (self.field.font_pt > 0)
         @max(6.0, self.field.font_pt * px_per_pt)
     else
@@ -245,7 +218,6 @@ pub fn allocate(self: *FieldEditor, r: geometry.ViewRect, px_per_pt: f32) void {
         if (self.entry) |e| c.gtk_text_set_attributes(ui.cast(*c.GtkText, e), attrs);
         if (self.label) |l| c.gtk_label_set_attributes(ui.cast(*c.GtkLabel, l), attrs);
     }
-    // Never below the box's minimum size, or GTK warns; it may spill past a small field
     var min_w: c_int = 0;
     var min_h: c_int = 0;
     c.gtk_widget_measure(box, c.GTK_ORIENTATION_HORIZONTAL, -1, &min_w, null, null, null);
@@ -271,7 +243,7 @@ pub fn contains(self: *const FieldEditor, x: f64, y: f64) bool {
         y >= b.origin.y and y <= b.origin.y + b.size.height;
 }
 
-/// Close the editor and return its text; null if not open or out of memory
+/// Close the editor and return the committed text, or null if inactive or OOM.
 pub fn finish(self: *FieldEditor, allocator: Allocator) ?Committed {
     if (!self.isActive()) return null;
     const field = self.field;
@@ -279,7 +251,7 @@ pub fn finish(self: *FieldEditor, allocator: Allocator) ?Committed {
     var state: ?*c.GVariant = null;
     defer if (state) |v| c.g_variant_unref(v);
     const now: [:0]const u8 = if (self.entry) |e|
-        std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, e)))
+        ui.textOf(e)
     else if (self.choose) |a| blk: {
         state = c.g_action_get_state(ui.cast(*c.GAction, a));
         break :blk std.mem.span(@as([*:0]const u8, c.g_variant_get_string(state, null)));
@@ -293,7 +265,7 @@ pub fn finish(self: *FieldEditor, allocator: Allocator) ?Committed {
     return result;
 }
 
-/// Pass `detach` false when the canvas is being destroyed
+/// Dismiss the editor without committing; pass `detach == false` during canvas teardown.
 pub fn cancel(self: *FieldEditor, allocator: Allocator, detach: bool) void {
     const box = self.box orelse return;
     if (self.initial) |s| allocator.free(s);
@@ -306,7 +278,7 @@ pub fn cancel(self: *FieldEditor, allocator: Allocator, detach: bool) void {
         };
         Canvas.setOverlay(canvas, null, null, null);
     };
-    // May run inside the box's own key handler, so release it later
+    // May run from the overlay's own key handler, so defer unref.
     ui.unrefLater(box);
     self.* = .{ .canvas = self.canvas };
 }
@@ -324,7 +296,6 @@ fn onChoose(action: *c.GSimpleAction, value: ?*c.GVariant, data: ?*anyopaque) ca
     self.chooseValue(action, value orelse return);
 }
 
-/// Keep `value` as the choice field's, and close
 fn chooseValue(self: *FieldEditor, action: *c.GSimpleAction, value: *c.GVariant) void {
     c.g_simple_action_set_state(action, value);
     if (self.on_action) |f| f(self.owner, .done);
@@ -342,7 +313,6 @@ fn onKeyPressed(
     const action: Action = switch (keyval) {
         c.GDK_KEY_Tab => if (shift) .previous else .next,
         c.GDK_KEY_ISO_Left_Tab => .previous,
-        // Enter opens a drop-down
         c.GDK_KEY_Return, c.GDK_KEY_KP_Enter => if (self.field.kind == .choice) return 0 else .done,
         c.GDK_KEY_Escape => .cancel,
         c.GDK_KEY_space => if (self.field.kind == .toggle) .toggle else return 0,

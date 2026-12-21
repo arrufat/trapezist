@@ -1,8 +1,4 @@
-//! Annotation toolbar: tools, the current tool's options, undo, redo and save. In a wide
-//! window the tools, undo, redo and save make a column right of the pages, and the options
-//! float over the pages' top when the tool has any, so the pages keep their height. In a
-//! narrow one all sit at the bottom, options above the tools, in as many rows as they
-//! take, without Save.
+//! Annotation toolbar: tool selector, per-tool options pill/row, undo/redo, and save.
 
 const std = @import("std");
 const c = @import("c");
@@ -17,10 +13,8 @@ const Document = @import("core").Document;
 const FreeTextFont = Document.FreeTextFont;
 const Bar = @This();
 
-/// In the bar's order, in groups `tool_groups` long
 pub const Tool = enum(u8) { select, select_area, highlight, note, caret, freetext, ink, shape, image, form_field, edit_text, redact };
 
-/// Selecting; commenting on the text; adding to the page; changing the page itself
 const tool_groups = [_]usize{ 2, 3, 5, 2 };
 
 comptime {
@@ -29,7 +23,6 @@ comptime {
     std.debug.assert(n == std.enums.values(Tool).len);
 }
 
-/// In FreeTextFont's order
 const font_families = [_][*:0]const u8{ i18n.mark("Sans"), i18n.mark("Serif"), i18n.mark("Mono") };
 
 comptime {
@@ -43,17 +36,15 @@ pub const Event = union(enum) {
     shape: Document.Shape,
     field: Document.FieldKind,
     font: struct { family: FreeTextFont, size: f32 },
-    /// Page text being retyped: its selected words, or all; names valid during the call only
+    /// Borrowed family name valid only during callback invocation.
     text_family: Document.FontFamily,
-    /// Its selected words, or the words typed next
     decoration: struct { d: InlineText.Decoration, on: bool },
-    /// Null for none
     highlight: ?[3]f32,
     alignment: Document.Wrap.Alignment,
     spacing: f32,
     list: Document.lists.Kind,
     stroke_width: f32,
-    /// Valid during the call only
+    /// Borrowed overlay text valid only during callback invocation.
     overlay_text: [:0]const u8,
     overlay_repeat: bool,
     change_image,
@@ -63,38 +54,23 @@ pub const Event = union(enum) {
     save,
 };
 
-/// The bottom bar when narrow
 revealer: *c.GtkWidget,
-/// Right of the pages when wide
 strip: *c.GtkWidget,
-/// Holds the tools, undo, redo and save when wide
 strip_box: *c.GtkBox,
-/// Over the pages' top when wide, holding the options
 pill: *c.GtkWidget,
 undo_box: *c.GtkWidget,
-/// Annotating: the bar shows
 revealed: bool = false,
-/// Off in full screen, as the window's other controls
 chrome: bool = true,
-/// Annotate toggle for the header bar; the window listens to it
 toggle: *c.GtkToggleButton,
-/// One linked box per `tool_groups`
 tools: [tool_groups.len]*c.GtkWidget,
-/// In `Tool`'s order, one active among all
 tool_btns: [tool_specs.len]*c.GtkWidget,
-/// The tools, undo and redo when narrow
 main_row: *c.AdwWrapBox,
-/// In `options_row` when narrow, else in `pill`
 options: *c.GtkWidget,
-/// Holds the options above `main_row` when narrow
 options_row: *c.GtkBox,
-/// Until `create` lays the bar out wide, as windows start
 narrow: bool = true,
 has_options: bool = false,
 color_btn: *c.GtkWidget,
-/// The preset swatches and the colour button
 color_box: *c.GtkWidget,
-/// Drawing areas in their buttons, `swatch_colors` each
 swatches: [swatch_colors.len]*c.GtkWidget,
 markup_group: *c.AdwToggleGroup,
 shape_group: *c.AdwToggleGroup,
@@ -103,51 +79,35 @@ font_box: *c.GtkWidget,
 font_family: *c.GtkDropDown,
 font_size: *c.GtkSpinButton,
 width_spin: *c.GtkSpinButton,
-/// Page text's family: the standard ones, its own, then the installed ones, a list each
 text_family: *c.GtkDropDown,
 family_lists: [3]*c.GtkStringList,
-/// The document's families, which the second list names; the annotator's
 doc_families: []const fonts.DocFamily = &.{},
-/// Installed families listed, which the third list names, sorted by name
 installed: []const installed_fonts.Family = &.{},
-/// The options shown are page text's
 shows_text: bool = false,
-/// Bold, italic, underline and strikethrough, in `InlineText.Decoration` order
 decoration_btns: [decoration_specs.len]*c.GtkWidget,
 highlight_btn: *c.GtkWidget,
-/// In `MarkupPicker.colors` order
 highlight_swatches: [MarkupPicker.colors.len]*c.GtkWidget,
-/// The selected words' background, for the ring around its swatch
 highlight: ?[3]f32 = null,
 align_group: *c.AdwToggleGroup,
 spacing_drop: *c.GtkDropDown,
 spacing_list: *c.GtkStringList,
-/// The values `spacing_list` lists: the presets, and the text's own
 spacing_values: [spacing_presets.len + 1]f32 = undefined,
 spacing_count: usize = 0,
-/// Bulleted and numbered, in `Document.lists.Kind` order after none
 list_btns: [list_specs.len]*c.GtkWidget,
-/// Shown only for page text being retyped
 text_widgets: [5]*c.GtkWidget,
 apply_btn: *c.GtkWidget,
-/// Redact only: text drawn on the areas once applied
 overlay_entry: *c.GtkWidget,
-/// Redact only: the text repeated to fill the areas
 repeat_btn: *c.GtkWidget,
-/// For a selected picture
 change_image_btn: *c.GtkWidget,
 undo_btn: *c.GtkWidget,
 redo_btn: *c.GtkWidget,
 save_btn: *c.GtkWidget,
-/// Set while setters change widgets, so they don't emit events
 updating: bool = false,
 on_event: *const fn (?*anyopaque, Event) void,
 userdata: ?*anyopaque,
 
-/// Icon and tooltip, marked with `i18n.mark`
 const ToggleSpec = struct { [*:0]const u8, [*:0]const u8 };
 
-/// In `Tool` order
 const tool_specs = [_]ToggleSpec{
     .{ "pointer-symbolic", i18n.mark("Select") },
     .{ "select-area-symbolic", i18n.mark("Select Area") },
@@ -163,7 +123,6 @@ const tool_specs = [_]ToggleSpec{
     .{ "redact-symbolic", i18n.mark("Redact") },
 };
 
-/// In `Document.Shape` order
 const shape_specs = [_]ToggleSpec{
     .{ "shape-arrow-symbolic", i18n.mark("Arrow") },
     .{ "shape-rectangle-symbolic", i18n.mark("Rectangle") },
@@ -171,7 +130,6 @@ const shape_specs = [_]ToggleSpec{
     .{ "shape-polygon-symbolic", i18n.mark("Polygon") },
 };
 
-/// In `Document.FieldKind` order
 const field_specs = [_]ToggleSpec{
     .{ "field-text-symbolic", i18n.mark("Text Field") },
     .{ "checkbox-checked-symbolic", i18n.mark("Checkbox") },
@@ -180,7 +138,6 @@ const field_specs = [_]ToggleSpec{
     .{ "field-signature-symbolic", i18n.mark("Signature Field") },
 };
 
-/// In `InlineText.Decoration` order
 const decoration_specs = [_]ToggleSpec{
     .{ "format-text-bold-symbolic", i18n.mark("Bold") },
     .{ "format-text-italic-symbolic", i18n.mark("Italic") },
@@ -188,7 +145,6 @@ const decoration_specs = [_]ToggleSpec{
     .{ "format-text-strikethrough-symbolic", i18n.mark("Strikethrough") },
 };
 
-/// In `Document.Wrap.Alignment` order
 const align_specs = [_]ToggleSpec{
     .{ "format-justify-left-symbolic", i18n.mark("Align Left") },
     .{ "format-justify-center-symbolic", i18n.mark("Center") },
@@ -196,16 +152,13 @@ const align_specs = [_]ToggleSpec{
     .{ "format-justify-fill-symbolic", i18n.mark("Justify") },
 };
 
-/// Bulleted, then numbered, as in `Document.lists.Kind`
 const list_specs = [_]ToggleSpec{
     .{ "view-list-bullet-symbolic", i18n.mark("Bulleted List") },
     .{ "view-list-ordered-symbolic", i18n.mark("Numbered List") },
 };
 
-/// Line spacings offered, in ems
 const spacing_presets = [_]f32{ 1.0, 1.15, 1.5, 2.0 };
 
-/// In `Document.Markup` order
 const markup_specs = blk: {
     var specs: [MarkupPicker.kinds.values.len]ToggleSpec = undefined;
     for (&specs, MarkupPicker.kinds.values) |*s, k| s.* = .{ k.icon, k.name };
@@ -218,7 +171,6 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     const revealer = c.gtk_revealer_new();
     c.gtk_revealer_set_transition_type(ui.cast(*c.GtkRevealer, revealer), c.GTK_REVEALER_TRANSITION_TYPE_SLIDE_UP);
 
-    // Rows of the tools, as many as it takes
     const box_w = wrapBox();
     const box = ui.cast(*c.AdwWrapBox, box_w);
     c.gtk_widget_add_css_class(box_w, "toolbar");
@@ -229,7 +181,6 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
 
     const strip_box_w = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 12);
     c.gtk_widget_add_css_class(strip_box_w, "toolbar");
-    // Placed by `setNarrow`, as are undo, redo, save and the options
     var tools: [tool_groups.len]*c.GtkWidget = undefined;
     var tool_btns: [tool_specs.len]*c.GtkWidget = undefined;
     var next: usize = 0;
@@ -245,7 +196,6 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     }
     c.gtk_toggle_button_set_active(ui.cast(*c.GtkToggleButton, tool_btns[0]), 1);
 
-    // Only this part of the bar changes with the tool
     const options_w = wrapBox();
     const options = ui.cast(*c.AdwWrapBox, options_w);
     const pill = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
@@ -260,7 +210,6 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     c.gtk_widget_set_tooltip_text(color_btn, tr("Annotation Color"));
     const init_col: c.GdkRGBA = .{ .red = 1.0, .green = 0.92, .blue = 0.25, .alpha = 1.0 };
     c.gtk_color_dialog_button_set_rgba(ui.cast(*c.GtkColorDialogButton, color_btn), &init_col);
-    // Preset colours before it, when wide
     const swatch_box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
     var swatches: [swatch_colors.len]*c.GtkWidget = undefined;
     for (&swatches) |*slot| {
@@ -296,7 +245,6 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     c.gtk_box_append(ui.cast(*c.GtkBox, font_box), font_size);
     c.adw_wrap_box_append(options, font_box);
 
-    // For page text being retyped
     var decoration_btns: [decoration_specs.len]*c.GtkWidget = undefined;
     const decoration_box = linkedToggles(&decoration_specs, &decoration_btns);
     c.adw_wrap_box_append(options, decoration_box);
@@ -363,7 +311,6 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
 
     const strip = c.gtk_revealer_new();
     c.gtk_revealer_set_transition_type(ui.cast(*c.GtkRevealer, strip), c.GTK_REVEALER_TRANSITION_TYPE_SLIDE_LEFT);
-    // Coloured as the header bar, as the bottom bar it becomes when narrow is
     c.gtk_widget_add_css_class(strip_box_w, "tpz-tool-column");
     c.gtk_revealer_set_child(ui.cast(*c.GtkRevealer, strip), strip_box_w);
     for ([_]*c.GtkWidget{ undo_btn, redo_btn, save_btn }) |b| c.gtk_widget_set_sensitive(b, 0);
@@ -453,7 +400,6 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     return self;
 }
 
-/// From the window's destroy, when its widgets and their handlers are already gone
 pub fn destroy(self: *Bar) void {
     std.heap.c_allocator.destroy(self);
 }
@@ -467,14 +413,12 @@ pub fn setRevealed(self: *Bar, revealed: bool) void {
     self.sync();
 }
 
-/// Full screen hides the column and the options with the window's other controls
 pub fn setChrome(self: *Bar, visible: bool) void {
     self.chrome = visible;
     self.sync();
 }
 
-/// Narrow: at the bottom, options above the tools, wrapping, no Save. Wide: a column right
-/// of the pages, the options over their top
+/// Switch between narrow bottom wrapping layout and wide vertical strip + top floating pill.
 pub fn setNarrow(self: *Bar, narrow: bool) void {
     if (narrow == self.narrow) return;
     self.narrow = narrow;
@@ -483,7 +427,6 @@ pub fn setNarrow(self: *Bar, narrow: bool) void {
     for (self.tools) |group| c.gtk_orientable_set_orientation(ui.cast(*c.GtkOrientable, group), orientation);
     self.placeTool(self.undo_box);
     c.gtk_orientable_set_orientation(ui.cast(*c.GtkOrientable, self.undo_box), orientation);
-    // At the foot of the column; in rows, after the tools
     c.gtk_widget_set_vexpand(self.undo_box, @intFromBool(!narrow));
     c.gtk_widget_set_valign(self.undo_box, if (narrow) c.GTK_ALIGN_FILL else c.GTK_ALIGN_END);
     self.placeTool(self.save_btn);
@@ -495,7 +438,6 @@ pub fn setNarrow(self: *Bar, narrow: bool) void {
     self.sync();
 }
 
-/// Move `w` to the end of the tools' rows when narrow, else of the column
 fn placeTool(self: *Bar, w: *c.GtkWidget) void {
     _ = c.g_object_ref(w);
     defer c.g_object_unref(w);
@@ -503,12 +445,10 @@ fn placeTool(self: *Bar, w: *c.GtkWidget) void {
     if (self.narrow) c.adw_wrap_box_append(self.main_row, w) else c.gtk_box_append(self.strip_box, w);
 }
 
-/// All a box's or a wrap box's remove does
 fn unparent(w: *c.GtkWidget) void {
     if (c.gtk_widget_get_parent(w) != null) c.gtk_widget_unparent(w);
 }
 
-/// Children in rows, centered, each as wide as they are, wrapping when they don't fit
 fn wrapBox() *c.GtkWidget {
     const w = c.adw_wrap_box_new();
     const box = ui.cast(*c.AdwWrapBox, w);
@@ -518,7 +458,6 @@ fn wrapBox() *c.GtkWidget {
     return w;
 }
 
-/// Show what the layout and the tool call for
 fn sync(self: *Bar) void {
     const shown = self.revealed and self.chrome;
     c.gtk_revealer_set_reveal_child(ui.cast(*c.GtkRevealer, self.revealer), @intFromBool(self.narrow and self.revealed));
@@ -534,25 +473,20 @@ pub fn setTool(self: *Bar, tool: Tool) void {
     self.showOptions(tool);
 }
 
-/// Show the options for `kind` without changing the tool, e.g. for a selected annotation
 pub fn showOptions(self: *Bar, kind: Tool) void {
     self.showOptionsFor(kind, false);
 }
 
-/// `text`: page text being retyped, with options of its own
 fn showOptionsFor(self: *Bar, kind: Tool, text: bool) void {
     self.shows_text = text;
     self.has_options = switch (kind) {
         .select, .select_area, .edit_text, .image => false,
-        // Only the kind of field to add; a selected field has no options here
         .form_field => self.activeTool() == .form_field,
         else => true,
     };
-    // Every tool with options takes a colour, but fields, drawn as readers draw them
     c.gtk_widget_set_visible(self.color_box, @intFromBool(self.has_options and kind != .form_field));
     c.gtk_widget_set_tooltip_text(self.color_btn, if (kind == .redact) tr("Redaction Color") else tr("Annotation Color"));
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.markup_group), @intFromBool(kind == .highlight));
-    // Shape choice is only for the Shapes tool, not a selected shape
     const shapes_tool = self.activeTool() == .shape;
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.shape_group), @intFromBool(kind == .shape and shapes_tool));
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.field_group), @intFromBool(kind == .form_field and self.activeTool() == .form_field));
@@ -568,7 +502,6 @@ fn showOptionsFor(self: *Bar, kind: Tool, text: bool) void {
     self.sync();
 }
 
-/// Show the options of page text being retyped, as `look`
 pub fn showTextLook(self: *Bar, look: InlineText.Look) void {
     if (!self.shows_text) self.showOptionsFor(.freetext, true);
     self.updating = true;
@@ -586,8 +519,7 @@ pub fn showTextLook(self: *Bar, look: InlineText.Look) void {
     }
 }
 
-/// List the document's families, the caller's while the text is retyped, then the
-/// installed ones
+/// Populate the rich-text font dropdown with `document` and `installed` families (slices borrowed).
 pub fn setFamilies(self: *Bar, document: []const fonts.DocFamily, installed: []const installed_fonts.Family) void {
     self.updating = true;
     defer self.updating = false;
@@ -616,7 +548,6 @@ fn setStrings(list: *c.GtkStringList, strings: []const [:0]const u8) !void {
     c.gtk_string_list_splice(list, 0, c.g_list_model_get_n_items(model), @ptrCast(strv.ptr));
 }
 
-/// Where `family` is in the font choice; the standard ones first, then the document's
 fn familyPosition(self: *const Bar, family: Document.FontFamily) c.guint {
     const n_standard = c.g_list_model_get_n_items(ui.cast(*c.GListModel, self.family_lists[0]));
     switch (family) {
@@ -636,7 +567,6 @@ fn familyPosition(self: *const Bar, family: Document.FontFamily) c.guint {
     }
 }
 
-/// Select `spacing`, listing it if no preset is it
 fn showSpacing(self: *Bar, spacing: f32) void {
     var values: [spacing_presets.len + 1]f32 = undefined;
     @memcpy(values[0..spacing_presets.len], &spacing_presets);
@@ -645,7 +575,6 @@ fn showSpacing(self: *Bar, spacing: f32) void {
         if (@abs(p - spacing) < 0.005) break true;
     } else false;
     if (!preset) {
-        // In order
         var i: usize = count;
         while (i > 0 and values[i - 1] > spacing) : (i -= 1) values[i] = values[i - 1];
         values[i] = spacing;
@@ -655,7 +584,6 @@ fn showSpacing(self: *Bar, spacing: f32) void {
         var labels: [spacing_presets.len + 1][16]u8 = undefined;
         var strings: [spacing_presets.len + 1][:0]const u8 = undefined;
         for (values[0..count], 0..) |v, i| {
-            // One decimal at least, as "1.0"
             const digits: usize = if (@abs(v * 10.0 - @round(v * 10.0)) < 0.001) 1 else 2;
             strings[i] = (if (digits == 1)
                 std.fmt.bufPrintSentinel(&labels[i], "{d:.1}", .{v}, 0)
@@ -671,20 +599,17 @@ fn showSpacing(self: *Bar, spacing: f32) void {
     }
 }
 
-/// Call after `showOptions`
 pub fn showChangeImage(self: *Bar) void {
     c.gtk_widget_set_visible(self.change_image_btn, 1);
     self.has_options = true;
     self.sync();
 }
 
-/// Longest overlay text the entry takes
 pub const OVERLAY_MAX_CHARS = 120;
 
-/// Leaves the entry, and where its cursor is, alone when it already shows `text`
 pub fn setOverlayText(self: *Bar, text: [:0]const u8) void {
     const editable = ui.cast(*c.GtkEditable, self.overlay_entry);
-    if (std.mem.eql(u8, std.mem.span(c.gtk_editable_get_text(editable)), text)) return;
+    if (std.mem.eql(u8, ui.textOf(editable), text)) return;
     self.updating = true;
     defer self.updating = false;
     c.gtk_editable_set_text(editable, text.ptr);
@@ -761,7 +686,6 @@ fn emitFont(self: *Bar) void {
     } });
 }
 
-/// Bigger steps at bigger sizes
 fn updateFontSizeStep(spin: *c.GtkSpinButton) void {
     const v = c.gtk_spin_button_get_value(spin);
     const step: f64 = if (v < 24.0) 1.0 else if (v < 48.0) 2.0 else if (v < 96.0) 4.0 else 12.0;
@@ -777,7 +701,6 @@ fn activeTool(self: *const Bar) Tool {
 
 fn onToolToggled(btn: *c.GtkToggleButton, data: ?*anyopaque) callconv(.c) void {
     const self = ui.cast(*Bar, data.?);
-    // The tool left also toggles
     if (self.updating or c.gtk_toggle_button_get_active(btn) == 0) return;
     const tool = self.activeTool();
     self.showOptions(tool);
@@ -786,20 +709,17 @@ fn onToolToggled(btn: *c.GtkToggleButton, data: ?*anyopaque) callconv(.c) void {
 
 fn onColorNotify(btn: *c.GtkColorDialogButton, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
     const self = ui.cast(*Bar, data.?);
-    // Ring the swatch of the colour, set here or picked
     for (self.swatches) |dot| c.gtk_widget_queue_draw(dot);
     const rgba = c.gtk_color_dialog_button_get_rgba(btn) orelse return;
     self.emit(.{ .color = .{ rgba.*.red, rgba.*.green, rgba.*.blue } });
 }
 
-/// Black, then the markup colours
 const swatch_colors = [_][3]f32{.{ 0, 0, 0 }} ++ MarkupPicker.colors;
 
 fn onSwatchClicked(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const self = ui.cast(*Bar, data.?);
     const dot = c.gtk_button_get_child(btn) orelse return;
     const i = std.mem.findScalar(*c.GtkWidget, &self.swatches, dot) orelse return;
-    // Its notify emits the colour
     c.gtk_color_dialog_button_set_rgba(ui.cast(*c.GtkColorDialogButton, self.color_btn), &ui.rgba(swatch_colors[i]));
 }
 
@@ -813,7 +733,7 @@ fn drawSwatch(area: ?*c.GtkDrawingArea, cr: ?*c.cairo_t, w: c_int, h: c_int, dat
 }
 
 fn onOverlayChanged(editable: *c.GtkEditable, data: ?*anyopaque) callconv(.c) void {
-    ui.cast(*Bar, data.?).emit(.{ .overlay_text = std.mem.span(c.gtk_editable_get_text(editable)) });
+    ui.cast(*Bar, data.?).emit(.{ .overlay_text = ui.textOf(editable) });
 }
 
 fn onRepeatToggled(btn: *c.GtkToggleButton, data: ?*anyopaque) callconv(.c) void {
@@ -852,10 +772,8 @@ fn onTextFamilyNotify(drop: *c.GtkDropDown, _: ?*c.GParamSpec, data: ?*anyopaque
     if (self.updating) return;
     const item = c.gtk_drop_down_get_selected_item(drop) orelse return;
     const string = c.gtk_string_object_get_string(ui.cast(*c.GtkStringObject, item)) orelse return;
-    // The standard families come first
     const position = c.gtk_drop_down_get_selected(drop);
     if (position < font_families.len) return self.emit(.{ .text_family = .{ .standard = @fromBackingInt(@intCast(position)) } });
-    // The document's, by one of its fonts
     if (position - font_families.len < self.doc_families.len) return self.emit(.{ .text_family = .{ .document = self.doc_families[position - font_families.len].ids[0] } });
     self.emit(.{ .text_family = .{ .named = std.mem.span(string) } });
 }
@@ -907,8 +825,6 @@ fn onListToggled(btn: *c.GtkToggleButton, data: ?*anyopaque) callconv(.c) void {
     self.emit(.{ .list = if (i == 0) .bullet else .numbered });
 }
 
-/// The page text's family choice: searchable, in three lists, the text's own and the
-/// installed ones headed
 fn familyDropDown() struct { widget: *c.GtkWidget, lists: [3]*c.GtkStringList } {
     var standard: [font_families.len + 1]?[*:0]const u8 = undefined;
     for (standard[0..font_families.len], font_families) |*n, f| n.* = tr(f);
@@ -927,7 +843,6 @@ fn familyDropDown() struct { widget: *c.GtkWidget, lists: [3]*c.GtkStringList } 
     return .{ .widget = drop, .lists = lists };
 }
 
-/// Head the text's own families and the installed ones
 fn setFamilyHeaders(self: *Bar) void {
     const headers = c.gtk_signal_list_item_factory_new();
     ui.connect(headers, "setup", &onHeaderSetup, null);
@@ -936,8 +851,7 @@ fn setFamilyHeaders(self: *Bar) void {
     c.g_object_unref(headers);
 }
 
-/// Which of `family_lists` `item` is in: the installed one unless one of the short ones
-/// before it. Not by its position, which counts only the families a search shows.
+/// Resolve which of `family_lists` owns `item` (index cannot be used because search filters positions).
 fn familyListOf(self: *const Bar, item: ?*anyopaque) usize {
     if (item == null) return 0;
     for (self.family_lists[0..2], 0..) |list, l| {
@@ -955,7 +869,6 @@ fn onHeaderSetup(_: *c.GtkSignalListItemFactory, object: *c.GObject, _: ?*anyopa
     const label = c.gtk_label_new(null);
     c.gtk_label_set_xalign(ui.cast(*c.GtkLabel, label), 0.0);
     c.gtk_widget_add_css_class(label, "heading");
-    // In line with the families
     c.gtk_widget_set_margin_start(label, 6);
     c.gtk_widget_set_margin_top(label, 6);
     c.gtk_list_header_set_child(ui.cast(*c.GtkListHeader, object), label);
@@ -965,7 +878,6 @@ fn onHeaderBind(_: *c.GtkSignalListItemFactory, object: *c.GObject, data: ?*anyo
     const self = ui.cast(*Bar, data.?);
     const header = ui.cast(*c.GtkListHeader, object);
     const label = c.gtk_list_header_get_child(header) orelse return;
-    // The standard families go unheaded
     const title: ?[*:0]const u8 = switch (self.familyListOf(c.gtk_list_header_get_item(header))) {
         1 => tr("In this document"),
         2 => tr("Installed"),
@@ -979,7 +891,6 @@ fn onStrokeWidthChanged(spin: *c.GtkSpinButton, data: ?*anyopaque) callconv(.c) 
     ui.cast(*Bar, data.?).emit(.{ .stroke_width = @floatCast(c.gtk_spin_button_get_value(spin)) });
 }
 
-/// A linked row of icon toggles, one for each of `specs`, each in `btns`
 fn linkedToggles(specs: []const ToggleSpec, btns: []*c.GtkWidget) *c.GtkWidget {
     const box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
     c.gtk_widget_add_css_class(box, "linked");
@@ -990,7 +901,6 @@ fn linkedToggles(specs: []const ToggleSpec, btns: []*c.GtkWidget) *c.GtkWidget {
     return box;
 }
 
-/// The first active
 fn toggleGroup(specs: []const ToggleSpec) *c.AdwToggleGroup {
     const group = ui.cast(*c.AdwToggleGroup, c.adw_toggle_group_new());
     for (specs) |spec| {

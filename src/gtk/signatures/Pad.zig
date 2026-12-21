@@ -1,4 +1,4 @@
-//! Pad to draw a new signature on, saved as a PNG of the ink at 3x for sharp printing
+//! Freehand signature pad exporting cropped 3x PNGs for print sharpness.
 const Pad = @This();
 
 const std = @import("std");
@@ -13,7 +13,6 @@ const Point = struct { x: f64, y: f64 };
 const WIDTH = 480;
 const HEIGHT = 200;
 const LINE_WIDTH = 2.5;
-/// Saved pixels per pad pixel
 const SCALE = 3.0;
 
 allocator: std.mem.Allocator,
@@ -22,14 +21,12 @@ dialog: *c.AdwDialog,
 area: *c.GtkWidget,
 save_btn: *c.GtkWidget,
 points: std.ArrayList(Point) = .empty,
-/// Where each stroke starts in `points`
 strokes: std.ArrayList(usize) = .empty,
-/// Drag start; updates are offsets from it
 origin: Point = .{ .x = 0, .y = 0 },
 target: *anyopaque,
 saved: *const fn (*anyopaque) void,
 
-/// Saving closes it and calls `onSaved`
+/// Present the drawing pad attached to `parent`; calls `onSaved` after saving and closing.
 pub fn show(
     allocator: std.mem.Allocator,
     io: std.Io,
@@ -67,9 +64,7 @@ pub fn show(
     c.gtk_widget_set_margin_bottom(box, 18);
 
     const h = ui.actionHeader(tr("_Save"));
-    const cancel = h.cancel;
-    const save = h.action;
-    c.gtk_widget_set_sensitive(save, 0);
+    c.gtk_widget_set_sensitive(h.action, 0);
 
     const toolbar = c.adw_toolbar_view_new();
     c.adw_toolbar_view_add_top_bar(ui.cast(*c.AdwToolbarView, toolbar), h.header);
@@ -83,13 +78,13 @@ pub fn show(
         .io = io,
         .dialog = dialog,
         .area = area,
-        .save_btn = save,
+        .save_btn = h.action,
         .target = target,
         .saved = &Saved.call,
     };
     ui.connect(clear, "clicked", &onClear, self);
-    ui.connect(cancel, "clicked", &onCancel, self);
-    ui.connect(save, "clicked", &onSave, self);
+    ui.connect(h.cancel, "clicked", &onCancel, self);
+    ui.connect(h.action, "clicked", &onSave, self);
     ui.connect(dialog, "closed", &onClosed, self);
     c.adw_dialog_present(dialog, parent);
 }
@@ -126,7 +121,7 @@ fn onSave(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     if (!self.write()) return;
     const target = self.target;
     const saved = self.saved;
-    // Closing frees the pad
+    // Closing destroys `self` via `onClosed`.
     _ = c.adw_dialog_close(self.dialog);
     saved(target);
 }
@@ -144,7 +139,6 @@ fn onDraw(_: ?*c.GtkDrawingArea, cr: ?*c.cairo_t, _: c_int, _: c_int, data: ?*an
     self.stroke(cr.?);
 }
 
-/// Curves through the midpoints of each stroke's points, smoothing pointer event corners
 fn stroke(self: *const Pad, cr: *c.cairo_t) void {
     c.cairo_set_line_width(cr, LINE_WIDTH);
     c.cairo_set_line_cap(cr, c.CAIRO_LINE_CAP_ROUND);
@@ -153,12 +147,11 @@ fn stroke(self: *const Pad, cr: *c.cairo_t) void {
         const end = if (i + 1 < self.strokes.items.len) self.strokes.items[i + 1] else self.points.items.len;
         const pts = self.points.items[start..end];
         c.cairo_move_to(cr, pts[0].x, pts[0].y);
-        // A tap: a round cap on a zero-length line
         if (pts.len == 1) c.cairo_line_to(cr, pts[0].x, pts[0].y);
         var from = pts[0];
         if (pts.len > 2) for (pts[1 .. pts.len - 1], pts[2..]) |p, next| {
             const mid: Point = .{ .x = (p.x + next.x) / 2, .y = (p.y + next.y) / 2 };
-            // Quadratic from `from` to `mid` about `p`, as cubic
+            // Quadratic midpoint Bezier promoted to cubic.
             c.cairo_curve_to(
                 cr,
                 from.x + 2.0 / 3.0 * (p.x - from.x),
@@ -175,7 +168,6 @@ fn stroke(self: *const Pad, cr: *c.cairo_t) void {
     }
 }
 
-/// Cropped to the ink
 fn write(self: *const Pad) bool {
     if (self.points.items.len == 0) return false;
     var x0: f64 = std.math.inf(f64);

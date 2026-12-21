@@ -1,4 +1,4 @@
-//! Uncommitted freehand drawing; nearby strokes on one page become a single Ink annotation
+//! Uncommitted freehand ink buffer grouping nearby strokes on a single page.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -7,17 +7,15 @@ const PointPt = geometry.PointPt;
 const RectPt = geometry.RectPt;
 const Ink = @This();
 
-/// Minimum distance (pt) between consecutive recorded points of a stroke
 const MIN_POINT_DIST_PT: f32 = 1.2;
 
 page: ?usize = null,
-/// Point count of each finished stroke; their points are laid out in order in `points`
+/// Point count per completed stroke, laid out sequentially in `points`.
 strokes: std.ArrayList(c_int) = .empty,
 points: std.ArrayList(PointPt) = .empty,
-/// Index in `points` where the stroke being drawn starts
 active_start: usize = 0,
 dragging: bool = false,
-/// Bounds of all points, in unrotated page points
+/// Bounds of all points in unrotated PDF points.
 bbox: RectPt = .{ .x0 = 0, .y0 = 0, .x1 = 0, .y1 = 0 },
 
 pub fn deinit(self: *Ink, allocator: Allocator) void {
@@ -41,13 +39,12 @@ pub fn hasStrokes(self: *const Ink) bool {
     return self.strokes.items.len > 0;
 }
 
-/// Whether a stroke at `pt` joins this drawing: same page, within `proximity` pt of it
+/// True if `pt` on `page` lies within `proximity` PDF points of this drawing's bounds.
 pub fn isNear(self: *const Ink, page: usize, pt: PointPt, proximity: f32) bool {
     const p = self.page orelse return false;
     return p == page and self.bbox.contains(pt.x, pt.y, proximity);
 }
 
-/// Start a stroke, opening the session on `page` if empty
 pub fn beginStroke(self: *Ink, allocator: Allocator, page: usize, pt: PointPt) !void {
     if (self.page == null) {
         self.page = page;
@@ -58,7 +55,7 @@ pub fn beginStroke(self: *Ink, allocator: Allocator, page: usize, pt: PointPt) !
     self.dragging = true;
 }
 
-/// Returns whether the point was added; points within MIN_POINT_DIST_PT of the last are skipped
+/// Append `pt` if at least `MIN_POINT_DIST_PT` away from the previous point; returns true if added.
 pub fn addPoint(self: *Ink, allocator: Allocator, pt: PointPt) !bool {
     if (!self.dragging) return false;
     if (self.points.items.len > self.active_start) {
@@ -78,7 +75,7 @@ pub fn endStroke(self: *Ink, allocator: Allocator) void {
     if (len > 0) self.strokes.append(allocator, @intCast(len)) catch {};
 }
 
-/// Remove the last finished stroke; clears the session once none remain
+/// Remove the last completed stroke; clears the buffer when empty.
 pub fn popStroke(self: *Ink) void {
     const count: usize = @intCast(self.strokes.pop() orelse return);
     self.points.shrinkRetainingCapacity(self.points.items.len -| count);
@@ -87,7 +84,7 @@ pub fn popStroke(self: *Ink) void {
     self.bbox = boundsOf(self.points.items);
 }
 
-/// Finished strokes, then the one being drawn
+/// Iterate completed strokes followed by the in-progress stroke.
 pub fn strokeIterator(self: *const Ink) StrokeIterator {
     return .{ .session = self };
 }
@@ -135,7 +132,7 @@ test "Ink groups strokes, iterates them, and pops back to empty" {
 
     try ink.beginStroke(alloc, 2, .{ .x = 10, .y = 10 });
     try std.testing.expect(try ink.addPoint(alloc, .{ .x = 20, .y = 10 }));
-    try std.testing.expect(!try ink.addPoint(alloc, .{ .x = 20.5, .y = 10 })); // too close
+    try std.testing.expect(!try ink.addPoint(alloc, .{ .x = 20.5, .y = 10 }));
     ink.endStroke(alloc);
 
     try std.testing.expect(ink.isNear(2, .{ .x = 90, .y = 10 }, 80));
@@ -145,7 +142,6 @@ test "Ink groups strokes, iterates them, and pops back to empty" {
     try ink.beginStroke(alloc, 2, .{ .x = 100, .y = 50 });
     _ = try ink.addPoint(alloc, .{ .x = 110, .y = 60 });
 
-    // One finished stroke, then the active one
     var it = ink.strokeIterator();
     try std.testing.expectEqual(@as(usize, 2), it.next().?.len);
     try std.testing.expectEqual(@as(usize, 2), it.next().?.len);
@@ -154,7 +150,6 @@ test "Ink groups strokes, iterates them, and pops back to empty" {
     ink.endStroke(alloc);
     try std.testing.expectEqual(@as(f32, 110), ink.bbox.x1);
 
-    // Undoing the second stroke shrinks the bounds back to the first
     ink.popStroke();
     try std.testing.expectEqual(@as(usize, 2), ink.points.items.len);
     try std.testing.expectEqual(@as(f32, 20), ink.bbox.x1);
