@@ -6,25 +6,22 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.window.core.layout.WindowSizeClass
 
-/**
- * How the window is shaped, as the app tells layouts apart. A phone is a compact width, or a
- * compact height, so a phone turned to landscape is still one; a tablet is everything bigger,
- * desktop browsers included.
- */
+/** Window size classification driving phone vs. tablet and side-pane vs. sheet layouts. */
 @Immutable
 class WindowLayout(
     val isTablet: Boolean,
-    /** Wide enough for a pane beside the pages: Material's expanded width */
+    /** Material expanded width breakpoint; wide enough for a side pane beside pages. */
     val isExpanded: Boolean,
-    /** At least Material's medium width, where two pages side by side are still legible */
+    /** Material medium width breakpoint; wide enough for two-page spreads. */
     val isMediumWidth: Boolean,
     val isLandscape: Boolean,
-    /** Under Material's medium height, as a phone on its side */
+    /** Below Material medium height breakpoint (e.g. phone in landscape). */
     val isCompactHeight: Boolean = false,
 ) {
     val isPhone: Boolean get() = !isTablet
 }
 
+/** Computes the current [WindowLayout] from adaptive window size classes and container bounds. */
 @Composable
 fun rememberWindowLayout(): WindowLayout {
     val size = currentWindowAdaptiveInfoV2().windowSizeClass

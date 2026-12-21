@@ -1,7 +1,7 @@
 package io.arrufat.trapezist
 
-import androidx.compose.material3.ColorScheme
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -10,6 +10,7 @@ import androidx.compose.ui.window.DialogProperties
 import io.arrufat.trapezist.core.Comparison
 import io.arrufat.trapezist.core.Copy
 import io.arrufat.trapezist.core.Document
+import io.arrufat.trapezist.core.Picture
 import io.arrufat.trapezist.core.Signature
 import io.arrufat.trapezist.core.SplitMode
 import io.arrufat.trapezist.data.JsonStore
@@ -19,119 +20,115 @@ import io.arrufat.trapezist.data.Settings
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.io.IOException
 
-/**
- * Where a document lives, as the platform names it: a content URI on Android, a file the page
- * was given on the web. Opening it again, and saving to it, go through [Documents].
- */
+/** Platform-specific document locator (content URI on Android, path on Desktop, synthetic key on Web). */
 data class Place(val key: String)
 
-/** A file's name and raw bytes returned by [rememberPickFile] or [rememberPickFiles] */
+/** File name and raw contents returned by [rememberPickFile]. */
 class PickedFile(val name: String, val bytes: ByteArray)
 
-/** Size and last change as the source tells them, to see whether it changed meanwhile */
+/** Source file size and modification timestamp used to detect external changes before saving. */
 data class Stamp(val size: Long?, val modified: Long?)
 
-/** The source can't be read any more, as when the right to it is gone with an old process */
+/** Thrown when a document source can no longer be read (e.g. revoked URI grant or missing file). */
 class NoAccessException(message: String? = null) : IOException(message)
 
-/** Documents where they live, and the copies the core opens */
+/** Platform storage and document-level core operations. */
 interface Documents {
-    /** A copy of [place] for the core to open; the caller closes it */
+    /** Fetches [place] into a caller-owned working [Copy]. */
     @Throws(IOException::class)
     suspend fun fetch(place: Place): Copy
 
+    /** Reads current size and modification timestamp of [place]. */
     suspend fun stamp(place: Place): Stamp
 
-    /** Whether [place] may be written: some are only lent to read, as a mail attachment */
+    /** Returns `true` if [place] can be overwritten in place. */
     suspend fun canWrite(place: Place): Boolean
 
-    /** Writes [copy], as saved, over [place] */
+    /** Writes [copy] to [place]. */
     @Throws(IOException::class)
     suspend fun write(copy: Copy, place: Place)
 
-    /**
-     * Writes [copy], new, over [place], then gives it back as [place]'s own copy, named as [place]
-     * is, to open without fetching it again; [copy] goes with it
-     */
+    /** Writes [copy] to [place] and returns it re-wrapped as [place]'s working copy. */
     @Throws(IOException::class)
     suspend fun writeAsCopy(copy: Copy, place: Place): Copy
 
-    /** Removes [place], made for a copy that then failed; quietly, if it can't */
+    /** Best-effort removal of a newly created [place] after a failed write. */
     suspend fun discard(place: Place)
 
     /**
-     * Opens [copy], which the document then owns; on failure it stays the caller's.
-     * @throws io.arrufat.trapezist.core.PasswordException if [password] is needed, or wrong
+     * Opens [copy] (taking ownership on success; caller retains ownership on failure).
+     * @throws io.arrufat.trapezist.core.PasswordException if a password is required or incorrect
      */
     @Throws(IOException::class)
     suspend fun open(copy: Copy, password: String?, options: Document.Options): Document
 
-    /** The copy a checkpoint kept under [key], named [name]; null if it's gone */
+    /** Reattaches a checkpointed working copy identified by [key], or `null` if missing. */
     suspend fun copyOf(key: String, name: String): Copy?
 
-    /** Drops copies a process that died left behind, all but [keep] */
+    /** Removes stale working copies left by previous processes, preserving [keep]. */
     suspend fun sweepCopies(keep: String?)
 
-    /** The bytes MuPDF may cache */
+    /** Maximum MuPDF cache budget in bytes. */
     val maxStore: Long
 
-    /** The author new annotations get, as other readers show them; null for none */
+    /** Sets the default author stored on new annotations (`null` clears). */
     suspend fun setAnnotAuthor(name: String?)
 
-    /** Trapezist native core version string */
+    /** Native core version string. */
     val appVersion: String
 
-    /** Whether OCR text recognition (Tesseract + tessdata) is available in this build */
+    /** Whether Tesseract OCR is enabled in this build. */
     val ocrAvailable: Boolean
 
-    /** Installed Tesseract language codes; empty when OCR is unavailable */
+    /** Installed Tesseract language codes; empty when [ocrAvailable] is `false`. */
     suspend fun ocrLanguages(): List<String>
 
-    /** Whether certificate signing (OpenSSL libcrypto) is available in this build */
+    /** Whether OpenSSL certificate signing is enabled in this build. */
     val signingAvailable: Boolean
 
-    /** Whether MuPDF grayscale recoloring is available in this build */
+    /** Whether MuPDF grayscale recoloring is enabled in this build. */
     val recolorAvailable: Boolean
 
-    /** Merges all pages of [copies] in order into a new PDF copy */
+    /** Merges [copies] in order (with parallel optional [passwords]) into a new caller-owned PDF [Copy]. */
     @Throws(IOException::class)
     suspend fun mergePdfs(copies: List<Copy>, passwords: List<String?>): Copy
 
-    /** Splits [copy] according to [mode] into `(fileName, Copy)` outputs */
+    /** Splits [copy] according to [mode] into `(fileName, Copy)` outputs. */
     @Throws(IOException::class)
     suspend fun splitPdf(copy: Copy, password: String?, mode: SplitMode): List<Pair<String, Copy>>
 
     /**
-     * Compares the text of [oldCopy] with [newCopy]. The comparison takes [owned], copies made
-     * for it, and closes them once closed itself; if comparing fails, they stay the caller's.
+     * Compares [oldCopy] and [newCopy]. On success the returned [Comparison] owns and closes [owned];
+     * on failure the caller retains ownership.
      */
     @Throws(IOException::class)
     suspend fun compare(oldCopy: Copy, oldPassword: String?, newCopy: Copy, newPassword: String?, owned: List<Copy>): Comparison
 
-    /** Signs [copy] with a PKCS#12 certificate into a new signed PDF copy */
+    /** Signs [copy] with a PKCS#12 certificate into a new caller-owned PDF [Copy]. */
     @Throws(IOException::class)
     suspend fun signPdf(copy: Copy, password: String?, certBytes: ByteArray, certPassword: String, reason: String?, location: String?): Copy
 
-    /** Removes the latest removable certificate signature from [copy] into a new PDF copy */
+    /** Strips the latest removable digital signature from [copy] into a new caller-owned PDF [Copy]. */
     @Throws(IOException::class)
     suspend fun removeLatestSignature(copy: Copy, password: String?): Copy
 }
 
-/** Pictures of signatures, kept to sign with again */
+/** Persistent store of handwritten signature images. */
 interface Signatures {
-    /** Newest first */
+    /** Saved signatures ordered newest first. */
     suspend fun list(): List<Signature>
 
-    /** Null if it can't be kept */
+    /** Saves [picture] and returns its handle, or `null` on failure. */
     suspend fun save(picture: ImageBitmap): Signature?
 
+    /** Deletes [signature]. */
     suspend fun delete(signature: Signature)
 
-    /** Null if it can't be read */
+    /** Loads the image for [signature], or `null` if unavailable. */
     suspend fun picture(signature: Signature): ImageBitmap?
 }
 
-/** What the reader needs from the system it runs on */
+/** Platform services required by the shared UI and [ViewerModel]. */
 interface Platform {
     val documents: Documents
 
@@ -139,10 +136,13 @@ interface Platform {
     val recentList: JsonStore<RecentList>
     val recovery: JsonStore<Recovery?>
 
-    /** Keeps the right to read [place], and to write it where allowed, so it opens after a restart */
+    /** Returns a human-readable file name for [place]. */
+    fun displayName(place: Place): String
+
+    /** Persists read/write URI grants for [place] where applicable. */
     fun keepGrant(place: Place)
 
-    /** Lets go of what [keepGrant] kept */
+    /** Releases persisted grants or ephemeral handles for [place]. */
     fun releaseGrant(place: Place)
 
     suspend fun hasCover(place: Place): Boolean
@@ -153,132 +153,112 @@ interface Platform {
 
     suspend fun deleteCover(place: Place)
 
-    /** Null where signatures can't be put on pages yet */
+    /** Saved signature store, or `null` where unsupported. */
     val signatures: Signatures?
 
-    /** Says [message] briefly, out of the way */
+    /** Shows a transient status message. */
     fun notify(message: String)
 
     fun copyText(label: String, text: String)
 
-    /** Whether [copyImageToClipboard] is supported on this platform */
+    /** Whether [copyImageToClipboard] is supported on this platform. */
     val copiesImages: Boolean get() = false
 
-    /** Copies PNG image bytes to the system clipboard; false where unsupported */
+    /** Copies PNG image bytes to the system clipboard; returns `false` if unsupported. */
     fun copyImageToClipboard(pngBytes: ByteArray): Boolean = false
 
     fun shareText(text: String)
 
-    /** Whether [shareDocument] can */
+    /** Whether [shareDocument] is supported on this platform. */
     val sharesDocuments: Boolean
 
-    /** Offers [copy], under the document's name, to other apps to send it on */
+    /** Shares [copy] with external apps. */
     @Throws(IOException::class)
     suspend fun shareDocument(copy: Copy)
 
-    /** False if nothing can open it */
+    /** Opens [uri] in an external handler; returns `false` if no handler is available. */
     fun openUri(uri: String): Boolean
 
-    /** A date and time, short, in the reader's language */
+    /** Formats Unix [epochSeconds] as a localized short date and time. */
     fun formatDateTime(epochSeconds: Long): String
 
-    /** Where files are read and written */
+    /** Dispatcher for file and storage I/O. */
     val io: CoroutineDispatcher
 
-    /**
-     * Whether back leaves the document. On the web only Escape goes back, and it shouldn't
-     * close what was being read.
-     */
+    /** Whether the system back gesture/key closes the open document. */
     val backLeavesDocument: Boolean
 
-    /** Whether a file that can't be written in place is saved as a downloaded copy */
+    /** Whether saving a copy triggers a browser download rather than writing to a reopenable place. */
     val savesByDownload: Boolean
 }
 
 val LocalPlatform = staticCompositionLocalOf<Platform> { error("No platform") }
 
-/** Toggles window fullscreen on platforms that support it (Desktop); null elsewhere */
+/** Window fullscreen toggle callback on Desktop; `null` elsewhere. */
 val LocalToggleFullscreen = staticCompositionLocalOf<(() -> Unit)?> { null }
 
-/** The theme's colors: the wallpaper's where the platform has them */
+/** Returns the platform Material 3 [ColorScheme] (dynamic wallpaper colors on Android). */
 @Composable
 expect fun platformColorScheme(dark: Boolean): ColorScheme
 
-/** Asks for a document to open; [onPick] gets it */
+/** Prompts for a single document to open and delivers its [Place] to [onPick]. */
 @Composable
 expect fun rememberOpenDocument(onPick: (Place) -> Unit): () -> Unit
 
-/** Asks for one or more documents to open; [onPick] gets them in chosen order */
+/** Prompts for one or more documents to open in selection order. */
 @Composable
 expect fun rememberOpenDocuments(onPick: (List<Place>) -> Unit): () -> Unit
 
-/** Asks where to save a copy, suggesting a name; [onPick] gets the place, or null if none was chosen */
+/** Prompts for a PDF save destination with a suggested name; passes `null` if cancelled. */
 @Composable
-expect fun rememberSaveCopy(onPick: (Place?) -> Unit): (name: String) -> Unit
+fun rememberSaveCopy(onPick: (Place?) -> Unit): (name: String) -> Unit {
+    val save = rememberSaveCopyAs(onPick)
+    return remember(save) { { name -> save(name, "application/pdf") } }
+}
 
-/** Asks where to save a copy with a given MIME type; [onPick] gets the place, or null if cancelled */
+/** Prompts for a save destination with a suggested name and MIME type; passes `null` if cancelled. */
 @Composable
 expect fun rememberSaveCopyAs(onPick: (Place?) -> Unit): (name: String, mimeType: String) -> Unit
 
-/**
- * Saves arbitrary [bytes] under a suggested [name] and [mimeType]. [onResult] receives true when
- * written, false on cancel or failure.
- */
+/** Saves raw bytes under a suggested name and MIME type; passes success status to [onResult]. */
 @Composable
 expect fun rememberSaveBytes(onResult: (Boolean) -> Unit = {}): (name: String, mimeType: String, bytes: ByteArray) -> Unit
 
-/** Convenience wrapper over [rememberSaveBytes] bound to a single [mimeType] */
-@Composable
-fun rememberSaveFile(mimeType: String, onResult: (Boolean) -> Unit = {}): (name: String, bytes: ByteArray) -> Unit {
-    val save = rememberSaveBytes(onResult)
-    return remember(save, mimeType) { { name, bytes -> save(name, mimeType, bytes) } }
-}
-
-/** Asks for a single file matching [mimeTypes]; [onPick] gets it, or null on cancel or read failure */
+/** Prompts for a single file matching [mimeTypes]; passes `null` on cancel or read failure. */
 @Composable
 expect fun rememberPickFile(mimeTypes: List<String>, onPick: (PickedFile?) -> Unit): () -> Unit
 
-/** Asks for one or more files matching [mimeTypes]; [onPick] gets those that could be read */
+/** Prompts for an image; passes `null` if unreadable (not invoked on cancel). */
 @Composable
-expect fun rememberPickFiles(mimeTypes: List<String>, onPick: (List<PickedFile>) -> Unit): () -> Unit
+expect fun rememberPickImage(onPick: (Picture?) -> Unit): () -> Unit
 
-/**
- * Asks for a picture; [onPick] gets it, or null if it can't be read. Nothing if the person changes
- * their mind.
- */
-@Composable
-expect fun rememberPickImage(onPick: (io.arrufat.trapezist.core.Picture?) -> Unit): () -> Unit
-
-/**
- * Hides the status and navigation bars while [hidden], for reading undisturbed; a swipe in from
- * an edge shows them a moment. Nothing where there are no such bars.
- */
+/** Hides system status and navigation bars while [hidden] is `true`; no-op where unsupported. */
 @Composable
 expect fun ImmersiveBars(hidden: Boolean)
 
-/** Where the status bar is, shown or hidden: the room kept for it so nothing jumps as it comes and goes */
+/** Status bar insets preserving height while hidden to prevent layout jumps. */
 expect val WindowInsets.Companion.statusBarsAlways: WindowInsets
     @Composable get
 
-/** Where the navigation bar is, shown or hidden */
+/** Navigation bar insets preserving height while hidden. */
 expect val WindowInsets.Companion.navigationBarsAlways: WindowInsets
     @Composable get
 
-/** Hands a document to the system's printing; null where there's none */
+/** Returns a platform print launcher for a [Document], or `null` where printing is unavailable. */
 @Composable
-expect fun rememberPrint(): ((io.arrufat.trapezist.core.Document) -> Unit)?
+expect fun rememberPrint(): ((Document) -> Unit)?
 
-/** Whether [KeepScreenOn] can */
+/** Whether [KeepScreenOn] is supported on this platform. */
 expect val canKeepScreenOn: Boolean
 
-/** Keeps the screen from going to sleep while in composition */
+/** Prevents the display from sleeping while active in composition. */
 @Composable
 expect fun KeepScreenOn()
 
-/** A dialog over the whole window, edge to edge where the platform draws behind its bars */
+/** [DialogProperties] for edge-to-edge full-screen dialogs. */
 expect fun fullScreenDialog(): DialogProperties
 
-/** Kept from shrinking: JNI makes these by their constructors */
+/** Preserves classes and constructors referenced reflectively from JNI against code shrinking. */
 @OptIn(ExperimentalMultiplatform::class)
 @OptionalExpectation
 @Target(AnnotationTarget.CLASS)

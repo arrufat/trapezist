@@ -3,37 +3,35 @@ package io.arrufat.trapezist.core
 import io.arrufat.trapezist.Keep
 import kotlinx.io.IOException
 
-/** A page's width and height in points */
+/** Page dimensions in PDF points. */
 data class Size(val width: Float, val height: Float)
 
-/** Opaque ARGB from channels 0 to 1, rounded as Android's Color.rgb does */
+/** Packs normalized RGB channels (`0f..1f`) into an opaque `0xAARRGGBB` int. */
 fun rgb(red: Float, green: Float, blue: Float): Int =
     (0xFF shl 24) or (channel(red) shl 16) or (channel(green) shl 8) or channel(blue)
 
 private fun channel(value: Float): Int = (value * 255f + 0.5f).toInt().coerceIn(0, 255)
 
-/** [color]'s red, green and blue, 0 to 1 */
+/** Unpacks RGB channels of an ARGB [color] into `[r, g, b]` in `0f..1f`. */
 fun channels(color: Int): FloatArray =
     floatArrayOf((color shr 16 and 0xFF) / 255f, (color shr 8 and 0xFF) / 255f, (color and 0xFF) / 255f)
 
-/** [color]'s alpha, 0 to 1 */
+/** Alpha channel of an ARGB [color] in `0f..1f`. */
 fun alphaOf(color: Int): Float = (color ushr 24) / 255f
 
-/** With [slop] points to spare all round, for fingers */
 internal fun rectContains(x0: Float, y0: Float, x1: Float, y1: Float, x: Float, y: Float, slop: Float): Boolean =
     x in x0 - slop..x1 + slop && y in y0 - slop..y1 + slop
 
 /**
- * An entry in the table of contents, which lists them depth first: an entry's children
- * follow it, one deeper. [page] is -1 for one that goes nowhere; [y] is in points from the
- * page's top. Made by JNI.
+ * Depth-first outline entry. [page] is `-1` for entries without a destination; [y] is in page
+ * points from the top. Constructed via JNI.
  */
 @Keep
 class OutlineItem(val title: String, val page: Int, val y: Float, val depth: Int)
 
 /**
- * A link on a page, its rectangle in the page's points as displayed: to [page], [y] points
- * down it, or to [uri] when [page] is -1. Made by JNI.
+ * Page link in page points (origin top-left): internal destination ([page] >= 0, [y]) or external
+ * [uri] when [page] is `-1`. Constructed via JNI.
  */
 @Keep
 class Link(val x0: Float, val y0: Float, val x1: Float, val y1: Float, val page: Int, val y: Float, val uri: String?) {
@@ -41,35 +39,31 @@ class Link(val x0: Float, val y0: Float, val x1: Float, val y1: Float, val page:
 }
 
 /**
- * Where a search matched on [page]: a rectangle per line it spans, as `x0, y0, x1, y1` in the
- * page's points as displayed, and the lines' text as [context], the match being [length]
- * characters from [start]. Made by JNI.
+ * Search match on [page]. [rects] holds flattened `x0, y0, x1, y1` line quads in page points;
+ * [context] contains surrounding text with the match at `[start, start + length)`. Constructed via JNI.
  */
 @Keep
 class SearchMatch(val page: Int, val rects: FloatArray, val context: String?, val start: Int, val length: Int) {
-    /** The top of its first line, in points */
+    /** Top edge of the first line, in page points. */
     val top: Float get() = rects[1]
 
-    /** The bottom of its last line, in points */
+    /** Bottom edge of the last line, in page points. */
     val bottom: Float get() = rects[rects.size - 1]
 }
 
-/**
- * Text selected on [page], in reading order from (ax, ay) to (bx, by) in its points, with a
- * rectangle per line of it in [rects] as `x0, y0, x1, y1`
- */
+/** Text selection on [page] from `(ax, ay)` to `(bx, by)` in page points with flattened line [rects]. */
 class Selection(val page: Int, val ax: Float, val ay: Float, val bx: Float, val by: Float, val rects: FloatArray) {
     val isEmpty: Boolean get() = rects.isEmpty()
 }
 
-/** How a search matches; accents are ignored by default, being a chore to type on a phone */
+/** Search matching options. */
 data class SearchOptions(
     val matchCase: Boolean = false,
     val wholeWords: Boolean = false,
     val ignoreAccents: Boolean = true,
     val regex: Boolean = false,
 ) {
-    /** As `TPZ_SEARCH_*` */
+    /** Bitmask matching `TPZ_SEARCH_*`. */
     val flags: Int
         get() = (if (matchCase) 1 else 0) or
             (if (wholeWords) 2 else 0) or
@@ -77,14 +71,13 @@ data class SearchOptions(
             (if (regex) 8 else 0)
 }
 
-/** The document needs a password, or the one given was wrong. Thrown from JNI, or the worker. */
+/** Thrown by JNI or the Web worker when opening requires a password or the given password is wrong. */
 @Keep
 class PasswordException(message: String) : IOException(message)
 
 /**
- * An annotation on a page, its rectangle in the page's points as displayed; [id] names it to
- * the calls that change it. [type] is MuPDF's subtype, as the constants below; [widget] a
- * form field's kind. Made by JNI.
+ * Page annotation in page points (origin top-left). [type] is a MuPDF subtype constant; [widget]
+ * identifies the form field kind. Constructed via JNI.
  */
 @Keep
 class Annot(
@@ -104,11 +97,11 @@ class Annot(
     val fontSize: Float,
     val contents: String?,
     val author: String?,
-    /** Unix seconds; 0 if unknown */
+    /** Last modification time in Unix seconds, or `0` if unknown. */
     val modified: Long,
-    /** The id of the annotation a reply answers; 0 if it's not one */
+    /** Parent annotation id for replies, or `0`. */
     val inReplyTo: Int,
-    /** Free text's, as [TextFont]'s ordinal */
+    /** Free-text font as [TextFont] ordinal. */
     val font: Int = 0,
 ) {
     val textFont: TextFont get() = TextFont.entries.getOrElse(font) { TextFont.Sans }
@@ -117,7 +110,7 @@ class Annot(
 
     val markup: Markup? get() = Markup.entries.firstOrNull { it.type == type }
 
-    /** Opaque; null if it has none */
+    /** Opaque ARGB color, or `null` if unset. */
     val color: Int? get() = if (hasColor) rgb(red, green, blue) else null
 
     val rect: FloatArray get() = floatArrayOf(x0, y0, x1, y1)
@@ -146,14 +139,12 @@ class Annot(
         const val WIDGET_TEXT = 1
         const val WIDGET_CHECKBOX = 2
         const val WIDGET_RADIO = 3
-        const val WIDGET_OTHER = 4
         const val WIDGET_CHOICE = 5
-        const val WIDGET_SIGNATURE = 6
         const val WIDGET_SIGNED = 7
     }
 }
 
-/** Text markup, in `TPZ_MARKUP_*` order, with the annotation subtype each makes */
+/** Text markup kinds in `TPZ_MARKUP_*` order and their corresponding [Annot] subtypes. */
 enum class Markup(val type: Int) {
     Highlight(Annot.HIGHLIGHT),
     StrikeOut(Annot.STRIKE_OUT),
@@ -162,10 +153,8 @@ enum class Markup(val type: Int) {
 }
 
 /**
- * What an edit, an undo or a redo changed: [page], or any page when it's null; with [pages], the
- * pages themselves, their count, order or sizes, which everything read by page number must follow;
- * with [outline], only the outline; with [metadata], only the document's properties; with
- * [layers], which layers show, nothing to save
+ * Scope of a document edit, undo, or redo: single [page] (`null` for any page), structural [pages]
+ * changes, [outline], [metadata], or transient [layers] visibility.
  */
 class Changed(
     val page: Int?,
@@ -175,32 +164,30 @@ class Changed(
     val layers: Boolean = false,
 )
 
-/** What a layer list entry is, in the C API's order */
+/** Layer entry kinds in C API order. */
 enum class LayerKind { Label, Checkbox, Radio }
 
-/** An entry in a PDF's layer list, [depth] deep */
+/** PDF optional-content layer entry at nesting [depth]. Constructed via JNI. */
+@Keep
 class Layer(val text: String, val depth: Int, val kind: LayerKind, val shown: Boolean, val locked: Boolean) {
-    /** As the C API gives it, [kind] in its order */
+    /** JNI constructor taking [kind] as its C API ordinal. */
     constructor(text: String, depth: Int, kind: Int, shown: Boolean, locked: Boolean) :
         this(text, depth, LayerKind.entries[kind], shown, locked)
 }
 
-/**
- * A PNG or JPEG file's bytes as the platform holds them: a ByteArray on Android, a JS Uint8Array on
- * the web, passed on to the core without copying them across
- */
+/** Platform-owned encoded PNG or JPEG image bytes (`ByteArray` on JNI, `Uint8Array` on Web). */
 interface Picture
 
-/** Shapes to draw, in the C API's order; [Polygon] uses [Document.addPolygon] */
+/** Shape kinds in C API order; [Polygon] uses [Document.addPolygon]. */
 enum class Shape { Arrow, Rectangle, Ellipse, Polygon }
 
-/** How much a rewrite compresses, in the C API's order, each smaller than the one before */
+/** PDF rewrite compression presets in C API order. */
 enum class Compression { None, Lossless, Balanced, Smallest }
 
-/** What a rewrite does to the password, in the C API's order */
+/** PDF rewrite password actions in C API order. */
 enum class PasswordChange { Keep, Remove, Set }
 
-/** A PDF written anew, as the desktop's tools write them; all defaults mend what MuPDF can */
+/** Options for rewriting a PDF into a new copy. */
 class Rewrite(
     val compression: Compression = Compression.None,
     val flattenAnnots: Boolean = false,
@@ -218,25 +205,30 @@ class Rewrite(
     val cut: CutOptions? = null,
     val poster: PosterOptions? = null,
 ) {
-    /** As the JNI call takes them */
-    val flags: Int get() = listOf(flattenAnnots, flattenFields, redrawFields, denyPrint, denyCopy, denyEdit)
-        .foldIndexed(0) { i, all, on -> if (on) all or (1 shl i) else all }
+    /** Boolean option bitmask for JNI `rewriteEx`. */
+    val flags: Int
+        get() = (if (flattenAnnots) 1 shl 0 else 0) or
+            (if (flattenFields) 1 shl 1 else 0) or
+            (if (redrawFields) 1 shl 2 else 0) or
+            (if (denyPrint) 1 shl 3 else 0) or
+            (if (denyCopy) 1 shl 4 else 0) or
+            (if (denyEdit) 1 shl 5 else 0)
 }
 
-/** Bookmark edits, in the C API's order */
+/** Outline editing operations in C API order. */
 enum class BookmarkEdit { MoveUp, MoveDown, Indent, Outdent, Remove, Rename }
 
-/** Free text's fonts, in the C API's order */
+/** Standard free-text font families in C API order. */
 enum class TextFont { Sans, Serif, Mono }
 
-/** Form field kinds that can be created, in Document.FieldKind order */
+/** Creatable AcroForm field kinds in `Document.FieldKind` order. */
 enum class FieldKind { Text, Checkbox, Radio, Dropdown, Signature }
 
-/** An entry of a drop-down or list-box form field */
+/** Entry of a choice (dropdown or list-box) form field. Constructed via JNI. */
 @Keep
 data class ChoiceOption(val label: String, val exportValue: String)
 
-/** Editable properties of a PDF form field */
+/** Editable properties of a PDF form field. Constructed via JNI. */
 @Keep
 data class FieldProps(
     val name: String,
@@ -247,6 +239,7 @@ data class FieldProps(
     val value: String,
     val options: List<ChoiceOption> = emptyList(),
 ) {
+    /** JNI constructor taking [options] as an array. */
     constructor(
         name: String,
         tooltip: String,
@@ -258,20 +251,21 @@ data class FieldProps(
     ) : this(name, tooltip, readOnly, required, multiline, value, options.asList())
 }
 
-/** Page label numbering styles, in TPZ_NUMBER_* order */
+/** Page label numbering styles in `TPZ_NUMBER_*` order. */
 enum class NumberStyle { Decimal, RomanUpper, RomanLower, LettersUpper, LettersLower, None }
 
-/** A PDF page label range starting at [firstPage] */
+/** PDF page label range starting at [firstPage]. Constructed via JNI. */
 @Keep
 data class PageNumbering(val firstPage: Int, val style: NumberStyle, val prefix: String, val start: Int) {
+    /** JNI constructor taking [style] as a `TPZ_NUMBER_*` ordinal. */
     constructor(firstPage: Int, style: Int, prefix: String, start: Int) :
         this(firstPage, NumberStyle.entries.getOrElse(style) { NumberStyle.None }, prefix, start)
 }
 
-/** Watermark / Bates mark placement, in Edit.Placement / TPZ_PLACEMENT_* order */
-enum class MarkPlacement { Diagonal, Center, TopLeft, TopCenter, TopRight, BottomLeft, BottomCenter, BottomRight, Custom }
+/** Watermark or Bates mark placement in `TPZ_PLACEMENT_*` order. */
+enum class MarkPlacement { Diagonal, Center, TopLeft, TopCenter, TopRight, BottomLeft, BottomCenter, BottomRight }
 
-/** Watermark or Bates numbering options for [Rewrite] */
+/** Watermark or Bates numbering options for [Rewrite]. */
 data class TextMark(
     val text: String,
     val size: Float = 72f,
@@ -285,7 +279,7 @@ data class TextMark(
     val batesDigits: Int = 6,
 )
 
-/** Pages per sheet (N-up) options for [Rewrite] */
+/** Pages-per-sheet (N-up) layout options for [Rewrite]. */
 data class NUpOptions(
     val perSheet: Int = 2,
     val sheetWidth: Float = 0f,
@@ -294,7 +288,7 @@ data class NUpOptions(
     val borders: Boolean = false,
 )
 
-/** Cut pages options for [Rewrite]; [cols] == 0 cuts in half across the longer side */
+/** Page splitting options for [Rewrite]; `cols == 0` bisects along the longer edge. */
 data class CutOptions(
     val cols: Int = 0,
     val rows: Int = 0,
@@ -302,7 +296,7 @@ data class CutOptions(
     val rtl: Boolean = false,
 )
 
-/** Poster tiling options for [Rewrite]; [fitAxis] 0 = scale, 1 = across, 2 = down */
+/** Poster tiling options for [Rewrite]; [fitAxis]: `0` = scale, `1` = fit across, `2` = fit down. */
 data class PosterOptions(
     val sheetWidth: Float = 595.28f,
     val sheetHeight: Float = 841.89f,
@@ -314,7 +308,7 @@ data class PosterOptions(
     val marks: Boolean = true,
 )
 
-/** Custom compression options for [Rewrite] */
+/** Custom PDF compression parameters for [Rewrite]. */
 data class CustomCompress(
     val garbage: Int = 3,
     val objectStreams: Boolean = true,
@@ -327,7 +321,7 @@ data class CustomCompress(
     val grayscale: Boolean = false,
 )
 
-/** Document export formats, in Files.Format / TPZ_EXPORT_* order */
+/** Export formats in `TPZ_EXPORT_*` order. */
 enum class ExportFormat(val extension: String, val mimeType: String, val drawn: Boolean, val perPage: Boolean) {
     Pdf("pdf", "application/pdf", false, false),
     Png("png", "image/png", true, true),
@@ -339,23 +333,20 @@ enum class ExportFormat(val extension: String, val mimeType: String, val drawn: 
     Odt("odt", "application/vnd.oasis.opendocument.text", false, false),
 }
 
-/** Whether [pages] pages export as a zip of an image per page, as the core writes them */
+/** Returns `true` when exporting [pages] pages in this format produces a `.zip` archive. */
 fun ExportFormat.zipped(pages: Int) = perPage && pages > 1
 
-/** How to split a PDF into output files */
+/** PDF split strategy. */
 sealed interface SplitMode {
     class Range(val pages: IntArray) : SplitMode
     data class EveryN(val count: Int) : SplitMode
     data object EachPage : SplitMode
 }
 
-/** One file of a split: its name, without the extension, and its pages */
+/** Output part produced by splitting a PDF: stem [name] (without extension) and 0-based [pages]. */
 class SplitPart(val name: String, val pages: IntArray)
 
-/**
- * The files splitting the document [name] makes: one for [SplitMode.Range], else numbered
- * parts or pages of the [total] pages it reads, padded to the widest
- */
+/** Computes the [SplitPart]s for splitting document [name]; invokes [total] only when needed. */
 inline fun SplitMode.parts(name: String, total: () -> Int): List<SplitPart> {
     val stem = name.ifBlank { "document" }
     if (this is SplitMode.Range) return listOf(SplitPart("$stem-extracted", pages))
@@ -371,7 +362,7 @@ inline fun SplitMode.parts(name: String, total: () -> Int): List<SplitPart> {
     }
 }
 
-/** Summary of textual differences between two PDF versions */
+/** Aggregate change counts from comparing two PDFs. Constructed via JNI. */
 @Keep
 data class CompareSummary(
     val inserted: Int,
@@ -384,10 +375,10 @@ data class CompareSummary(
     val identical: Boolean get() = totalChanges == 0 && pagesAdded == 0 && pagesRemoved == 0
 }
 
-/** One textual difference found by comparing two PDFs */
+/** Single text difference between two PDFs. Constructed via JNI. */
 @Keep
 data class CompareChange(
-    /** 0 = insert, 1 = delete, 2 = replace */
+    /** `0` = insert, `1` = delete, `2` = replace. */
     val kind: Int,
     val oldPage: Int,
     val newPage: Int,
@@ -397,13 +388,13 @@ data class CompareChange(
     companion object {
         const val KIND_INSERT = 0
         const val KIND_DELETE = 1
-        const val KIND_REPLACE = 2
     }
 }
 
-/** Complete comparison analysis of two PDFs */
+/** Comparison result with aggregate [summary] and per-change [changes]. Constructed via JNI. */
 @Keep
 data class CompareResult(val summary: CompareSummary, val changes: List<CompareChange>) {
+    /** JNI constructor. */
     constructor(
         inserted: Int,
         deleted: Int,
@@ -414,21 +405,18 @@ data class CompareResult(val summary: CompareSummary, val changes: List<CompareC
     ) : this(CompareSummary(inserted, deleted, replaced, pagesAdded, pagesRemoved), changes.asList())
 }
 
-/** How a paragraph's lines wrap: lines after the first start at [left], all end by [right], baselines [pitch] apart */
+/** Paragraph wrapping geometry in page points: continuation margin [left], [right] edge, and baseline [pitch]. */
 data class TextWrap(val left: Float, val right: Float, val pitch: Float, val alignment: Alignment) {
     enum class Alignment { Left, Center, Right, Justify }
 }
 
-/** An installed font retyped text would add to the document whole, about [bytes] long */
+/** Installed font that would be embedded unsubsetted (approximate size in [bytes]). */
 data class WholeFont(val family: String, val bytes: Long)
 
 /**
- * How a run of characters of edited text looks: as a [TextBlock] reports it, each field set,
- * [family] its font's closest, [familyName] its font's family as people know it and
- * [documentFont] its font's id among [Document.documentFamilies], if it is one; or how it is to,
- * as [Document.replaceText] takes it, null keeping each character's, but [highlight]: null
- * for none. [familyName], when sent, names a family of the line's fonts or an installed one;
- * [documentFont], instead, the family of that document font, set in the document's own fonts.
+ * Character style run in `[start, start + length)`. When passed to [Document.replaceText], `null`
+ * fields preserve existing formatting except [highlight] (`null` clears highlight). [familyName]
+ * targets a line or installed font; [documentFont] targets a [DocumentFamily] font id.
  */
 data class StyleRun(
     val start: Int,
@@ -436,22 +424,24 @@ data class StyleRun(
     val family: TextFont? = null,
     val familyName: String? = null,
     val size: Float? = null,
-    /** ARGB */
+    /** ARGB foreground color. */
     val color: Int? = null,
     val bold: Boolean? = null,
     val italic: Boolean? = null,
     val underline: Boolean? = null,
     val strikethrough: Boolean? = null,
-    /** ARGB background, null for none */
+    /** ARGB background color, or `null` for none. */
     val highlight: Int? = null,
     val documentFont: Int? = null,
 ) {
     companion object {
-        /** Ints and floats a run takes, flattened as the C API's bridges pass them */
+        /** Number of ints per flattened run in the JNI bridge layout. */
         const val INTS = 10
+
+        /** Number of floats per flattened run in the JNI bridge layout. */
         const val FLOATS = 7
 
-        /** Runs from [ints], [floats] and [names], flattened by the C API's bridges */
+        /** Decodes runs flattened by the JNI bridge. */
         fun unflatten(ints: IntArray, floats: FloatArray, names: Array<String?>): List<StyleRun> =
             names.indices.map { k ->
                 val i = k * INTS
@@ -472,7 +462,7 @@ data class StyleRun(
                 )
             }
 
-        /** [runs] flattened, as [unflatten] takes them */
+        /** Encodes [runs] into parallel arrays for JNI. */
         fun flatten(runs: List<StyleRun>): Triple<IntArray, FloatArray, Array<String?>> {
             val ints = IntArray(runs.size * INTS)
             val floats = FloatArray(runs.size * FLOATS)
@@ -499,14 +489,12 @@ data class StyleRun(
     }
 }
 
-/** An installed font family, and its regular face's file, to show text in */
+/** Installed system font family [name] and regular-face file [path]. */
 data class InstalledFont(val name: String, val path: String)
 
 /**
- * A font the document's pages draw text in, one of its PDF font objects: [id] to set text in
- * its family, [familyName] as people know it ("Times" for Times-Roman and its clones, say),
- * [family] its closest standard one; [hasFile] whether [Document.documentFontFile] may have
- * its program, TrueType or OpenType, to show text in
+ * Embedded PDF font object referenced by [id]. [hasFile] indicates whether
+ * [Document.documentFontFile] can return a TrueType/OpenType font program. Constructed via JNI.
  */
 @Keep
 data class DocumentFont(
@@ -518,27 +506,26 @@ data class DocumentFont(
     val italic: Boolean,
     val hasFile: Boolean,
 ) {
+    /** JNI constructor taking [family] as a [TextFont] ordinal or `-1`. */
     constructor(id: Int, name: String, familyName: String, family: Int, bold: Boolean, italic: Boolean, hasFile: Boolean) :
         this(id, name, familyName, TextFont.entries.getOrNull(family), bold, italic, hasFile)
 }
 
-/**
- * A family of the document's fonts, by name whatever its case: [name] as people know it,
- * [family] its closest standard one, [faces] its fonts, a regular one first if it has one
- */
+/** Group of [DocumentFont] faces sharing a family [name], regular face first when present. Constructed via JNI. */
 @Keep
 data class DocumentFamily(val name: String, val family: TextFont?, val faces: List<DocumentFont>) {
+    /** JNI constructor taking [family] ordinal and [faces] array. */
     constructor(name: String, family: Int, faces: Array<DocumentFont>) :
         this(name, TextFont.entries.getOrNull(family), faces.asList())
 
-    /** The font text set in the family takes */
+    /** Representative font id for this family. */
     val id: Int get() = faces.first().id
 }
 
-/** What a paragraph of edited text is, as its text starts */
+/** Paragraph list marker kind. */
 enum class ListKind { None, Bulleted, Numbered }
 
-/** An editable line or paragraph of text on a PDF page */
+/** Editable line or paragraph on a PDF page. Constructed via JNI. */
 @Keep
 data class TextBlock(
     val x0: Float,
@@ -550,23 +537,20 @@ data class TextBlock(
     val text: String,
     val fontSize: Float,
     val recognized: Boolean,
-    /** What to erase when retyping it: only its lines, not their neighbours (x0, y0, x1, y1) */
+    /** Erase box `[x0, y0, x1, y1]` in page points. */
     val band: List<Float>,
-    /** How a paragraph of more than one line wraps, retyped the same way; null for one line */
+    /** Paragraph wrapping parameters, or `null` for a single line. */
     val wrap: TextWrap?,
-    /** Its first character's family: retyped in its own fonts unless another is chosen */
     val family: TextFont,
-    /** Its first character's colour, as ARGB */
+    /** First character ARGB color. */
     val color: Int,
-    /** Bold or italic, kept in another family too */
     val bold: Boolean,
     val italic: Boolean,
-    /** Its runs of characters in one font, size, colour and decoration, covering [text] */
     val styles: List<StyleRun> = emptyList(),
-    /** From one baseline to the next, in ems: a paragraph's pitch over its size, 1.2 for a line */
+    /** Baseline-to-baseline spacing in ems (`1.2f` for a single line). */
     val spacing: Float = 1.2f,
 ) {
-    /** As the C API gives it */
+    /** JNI constructor. */
     constructor(
         x0: Float,
         y0: Float,
@@ -609,7 +593,7 @@ data class TextBlock(
     )
 }
 
-/** A font used in a PDF document */
+/** Font metadata entry for a PDF document. Constructed via JNI. */
 @Keep
 data class FontInfo(
     val name: String,
@@ -619,26 +603,32 @@ data class FontInfo(
 )
 
 /**
- * A file attached to the document ([page] == -1, [indexOrObjNum] is 0-based index) or to a page
- * ([page] >= 0, [indexOrObjNum] is annotation object number)
+ * File attached to the document ([page] == `-1`, [indexOrObjNum] is 0-based index) or to a page
+ * ([page] >= 0, [indexOrObjNum] is annotation object number). Constructed via JNI `(Ljava/lang/String;JII)V`.
  */
 @Keep
 data class AttachmentInfo(
     val name: String,
-    val description: String,
     val size: Long,
     val page: Int,
     val indexOrObjNum: Int,
-)
+) {
+    /** Temporary bridge for pre-M7 callers; removed in M7. */
+    val description: String get() = ""
 
-/** An embedded image extracted from a PDF page */
+    /** Temporary bridge for pre-M7 callers; removed in M7. */
+    constructor(name: String, description: String, size: Long, page: Int, indexOrObjNum: Int) :
+        this(name, size, page, indexOrObjNum)
+}
+
+/** Embedded image extracted from a PDF page. Constructed via JNI. */
 @Keep
 class ExtractedImage(val bytes: ByteArray, val isJpeg: Boolean)
 
 /**
- * A certificate signature in a PDF document, as tpz_signature: [verdict], [severity],
- * [timestamp], [revocation] and [changed] are its TPZ_SIG_* numbers, below; times are Unix
- * seconds, 0 if none.
+ * PDF digital signature entry matching `tpz_signature`. [verdict], [severity], [timestamp],
+ * [revocation], and [changed] use the `TPZ_SIG_*` constants below; timestamps are Unix seconds
+ * (`0` if absent). Constructed via JNI.
  */
 @Keep
 data class SignatureInfo(
@@ -692,5 +682,5 @@ data class SignatureInfo(
     }
 }
 
-/** Form data exchange formats, in TPZ_FORM_DATA_* order */
+/** Form data exchange formats in `TPZ_FORM_DATA_*` order. */
 enum class FormDataFormat { Fdf, Xfdf }

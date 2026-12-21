@@ -18,24 +18,22 @@ import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.SplitMode
 import io.arrufat.trapezist.core.parts
 import io.arrufat.trapezist.data.JsonStore
-import io.arrufat.trapezist.data.StoreJson
 import io.arrufat.trapezist.data.RecentList
 import io.arrufat.trapezist.data.Recovery
 import io.arrufat.trapezist.data.Settings
+import io.arrufat.trapezist.data.StoreJson
 import kotlin.js.Promise
 import kotlinx.browser.localStorage
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.await
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.io.IOException
 import kotlinx.serialization.KSerializer
 
 /**
- * The browser's side. Documents are files the page was given, held while it's open, or
- * addresses to fetch; saving downloads a copy. Settings and signatures outlive the page in
- * localStorage; the recent documents last as long as the page, as their files do.
+ * Browser [Platform] implementation. Settings and signatures persist in `localStorage`;
+ * picked files, recents, and covers live for the page session; saves trigger browser downloads.
  */
 object WebPlatform : Platform {
     override val io: CoroutineDispatcher = Dispatchers.Default
@@ -51,6 +49,14 @@ object WebPlatform : Platform {
     override val recentList: JsonStore<RecentList> = MemoryJson(RecentList())
 
     override val recovery: JsonStore<Recovery?> = MemoryJson(null)
+
+    override fun displayName(place: Place): String = when {
+        place.key.startsWith(PICKED) -> PickedFiles[place]?.let(::fileName)
+            ?: place.key.removePrefix(PICKED).substringAfter(':').ifBlank { place.key }
+        place.key.startsWith(URL) -> place.key.removePrefix(URL).substringAfterLast('/').substringBefore('?').ifBlank { place.key }
+        place.key.startsWith(DOWNLOAD) -> place.key.removePrefix(DOWNLOAD).substringAfter('\u0000').ifBlank { place.key }
+        else -> place.key.substringAfterLast('/').ifBlank { place.key }
+    }
 
     override fun keepGrant(place: Place) {}
 
@@ -80,7 +86,6 @@ object WebPlatform : Platform {
 
     override fun shareText(text: String) = shareOrCopy(text)
 
-    /** Saving downloads the file, to send from there */
     override val sharesDocuments = false
 
     override suspend fun shareDocument(copy: Copy) = Unit
@@ -93,12 +98,15 @@ object WebPlatform : Platform {
     override fun formatDateTime(epochSeconds: Long): String = dateTime(epochSeconds.toDouble() * 1000)
 }
 
-/** Files picked in the page, by place, while the page lives */
+private const val PICKED = "picked:"
+private const val DOWNLOAD = "download:"
+private const val URL = "url:"
+
 internal object PickedFiles {
     private val files = HashMap<String, JsAny>()
     private var next = 0
 
-    fun add(file: JsAny): Place = Place("picked:${next++}:${fileName(file)}").also { files[it.key] = file }
+    fun add(file: JsAny): Place = Place("$PICKED${next++}:${fileName(file)}").also { files[it.key] = file }
 
     operator fun get(place: Place): JsAny? = files[place.key]
 
@@ -106,12 +114,6 @@ internal object PickedFiles {
         files.remove(place.key)
     }
 }
-
-/** Where a copy is downloaded to, named for it */
-private const val DOWNLOAD = "download:"
-
-/** An address to fetch, as ?file= gives */
-private const val URL = "url:"
 
 private object WebDocuments : Documents {
     override suspend fun setAnnotAuthor(name: String?) {
@@ -122,7 +124,7 @@ private object WebDocuments : Documents {
     override suspend fun fetch(place: Place): Copy {
         val fileName: String
         val bytes: JsAny = when {
-            place.key.startsWith("picked:") -> {
+            place.key.startsWith(PICKED) -> {
                 val file = PickedFiles[place] ?: throw NoAccessException()
                 fileName = fileName(file)
                 call { readFile(file) }
@@ -142,7 +144,6 @@ private object WebDocuments : Documents {
         return Stamp(fileSize(file).toLong(), fileModified(file).toLong())
     }
 
-    /** Only downloads: a page can't write over the file it was given */
     override suspend fun canWrite(place: Place): Boolean = place.key.startsWith(DOWNLOAD)
 
     override suspend fun write(copy: Copy, place: Place) {
@@ -154,13 +155,11 @@ private object WebDocuments : Documents {
         downloadBytes((copy as MemoryCopy).bytes, name, mime)
     }
 
-    /** A download, which isn't opened again */
     override suspend fun writeAsCopy(copy: Copy, place: Place): Copy {
         write(copy, place)
         return copy
     }
 
-    /** A download starts only once written */
     override suspend fun discard(place: Place) {}
 
     override suspend fun open(copy: Copy, password: String?, options: Document.Options): Document {
@@ -174,14 +173,12 @@ private object WebDocuments : Documents {
 
     override suspend fun sweepCopies(keep: String?) {}
 
-    /** Of the module's 4 GB at most */
     override val maxStore: Long = 256L * 1024 * 1024
 
     private var cachedVersion: String = "0.5.0"
 
     override val appVersion: String get() = cachedVersion
 
-    /** As the module says once loaded; till then as wasm32-wasi builds are, without Tesseract or OpenSSL */
     override var ocrAvailable: Boolean = false
         private set
 
@@ -200,7 +197,6 @@ private object WebDocuments : Documents {
 
     private var probed = false
 
-    /** What the module can do, asked once */
     private suspend fun probe(bridge: JsTrapezist) {
         if (probed) return
         suspend fun ask(method: String) = (call { bridge.call(method, jsArrayOf()) } as JsBoolean).toBoolean()
@@ -224,7 +220,6 @@ private object WebDocuments : Documents {
 
     override suspend fun splitPdf(copy: Copy, password: String?, mode: SplitMode): List<Pair<String, Copy>> {
         val bridge = Bridge.get()
-        // Sent to the worker and parsed once for all the parts
         val split = checkNotNull(call { bridge.call("openSplitMemory", jsArrayOf((copy as MemoryCopy).bytes, password?.toJsString())) })
             .unsafeCast<JsSplit>()
         try {
@@ -233,7 +228,6 @@ private object WebDocuments : Documents {
                 "${part.name}.pdf" to MemoryCopy(out, "${part.name}.pdf", part.name)
             }
         } finally {
-            // Calls run in order in the worker, so this comes after the last part
             bridge.call("closeSplit", jsArrayOf(split.handle))
         }
     }
@@ -245,7 +239,6 @@ private object WebDocuments : Documents {
         val res = call {
             bridge.call("compareAnalyzeMemory", jsArrayOf(oldM.bytes, oldPassword?.toJsString(), newM.bytes, newPassword?.toJsString()))
         }!!.unsafeCast<JsCompareResult>()
-        // The worker keeps its own copy of the bytes
         owned.forEach { it.close() }
         val changes = List(res.changes.length) { i ->
             val c = res.changes[i]!!
@@ -280,7 +273,6 @@ private external interface JsCompareChange : JsAny {
     val y: Double
 }
 
-/** A PDF opened in the worker for its parts, until closeSplit */
 private external interface JsSplit : JsAny {
     val handle: JsNumber
     val pageCount: Int
@@ -296,7 +288,6 @@ private external interface JsCompareResult : JsAny {
     val changes: JsArray<JsCompareChange>
 }
 
-/** A comparison in the worker, which keeps the PDFs' bytes for a report until it's freed */
 private class WebComparison(
     private val bridge: JsTrapezist,
     private val handle: JsNumber,
@@ -308,7 +299,6 @@ private class WebComparison(
 
     override suspend fun report(): Copy {
         if (closed) throw IOException("The comparison was closed")
-        // Calls run in order in the worker, so a free sent meanwhile comes after this
         val out = checkNotNull(
             call { bridge.call("comparisonReportMemory", jsArrayOf(handle, oldName.toJsString(), newName.toJsString())) },
         )
@@ -322,7 +312,6 @@ private class WebComparison(
     }
 }
 
-/** Kept for the page's life */
 private class MemoryJson<T>(initial: T) : JsonStore<T> {
     private val state = MutableStateFlow(initial)
 
@@ -333,12 +322,9 @@ private class MemoryJson<T>(initial: T) : JsonStore<T> {
     }
 }
 
-/** Kept in localStorage under [key] */
 private class LocalStorageJson<T>(private val key: String, private val serializer: KSerializer<T>, default: T) : JsonStore<T> {
-    private val json = StoreJson
-
     private val state = MutableStateFlow(
-        localStorage.getItem(key)?.let { runCatching { json.decodeFromString(serializer, it) }.getOrNull() } ?: default,
+        localStorage.getItem(key)?.let { runCatching { StoreJson.decodeFromString(serializer, it) }.getOrNull() } ?: default,
     )
 
     override val data: Flow<T> = state
@@ -346,17 +332,17 @@ private class LocalStorageJson<T>(private val key: String, private val serialize
     override suspend fun update(transform: (T) -> T) {
         val value = transform(state.value)
         state.value = value
-        val _ = runCatching { localStorage.setItem(key, json.encodeToString(serializer, value)) }
+        val _ = runCatching { localStorage.setItem(key, StoreJson.encodeToString(serializer, value)) }
     }
 }
 
-/** The place a picked or dropped file opens from */
+/** Registers a picked or dropped JS `File` and returns its [Place]. */
 fun placeOf(file: JsAny): Place = PickedFiles.add(file)
 
-/** The document at [url], fetched */
+/** Creates a [Place] fetched from [url]. */
 fun urlPlace(url: String): Place = Place(URL + url)
 
-/** A save's place: a download named [name] with [mimeType] */
+/** Creates a synthetic download [Place] for [name] and [mimeType]. */
 fun downloadPlace(name: String, mimeType: String = "application/pdf"): Place =
     Place("$DOWNLOAD$mimeType\u0000$name")
 
@@ -366,7 +352,6 @@ private fun fileSize(file: JsAny): Double = js("file.size")
 
 private fun fileModified(file: JsAny): Double = js("file.lastModified")
 
-/** A File's bytes, as a Uint8Array */
 internal fun readFile(file: JsAny): Promise<JsAny> = js("file.arrayBuffer().then((b) => new Uint8Array(b))")
 
 private fun fetchBytes(url: String): Promise<JsAny> =
@@ -400,7 +385,6 @@ private fun openWindow(uri: String) {
 private fun dateTime(millis: Double): String =
     js("new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(millis))")
 
-/** A line of text over the bottom of the page for a few seconds, as Android's toasts */
 private fun showNotice(message: String) {
     js(
         """{

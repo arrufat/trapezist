@@ -12,69 +12,48 @@ import io.arrufat.trapezist.core.Copy
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.SearchOptions
 import io.arrufat.trapezist.data.Recent
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.io.IOException
-import kotlin.coroutines.coroutineContext
 
-/** What MuPDF may keep per document searched: only text is read */
 private const val StoreBytes = 8L * 1024 * 1024
-
-/** Documents kept open between searches: the first searched, as each search goes in the same order */
 private const val OpenMax = 8
-
-/** Documents searched at once, each on its own thread on Android */
 private const val Parallel = 3
-
-/** Pages searched a call */
 private const val PagesPerCall = 32
-
-/** Finished searches kept per document, for the queries typed before */
 private const val PastMax = 16
 
-/** A document holding the text: how many times, and the first page it's on */
+/** Match summary for a single document: total match [count] and 0-based [firstPage]. */
 class Found(val count: Int, val firstPage: Int)
 
 /**
- * Home's search of the recent documents' text, as the desktop start page's: each document opens as
- * its turn comes, and what it held is kept by query, so a longer query looks again only where the
- * shorter one matched, and one typed before, as on backspace, is found again at once.
+ * Full-text search across recent documents with per-document query caching and prefix narrowing.
  */
 @Stable
 class FullText(
     private val documents: Documents,
-    /** Where documents close, as that waits on them */
     private val closing: CoroutineScope,
     private val options: suspend () -> Document.Options,
 ) {
     private class Entry(val place: Place) {
         var document: Document? = null
-
-        /** Couldn't be opened, as with a password */
         var failed = false
-
-        /** Matches by page, for each query searched, with its options */
         val past = LinkedHashMap<Pair<String, SearchOptions>, Map<Int, Int>>()
     }
 
     private val entries = mutableMapOf<String, Entry>()
-
-    /** The documents kept open */
     private val open = ArrayDeque<Entry>()
-
-    /** Bumped as the documents close, for one opening meanwhile to close too */
     private var generation = 0
 
-    /** Those holding the text, by URI; those without it, or not searched yet, are missing */
+    /** Matches indexed by [Recent.uri]; entries with zero matches or not yet searched are absent. */
     val found = mutableStateMapOf<String, Found>()
 
-    /** Those searched of [total], and those that couldn't be */
     var searched by mutableIntStateOf(0)
         private set
     var total by mutableIntStateOf(0)
@@ -86,7 +65,7 @@ class FullText(
     var invalidRegex by mutableStateOf(false)
         private set
 
-    /** Searches [recents], a few at once in that order, for [query]; cancelled by the next */
+    /** Searches [recents] concurrently (up to [Parallel]) for [query] with [options]. */
     suspend fun search(recents: List<Recent>, query: String, options: SearchOptions) {
         val key = query to options
         found.clear()
@@ -111,7 +90,6 @@ class FullText(
         data object InvalidRegex : SearchOutcome
     }
 
-    /** [recent] searched for [key]'s query, or found again from before */
     private suspend fun searchRecent(recent: Recent, key: Pair<String, SearchOptions>) {
         if (invalidRegex) return
         val entry = entries.getOrPut(recent.uri) { Entry(recent.place) }
@@ -120,7 +98,6 @@ class FullText(
             SearchOutcome.InvalidRegex -> invalidRegex = true
             SearchOutcome.Failed -> failed++
             is SearchOutcome.Matches -> {
-                // Most recent last, the oldest dropped
                 entry.past.remove(key)
                 entry.past[key] = outcome.pages
                 if (entry.past.size > PastMax) entry.past.remove(entry.past.keys.first())
@@ -132,11 +109,9 @@ class FullText(
         searched++
     }
 
-    /** Matches by page, [SearchOutcome.Failed] if it couldn't be opened, or [SearchOutcome.InvalidRegex] */
     private suspend fun searchIn(entry: Entry, query: String, options: SearchOptions): SearchOutcome {
         if (entry.failed) return SearchOutcome.Failed
         val shorter = entry.past.entries.lastOrNull { (k, _) -> narrows(k.first, k.second, query, options) }?.value
-        // Not opened to search no pages
         if (shorter?.isEmpty() == true) return SearchOutcome.Matches(emptyMap())
         val (document, kept) = documentOf(entry) ?: return SearchOutcome.Failed
         try {
@@ -149,7 +124,6 @@ class FullText(
     private suspend fun matchesIn(document: Document, shorter: Map<Int, Int>?, query: String, options: SearchOptions): SearchOutcome {
         val pages = shorter?.keys?.sorted()?.toIntArray() ?: IntArray(document.pageCount) { it }
         val matches = mutableMapOf<Int, Int>()
-        // A batch a call, the search stopping between them as the query changes
         for (from in pages.indices step PagesPerCall) {
             coroutineContext.ensureActive()
             val batch = pages.copyOfRange(from, minOf(from + PagesPerCall, pages.size))
@@ -165,14 +139,9 @@ class FullText(
         return SearchOutcome.Matches(matches)
     }
 
-    /**
-     * [entry]'s document, opened if it isn't, and whether it's kept open: past [OpenMax], one opened
-     * is only for this search, as evicting others would close each just before its turn comes again
-     */
     private suspend fun documentOf(entry: Entry): Pair<Document, Boolean>? {
         entry.document?.let { return it to true }
         val was = generation
-        // Not left half open when the search moves on
         val document = withContext(NonCancellable) {
             var copy: Copy? = null
             try {
@@ -198,7 +167,7 @@ class FullText(
         return document to true
     }
 
-    /** Closes the documents, keeping what they held for the queries searched */
+    /** Closes cached open documents while retaining per-query match history. */
     fun release() {
         generation++
         for (entry in open) {
@@ -208,7 +177,7 @@ class FullText(
         open.clear()
     }
 
-    /** Closes the documents and forgets what they held, as the search ends */
+    /** Closes all open documents and clears cached match history and counters. */
     fun clear() {
         release()
         entries.clear()
@@ -225,9 +194,8 @@ class FullText(
 }
 
 /**
- * Whether [query] can only match where [prev] did, so need look nowhere else: as the core's
- * Search.start decides it, with the same options, beginning with it, ASCII letters in either
- * case unless [SearchOptions.matchCase]. Not for whole words, as "foo" isn't one in "foob".
+ * Returns `true` if [query] can only match pages already matched by [prev] under the same options
+ * (ASCII case-insensitive prefix check when `matchCase` is false; disabled for whole-word/regex).
  */
 internal fun narrows(prev: String, prevOptions: SearchOptions, query: String, options: SearchOptions): Boolean {
     if (prevOptions != options || options.wholeWords || options.regex || query.length < prev.length) return false

@@ -8,27 +8,21 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.await
 import kotlinx.io.IOException
 
-// web/trapezist.js, the worker bridge to libtrapezist, seen from Kotlin: its objects as
-// interfaces, so nothing binds to a class the page hasn't imported yet. Calls go by the
-// name of core.js's methods.
-
-/** trapezist.js's Trapezist: the worker, with the module loaded */
+/** Worker client interface exposed by `web/trapezist.js`. */
 internal external interface JsTrapezist : JsAny {
     val version: String
 
     fun open(bytes: JsAny, name: String, options: JsAny): Promise<JsDocument>
 
-    /** A core.js method that takes no document, as setAnnotAuthor */
     fun call(method: String, args: JsArray<JsAny?>): Promise<JsAny?>
 }
 
-/** trapezist.js's TrapezistDocument */
+/** Open document proxy returned by `web/trapezist.js`. */
 internal external interface JsDocument : JsAny {
-    val pageCount: Int
     val isPdf: Boolean
     val isReflowable: Boolean
 
-    /** Float32Array: each page's width, then height */
+    /** `Float32Array` of interleaved `[width, height]` pairs in page points. */
     val pageSizes: JsAny
 
     fun call(method: String, args: JsArray<JsAny?>, signal: JsAny?): Promise<JsAny?>
@@ -36,7 +30,7 @@ internal external interface JsDocument : JsAny {
     fun close(): Promise<JsAny?>
 }
 
-/** The worker, started once, from web/ beside the page */
+/** Singleton loader for the `web/trapezist.js` worker bridge and Skiko module. */
 internal object Bridge {
     private var started: JsTrapezist? = null
 
@@ -48,8 +42,9 @@ internal object Bridge {
 }
 
 /**
- * A promise's value. Cancelling the coroutine aborts [signal]'s call if the worker hasn't
- * started it; a rejection becomes PasswordException, or an IOException with MuPDF's message.
+ * Awaits [promise], forwarding coroutine cancellation to [signal] and translating worker error
+ * statuses into typed Kotlin exceptions ([PasswordException], [IllegalArgumentException],
+ * [IndexOutOfBoundsException], or [IOException]).
  */
 internal suspend fun <T : JsAny?> call(signal: JsAny? = null, promise: () -> Promise<T>): T = try {
     promise().await()
@@ -68,7 +63,6 @@ internal suspend fun <T : JsAny?> call(signal: JsAny? = null, promise: () -> Pro
     }
 }
 
-/** A document's call by name; [abortable] for one a scroll can make unneeded, as a render */
 internal suspend fun JsDocument.invoke(method: String, vararg args: JsAny?, abortable: Boolean = false): JsAny? {
     val controller = if (abortable) newAbortController() else null
     return call(controller) { call(method, jsArrayOf(*args), controller?.let(::signalOf)) }
@@ -80,8 +74,7 @@ internal fun jsArrayOf(vararg items: JsAny?): JsArray<JsAny?> {
     return array
 }
 
-// An import webpack doesn't see: it would bundle trapezist.js away from its worker and
-// module, which it finds by its own address
+// Dynamic import hidden from webpack so trapezist.js stays alongside its worker and wasm assets.
 private fun importBridge(): Promise<JsAny> =
     js("new Function('url', 'return import(url)')(new URL('web/trapezist.js', document.baseURI).href)")
 

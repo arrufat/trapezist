@@ -6,7 +6,6 @@ import androidx.compose.ui.graphics.toComposeImageBitmap
 import io.arrufat.trapezist.core.Copy
 import io.arrufat.trapezist.core.FileCopy
 import io.arrufat.trapezist.core.JniDocuments
-import io.arrufat.trapezist.core.Signature
 import io.arrufat.trapezist.data.JsonStore
 import io.arrufat.trapezist.data.RecentList
 import io.arrufat.trapezist.data.Recovery
@@ -21,16 +20,15 @@ import java.awt.datatransfer.UnsupportedFlavorException
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
-import javax.imageio.ImageIO
 import java.net.URI
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import javax.imageio.ImageIO
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -43,7 +41,7 @@ import kotlinx.serialization.builtins.nullable
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 
-/** XDG directories on Linux for the Kotlin desktop build, separate from the GTK app's files */
+/** XDG base directories for the JVM desktop build. */
 object DesktopDirs {
     private val home = File(System.getProperty("user.home"))
 
@@ -52,10 +50,7 @@ object DesktopDirs {
     val cache: File = File(System.getenv("XDG_CACHE_HOME")?.takeIf { it.isNotBlank() } ?: "$home/.cache", "trapezist-desktop")
 }
 
-/**
- * Desktop JVM side: local file paths as places, JSON files under XDG folders, Skia images for
- * covers and signatures, AWT clipboard and xdg-open.
- */
+/** Desktop JVM [Platform] implementation backed by local files, XDG JSON stores, Skia, and AWT. */
 class DesktopPlatform(
     dataDir: File = DesktopDirs.data,
     configDir: File = DesktopDirs.config,
@@ -79,33 +74,37 @@ class DesktopPlatform(
     override val recovery: JsonStore<Recovery?> =
         FileJsonStore(File(dataDir, "recovery.json"), Recovery.serializer().nullable, null)
 
+    override fun displayName(place: Place): String = File(place.key).name.ifBlank { place.key }
+
     override fun keepGrant(place: Place) {}
 
     override fun releaseGrant(place: Place) {}
 
-    private val covers = File(cacheDir, "covers")
+    private val covers = FileCovers(
+        dir = File(cacheDir, "covers"),
+        decode = ::decodeSkiaImage,
+        encode = { file, cover ->
+            encodeImage(cover, EncodedImageFormat.WEBP, 85)?.let { writeAtomically(file, it) }
+        },
+    )
 
-    private fun coverFile(place: Place) = File(covers, digest(place.key) + ".webp")
+    override suspend fun hasCover(place: Place): Boolean = covers.has(place)
 
-    override suspend fun hasCover(place: Place): Boolean = withContext(io) { coverFile(place).isFile }
+    override suspend fun cover(place: Place): ImageBitmap? = covers.get(place)
 
-    override suspend fun cover(place: Place): ImageBitmap? = withContext(io) {
-        val file = coverFile(place)
-        if (!file.isFile) return@withContext null
-        runCatching { Image.makeFromEncoded(file.readBytes()).toComposeImageBitmap() }.getOrNull()
-    }
+    override suspend fun saveCover(place: Place, cover: ImageBitmap) = covers.save(place, cover)
 
-    override suspend fun saveCover(place: Place, cover: ImageBitmap) = withContext(io) {
-        val bytes = encodeImage(cover, EncodedImageFormat.WEBP, 85) ?: return@withContext
-        writeAtomically(coverFile(place), bytes)
-    }
+    override suspend fun deleteCover(place: Place) = covers.delete(place)
 
-    override suspend fun deleteCover(place: Place) = withContext(io) {
-        coverFile(place).delete()
-        Unit
-    }
-
-    override val signatures: Signatures = DesktopSignatures(File(dataDir, "signatures"))
+    override val signatures: Signatures = FileSignatures(
+        dir = File(dataDir, "signatures"),
+        decode = ::decodeSkiaImage,
+        writePng = { file, picture ->
+            val png = encodeImage(picture, EncodedImageFormat.PNG, 100) ?: return@FileSignatures false
+            writeAtomically(file, png)
+            true
+        },
+    )
 
     override fun notify(message: String) = onNotify(message)
 
@@ -156,10 +155,6 @@ class DesktopPlatform(
         val DATE_TIME_FORMATTER: DateTimeFormatter =
             DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
 
-        @OptIn(ExperimentalStdlibApi::class)
-        fun digest(text: String): String =
-            MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray()).toHexString(endIndex = 16)
-
         fun notifySend(message: String) {
             val _ = runCatching {
                 ProcessBuilder("notify-send", "--app-name=Trapezist", "Trapezist", message).start()
@@ -167,6 +162,9 @@ class DesktopPlatform(
         }
     }
 }
+
+private fun decodeSkiaImage(file: File): ImageBitmap? =
+    runCatching { Image.makeFromEncoded(file.readBytes()).toComposeImageBitmap() }.getOrNull()
 
 private fun encodeImage(picture: ImageBitmap, format: EncodedImageFormat, quality: Int): ByteArray? {
     val image = Image.makeFromBitmap(picture.asSkiaBitmap())
@@ -197,23 +195,11 @@ private fun moveReplacing(from: File, to: File) {
     }
 }
 
-/** Local files, copied into [copies] for MuPDF to open and checkpoint independently */
 private class DesktopDocuments(copies: File) : JniDocuments(copies) {
-
     override suspend fun fetch(place: Place): Copy = withContext(Dispatchers.IO) {
         val source = File(place.key)
         if (!source.isFile || !source.canRead()) throw NoAccessException("Can't read ${place.key}")
-        val name = source.name
-        val extension = name.substringAfterLast('.', "pdf").lowercase().filter { it in 'a'..'z' || it in '0'..'9' }.ifEmpty { "pdf" }
-        copies.mkdirs()
-        val copy = File.createTempFile("doc", ".$extension", copies)
-        try {
-            source.inputStream().use { from -> copy.outputStream().use { to -> from.copyTo(to) } }
-        } catch (e: Exception) {
-            copy.delete()
-            throw e
-        }
-        FileCopy(copy, name.substringBeforeLast('.').ifBlank { name })
+        copyStreamToTemp(copies, source.name) { source.inputStream() }
     }
 
     override suspend fun stamp(place: Place): Stamp = withContext(Dispatchers.IO) {
@@ -243,8 +229,7 @@ private class DesktopDocuments(copies: File) : JniDocuments(copies) {
 
     override suspend fun writeAsCopy(copy: Copy, place: Place): Copy {
         write(copy, place)
-        val name = File(place.key).name
-        return FileCopy((copy as FileCopy).file, name.substringBeforeLast('.').ifBlank { name })
+        return FileCopy((copy as FileCopy).file, fileStem(File(place.key).name))
     }
 
     override suspend fun discard(place: Place) = withContext(Dispatchers.IO) {
@@ -255,42 +240,12 @@ private class DesktopDocuments(copies: File) : JniDocuments(copies) {
 
     override suspend fun sweepCopies(keep: String?) = withContext(Dispatchers.IO) {
         val started = ProcessHandle.current().info().startInstant().map { it.toEpochMilli() }.orElse(System.currentTimeMillis())
-        val kept = keep?.let(::File)
-        copies.listFiles()?.forEach { if (it.lastModified() < started && it != kept) it.delete() }
-        Unit
+        sweepOlderFiles(copies, started, keep)
     }
 
     override val maxStore: Long = 256L * 1024L * 1024L
 }
 
-/** Transparent PNGs in [dir], named for when they were drawn */
-private class DesktopSignatures(private val dir: File) : Signatures {
-    override suspend fun list(): List<Signature> = withContext(Dispatchers.IO) {
-        dir.listFiles { file -> file.name.endsWith(".png") }.orEmpty()
-            .sortedByDescending { it.name.removeSuffix(".png").toLongOrNull() ?: 0 }
-            .map { Signature(it.path) }
-    }
-
-    override suspend fun save(picture: ImageBitmap): Signature? = withContext(Dispatchers.IO) {
-        val png = encodeImage(picture, EncodedImageFormat.PNG, 100) ?: return@withContext null
-        val file = File(dir, "${System.currentTimeMillis()}.png")
-        val ok = runCatching { writeAtomically(file, png) }.isSuccess
-        if (ok) Signature(file.path) else null
-    }
-
-    override suspend fun delete(signature: Signature) = withContext(Dispatchers.IO) {
-        File(signature.key).delete()
-        Unit
-    }
-
-    override suspend fun picture(signature: Signature): ImageBitmap? = withContext(Dispatchers.IO) {
-        val file = File(signature.key)
-        if (!file.isFile) return@withContext null
-        runCatching { Image.makeFromEncoded(file.readBytes()).toComposeImageBitmap() }.getOrNull()
-    }
-}
-
-/** A JSON file kept in sync with a [MutableStateFlow], written atomically */
 private class FileJsonStore<T>(
     private val file: File,
     private val serializer: KSerializer<T>,

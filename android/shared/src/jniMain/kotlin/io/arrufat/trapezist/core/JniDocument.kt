@@ -19,14 +19,13 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
 /**
- * A document open through JNI. The C API wants one thread for every call but rendering, so
- * each document has a thread of its own, behind [onThread]; [JniRenderer]s draw beside it.
+ * JNI-backed [Document]. Serializes all non-rendering native calls on a dedicated single-thread
+ * executor (`tpz-doc`); [JniRenderer] instances render concurrently on separate contexts.
  */
 internal class JniDocument private constructor(
     internal val handle: Long,
     private val thread: ExecutorCoroutineDispatcher,
     override val copy: FileCopy,
-    /** Kept to open the copy again once it's saved anew */
     private val password: String?,
 ) : Document() {
     override val isReflowable: Boolean = Native.isReflowable(handle)
@@ -78,10 +77,8 @@ internal class JniDocument private constructor(
 
     override suspend fun insertCopy(at: Int, copy: Copy) = onThread { Native.insertFile(handle, at, (copy as FileCopy).file.path) }
 
-    /** On its own thread, beside the document's */
     override suspend fun rewrite(rewrite: Rewrite, password: String?): Copy = withContext(Dispatchers.IO) {
         val pw = password ?: this@JniDocument.password
-        // Each option set's values count only with its bit set below
         val cc = rewrite.customCompress
         val mk = rewrite.marks
         val nup = rewrite.nUp
@@ -117,14 +114,21 @@ internal class JniDocument private constructor(
             pst?.margin ?: 0f,
             pst?.overlap ?: 0f,
         )
-        val boolFlags = listOf(
-            cc != null, cc?.objectStreams == true, cc?.maxEffort == true, cc?.cleanContent == true,
-            cc?.sanitize == true, cc?.subsetFonts == true, cc?.grayscale == true,
-            mk != null, mk?.batesStart != null,
-            nup != null, nup?.borders == true,
-            cut != null, cut?.rtl == true,
-            pst != null, pst?.marks == true,
-        ).foldIndexed(0) { i, all, on -> if (on) all or (1 shl i) else all }
+        val boolFlags = (if (cc != null) 1 shl 0 else 0) or
+            (if (cc?.objectStreams == true) 1 shl 1 else 0) or
+            (if (cc?.maxEffort == true) 1 shl 2 else 0) or
+            (if (cc?.cleanContent == true) 1 shl 3 else 0) or
+            (if (cc?.sanitize == true) 1 shl 4 else 0) or
+            (if (cc?.subsetFonts == true) 1 shl 5 else 0) or
+            (if (cc?.grayscale == true) 1 shl 6 else 0) or
+            (if (mk != null) 1 shl 7 else 0) or
+            (if (mk?.batesStart != null) 1 shl 8 else 0) or
+            (if (nup != null) 1 shl 9 else 0) or
+            (if (nup?.borders == true) 1 shl 10 else 0) or
+            (if (cut != null) 1 shl 11 else 0) or
+            (if (cut?.rtl == true) 1 shl 12 else 0) or
+            (if (pst != null) 1 shl 13 else 0) or
+            (if (pst?.marks == true) 1 shl 14 else 0)
         tempCopy(copy.file.parentFile, "rewritten", ".pdf", "rewritten") {
             Native.rewriteEx(
                 copy.file.path, pw, it.path,
@@ -147,7 +151,6 @@ internal class JniDocument private constructor(
         return created
     }
 
-    /** Runs [block] on the document's thread, where every call but rendering belongs */
     private suspend fun <T> onThread(block: () -> T): T = withContext(thread) { block() }
 
     override suspend fun metadata(key: String) = onThread { Native.metadata(handle, key) }
@@ -212,7 +215,6 @@ internal class JniDocument private constructor(
 
     override suspend fun fill(page: Int, id: Int, text: String) = onThread { Native.setTextWidgetValue(handle, page, id, text) }
 
-    /** [signature]'s key is its picture's path */
     override suspend fun addSignature(page: Int, signature: Signature, x: Float, y: Float, width: Float, height: Float, ink: FloatArray?) =
         onThread { Native.addSignature(handle, page, signature.key, x, y, width, height, ink) }
 
@@ -269,9 +271,6 @@ internal class JniDocument private constructor(
             props.readOnly, props.required, props.multiline, labels, values,
         )
     }
-
-    override suspend fun setChoiceValue(page: Int, id: Int, value: String) =
-        onThread { Native.setChoiceValue(handle, page, id, value) }
 
     override suspend fun textBlockAt(page: Int, x: Float, y: Float): TextBlock? =
         onThread { Native.textBlockAt(handle, page, x, y) }
@@ -352,7 +351,6 @@ internal class JniDocument private constructor(
 
     override suspend fun signatures(): List<SignatureInfo> = onThread { Native.listSignatures(handle).asList() }
 
-    /** From the copy, opened apart on a thread of its own, so the document's goes on */
     override suspend fun checkedSignatures(): List<SignatureInfo> =
         withContext(Dispatchers.IO) { Native.checkSignatures(copy.file.path, password).asList() }
 
@@ -364,7 +362,6 @@ internal class JniDocument private constructor(
         var added = 0
         try {
             coroutineScope {
-                // Reports progress until the pages are read, and stops reading if the caller is cancelled
                 val watch = launch {
                     try {
                         while (true) {
@@ -376,14 +373,13 @@ internal class JniDocument private constructor(
                         throw e
                     }
                 }
-                // Not cancellable: the task stops it, and it has to end before the task is freed
+                // NonCancellable: native recognizePages must finish before freeTask(task).
                 added = withContext(NonCancellable) {
                     onThread { Native.recognizePages(handle, pages.takeIf { it.isNotEmpty() }, language, skipText, task) }
                 }
                 watch.cancel()
             }
         } catch (e: CancellationException) {
-            // Done just as it was cancelled: the text is laid over the pages
             if (added > 0) return added
             throw e
         } finally {
@@ -426,7 +422,6 @@ internal class JniDocument private constructor(
             Native.save(handle, copy.file.path, true)
             false
         } else {
-            // Written whole beside it, then moved over it
             Native.save(handle, copy.file.path, false)
             true
         }
@@ -468,8 +463,8 @@ internal class JniDocument private constructor(
 
     companion object {
         /**
-         * Opens [copy], which the document then owns; on failure it stays the caller's.
-         * @throws PasswordException if [password] is needed, or wrong
+         * Opens [copy] (taking ownership on success; caller retains ownership on failure).
+         * @throws PasswordException if a password is required or incorrect
          */
         @Throws(IOException::class)
         suspend fun open(copy: FileCopy, password: String?, options: Options): Document {
@@ -487,10 +482,7 @@ internal class JniDocument private constructor(
     }
 }
 
-/**
- * A document copied into the app's files: MuPDF opens paths, and reopening a content URI's
- * file descriptor as /proc/self/fd/N needs read access to the file behind it, which apps lack
- */
+/** Local working copy opened by MuPDF by filesystem path. */
 internal class FileCopy(val file: File, name: String) : Copy(name) {
     override val key: String get() = file.path
 
@@ -499,10 +491,7 @@ internal class FileCopy(val file: File, name: String) : Copy(name) {
     }
 }
 
-/**
- * A comparison in the core, which reads its PDFs again by path for a report: [owned] stay
- * until it's closed. Freed once closed and no report is being written.
- */
+/** Native comparison handle retaining [owned] copies until closed and all in-flight reports finish. */
 private class JniComparison(
     private val handle: Long,
     result: CompareResult,
@@ -542,7 +531,7 @@ private class JniComparison(
     }
 }
 
-/** A new file in [dir], named from [prefix] and [suffix], that [write] fills; deleted if that fails */
+/** Creates a temp file in [dir], populates it via [write], and deletes it if [write] throws. */
 internal inline fun tempCopy(dir: File?, prefix: String, suffix: String, name: String, write: (File) -> Unit): FileCopy {
     val file = File.createTempFile(prefix, suffix, dir)
     try {
@@ -554,7 +543,7 @@ internal inline fun tempCopy(dir: File?, prefix: String, suffix: String, name: S
     return FileCopy(file, name)
 }
 
-/** Android's and the desktop's documents: copies in [copies], which the core opens by path */
+/** Base [Documents] implementation shared by Android and Desktop JVM, storing working copies in [copies]. */
 internal abstract class JniDocuments(protected val copies: File) : Documents {
     override suspend fun setAnnotAuthor(name: String?) = Native.setAnnotAuthor(name)
 
@@ -584,7 +573,6 @@ internal abstract class JniDocuments(protected val copies: File) : Documents {
 
     override suspend fun splitPdf(copy: Copy, password: String?, mode: SplitMode): List<Pair<String, Copy>> = withContext(Dispatchers.IO) {
         copies.mkdirs()
-        // Opened and parsed once for all the parts
         val split = Native.splitOpen((copy as FileCopy).file.path, password)
         val results = mutableListOf<Pair<String, Copy>>()
         try {
@@ -631,7 +619,6 @@ internal abstract class JniDocuments(protected val copies: File) : Documents {
         tempCopy(copies, "unsigned", ".pdf", copy.name) { Native.removeLatestSignature((copy as FileCopy).file.path, password, it.path) }
     }
 
-    /** What the core can do, asked once */
     private object Probes {
         val appVersion: String by lazy { Native.version() }
         val ocrAvailable: Boolean by lazy { Native.ocrAvailable() }

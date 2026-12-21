@@ -9,10 +9,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
-/**
- * Draws [document]'s pages on a thread and render context of its own, beside the document thread.
- * Closed with the document.
- */
+/** Single-threaded JNI [Renderer] owning its own native render context. */
 internal class JniRenderer private constructor(
     private val document: JniDocument,
     private val dispatcher: ExecutorCoroutineDispatcher,
@@ -32,7 +29,7 @@ internal class JniRenderer private constructor(
         Native.renderThumbnail(document.handle, ctx, page, width, height, dark).toImageBitmap()
     }
 
-    /** Waits for the render in progress, if any */
+    /** Blocks until any in-flight render finishes, then frees the native context. */
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         runBlocking(dispatcher) { Native.freeRenderContext(ctx) }

@@ -6,36 +6,26 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import io.arrufat.trapezist.core.Changed
-import io.arrufat.trapezist.core.Comparison
 import io.arrufat.trapezist.core.Copy
 import io.arrufat.trapezist.core.Document
-import io.arrufat.trapezist.core.FormDataFormat
 import io.arrufat.trapezist.core.PasswordException
 import io.arrufat.trapezist.core.Renderer
 import io.arrufat.trapezist.core.SearchOptions
-import io.arrufat.trapezist.home.FullText
-import io.arrufat.trapezist.home.HomeSearch
-import io.arrufat.trapezist.reader.tools.CompareRequest
-import io.arrufat.trapezist.reader.tools.Compared
-import io.arrufat.trapezist.reader.tools.CompareSide
-import io.arrufat.trapezist.reader.tools.ExportRequest
-import io.arrufat.trapezist.reader.tools.MergeRequest
-import io.arrufat.trapezist.reader.tools.MergeSource
-import io.arrufat.trapezist.reader.tools.SignRequest
-import io.arrufat.trapezist.reader.tools.SplitRequest
-import org.jetbrains.compose.resources.getPluralString
 import io.arrufat.trapezist.data.Position
 import io.arrufat.trapezist.data.Recent
 import io.arrufat.trapezist.data.Recents
 import io.arrufat.trapezist.data.Recovery
 import io.arrufat.trapezist.data.Settings
+import io.arrufat.trapezist.home.FullText
+import io.arrufat.trapezist.home.HomeSearch
 import io.arrufat.trapezist.reader.Edits
 import io.arrufat.trapezist.reader.Thumbnails
-import io.arrufat.trapezist.resources.*
 import io.arrufat.trapezist.reader.Tool
-import io.arrufat.trapezist.reader.ToolProgress
-import io.arrufat.trapezist.reader.ToolRun
+import io.arrufat.trapezist.resources.Res
+import io.arrufat.trapezist.resources.cant_open
+import io.arrufat.trapezist.resources.cant_share
+import io.arrufat.trapezist.resources.no_access
+import io.arrufat.trapezist.resources.saved
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -45,9 +35,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.dropWhile
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -57,8 +47,8 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
 
 /**
- * An open document, where it came from and where reading stopped, with its renderers; closing the
- * document closes them. [stamp] is how the source was when last read or written.
+ * Active document session pairing a [Document] with its source [place], initial reading [start],
+ * source [stamp], and dedicated page and thumbnail renderers.
  */
 class Opened private constructor(
     val document: Document,
@@ -66,14 +56,10 @@ class Opened private constructor(
     val start: Position,
     internal var stamp: Stamp,
     val renderer: Renderer,
-    /** Apart, so thumbnails never wait behind the page being read */
     val thumbs: Renderer,
     annotating: Tool? = null,
 ) : AutoCloseable {
-    /**
-     * The tool to go on annotating with, when the reader was annotating as the pages changed;
-     * the first reader of this takes it, as one coming back from organizing mustn't
-     */
+    /** Annotation tool carried across a structural page-change reload; consumed once by the reader. */
     internal var annotating: Tool? = annotating
 
     var place by mutableStateOf(place)
@@ -86,8 +72,8 @@ class Opened private constructor(
     override fun close() = document.close()
 
     /**
-     * The same document, renderers and edits, whose pages changed: a new one, so nothing drawn
-     * or read by page number before carries over. This one isn't closed, as they're shared.
+     * Wraps the same underlying [document], renderers, and edit history in a fresh [Opened]
+     * identity after structural page changes so page-indexed UI state resets cleanly.
      */
     fun reshaped(at: Position, annotating: Tool? = null): Opened {
         val count = document.pageCount
@@ -104,6 +90,7 @@ class Opened private constructor(
     }
 }
 
+/** Top-level document loading and viewing state. */
 sealed interface Viewing {
     data object Nothing : Viewing
 
@@ -111,12 +98,10 @@ sealed interface Viewing {
 
     class Open(val opened: Opened) : Viewing
 
-    /** [wrong] after a failed attempt, [checking] while one is tried */
     class NeedsPassword(
         internal val place: Place,
         internal val copy: Copy,
         internal val stamp: Stamp,
-        /** The copy holds changes a checkpoint kept */
         internal val recovered: Boolean,
         val wrong: Boolean = false,
         val checking: Boolean = false,
@@ -127,20 +112,20 @@ sealed interface Viewing {
     class Failed(val message: StringResource, val detail: String? = null) : Viewing
 }
 
-/** Why a save stopped short, for the reader to ask what next */
+/** Reason a save paused to ask the user how to proceed. */
 sealed interface SaveProblem {
-    /** The original can't be written, as a mail attachment: a copy can. */
+    /** Source cannot be written in place. */
     data object ReadOnly : SaveProblem
 
-    /** The original changed since it was opened, elsewhere. */
+    /** Source file changed externally since it was opened. */
     data object Changed : SaveProblem
 
     class Failed(val detail: String?) : SaveProblem
 }
 
 /**
- * The document on screen, kept across configuration changes, and the recent ones. Its place is
- * saved, so a new process opens it again if its read grant survived.
+ * ViewModel managing document lifecycle, persistence (settings, recents, checkpoints),
+ * saving, and document-level tools via [tools].
  */
 class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) : ViewModel() {
     var viewing: Viewing by mutableStateOf(Viewing.Nothing)
@@ -151,13 +136,13 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
     private val settingsStore = platform.settings
     private val recoveryStore = platform.recovery
 
-    /** Outlives the model, which is cleared before its document is closed */
+    // Outlives viewModelScope so document closing and store writes complete after onCleared.
     private val background = CoroutineScope(SupervisorJob() + platform.io)
 
     val recentItems: Flow<List<Recent>> = recents.items
 
     private var job: Job? = null
-    /** Checkpoints and clears of the recovery entry, in order; joined off the main thread */
+
     @Volatile
     private var recoveryJob: Job? = null
     private var settingsLoaded = false
@@ -168,21 +153,43 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
     var saveProblem by mutableStateOf<SaveProblem?>(null)
         private set
 
-    /**
-     * The page being read when organizing pages began, while they're organized; and how many
-     * changes were made then, to tell whether organizing changed anything
-     */
+    /** Active page index when the Organize Pages view is open; `null` otherwise. */
     var organizing by mutableStateOf<Int?>(null)
         private set
     private var changesBeforeOrganizing = 0
 
-    /** What to do once the changes are saved or discarded, while asking which */
+    /** Deferred action waiting for the user to save or discard unsaved edits. */
     var leaving by mutableStateOf<(() -> Unit)?>(null)
         private set
 
-    /** What follows a save that stopped short to ask something */
     private var afterSave: (() -> Unit)? = null
     private var position = Position()
+
+    /** Place currently being opened, used to anchor shared-element transitions. */
+    var opening by mutableStateOf<Place?>(null)
+        private set
+
+    /** Full-text search engine across recent documents on Home. */
+    val fullText = FullText(documents, background) { options() }
+
+    /** Search UI state for Home. */
+    val homeSearch = HomeSearch()
+
+    /** Pending in-document search requested when opening a full-text match from Home. */
+    var searchOnOpen by mutableStateOf<SearchOnOpen?>(null)
+        private set
+
+    private var openAt: Position? = null
+
+    /** Executor for document-level tools (rewrite, export, merge, split, compare, signing, form data). */
+    val tools = DocumentToolRunner(
+        platform = platform,
+        scope = viewModelScope,
+        currentOpened = { (viewing as? Viewing.Open)?.opened },
+        isOpening = { viewing == Viewing.Opening },
+        saveThen = { retry -> save(then = retry) },
+        openCopy = { to, written -> open(to, copy = written) },
+    )
 
     init {
         viewModelScope.launch {
@@ -194,8 +201,7 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         background.launch {
             documents.sweepCopies(recoveryStore.data.first()?.path)
         }
-        // Annotations added say who added them; told only once there's someone to tell, so a
-        // browser doesn't start its worker for nothing
+        // Delay native author sync until non-empty so Web doesn't spin up its worker on startup.
         background.launch {
             settingsStore.data.map { it.author.trim() }.distinctUntilChanged().dropWhile { it.isEmpty() }.collect {
                 documents.setAnnotAuthor(it.ifEmpty { null })
@@ -209,26 +215,7 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         background.launch { settingsStore.update(transform) }
     }
 
-    /**
-     * [quiet] for a place the user didn't just choose (restored after process death, or a task's old
-     * intent): a lost read grant then shows nothing rather than an error.
-     */
-    /** The document last asked for, so its card can grow into it while it opens */
-    var opening by mutableStateOf<Place?>(null)
-        private set
-
-    /** Home's search of the recent documents' text */
-    val fullText = FullText(documents, background) { options() }
-    val homeSearch = HomeSearch()
-
-    /** What to look for in the document opening, found in it from Home; null once the reader has it */
-    var searchOnOpen by mutableStateOf<SearchOnOpen?>(null)
-        private set
-
-    /** Where the next document opens instead of where reading stopped */
-    private var openAt: Position? = null
-
-    /** Opens [place] searching for [query], at [page], where Home found it first */
+    /** Opens [place] at [page] and starts an in-document search for [query]. */
     fun openFound(place: Place, query: String, options: SearchOptions, page: Int) {
         open(place, at = Position(page), search = SearchOnOpen(query, options))
     }
@@ -237,13 +224,15 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         searchOnOpen = null
     }
 
-    /** Opens [place], from [copy] if it's already been copied, as a tool's result is */
+    /**
+     * Opens [place]. When [quiet] is `true` (e.g. process restoration), a revoked grant returns
+     * to [Viewing.Nothing] instead of showing an error. When [copy] is provided, opens it directly.
+     */
     fun open(place: Place, quiet: Boolean = false, at: Position? = null, search: SearchOnOpen? = null, copy: Copy? = null) {
         fullText.release()
         openAt = at
         searchOnOpen = search
         opening = place
-        // Any previous document was already saved or discarded
         if (viewing is Viewing.Open) forgetRecovery()
         saved[PLACE] = place.key
         start(Viewing.Opening) { load(place, quiet, copy) }
@@ -256,7 +245,6 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         saved.remove<String>(PLACE)
     }
 
-    /** Organizes the pages of the PDF open, from [page] */
     fun organize(page: Int) {
         val opened = (viewing as? Viewing.Open)?.opened ?: return
         if (!opened.document.isPdf) return
@@ -264,17 +252,12 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         organizing = page
     }
 
-    /** Back to reading, at [page] if the pages changed */
     fun doneOrganizing(page: Int) {
         val opened = (viewing as? Viewing.Open)?.opened
         organizing = null
         if (opened != null && opened.edits.changes != changesBeforeOrganizing) pagesChanged(opened, Position(page))
     }
 
-    /**
-     * Reads [opened] anew, at [at], as its pages changed: their count, order or sizes. Everything
-     * the reader keeps by page number goes with the old one.
-     */
     fun pagesChanged(opened: Opened, at: Position, annotating: Tool? = null) {
         if ((viewing as? Viewing.Open)?.opened !== opened) return
         val again = opened.reshaped(at, annotating)
@@ -299,7 +282,7 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         background.launch { recents.moved(opened.place, position) }
     }
 
-    /** Does [then] now, or first asks through [leaving] if there are changes to save */
+    /** Executes [then] immediately, or prompts via [leaving] if the open document has unsaved edits. */
     fun leave(then: () -> Unit) {
         val opened = (viewing as? Viewing.Open)?.opened
         if (opened != null && opened.edits.unsaved) leaving = then else then()
@@ -327,382 +310,7 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         afterSave = null
     }
 
-    /** What became of the last tool run on the document; null once seen */
-    var toolProgress by mutableStateOf<ToolProgress?>(null)
-        private set
-
-    /**
-     * Runs a tool on the open document: saves its changes first where [saveFirst] says so, then
-     * [retry]s; otherwise marks the tool running and does [work]. A failure
-     * discards [discarding], when there is one, and is told through [toolProgress].
-     */
-    private fun startTool(
-        retry: () -> Unit,
-        discarding: Place?,
-        saveFirst: (Opened) -> Boolean = { it.edits.unsaved },
-        work: suspend (Opened) -> Unit,
-    ) {
-        val opened = (viewing as? Viewing.Open)?.opened ?: return
-        if (opened.edits.saving || toolProgress == ToolProgress.Running) return
-        if (saveFirst(opened)) {
-            save(then = retry)
-            return
-        }
-        toolProgress = ToolProgress.Running
-        viewModelScope.launch {
-            try {
-                work(opened)
-            } catch (e: IOException) {
-                toolFailed(discarding, e)
-            } catch (e: IllegalArgumentException) {
-                toolFailed(discarding, e)
-            }
-        }
-    }
-
-    private suspend fun toolFailed(discarding: Place?, e: Exception) {
-        if (discarding != null) withContext(NonCancellable) { documents.discard(discarding) }
-        toolProgress = ToolProgress.Failed(e.message)
-    }
-
-    /**
-     * Runs a tool whose [make] writes a new copy at [to] (through [writeOwned]), then opens the
-     * copy; where a copy is a download, only says so
-     */
-    private fun runCopyTool(
-        to: Place,
-        name: String,
-        retry: () -> Unit,
-        saveFirst: (Opened) -> Boolean = { it.edits.unsaved },
-        make: suspend (Opened) -> Copy,
-    ): Unit = startTool(retry, discarding = to, saveFirst) { opened ->
-        val written = withContext(NonCancellable) { make(opened) }
-        toolProgress = null
-        deliver(written, to, name)
-    }
-
-    /** Writes [copy] as a copy at [to], closing it if that fails */
-    private suspend fun writeOwned(copy: Copy, to: Place): Copy = try {
-        documents.writeAsCopy(copy, to)
-    } catch (e: Exception) {
-        copy.close()
-        throw e
-    }
-
-    /** Opens the copy [written] at [to]; where a copy is a download, only says it was written */
-    private suspend fun deliver(written: Copy, to: Place, name: String) {
-        if (platform.savesByDownload) {
-            written.close()
-            platform.notify(getString(Res.string.tool_wrote, name))
-        } else {
-            open(to, copy = written)
-        }
-    }
-
-    /** Runs [block] with a way to fetch other documents, closing what it fetched once done */
-    private suspend fun <T> fetching(block: suspend (fetch: suspend (Place) -> Copy) -> T): T {
-        val fetched = mutableListOf<Copy>()
-        try {
-            return block { place -> documents.fetch(place).also { fetched += it } }
-        } finally {
-            fetched.forEach { it.close() }
-        }
-    }
-
-    /**
-     * Writes a copy of the document at [to] as [run] says, saving its changes first, then opens
-     * the copy; where a copy is a download, only says so
-     */
-    fun runTool(run: ToolRun, to: Place, name: String): Unit =
-        runCopyTool(to, name, retry = { runTool(run, to, name) }) { opened ->
-            writeOwned(opened.document.rewrite(run.rewrite, run.password), to)
-        }
-
-    fun dismissTool() {
-        if (toolProgress != ToolProgress.Running) toolProgress = null
-        forgetCompared()
-    }
-
-    /** Exports the open document (PDF or non-PDF) to [to] in the chosen format */
-    fun runExport(request: ExportRequest, to: Place, name: String): Unit = startTool(
-        retry = { runExport(request, to, name) },
-        discarding = to,
-        saveFirst = { it.document.isPdf && it.edits.unsaved },
-    ) { opened ->
-        withContext(NonCancellable) {
-            val copy = opened.document.export(request.format, request.pages, request.dpi)
-            try {
-                documents.write(copy, to)
-            } finally {
-                copy.close()
-            }
-        }
-        toolProgress = null
-        platform.notify(getString(Res.string.tool_wrote, name))
-    }
-
-    /** Merges the ordered PDFs in [request] into [to] and opens the merged copy */
-    fun runMerge(request: MergeRequest, to: Place, name: String): Unit = runCopyTool(
-        to,
-        name,
-        retry = { runMerge(request, to, name) },
-        saveFirst = { request.usesOpenDocument && it.edits.unsaved },
-    ) { opened ->
-        fetching { fetch ->
-            val copies = request.sources.map { source ->
-                when (source) {
-                    is MergeSource.OpenDocument -> opened.document.copy
-                    is MergeSource.External -> fetch(source.place)
-                }
-            }
-            val passwords = request.sources.map { source ->
-                when (source) {
-                    is MergeSource.OpenDocument -> opened.document.openPassword
-                    is MergeSource.External -> null
-                }
-            }
-            writeOwned(documents.mergePdfs(copies, passwords), to)
-        }
-    }
-
-    /** Splits a single page-range PDF to [to] and opens it */
-    fun runSplitSingle(request: SplitRequest, to: Place, name: String): Unit =
-        runCopyTool(to, name, retry = { runSplitSingle(request, to, name) }) { opened ->
-            val parts = documents.splitPdf(opened.document.copy, opened.document.openPassword, request.mode)
-            val first = parts.firstOrNull()?.second ?: throw IOException("No pages to split")
-            parts.drop(1).forEach { it.second.close() }
-            writeOwned(first, to)
-        }
-
-    /** Produces multi-file split outputs and passes them to [onReady] for sequential saving */
-    fun prepareMultiSplit(request: SplitRequest, onReady: (List<Pair<String, Copy>>) -> Unit): Unit =
-        startTool(retry = { prepareMultiSplit(request, onReady) }, discarding = null) { opened ->
-            val parts = withContext(NonCancellable) {
-                documents.splitPdf(opened.document.copy, opened.document.openPassword, request.mode)
-            }
-            if (parts.isEmpty()) {
-                toolProgress = ToolProgress.Failed(null)
-            } else {
-                onReady(parts)
-            }
-        }
-
-    /** Writes one part of a multi-file split to [to], closing its temporary [copy] */
-    fun writeSplitPart(copy: Copy, to: Place, onDone: (Boolean) -> Unit) {
-        viewModelScope.launch {
-            try {
-                withContext(NonCancellable) {
-                    try {
-                        documents.write(copy, to)
-                    } finally {
-                        copy.close()
-                    }
-                }
-                onDone(true)
-            } catch (e: IOException) {
-                toolFailed(to, e)
-                onDone(false)
-            } catch (e: IllegalArgumentException) {
-                toolFailed(to, e)
-                onDone(false)
-            }
-        }
-    }
-
-    /** Completes or cancels a multi-file split, releasing any unsaved [remaining] copies */
-    fun finishMultiSplit(savedCount: Int, remaining: List<Pair<String, Copy>>, failed: Boolean = false) {
-        remaining.forEach { it.second.close() }
-        if (!failed) toolProgress = null
-        if (savedCount > 0) {
-            viewModelScope.launch {
-                platform.notify(getPluralString(Res.plurals.split_saved_count, savedCount, savedCount))
-            }
-        }
-    }
-
-    /** What came of the Compare tool's last request, while the tool is open */
-    var compared by mutableStateOf<Compared?>(null)
-        private set
-
-    /** Whether comparing, or saving the open document's changes to compare them */
-    val comparing: Boolean
-        get() = when (compared) {
-            is Compared.Analyzing -> true
-            // Until saved, or the save stops short
-            is Compared.Saving -> viewing == Viewing.Opening || (viewing as? Viewing.Open)?.opened?.edits?.saving == true
-            else -> false
-        }
-
-    private fun showCompared(shown: Compared?) {
-        (compared as? Compared.Shown)?.comparison?.close()
-        compared = shown
-    }
-
-    /** Drops what came of comparing, as the Compare tool closes or its files change */
-    fun forgetCompared() = showCompared(null)
-
-    /**
-     * Compares the two PDFs in [request] into [compared], saving the open document's changes
-     * first where it is a side, so they're compared too
-     */
-    fun compare(request: CompareRequest) {
-        val opened = (viewing as? Viewing.Open)?.opened ?: return
-        if (opened.edits.saving || comparing) return
-        if (request.usesOpenDocument && opened.edits.unsaved) {
-            // Kept as the document may open again as it's saved, and its tools with it
-            val saving = Compared.Saving(request)
-            showCompared(saving)
-            save(then = { if (compared === saving) compare(request) })
-            return
-        }
-        val analyzing = Compared.Analyzing(request)
-        showCompared(analyzing)
-        viewModelScope.launch {
-            val outcome = try {
-                Compared.Shown(request, analyzeCompare(opened, request))
-            } catch (e: IOException) {
-                Compared.Failed(request, e.message, needsPassword = e is PasswordException)
-            } catch (e: IllegalArgumentException) {
-                Compared.Failed(request, e.message, needsPassword = false)
-            }
-            // Forgotten meanwhile
-            if (compared === analyzing) compared = outcome else (outcome as? Compared.Shown)?.comparison?.close()
-        }
-    }
-
-    /**
-     * Compares the two PDFs in [request], [opened]'s saved copy where it is a side. The
-     * comparison takes the other copies fetched for it.
-     */
-    private suspend fun analyzeCompare(opened: Opened, request: CompareRequest): Comparison {
-        // Closed if the caller is gone once it's made
-        var made: Comparison? = null
-        try {
-            withContext(NonCancellable) {
-                val fetched = mutableListOf<Copy>()
-                suspend fun copyOf(side: CompareSide) = when (side) {
-                    is CompareSide.OpenDocument -> opened.document.copy
-                    is CompareSide.External -> documents.fetch(side.place).also { fetched += it }
-                }
-                fun passwordOf(side: CompareSide, given: String?) = when (side) {
-                    is CompareSide.OpenDocument -> opened.document.openPassword
-                    is CompareSide.External -> given
-                }
-                try {
-                    val oldCopy = copyOf(request.old)
-                    val newCopy = copyOf(request.new)
-                    made = documents.compare(
-                        oldCopy,
-                        passwordOf(request.old, request.oldPassword),
-                        newCopy,
-                        passwordOf(request.new, request.newPassword),
-                        owned = fetched,
-                    )
-                } catch (e: Exception) {
-                    // Those the comparison didn't take
-                    fetched.forEach { it.close() }
-                    throw e
-                }
-            }
-            return made!!.also { made = null }
-        } finally {
-            made?.close()
-        }
-    }
-
-    /** Writes a report of [comparison] at [to] and opens it */
-    fun runCompareReport(comparison: Comparison, to: Place, name: String): Unit = runCopyTool(
-        to,
-        name,
-        retry = { runCompareReport(comparison, to, name) },
-        saveFirst = { false },
-    ) {
-        writeOwned(comparison.report(), to)
-    }
-
-    /** Signs the open PDF with a PKCS#12 certificate into [to] and opens the signed copy */
-    fun runSignPdf(request: SignRequest, to: Place, name: String): Unit =
-        runCopyTool(to, name, retry = { runSignPdf(request, to, name) }) { opened ->
-            val signed = documents.signPdf(
-                opened.document.copy,
-                opened.document.openPassword,
-                request.certBytes,
-                request.certPassword,
-                request.reason,
-                request.location,
-            )
-            writeOwned(signed, to)
-        }
-
-    private var removingSignature = false
-
-    /** Removes the latest removable certificate signature into [to] and opens the resulting copy */
-    fun removeLatestSignature(to: Place, name: String) {
-        val opened = (viewing as? Viewing.Open)?.opened ?: return
-        if (opened.edits.saving || removingSignature) return
-        if (opened.edits.unsaved) {
-            save(then = { removeLatestSignature(to, name) })
-            return
-        }
-        removingSignature = true
-        viewModelScope.launch {
-            try {
-                val written = withContext(NonCancellable) {
-                    writeOwned(documents.removeLatestSignature(opened.document.copy, opened.document.openPassword), to)
-                }
-                deliver(written, to, name)
-            } catch (e: IOException) {
-                withContext(NonCancellable) { documents.discard(to) }
-                platform.notify(e.message ?: getString(Res.string.tool_failed))
-            } catch (e: IllegalArgumentException) {
-                withContext(NonCancellable) { documents.discard(to) }
-                platform.notify(e.message ?: getString(Res.string.tool_failed))
-            } finally {
-                removingSignature = false
-            }
-        }
-    }
-
-    /** Exports form field values as FDF or XFDF bytes and passes them to [onReady] to save */
-    fun exportFormData(format: FormDataFormat, onReady: (name: String, mimeType: String, bytes: ByteArray) -> Unit) {
-        val opened = (viewing as? Viewing.Open)?.opened ?: return
-        if (!opened.document.isPdf) return
-        viewModelScope.launch {
-            try {
-                val bytes = opened.document.exportFormData(format)
-                val ext = if (format == FormDataFormat.Fdf) "fdf" else "xfdf"
-                val mime = if (format == FormDataFormat.Fdf) "application/vnd.fdf" else "application/vnd.adobe.xfdf"
-                onReady("${opened.document.name}.$ext", mime, bytes)
-            } catch (e: IOException) {
-                platform.notify(e.message ?: getString(Res.string.cant_edit))
-            } catch (e: IllegalArgumentException) {
-                platform.notify(e.message ?: getString(Res.string.cant_edit))
-            }
-        }
-    }
-
-    /** Imports form field values from FDF or XFDF bytes into the open PDF */
-    fun importFormData(bytes: ByteArray) {
-        val opened = (viewing as? Viewing.Open)?.opened ?: return
-        if (!opened.document.isPdf) return
-        viewModelScope.launch {
-            try {
-                val count = opened.document.importFormData(bytes)
-                if (count > 0) {
-                    opened.edits.apply(Changed(null))
-                    platform.notify(getPluralString(Res.plurals.form_data_imported, count, count))
-                } else {
-                    platform.notify(getString(Res.string.form_data_none_imported))
-                }
-            } catch (e: IOException) {
-                platform.notify(e.message ?: getString(Res.string.cant_edit))
-            } catch (e: IllegalArgumentException) {
-                platform.notify(e.message ?: getString(Res.string.cant_edit))
-            }
-        }
-    }
-
-    /** Sends the document on as it's saved, saving its changes first */
+    /** Shares the open document, saving pending edits first when needed. */
     fun share() {
         val opened = (viewing as? Viewing.Open)?.opened ?: return
         if (opened.edits.saving) return
@@ -713,21 +321,20 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         viewModelScope.launch {
             try {
                 platform.shareDocument(opened.document.copy)
-            } catch (e: IOException) {
+            } catch (_: IOException) {
                 platform.notify(getString(Res.string.cant_share))
             }
         }
     }
 
-    /** While a place for a copy is chosen; what was to follow the save still does */
+    /** Clears [saveProblem] while the user picks a copy destination, preserving any pending post-save action. */
     fun beginCopy() {
         saveProblem = null
     }
 
     /**
-     * Writes the changes to the source, or to [to], which becomes the source. Stops short with
-     * [saveProblem] if the source can't be written, or changed meanwhile unless [overwrite]; [then]
-     * follows success.
+     * Saves edits to the current source or to [to] (which becomes the active source).
+     * Sets [saveProblem] if the source is read-only or modified externally (unless [overwrite]).
      */
     fun save(overwrite: Boolean = false, to: Place? = null, then: (() -> Unit)? = afterSave) {
         val opened = (viewing as? Viewing.Open)?.opened ?: return
@@ -747,11 +354,9 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
                         return@launch
                     }
                 }
-                // Once begun, finished: the copy and the original must agree
                 val reload = withContext(NonCancellable) {
                     opened.document.saveToCopy().also { documents.write(opened.document.copy, target) }
                 }
-                // Nothing may draw from the document while it's opened again
                 if (reload) viewing = Viewing.Opening
                 val reloaded = if (reload) withContext(NonCancellable) { opened.document.reload(options()) } else null
                 if (to != null) {
@@ -760,7 +365,6 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
                 }
                 val stamp = documents.stamp(target)
                 if (reloaded != null) {
-                    // Written anew, so read anew; the old one is closed
                     val again = Opened.create(reloaded, target, position, stamp)
                     viewing = Viewing.Open(again)
                     remember(again, saved = true)
@@ -776,12 +380,10 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
                 saved = true
             } catch (e: Exception) {
                 if (e !is IOException) throw e
-                // Saved, but not opened again
                 if (viewing == Viewing.Opening) viewing = Viewing.Failed(Res.string.cant_open, e.message) else saveProblem = SaveProblem.Failed(e.message)
             } finally {
                 opened.edits.saving = false
             }
-            // Once no longer saving, so it may save or write again
             if (saved) then?.invoke()
         }
     }
@@ -794,10 +396,7 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         null
     }
 
-    /**
-     * Keeps unsaved changes in the document's copy as the app goes out of sight, for a process
-     * Android stops meanwhile to open again with them
-     */
+    /** Checkpoints unsaved PDF edits into the working copy for crash/process-death recovery. */
     fun checkpoint() {
         val opened = (viewing as? Viewing.Open)?.opened ?: return
         if (!opened.edits.unsaved || opened.edits.saving || !opened.document.isPdf) return
@@ -805,20 +404,18 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         recoveryJob = background.launch {
             previous?.join()
             try {
-                // Saved meanwhile: nothing to keep
                 if (!opened.document.checkpoint() || !opened.edits.unsaved) return@launch
                 val recovery = Recovery(
-                        uri = opened.place.key,
-                        path = opened.document.copy.key,
-                        name = opened.document.name,
-                        size = opened.stamp.size,
-                        modified = opened.stamp.modified,
-                    )
+                    uri = opened.place.key,
+                    path = opened.document.copy.key,
+                    name = opened.document.name,
+                    size = opened.stamp.size,
+                    modified = opened.stamp.modified,
+                )
                 recoveryStore.update { recovery }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                // Closed meanwhile, or not written: as if never kept
             }
         }
     }
@@ -828,7 +425,6 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         recoveryJob = background.launch { recoveryStore.update { null } }
     }
 
-    /** [place]'s copy as a checkpoint kept it, and how the original was then; null if none */
     private suspend fun recovered(place: Place): Pair<Copy, Stamp>? = withContext(platform.io) {
         recoveryJob?.join()
         val entry = recoveryStore.data.first() ?: return@withContext null
@@ -837,10 +433,7 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         copy to Stamp(entry.size, entry.modified)
     }
 
-    /**
-     * Changes how books are laid out, their text size, typeface or styles, and lays the open one out
-     * again, keeping the words at [at] in view
-     */
+    /** Updates reflowable book layout settings and reloads the open book near [at]. */
     fun changeBookLayout(transform: (Settings) -> Settings, at: Position) {
         val was = settings
         updateSettings(transform)
@@ -859,7 +452,6 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         }
     }
 
-    /** Tries [password]; never kept */
     fun submitPassword(password: String) {
         val pending = viewing as? Viewing.NeedsPassword ?: return
         if (pending.checking) return
@@ -871,7 +463,6 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         if (viewing is Viewing.NeedsPassword) closeDocument()
     }
 
-    /** Shows [meanwhile], unless null, then what [load] gives */
     private fun start(meanwhile: Viewing?, load: suspend () -> Viewing) {
         job?.cancel()
         organizing = null
@@ -880,7 +471,7 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
             viewing = meanwhile
         }
         job = viewModelScope.launch {
-            // Not cancellable midway, so a document or its copy is never dropped unclosed
+            // NonCancellable ensures opened documents/copies are always cleanly closed if cancelled mid-load.
             val result = withContext(NonCancellable) { load() }
             if (!isActive) {
                 discard(result)
@@ -922,12 +513,9 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         }
     } catch (_: NoAccessException) {
         if (quiet) {
-            // An old intent's grant, gone with its process; a new one may follow with the same
-            // document, whose place is kept
             saved.remove<String>(PLACE)
             Viewing.Nothing
         } else {
-            // A recent document whose grant is gone can't be opened again
             recents.remove(place)
             Viewing.Failed(Res.string.no_access)
         }
@@ -935,7 +523,6 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         Viewing.Failed(Res.string.cant_open, e.message)
     }
 
-    /** Opens [copy], which is closed unless it opens or waits for a password */
     private suspend fun attempt(place: Place, copy: Copy, password: String?, stamp: Stamp, recovered: Boolean): Viewing = try {
         val (start, document) = coroutineScope {
             val at = openAt
@@ -955,7 +542,6 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         Viewing.Failed(Res.string.cant_open, e.message)
     }
 
-    /** Puts it first among the recent documents, with a cover the first time, or [saved] anew */
     private suspend fun remember(opened: Opened, saved: Boolean = false) {
         val document = opened.document
         recents.opened(opened.place, document.name, document.pageCount)
@@ -966,7 +552,6 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            // Closed meanwhile, or the page didn't draw: no cover then
         }
     }
 
@@ -986,14 +571,13 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
     private fun close() {
         val was = viewing
         organizing = null
-        forgetCompared()
+        tools.reset()
         viewing = Viewing.Nothing
         discard(was)
     }
 
     private fun discard(viewing: Viewing) {
         when (viewing) {
-            // Off the main thread: closing waits for the renders in progress
             is Viewing.Open -> background.launch { viewing.opened.close() }
             is Viewing.NeedsPassword -> background.launch { viewing.copy.close() }
             else -> {}
@@ -1008,11 +592,10 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
 
     private companion object {
         const val PLACE = "place"
-        /** In pixels: two columns of a phone's grid, at its density */
         const val CoverWidth = 360
         const val CoverHeight = 480
     }
 }
 
-/** A search to start as a document opens: the text Home found in it */
+/** Search query and options launched automatically upon opening a document from Home full-text search. */
 class SearchOnOpen(val query: String, val options: SearchOptions)

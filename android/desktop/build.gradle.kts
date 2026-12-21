@@ -2,9 +2,9 @@ plugins {
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.compose.multiplatform)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
 }
 
-/** The checkout this app lives in, whose Zig core it builds */
 val trapezistRoot: File = rootDir.parentFile
 
 val jdkHome = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
@@ -20,12 +20,12 @@ dependencies {
     implementation(libs.compose.foundation)
     implementation(libs.compose.material3)
     implementation(libs.kotlinx.coroutines.swing)
+    implementation(libs.kotlinx.serialization.json)
     implementation(libs.jetbrains.lifecycle.viewmodel.savedstate)
     testImplementation(kotlin("test"))
     testImplementation(libs.kotlinx.coroutines.core)
 }
 
-/** libtrapezist.so for the host Linux JVM, with JNI glue over the system MuPDF */
 val zigLib = tasks.register<Exec>("zigLib") {
     val out = layout.buildDirectory.dir("zig")
     inputs.dir(trapezistRoot.resolve("src"))

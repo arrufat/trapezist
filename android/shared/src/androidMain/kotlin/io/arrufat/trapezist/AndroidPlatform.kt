@@ -46,11 +46,10 @@ import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import io.arrufat.trapezist.core.BytePicture
 import io.arrufat.trapezist.core.Copy
 import io.arrufat.trapezist.core.FileCopy
 import io.arrufat.trapezist.core.JniDocuments
-import io.arrufat.trapezist.core.Signature
-import io.arrufat.trapezist.core.BytePicture
 import io.arrufat.trapezist.core.Picture
 import io.arrufat.trapezist.data.DataStoreJson
 import io.arrufat.trapezist.data.JsonStore
@@ -60,17 +59,17 @@ import io.arrufat.trapezist.data.RecentList
 import io.arrufat.trapezist.data.Recovery
 import io.arrufat.trapezist.data.Settings
 import io.arrufat.trapezist.data.Source
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
-import java.security.MessageDigest
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.nullable
 
-/** Android's side: content URIs, the app's files, DataStore, toasts and intents */
+/** Android [Platform] implementation backed by SAF content URIs, DataStore, and system intents. */
 class AndroidPlatform private constructor(private val context: Context) : Platform {
     override val io: CoroutineDispatcher = Dispatchers.IO
 
@@ -87,6 +86,8 @@ class AndroidPlatform private constructor(private val context: Context) : Platfo
 
     override val recovery: JsonStore<Recovery?> =
         DataStoreJson(context, "recovery", Recovery.serializer().nullable, null, listOf(LegacyRecoveryMigration(context)))
+
+    override fun displayName(place: Place): String = queryDisplayName(context, place.key.toUri()).ifBlank { place.key }
 
     override fun keepGrant(place: Place) {
         val uri = place.key.toUri()
@@ -109,35 +110,35 @@ class AndroidPlatform private constructor(private val context: Context) : Platfo
         }
     }
 
-    private val covers = File(context.filesDir, "covers")
+    private val covers = FileCovers(
+        dir = File(context.filesDir, "covers"),
+        decode = { file -> BitmapFactory.decodeFile(file.path)?.asImageBitmap() },
+        encode = { file, cover ->
+            writeAtomically(file) { cover.asAndroidBitmap().compress(Bitmap.CompressFormat.WEBP_LOSSY, 85, it) }
+        },
+    )
 
-    private fun coverFile(place: Place) = File(covers, digest(place.key) + ".webp")
+    override suspend fun hasCover(place: Place): Boolean = covers.has(place)
 
-    override suspend fun hasCover(place: Place): Boolean = withContext(io) { coverFile(place).exists() }
+    override suspend fun cover(place: Place): ImageBitmap? = covers.get(place)
 
-    override suspend fun cover(place: Place): ImageBitmap? = withContext(io) {
-        BitmapFactory.decodeFile(coverFile(place).path)?.asImageBitmap()
-    }
+    override suspend fun saveCover(place: Place, cover: ImageBitmap) = covers.save(place, cover)
 
-    override suspend fun saveCover(place: Place, cover: ImageBitmap) = withContext(io) {
-        covers.mkdirs()
-        writeAtomically(coverFile(place)) { cover.asAndroidBitmap().compress(Bitmap.CompressFormat.WEBP_LOSSY, 85, it) }
-        Unit
-    }
+    override suspend fun deleteCover(place: Place) = covers.delete(place)
 
-    override suspend fun deleteCover(place: Place) = withContext(io) {
-        coverFile(place).delete()
-        Unit
-    }
-
-    override val signatures: Signatures = FileSignatures(File(context.filesDir, "signatures"))
+    override val signatures: Signatures = FileSignatures(
+        dir = File(context.filesDir, "signatures"),
+        decode = { file -> BitmapFactory.decodeFile(file.path)?.asImageBitmap() },
+        writePng = { file, picture ->
+            writeAtomically(file) { picture.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+        },
+    )
 
     override fun notify(message: String) {
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
     }
 
     override fun copyText(label: String, text: String) {
-        // Android 13 and later confirm on their own
         context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(label, text))
     }
 
@@ -148,10 +149,6 @@ class AndroidPlatform private constructor(private val context: Context) : Platfo
 
     override val sharesDocuments = true
 
-    /**
-     * Shared copies, each in a folder of its own to keep its name. An app may read one well after
-     * it was sent, as a mail drafted then, so only those a day old go as the next is shared.
-     */
     private val shared = File(context.cacheDir, "shared")
 
     override suspend fun shareDocument(copy: Copy) {
@@ -161,7 +158,6 @@ class AndroidPlatform private constructor(private val context: Context) : Platfo
             shared.listFiles()?.forEach { if (it.lastModified() < dayAgo) it.deleteRecursively() }
             val dir = File(shared, System.currentTimeMillis().toString())
             if (!dir.mkdirs()) throw IOException("Can't make $dir")
-            // As the receiving app names the file
             val name = copy.name.replace('/', '_').ifBlank { "document" }
             File(dir, if (source.extension.isEmpty()) name else "$name.${source.extension}").also { source.copyTo(it) }
         }
@@ -171,7 +167,6 @@ class AndroidPlatform private constructor(private val context: Context) : Platfo
             .setType(type)
             .putExtra(Intent.EXTRA_STREAM, uri)
             .addFlags(READ)
-        // The chooser shows the file, and passes the right to read it on, from its clip
         send.clipData = ClipData.newRawUri(copy.name, uri)
         context.startActivity(Intent.createChooser(send, copy.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
@@ -193,18 +188,20 @@ class AndroidPlatform private constructor(private val context: Context) : Platfo
         @Volatile
         private var instance: AndroidPlatform? = null
 
-        /** One per process, as DataStore requires one instance per file */
+        /** Returns the process-wide singleton (required by DataStore's single-instance-per-file invariant). */
         fun get(context: Context): AndroidPlatform = instance ?: synchronized(this) {
             instance ?: AndroidPlatform(context.applicationContext).also { instance = it }
         }
-
-        @OptIn(ExperimentalStdlibApi::class)
-        private fun digest(text: String): String =
-            MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray()).toHexString(endIndex = 16)
     }
 }
 
-/** Writes [file] whole or not at all; false if [write] said it failed */
+private fun queryDisplayName(context: Context, uri: Uri): String = runCatching {
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) cursor.getString(0) else null
+    }
+}.getOrNull()?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+    ?: uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':').orEmpty()
+
 internal fun writeAtomically(file: File, write: (OutputStream) -> Boolean): Boolean {
     val atomic = AtomicFile(file)
     val out = atomic.startWrite()
@@ -222,41 +219,17 @@ internal fun writeAtomically(file: File, write: (OutputStream) -> Boolean): Bool
     }
 }
 
-/**
- * Content URIs, copied into the app's files for MuPDF to open: there, which Android doesn't
- * clear as it may a cache, copies outlive the process
- */
 private class AndroidDocuments(private val context: Context) : JniDocuments(File(context.filesDir, "open")) {
     override suspend fun fetch(place: Place): Copy = withContext(Dispatchers.IO) {
         val uri = place.key.toUri()
         try {
-            copy(uri)
+            val name = queryDisplayName(context, uri)
+            copyStreamToTemp(copies, name) {
+                context.contentResolver.openInputStream(uri) ?: throw IOException("Can't read $uri")
+            }
         } catch (e: SecurityException) {
             throw NoAccessException(e.message)
         }
-    }
-
-    /** [uri]'s file name, as its provider gives it */
-    private fun displayName(uri: Uri): String =
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) cursor.getString(0) else null
-        }?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment.orEmpty()
-
-    /** The copy keeps the name's extension, by which MuPDF tells formats */
-    private fun copy(uri: Uri): Copy {
-        val resolver = context.contentResolver
-        val name = displayName(uri)
-        val extension = name.substringAfterLast('.', "pdf").lowercase().filter { it in 'a'..'z' || it in '0'..'9' }.ifEmpty { "pdf" }
-        copies.mkdirs()
-        val file = File.createTempFile("doc", ".$extension", copies)
-        try {
-            val input = resolver.openInputStream(uri) ?: throw IOException("Can't read $uri")
-            input.use { from -> file.outputStream().use { to -> from.copyTo(to) } }
-        } catch (e: Exception) {
-            file.delete()
-            throw e
-        }
-        return FileCopy(file, name.substringBeforeLast('.').ifBlank { name })
     }
 
     override suspend fun stamp(place: Place): Stamp = Source.stamp(context, place.key.toUri())
@@ -273,77 +246,33 @@ private class AndroidDocuments(private val context: Context) : JniDocuments(File
 
     override suspend fun writeAsCopy(copy: Copy, place: Place): Copy {
         write(copy, place)
-        val name = withContext(Dispatchers.IO) { displayName(place.key.toUri()) }
-        return FileCopy((copy as FileCopy).file, name.substringBeforeLast('.').ifBlank { name })
+        val name = withContext(Dispatchers.IO) { queryDisplayName(context, place.key.toUri()) }
+        return FileCopy((copy as FileCopy).file, fileStem(name))
     }
 
     override suspend fun discard(place: Place) = withContext(Dispatchers.IO) {
-        try {
-            DocumentsContract.deleteDocument(context.contentResolver, place.key.toUri())
-        } catch (_: Exception) {
-            // Not a document provider's, or not to be deleted: it stays, empty
-        }
-        Unit
+        val _ = runCatching { DocumentsContract.deleteDocument(context.contentResolver, place.key.toUri()) }
     }
 
-    /**
-     * Deletes the copies a process that died left behind: those older than this one, so never
-     * a copy that is being made or is open, and all but [keep].
-     */
     override suspend fun sweepCopies(keep: String?) = withContext(Dispatchers.IO) {
         val started = System.currentTimeMillis() - (SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime())
-        val kept = keep?.let(::File)
-        copies.listFiles()?.forEach { if (it.lastModified() < started && it != kept) it.delete() }
-        // Where copies were once made
+        sweepOlderFiles(copies, started, keep)
         File(context.cacheDir, "open").deleteRecursively()
         Unit
     }
 
-    /** MuPDF's cache: half the heap Android gives the app, between 32 and 256 MB */
     override val maxStore: Long by lazy {
         val megabytes = (context.getSystemService(ActivityManager::class.java).memoryClass / 2).coerceIn(32, 256)
         megabytes * 1024L * 1024L
     }
 }
 
-/**
- * Transparent PNGs in the app's files, named for when they were made, as src/gtk/signatures.zig
- * keeps them; a signature's key is its path
- */
-private class FileSignatures(private val dir: File) : Signatures {
-    override suspend fun list(): List<Signature> = withContext(Dispatchers.IO) {
-        dir.listFiles { file -> file.name.endsWith(".png") }.orEmpty()
-            .sortedByDescending { it.name.removeSuffix(".png").toLongOrNull() ?: 0 }
-            .map { Signature(it.path) }
-    }
-
-    override suspend fun save(picture: ImageBitmap): Signature? = withContext(Dispatchers.IO) {
-        dir.mkdirs()
-        val file = File(dir, "${System.currentTimeMillis()}.png")
-        val written = runCatching {
-            writeAtomically(file) { picture.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
-        }.getOrDefault(false)
-        if (written) Signature(file.path) else null
-    }
-
-    override suspend fun delete(signature: Signature) = withContext(Dispatchers.IO) {
-        File(signature.key).delete()
-        Unit
-    }
-
-    override suspend fun picture(signature: Signature): ImageBitmap? = withContext(Dispatchers.IO) {
-        BitmapFactory.decodeFile(signature.key)?.asImageBitmap()
-    }
-}
-
-/** Material 3 Expressive in the wallpaper's colors (minSdk 33 always has them) */
 @Composable
 actual fun platformColorScheme(dark: Boolean): ColorScheme {
     val context = LocalContext.current
     return if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
 }
 
-/** The formats MuPDF opens */
 private val documentTypes = arrayOf(
     "application/pdf",
     "application/epub+zip",
@@ -355,18 +284,20 @@ private val documentTypes = arrayOf(
 
 @Composable
 actual fun rememberOpenDocument(onPick: (Place) -> Unit): () -> Unit {
+    val current = rememberUpdatedState(onPick)
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked ->
-        if (picked != null) onPick(Place(picked.toString()))
+        if (picked != null) current.value(Place(picked.toString()))
     }
-    return { picker.launch(documentTypes) }
+    return remember(picker) { { picker.launch(documentTypes) } }
 }
 
 @Composable
 actual fun rememberOpenDocuments(onPick: (List<Place>) -> Unit): () -> Unit {
+    val current = rememberUpdatedState(onPick)
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { picked ->
-        if (picked.isNotEmpty()) onPick(picked.map { Place(it.toString()) })
+        if (picked.isNotEmpty()) current.value(picked.map { Place(it.toString()) })
     }
-    return { picker.launch(documentTypes) }
+    return remember(picker) { { picker.launch(documentTypes) } }
 }
 
 private class CreateDocumentWithMime : ActivityResultContract<Pair<String, String>, Uri?>() {
@@ -381,20 +312,12 @@ private class CreateDocumentWithMime : ActivityResultContract<Pair<String, Strin
 }
 
 @Composable
-actual fun rememberSaveCopy(onPick: (Place?) -> Unit): (name: String) -> Unit {
-    val copier = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { target ->
-        onPick(target?.let { Place(it.toString()) })
-    }
-    return { name -> copier.launch(name) }
-}
-
-@Composable
 actual fun rememberSaveCopyAs(onPick: (Place?) -> Unit): (name: String, mimeType: String) -> Unit {
     val current = rememberUpdatedState(onPick)
     val copier = rememberLauncherForActivityResult(CreateDocumentWithMime()) { target ->
         current.value(target?.let { Place(it.toString()) })
     }
-    return { name, mimeType -> copier.launch(name to mimeType) }
+    return remember(copier) { { name, mimeType -> copier.launch(name to mimeType) } }
 }
 
 @Composable
@@ -422,9 +345,11 @@ actual fun rememberSaveBytes(onResult: (Boolean) -> Unit): (name: String, mimeTy
             currentResult.value(ok)
         }
     }
-    return { name, mimeType, bytes ->
-        pending[0] = bytes
-        saver.launch(name to mimeType)
+    return remember(saver) {
+        { name, mimeType, bytes ->
+            pending[0] = bytes
+            saver.launch(name to mimeType)
+        }
     }
 }
 
@@ -453,9 +378,7 @@ private fun androidMimeTypes(mimeTypes: List<String>): Array<String> {
 }
 
 private fun readPickedUri(context: Context, uri: Uri): PickedFile? = runCatching {
-    val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-        if (cursor.moveToFirst()) cursor.getString(0) else null
-    }?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment.orEmpty().ifBlank { "file" }
+    val name = queryDisplayName(context, uri).ifBlank { "file" }
     val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
     PickedFile(name, bytes)
 }.getOrNull()
@@ -476,26 +399,9 @@ actual fun rememberPickFile(mimeTypes: List<String>, onPick: (PickedFile?) -> Un
             current.value(file)
         }
     }
-    return { picker.launch(types) }
+    return remember(picker, types) { { picker.launch(types) } }
 }
 
-@Composable
-actual fun rememberPickFiles(mimeTypes: List<String>, onPick: (List<PickedFile>) -> Unit): () -> Unit {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val current = rememberUpdatedState(onPick)
-    val types = remember(mimeTypes) { androidMimeTypes(mimeTypes) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isEmpty()) return@rememberLauncherForActivityResult
-        scope.launch {
-            val files = withContext(Dispatchers.IO) { uris.mapNotNull { readPickedUri(context, it) } }
-            current.value(files)
-        }
-    }
-    return { picker.launch(types) }
-}
-
-/** Pictures this many pixels across at most: a page shows no more */
 private const val MaxPicture = 2400
 
 @Composable
@@ -506,13 +412,9 @@ actual fun rememberPickImage(onPick: (Picture?) -> Unit): () -> Unit {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { picked ->
         if (picked != null) scope.launch { current.value(withContext(Dispatchers.IO) { pictureBytes(context, picked)?.let(::BytePicture) }) }
     }
-    return { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+    return remember(picker) { { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } }
 }
 
-/**
- * The picture at [uri] as PNG if it has transparency, else JPEG, whatever it was (HEIC, WebP…),
- * and no bigger than a page shows; null if it can't be read
- */
 private fun pictureBytes(context: Context, uri: Uri): ByteArray? = try {
     val source = ImageDecoder.createSource(context.contentResolver, uri)
     val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
@@ -523,12 +425,12 @@ private fun pictureBytes(context: Context, uri: Uri): ByteArray? = try {
             decoder.setTargetSize((info.size.width * scale).toInt().coerceAtLeast(1), (info.size.height * scale).toInt().coerceAtLeast(1))
         }
     }
-    java.io.ByteArrayOutputStream().use { out ->
+    ByteArrayOutputStream().use { out ->
         if (bitmap.hasAlpha()) bitmap.compress(Bitmap.CompressFormat.PNG, 100, out) else bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
         bitmap.recycle()
         out.toByteArray()
     }
-} catch (e: Exception) {
+} catch (_: Exception) {
     null
 }
 

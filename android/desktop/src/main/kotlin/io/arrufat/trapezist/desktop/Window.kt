@@ -12,51 +12,60 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.WindowState
+import io.arrufat.trapezist.data.StoreJson
+import java.awt.GraphicsEnvironment
 import java.io.File
 import java.net.URI
-import java.util.Properties
+import kotlinx.serialization.Serializable
 
 private fun firstSize(): DpSize {
-    val screen = runCatching { java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds }.getOrNull()
+    val screen = runCatching { GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds }.getOrNull()
     return DpSize(minOf(1280, screen?.width ?: 1280).dp, minOf(860, screen?.height ?: 860).dp)
 }
 
-/** Where the window was and how big, kept in [file] across launches */
+@Serializable
+private data class WindowPrefs(
+    val maximized: Boolean = false,
+    val width: Float? = null,
+    val height: Float? = null,
+    val x: Float? = null,
+    val y: Float? = null,
+)
+
+/** Persists desktop window bounds and placement as JSON in [file]. */
 internal class WindowPlace(private val file: File) {
+    private fun load(): WindowPrefs = runCatching {
+        if (file.isFile) StoreJson.decodeFromString(WindowPrefs.serializer(), file.readText()) else WindowPrefs()
+    }.getOrDefault(WindowPrefs())
+
     fun restore(): WindowState {
-        val saved = Properties().apply { val _ = runCatching { file.reader().use(::load) } }
-        fun dp(key: String) = saved.getProperty(key)?.toFloatOrNull()?.dp
-        val width = dp("width")
-        val height = dp("height")
-        val x = dp("x")
-        val y = dp("y")
+        val prefs = load()
         return WindowState(
-            placement = if (saved.getProperty("maximized") == "true") WindowPlacement.Maximized else WindowPlacement.Floating,
-            position = if (x != null && y != null) WindowPosition(x, y) else WindowPosition.PlatformDefault,
-            size = if (width != null && height != null) DpSize(width, height) else firstSize(),
+            placement = if (prefs.maximized) WindowPlacement.Maximized else WindowPlacement.Floating,
+            position = if (prefs.x != null && prefs.y != null) WindowPosition(prefs.x.dp, prefs.y.dp) else WindowPosition.PlatformDefault,
+            size = if (prefs.width != null && prefs.height != null) DpSize(prefs.width.dp, prefs.height.dp) else firstSize(),
         )
     }
 
     fun save(state: WindowState) = runCatching {
-        val props = Properties()
-        props["maximized"] = (state.placement == WindowPlacement.Maximized).toString()
-        if (state.placement == WindowPlacement.Floating) {
-            props["width"] = state.size.width.value.toString()
-            props["height"] = state.size.height.value.toString()
-            if (state.position.isSpecified) {
-                props["x"] = state.position.x.value.toString()
-                props["y"] = state.position.y.value.toString()
-            }
+        val maximized = state.placement == WindowPlacement.Maximized
+        val prefs = if (state.placement == WindowPlacement.Floating) {
+            WindowPrefs(
+                maximized = false,
+                width = state.size.width.value,
+                height = state.size.height.value,
+                x = if (state.position.isSpecified) state.position.x.value else null,
+                y = if (state.position.isSpecified) state.position.y.value else null,
+            )
         } else {
-            Properties().apply { val _ = runCatching { file.reader().use(::load) } }
-                .forEach { (k, v) -> if (k != "maximized") props[k] = v }
+            load().copy(maximized = maximized)
         }
         file.parentFile?.mkdirs()
-        file.writer().use { props.store(it, null) }
+        file.writeText(StoreJson.encodeToString(WindowPrefs.serializer(), prefs))
     }
 }
 
-/** Local files dropped on the window */
+/** Accepts local files dropped onto the desktop window. */
 @OptIn(ExperimentalComposeUiApi::class)
 internal fun Modifier.dropFiles(onDrop: (List<File>) -> Unit): Modifier = dragAndDropTarget(
     shouldStartDragAndDrop = { it.dragData() is DragData.FilesList },

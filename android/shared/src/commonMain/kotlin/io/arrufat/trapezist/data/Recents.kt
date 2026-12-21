@@ -8,33 +8,30 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 
-/** Where reading stopped: a page, and how far down it the top of the screen was, 0 to 1 */
+/** Reading position: 0-based [page] and vertical fraction [offset] (`0f..1f`) down the page. */
 @Serializable
 data class Position(val page: Int = 0, val offset: Float = 0f)
 
-/** A document opened lately; [uri] is its [Place]'s key */
+/** Entry in the recent documents list; [uri] stores [Place.key] and [cover] is a cache-busting revision. */
 @Serializable
 data class Recent(
     val uri: String,
     val name: String,
     val pageCount: Int,
     val position: Position = Position(),
-    /** Counts the times its cover was drawn, for one drawn again to replace the one shown */
     val cover: Int = 0,
 ) {
     val place: Place get() = Place(uri)
 
-    /** Read up to the page shown, 0 to 1 */
+    /** Reading progress fraction in `0f..1f` inclusive of the current page. */
     val progress: Float get() = if (pageCount > 0) (position.page + 1f) / pageCount else 0f
 }
 
+/** Serializable wrapper for the recent documents list. */
 @Serializable
 data class RecentList(val items: List<Recent> = emptyList())
 
-/**
- * The documents opened lately, newest first, with their covers and where reading stopped. Holds
- * their grants, where the platform has them, and lets go of them as they leave the list.
- */
+/** Manages recently opened documents (most recent first), their covers, reading positions, and URI grants. */
 class Recents(private val platform: Platform) {
     private val store = platform.recentList
 
@@ -42,7 +39,7 @@ class Recents(private val platform: Platform) {
 
     suspend fun find(place: Place): Recent? = items.first().firstOrNull { it.uri == place.key }
 
-    /** Puts [place] first, keeping where reading stopped */
+    /** Moves [place] to the front, preserving its saved reading position, and evicts entries past [MAX]. */
     suspend fun opened(place: Place, name: String, pageCount: Int) {
         var dropped = emptyList<Recent>()
         store.update { list ->
@@ -89,7 +86,7 @@ class Recents(private val platform: Platform) {
     }
 
     private companion object {
-        /** Far below the grants Android lets an app keep */
+        // Safely below Android's per-app persistable URI permission quota.
         const val MAX = 60
     }
 }

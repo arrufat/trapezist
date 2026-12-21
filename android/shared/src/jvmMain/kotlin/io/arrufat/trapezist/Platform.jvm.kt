@@ -47,13 +47,10 @@ private val DocumentExtensions = setOf("pdf", "epub", "cbz", "fb2", "mobi", "xps
 
 private val ImageExtensions = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")
 
-/** Pictures this many pixels across at most: a page shows no more */
 private const val MaxPicture = 2400
 
-/** Points per inch, matching PDF and Java2D print coordinates */
 private const val PointsPerInch = 72.0
 
-/** Print raster resolution: sharp text on paper while holding one page in memory at a time */
 private const val PrintDpi = 200.0
 
 @Composable
@@ -79,20 +76,6 @@ actual fun rememberOpenDocuments(onPick: (List<Place>) -> Unit): () -> Unit {
             scope.launch {
                 val picked = pickFiles("Open documents", extensions = DocumentExtensions)
                 if (picked.isNotEmpty()) current.value(picked.map { Place(it.absolutePath) })
-            }
-        }
-    }
-}
-
-@Composable
-actual fun rememberSaveCopy(onPick: (Place?) -> Unit): (name: String) -> Unit {
-    val scope = rememberCoroutineScope()
-    val current = rememberUpdatedState(onPick)
-    return remember {
-        { name ->
-            scope.launch {
-                val picked = pickFile("Save copy", FileDialog.SAVE, suggestedName = name)
-                current.value(picked?.let { Place(it.absolutePath) })
             }
         }
     }
@@ -148,25 +131,6 @@ actual fun rememberPickFile(mimeTypes: List<String>, onPick: (PickedFile?) -> Un
                     runCatching { PickedFile(picked.name, picked.readBytes()) }.getOrNull()
                 }
                 current.value(result)
-            }
-        }
-    }
-}
-
-@Composable
-actual fun rememberPickFiles(mimeTypes: List<String>, onPick: (List<PickedFile>) -> Unit): () -> Unit {
-    val scope = rememberCoroutineScope()
-    val current = rememberUpdatedState(onPick)
-    val extensions = remember(mimeTypes) { extensionsForMimeTypes(mimeTypes) }
-    return remember(extensions) {
-        {
-            scope.launch {
-                val picked = pickFiles("Choose files", extensions = extensions)
-                if (picked.isEmpty()) return@launch
-                val files = withContext(Dispatchers.IO) {
-                    picked.mapNotNull { f -> runCatching { PickedFile(f.name, f.readBytes()) }.getOrNull() }
-                }
-                current.value(files)
             }
         }
     }
@@ -246,10 +210,6 @@ private suspend fun pickFiles(
     dialog.files?.filter(File::isFile).orEmpty()
 }
 
-/**
- * The picture in [file] as PNG if it has transparency, else JPEG, scaled down to [MaxPicture]
- * pixels on the long side; null if it can't be read.
- */
 private fun pictureBytes(file: File): ByteArray? = runCatching {
     val source = Image.makeFromEncoded(file.readBytes())
     try {
@@ -315,7 +275,6 @@ actual fun rememberPrint(): ((Document) -> Unit)? {
                         }
                     }
                 } catch (_: PrinterAbortException) {
-                    // User cancelled print job
                 } catch (e: Exception) {
                     platform.notify(e.message?.takeIf { it.isNotBlank() } ?: "Printing failed")
                 }
@@ -375,8 +334,8 @@ private class DocumentPrintable(
 }
 
 /**
- * Compose reads pixels as non-premultiplied 0xAARRGGBB ints, the layout of TYPE_INT_ARGB,
- * so they go straight into the image's own buffer, without a copy pixel by pixel.
+ * Converts this bitmap directly into a `TYPE_INT_ARGB` [BufferedImage] without per-pixel copying
+ * (Compose `readPixels` outputs non-premultiplied `0xAARRGGBB` ints matching `DataBufferInt`).
  */
 internal fun ImageBitmap.toBufferedImage(): BufferedImage =
     BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB).also {

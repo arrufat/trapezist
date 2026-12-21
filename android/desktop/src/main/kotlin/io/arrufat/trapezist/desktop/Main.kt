@@ -37,7 +37,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 
 fun main(args: Array<String>) {
-    // Packaged app finds libtrapezist.so in its resources dir; Gradle dev runs pass -Dtpz.jni
+    // Packaged app resolves libtrapezist.so from its resources dir; Gradle dev runs pass -Dtpz.jni.
     System.getProperty("compose.application.resources.dir")?.let { dir ->
         val lib = File(dir, System.mapLibraryName("trapezist"))
         if (lib.isFile) System.setProperty("tpz.jni", lib.absolutePath)
@@ -52,7 +52,7 @@ fun main(args: Array<String>) {
         if (file.isFile) model.open(Place(file.path))
     }
 
-    val place = WindowPlace(File(DesktopDirs.config, "window.properties"))
+    val place = WindowPlace(File(DesktopDirs.config, "window.json"))
     application {
         val window = remember { place.restore() }
         var previousPlacement by remember { mutableStateOf(WindowPlacement.Floating) }

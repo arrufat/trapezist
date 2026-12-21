@@ -1,11 +1,9 @@
 package io.arrufat.trapezist
 
 /**
- * Keeps the values most recently used, up to [budget] as [sizeOf] measures them. For the
- * main thread only.
+ * Main-thread bounded LRU cache evicting least-recently-used entries when total weight exceeds [budget].
  */
 class Lru<K, V : Any>(private val budget: Int, private val sizeOf: (V) -> Int = { 1 }) {
-    // In order of use, least recent first
     private val entries = LinkedHashMap<K, V>()
     private var size = 0
 

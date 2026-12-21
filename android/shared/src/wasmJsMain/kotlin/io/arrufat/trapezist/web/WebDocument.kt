@@ -43,20 +43,14 @@ import org.khronos.webgl.Uint8Array
 import org.khronos.webgl.get
 import org.khronos.webgl.set
 
-/**
- * A document's bytes in memory, a JS Uint8Array; [fileName] tells MuPDF its format. Each
- * opening sends the worker a copy, so the bytes stay to open again.
- */
+/** In-memory working [Copy] backed by a JS `Uint8Array`; [fileName] preserves the extension for format detection. */
 internal class MemoryCopy(var bytes: JsAny, val fileName: String, name: String) : Copy(name) {
     override val key: String get() = fileName
 
     override fun close() {}
 }
 
-/**
- * A document open in the worker. Calls queue there one at a time, in order; renders a
- * scroll makes unneeded are dropped before they start.
- */
+/** Web Worker-backed [Document] over `web/trapezist.js`. */
 internal class WebDocument private constructor(
     private val js: JsDocument,
     override val copy: MemoryCopy,
@@ -134,10 +128,8 @@ internal class WebDocument private constructor(
         js.invoke("rotatePages", ints(pages), degrees.toJsNumber())
     }
 
-    /** The worker gets a copy of the bytes */
     override suspend fun insertCopy(at: Int, copy: Copy): Int = int(js.invoke("insertPages", at.toJsNumber(), (copy as MemoryCopy).bytes))
 
-    /** In the worker, from the bytes last saved */
     override suspend fun rewrite(rewrite: Rewrite, password: String?): Copy {
         val bridge = Bridge.get()
         val pw = (password ?: this.password)?.toJsString()
@@ -175,7 +167,6 @@ internal class WebDocument private constructor(
 
     private var closed = false
 
-    /** One worker draws for every renderer: thumbnails queue behind pages */
     override suspend fun renderer(name: String): Renderer = WebRenderer(js)
 
     override suspend fun metadata(key: String): String? = (js.invoke("metadata", key.toJsString()) as JsString?)?.toString()
@@ -279,15 +270,13 @@ internal class WebDocument private constructor(
         js.invoke("setTextWidgetValue", page.toJsNumber(), id.toJsNumber(), text.toJsString())
     }
 
-    /** The web keeps no signature files: the core takes the picture's bytes */
     override suspend fun addSignature(page: Int, signature: Signature, x: Float, y: Float, width: Float, height: Float, ink: FloatArray?): Int {
         val png = WebSignatures.png(signature) ?: throw IOException("The signature is gone")
         return int(js.invoke("addSignature", page.toJsNumber(), bytes(png), x.js, y.js, width.js, height.js, ink?.let(::floats)))
     }
 
-    override suspend fun addImage(page: Int, image: Picture, x: Float, y: Float, maxWidth: Float, maxHeight: Float): Int {
-        return int(js.invoke("addImage", page.toJsNumber(), (image as JsPicture).bytes, x.js, y.js, maxWidth.js, maxHeight.js))
-    }
+    override suspend fun addImage(page: Int, image: Picture, x: Float, y: Float, maxWidth: Float, maxHeight: Float): Int =
+        int(js.invoke("addImage", page.toJsNumber(), (image as JsPicture).bytes, x.js, y.js, maxWidth.js, maxHeight.js))
 
     override suspend fun addShape(page: Int, shape: Int, ax: Float, ay: Float, bx: Float, by: Float, rgb: FloatArray, width: Float): Int =
         int(js.invoke("addShape", page.toJsNumber(), shape.toJsNumber(), ax.js, ay.js, bx.js, by.js, floats(rgb), width.js))
@@ -346,10 +335,6 @@ internal class WebDocument private constructor(
         props.options.forEachIndexed { idx, o -> opts[idx] = choiceOptionObj(o.label, o.exportValue) }
         val jsProps = fieldPropsObj(props.name, props.tooltip, props.value, props.readOnly, props.required, props.multiline, opts)
         js.invoke("setFieldProps", page.toJsNumber(), id.toJsNumber(), jsProps)
-    }
-
-    override suspend fun setChoiceValue(page: Int, id: Int, value: String) {
-        js.invoke("setChoiceValue", page.toJsNumber(), id.toJsNumber(), value.toJsString())
     }
 
     override suspend fun textBlockAt(page: Int, x: Float, y: Float): TextBlock? =
@@ -457,7 +442,7 @@ internal class WebDocument private constructor(
 
     override suspend fun attachments(): List<AttachmentInfo> = list(js.invoke("attachments")) {
         val a = it!!.unsafeCast<JsAttachment>()
-        AttachmentInfo(a.name, a.description, a.size.toLong(), a.page, a.indexOrObjNum)
+        AttachmentInfo(a.name, a.size.toLong(), a.page, a.indexOrObjNum)
     }
 
     override suspend fun attachmentData(attachment: AttachmentInfo): ByteArray =
@@ -476,7 +461,6 @@ internal class WebDocument private constructor(
 
     override suspend fun signatures(): List<SignatureInfo> = signatureInfos("listSignatures")
 
-    /** In the worker, behind the page */
     override suspend fun checkedSignatures(): List<SignatureInfo> = signatureInfos("signatures")
 
     private suspend fun signatureInfos(method: String): List<SignatureInfo> = list(js.invoke(method)) {
@@ -489,7 +473,6 @@ internal class WebDocument private constructor(
 
     override suspend fun hasRecognizedText(): Boolean = (js.invoke("hasRecognizedText") as JsBoolean).toBoolean()
 
-    /** The web build has no OCR: never reads any page */
     override suspend fun recognizePages(pages: IntArray, language: String, skipText: Boolean, onProgress: (done: Int) -> Unit): Int =
         int(js.invoke("recognizePages", pages.takeIf { it.isNotEmpty() }?.let(::ints), language.toJsString(), skipText.toJsBoolean()))
 
@@ -529,17 +512,13 @@ internal class WebDocument private constructor(
 
     override suspend fun redoEdit(): IntArray = changed(js.invoke("redo"))
 
-    /**
-     * The whole file anew, or the bytes opened with the changes appended, into the copy. The
-     * core can't append twice to what it saved in memory, so it's opened again either way.
-     */
+    /** Always returns `true`: in-memory saves cannot be incrementally appended a second time without reloading. */
     override suspend fun saveToCopy(): Boolean {
         val incremental = (js.invoke("canSaveIncrementally") as JsBoolean).toBoolean()
         copy.bytes = checkNotNull(js.invoke("save", incremental.toJsBoolean()))
         return true
     }
 
-    /** Nothing outlives the page here to recover from */
     override suspend fun checkpoint(): Boolean = false
 
     override suspend fun reload(options: Options): Document {
@@ -560,7 +539,6 @@ internal class WebDocument private constructor(
     }
 
     companion object {
-        /** Opens a copy of [copy]'s bytes in the worker */
         suspend fun open(copy: MemoryCopy, password: String?, options: Options): Document {
             val bridge = Bridge.get()
             val opened = call { bridge.open(sliceOf(copy.bytes), copy.fileName, openOptions(password, options.em.toDouble(), options.publisherStyles, options.bookFont, options.maxStore.toDouble())) }
@@ -569,7 +547,6 @@ internal class WebDocument private constructor(
     }
 }
 
-/** Draws in the worker, beside every other call */
 private class WebRenderer(private val js: JsDocument) : Renderer {
     override suspend fun render(page: Int, scale: Float, dark: Boolean, tile: IntRect?, rotation: Int): ImageBitmap {
         val options = if (tile == null) {
@@ -590,8 +567,6 @@ private class WebRenderer(private val js: JsDocument) : Renderer {
 
     override fun close() {}
 }
-
-// What core.js gives back: plain objects and arrays
 
 private external interface JsOutlineItem : JsAny {
     val title: String
@@ -753,7 +728,6 @@ private external interface JsFontInfo : JsAny {
 private external interface JsAttachment : JsAny {
     val size: Double
     val name: String
-    val description: String
     val page: Int
     val indexOrObjNum: Int
 }
@@ -781,7 +755,6 @@ private val Float.js: JsNumber get() = toDouble().toJsNumber()
 
 private fun int(value: JsAny?): Int = (value as JsNumber).toInt()
 
-/** Each page's width, then height, from a Float32Array */
 private fun sizesOf(value: JsAny?): List<Size> = (value as Float32Array).let { flat -> List(flat.length / 2) { Size(flat[2 * it], flat[2 * it + 1]) } }
 
 private fun <T> list(array: JsAny?, item: (JsAny?) -> T): List<T> {
@@ -789,7 +762,6 @@ private fun <T> list(array: JsAny?, item: (JsAny?) -> T): List<T> {
     return List(items.length) { item(items[it]) }
 }
 
-/** Rectangles as `x0, y0, x1, y1` each */
 private fun rects(array: JsArray<*>): FloatArray {
     val flat = FloatArray(array.length * 4)
     for (i in 0 until array.length) {
@@ -817,9 +789,6 @@ private fun sliceOf(bytes: JsAny): JsAny = js("bytes.slice()")
 
 private fun openOptions(password: String?, em: Double, publisherStyles: Boolean, bookFont: Int, maxStore: Double): JsAny =
     js("({ password, em, publisherStyles, bookFont, maxStore })")
-
-
-
 
 private fun rewriteOptions(
     compress: Int,
@@ -894,7 +863,6 @@ private fun choiceOptionObj(label: String, exportValue: String): JsAny = js("({ 
 
 private fun textWrapObj(left: Float, right: Float, pitch: Float, alignment: Int): JsAny = js("({ left, right, pitch, alignment })")
 
-/** A run as core.js takes it: flags null kept; highlight null for none */
 private fun styleRunObj(
     start: Int,
     length: Int,
@@ -925,5 +893,5 @@ private fun renderOptions(scale: Double, rotation: Int, dark: Boolean): JsAny = 
 private fun tileOptions(scale: Double, rotation: Int, dark: Boolean, x: Int, y: Int, w: Int, h: Int): JsAny =
     js("({ scale, rotation, dark, clip: { x, y, w, h } })")
 
-/** A picture's file bytes as a JS Uint8Array, handed to the worker as they are */
+/** Encoded image bytes held as a JS `Uint8Array` for direct transfer to the worker. */
 class JsPicture(val bytes: JsAny) : Picture

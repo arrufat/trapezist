@@ -1,23 +1,20 @@
 package io.arrufat.trapezist.data
 
 import android.content.Context
-import io.arrufat.trapezist.Stamp
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Process
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import io.arrufat.trapezist.Stamp
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/**
- * Where a document came from, which saving writes back to: a content URI from a file manager, Drive
- * or a mail app
- */
+/** SAF content URI inspection and write-back helpers. */
 internal object Source {
     suspend fun stamp(context: Context, uri: Uri): Stamp = withContext(Dispatchers.IO) {
         val columns = arrayOf(OpenableColumns.SIZE, DocumentsContract.Document.COLUMN_LAST_MODIFIED)
@@ -28,15 +25,10 @@ internal object Source {
                 Stamp(long(OpenableColumns.SIZE), long(DocumentsContract.Document.COLUMN_LAST_MODIFIED))
             }
         } catch (_: Exception) {
-            // Some providers refuse columns they don't know
             null
         } ?: Stamp(null, null)
     }
 
-    /**
-     * Whether [uri] may be written: granted, and a document its provider can change; a mail
-     * attachment, say, is only lent to read.
-     */
     suspend fun canWrite(context: Context, uri: Uri): Boolean = withContext(Dispatchers.IO) {
         val granted = context.checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         if (granted != PackageManager.PERMISSION_GRANTED) return@withContext false
@@ -50,10 +42,6 @@ internal object Source {
         }
     }
 
-    /**
-     * Writes [file] over [uri]'s contents, truncated first, as "rwt" asks; a provider that
-     * won't open it so gets "wt"
-     */
     @Throws(IOException::class)
     suspend fun write(context: Context, uri: Uri, file: File) = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
@@ -64,7 +52,7 @@ internal object Source {
         } ?: resolver.openFileDescriptor(uri, "wt") ?: throw IOException("Can't write $uri")
         descriptor.use { fd ->
             FileOutputStream(fd.fileDescriptor).use { out ->
-                // "w" alone doesn't truncate on some versions: never leave the old tail behind
+                // Explicitly truncate: "w" alone does not truncate on some Android providers.
                 val _ = runCatching { out.channel.truncate(0) }
                 file.inputStream().use { it.copyTo(out) }
                 out.flush()

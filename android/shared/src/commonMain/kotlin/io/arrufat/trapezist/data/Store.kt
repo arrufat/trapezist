@@ -1,18 +1,28 @@
 package io.arrufat.trapezist.data
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-/** A value kept as JSON between runs: in a DataStore file on Android, in localStorage on the web */
+/** Persistent JSON-backed store for a single serialized value. */
 interface JsonStore<T> {
     val data: Flow<T>
 
     suspend fun update(transform: (T) -> T)
 }
 
-/** How every [JsonStore] reads and writes its JSON */
-internal val StoreJson = Json {
+/** Shared JSON codec for persistent stores; ignores unknown keys and coerces removed enum values to defaults. */
+val StoreJson = Json {
     ignoreUnknownKeys = true
-    // An enum value the app no longer has reads as the default
     coerceInputValues = true
 }
+
+/** Checkpoint metadata linking a source document [uri] to its recovered working copy [path]. */
+@Serializable
+data class Recovery(
+    val uri: String,
+    val path: String,
+    val name: String,
+    val size: Long? = null,
+    val modified: Long? = null,
+)

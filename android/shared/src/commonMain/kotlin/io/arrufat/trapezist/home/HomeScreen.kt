@@ -54,9 +54,8 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
+import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.TopAppBar
-import io.arrufat.trapezist.Tooltip
-import io.arrufat.trapezist.TooltipPosition
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -71,20 +70,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.navigationevent.NavigationEventInfo
-import androidx.navigationevent.compose.NavigationBackHandler
-import androidx.navigationevent.compose.rememberNavigationEventState
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import io.arrufat.trapezist.LocalPlatform
 import io.arrufat.trapezist.Lru
+import io.arrufat.trapezist.Tooltip
 import io.arrufat.trapezist.Viewing
 import io.arrufat.trapezist.core.SearchOptions
 import io.arrufat.trapezist.data.CoverSize
@@ -95,9 +94,9 @@ import io.arrufat.trapezist.data.Recent
 import io.arrufat.trapezist.data.Settings
 import io.arrufat.trapezist.documentBounds
 import io.arrufat.trapezist.reader.AboutDialog
+import io.arrufat.trapezist.reader.BarTextFieldColors
 import io.arrufat.trapezist.reader.Choice
 import io.arrufat.trapezist.reader.ConnectedChoices
-import io.arrufat.trapezist.reader.BarTextFieldColors
 import io.arrufat.trapezist.reader.SearchOptionsMenu
 import io.arrufat.trapezist.reader.ShortcutsDialog
 import io.arrufat.trapezist.rememberWindowLayout
@@ -108,7 +107,6 @@ import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
-/** Searching the recents' names or their text */
 private val SearchIn = listOf(Choice(false, Res.string.by_name), Choice(true, Res.string.by_text))
 
 private val BookExtensions = setOf("epub", "mobi", "fb2", "azw", "azw3", "cbz", "cbr", "xps", "oxps")
@@ -126,19 +124,22 @@ private fun extensionOf(recent: Recent): String? {
     return extract(recent.uri) ?: extract(recent.name)
 }
 
+/** Returns `true` if [recent] has a recognized e-book or comic file extension. */
 fun isBookRecent(recent: Recent): Boolean = extensionOf(recent) in BookExtensions
 
+/** Returns `true` if [recent] is a PDF or has no recognized extension. */
 fun isPdfRecent(recent: Recent): Boolean {
     val ext = extensionOf(recent)
     return ext == "pdf" || ext == null
 }
 
+/** Returns `true` if [recent] has reading progress past page 0 and before its final page. */
 fun isInProgressRecent(recent: Recent): Boolean =
     recent.pageCount > 1 &&
         (recent.position.page > 0 || recent.position.offset > 0f) &&
         recent.position.page < recent.pageCount - 1
 
-/** Pure helper filtering [recents] by [filter] and sorting according to [sort]. */
+/** Filters [recents] by [filter] and sorts them according to [sort]. */
 fun filterAndSortRecents(recents: List<Recent>, filter: HomeFilter, sort: HomeSort): List<Recent> {
     val filtered = when (filter) {
         HomeFilter.All -> recents
@@ -160,11 +161,34 @@ private val FilterEntries: List<Pair<HomeFilter, StringResource>> = listOf(
     HomeFilter.InProgress to Res.string.filter_in_progress,
 )
 
-/**
- * The recent documents as covers or list rows, filtered by category, sorted newest first or by
- * name (A–Z / Z–A), each with reading progress, and searchable by name or full text; [failure],
- * if any, in a snackbar.
- */
+/** Error banner displayed when a regular-expression search query fails to compile. */
+@Composable
+fun InvalidRegexBanner(modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.errorContainer)
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            painterResource(Res.drawable.ic_regular_expression),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onErrorContainer,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            stringResource(Res.string.invalid_regex),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onErrorContainer,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** Start screen listing recent documents with filtering, sorting, name/full-text search, and preferences. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalComposeUiApi::class)
 @Composable
 fun Home(
@@ -178,10 +202,8 @@ fun Home(
     onDismissFailure: () -> Unit,
     search: HomeSearch,
     fullText: FullText,
-    /** Opens a document holding the text looked for, at the first page with it */
     onPickFound: (Recent, String, SearchOptions, Int) -> Unit,
 ) {
-    // A phone on its side has no height to spare for a large title, nor for tall covers
     val short = rememberWindowLayout().isCompactHeight
     val bar = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val grid = rememberLazyGridState()
@@ -195,7 +217,6 @@ fun Home(
         }
     }
     val snackbar = remember { SnackbarHostState() }
-    // Kept while a document found is read, to come back to
     var searching by search::searching
     var query by search::query
     var inText by search::inText
@@ -215,7 +236,6 @@ fun Home(
     val sorted = remember(recents, settings.homeFilter, settings.homeSort) {
         filterAndSortRecents(recents, settings.homeFilter, settings.homeSort)
     }
-    // Worked out again only as what it reads changes, not on each document the search goes through
     val shown by remember(sorted, search, fullText) {
         derivedStateOf {
             val typed = search.query.trim()
@@ -226,7 +246,6 @@ fun Home(
             }
         }
     }
-    // Typing pauses before each search, in the order shown
     LaunchedEffect(textQuery, flags, sorted) {
         if (textQuery == null) return@LaunchedEffect
         delay(300)
@@ -245,13 +264,13 @@ fun Home(
     val title: @Composable () -> Unit = { Text(stringResource(Res.string.app_name)) }
     val subtitle: @Composable () -> Unit = { Text(stringResource(Res.string.recent)) }
     val actions: @Composable RowScope.() -> Unit = {
-        Tooltip(Res.string.search_recents, TooltipPosition.Below) {
+        Tooltip(Res.string.search_recents, TooltipAnchorPosition.Below) {
             IconButton(onClick = { searching = true }, shapes = IconButtonDefaults.shapes()) {
                 Icon(painterResource(Res.drawable.ic_search), contentDescription = stringResource(Res.string.search_recents))
             }
         }
         val layoutDesc = if (settings.homeLayout == HomeLayout.Covers) Res.string.home_layout_list else Res.string.home_layout_covers
-        Tooltip(layoutDesc, TooltipPosition.Below) {
+        Tooltip(layoutDesc, TooltipAnchorPosition.Below) {
             IconButton(
                 onClick = {
                     val next = if (settings.homeLayout == HomeLayout.Covers) HomeLayout.List else HomeLayout.Covers
@@ -319,106 +338,71 @@ fun Home(
             search.query.isNotBlank() -> Res.string.no_matches_recent
             else -> Res.string.no_filter_matches
         }
+        val showEmpty = shown.isEmpty() && !(textQuery != null && fullText.running)
+        val contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = padding.calculateTopPadding() + 4.dp,
+            bottom = padding.calculateBottomPadding() + 88.dp,
+        )
+        val filterRow: @Composable () -> Unit = {
+            HomeFilterRow(
+                selected = settings.homeFilter,
+                onSelect = { filter -> onSettings { it.copy(homeFilter = filter) } },
+            )
+        }
+        val openRecent: (Recent, Found?) -> Unit = { recent, found ->
+            if (found != null && textQuery != null) onPickFound(recent, textQuery, options, found.firstPage) else onPick(recent)
+        }
         val cellMinWidth = when (settings.coverSize) {
             CoverSize.Small -> if (short) 104.dp else 120.dp
             CoverSize.Medium -> if (short) 128.dp else 160.dp
             CoverSize.Large -> if (short) 168.dp else 216.dp
         }
         when (settings.homeLayout) {
-            HomeLayout.Covers -> {
-                LazyVerticalGrid(
-                    state = grid,
-                    columns = GridCells.Adaptive(cellMinWidth),
-                    contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = padding.calculateTopPadding() + 4.dp,
-                        // Clear of the button
-                        bottom = padding.calculateBottomPadding() + 88.dp,
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    item(key = "filters", span = { GridItemSpan(maxLineSpan) }) {
-                        HomeFilterRow(
-                            selected = settings.homeFilter,
-                            onSelect = { filter -> onSettings { it.copy(homeFilter = filter) } },
+            HomeLayout.Covers -> LazyVerticalGrid(
+                state = grid,
+                columns = GridCells.Adaptive(cellMinWidth),
+                contentPadding = contentPadding,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                item(key = "filters", span = { GridItemSpan(maxLineSpan) }) { filterRow() }
+                if (showEmpty) {
+                    item(key = "empty", span = { GridItemSpan(maxLineSpan) }) { EmptyRecents(emptyMessage) }
+                } else {
+                    items(shown, key = { it.uri }) { recent ->
+                        val found = if (textQuery != null) fullText.found[recent.uri] else null
+                        RecentCard(
+                            recent,
+                            found,
+                            onClick = { openRecent(recent, found) },
+                            onForget = { onForget(recent) },
+                            Modifier.animateItem(),
                         )
-                    }
-                    if (shown.isEmpty() && !(textQuery != null && fullText.running)) {
-                        item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
-                            Box(
-                                Modifier.fillMaxWidth().padding(vertical = 64.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    stringResource(emptyMessage),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    } else {
-                        items(shown, key = { it.uri }) { recent ->
-                            val found = if (textQuery != null) fullText.found[recent.uri] else null
-                            RecentCard(
-                                recent,
-                                found,
-                                onClick = {
-                                    if (found != null && textQuery != null) onPickFound(recent, textQuery, options, found.firstPage) else onPick(recent)
-                                },
-                                onForget = { onForget(recent) },
-                                Modifier.animateItem(),
-                            )
-                        }
                     }
                 }
             }
-            HomeLayout.List -> {
-                LazyColumn(
-                    state = list,
-                    contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = padding.calculateTopPadding() + 4.dp,
-                        bottom = padding.calculateBottomPadding() + 88.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    item(key = "filters") {
-                        HomeFilterRow(
-                            selected = settings.homeFilter,
-                            onSelect = { filter -> onSettings { it.copy(homeFilter = filter) } },
+            HomeLayout.List -> LazyColumn(
+                state = list,
+                contentPadding = contentPadding,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                item(key = "filters") { filterRow() }
+                if (showEmpty) {
+                    item(key = "empty") { EmptyRecents(emptyMessage) }
+                } else {
+                    items(shown, key = { it.uri }) { recent ->
+                        val found = if (textQuery != null) fullText.found[recent.uri] else null
+                        RecentListRow(
+                            recent,
+                            found,
+                            onClick = { openRecent(recent, found) },
+                            onForget = { onForget(recent) },
+                            Modifier.animateItem(),
                         )
-                    }
-                    if (shown.isEmpty() && !(textQuery != null && fullText.running)) {
-                        item(key = "empty") {
-                            Box(
-                                Modifier.fillMaxWidth().padding(vertical = 64.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    stringResource(emptyMessage),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    } else {
-                        items(shown, key = { it.uri }) { recent ->
-                            val found = if (textQuery != null) fullText.found[recent.uri] else null
-                            RecentListRow(
-                                recent,
-                                found,
-                                onClick = {
-                                    if (found != null && textQuery != null) onPickFound(recent, textQuery, options, found.firstPage) else onPick(recent)
-                                },
-                                onForget = { onForget(recent) },
-                                Modifier.animateItem(),
-                            )
-                        }
                     }
                 }
             }
@@ -427,6 +411,20 @@ fun Home(
     if (preferences) Preferences(settings, onSettings, onDismiss = { preferences = false })
     if (showShortcuts) ShortcutsDialog(onDismiss = { showShortcuts = false })
     if (showAbout) AboutDialog(onDismiss = { showAbout = false })
+}
+
+@Composable
+private fun EmptyRecents(message: StringResource) {
+    Box(
+        Modifier.fillMaxWidth().padding(vertical = 64.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            stringResource(message),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 @Composable
@@ -454,8 +452,7 @@ private fun HomeFilterRow(selected: HomeFilter, onSelect: (HomeFilter) -> Unit) 
     }
 }
 
-/** Material 3 Expressive grouped Home menu: Layout, Cover Size, Sort, Preferences, Shortcuts & About. */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun HomeMenu(
     layout: HomeLayout,
@@ -474,13 +471,12 @@ private fun HomeMenu(
     var g = 0
 
     Box {
-        Tooltip(Res.string.more_options, TooltipPosition.Below, enabled = !menu) {
+        Tooltip(Res.string.more_options, TooltipAnchorPosition.Below, enabled = !menu) {
             IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
                 Icon(painterResource(Res.drawable.ic_more_vert), contentDescription = stringResource(Res.string.more_options))
             }
         }
         DropdownMenuPopup(expanded = menu, onDismissRequest = { menu = false }) {
-            // Group 0: Layout (Covers / List)
             DropdownMenuGroup(shapes = MenuDefaults.groupShape(g++, groupCount)) {
                 val layouts = listOf(
                     Triple(HomeLayout.Covers, Res.string.home_layout_covers, Res.drawable.ic_grid_view),
@@ -500,7 +496,6 @@ private fun HomeMenu(
                     )
                 }
             }
-            // Group 1 (optional): Cover size
             if (showCoverSizes) {
                 Spacer(Modifier.height(MenuDefaults.GroupSpacing))
                 DropdownMenuGroup(shapes = MenuDefaults.groupShape(g++, groupCount)) {
@@ -523,7 +518,6 @@ private fun HomeMenu(
                     }
                 }
             }
-            // Next group: Sort (Recent, Name A–Z, Name Z–A)
             Spacer(Modifier.height(MenuDefaults.GroupSpacing))
             DropdownMenuGroup(shapes = MenuDefaults.groupShape(g++, groupCount)) {
                 val sorts = listOf(
@@ -544,7 +538,6 @@ private fun HomeMenu(
                     )
                 }
             }
-            // Final group: App actions (Preferences, Shortcuts, About)
             Spacer(Modifier.height(MenuDefaults.GroupSpacing))
             DropdownMenuGroup(shapes = MenuDefaults.groupShape(g, groupCount)) {
                 DropdownMenuItem(
@@ -579,11 +572,7 @@ private fun HomeMenu(
     }
 }
 
-/**
- * In the top bar's place: the name or text being looked for, and a way out; where the search of the
- * text has got to, from [status]
- */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun RecentSearch(
     query: String,
@@ -596,7 +585,6 @@ private fun RecentSearch(
     onClose: () -> Unit,
 ) {
     val focus = remember { FocusRequester() }
-    // Not over the results come back to
     LaunchedEffect(Unit) { if (query.isEmpty()) focus.requestFocus() }
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.statusBarsPadding()) {
@@ -604,7 +592,7 @@ private fun RecentSearch(
                 Modifier.fillMaxWidth().heightIn(min = 64.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Tooltip(Res.string.close_search, TooltipPosition.Below) {
+                Tooltip(Res.string.close_search, TooltipAnchorPosition.Below) {
                     IconButton(onClick = onClose, shapes = IconButtonDefaults.shapes(), modifier = Modifier.padding(start = 4.dp)) {
                         Icon(painterResource(Res.drawable.ic_arrow_back), contentDescription = stringResource(Res.string.close_search))
                     }
@@ -628,31 +616,11 @@ private fun RecentSearch(
     }
 }
 
-/** Searching which of how many, with its progress; else invalid regex or those that couldn't be searched */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun FullTextStatus(fullText: FullText) {
     if (fullText.invalidRegex) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.errorContainer)
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(
-                painterResource(Res.drawable.ic_regular_expression),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onErrorContainer,
-                modifier = Modifier.size(16.dp),
-            )
-            Text(
-                stringResource(Res.string.invalid_regex),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-            )
-        }
+        InvalidRegexBanner()
         return
     }
     val running = fullText.running && fullText.total > 0
@@ -664,7 +632,6 @@ private fun FullTextStatus(fullText: FullText) {
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
         Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (running) {
-            // Wavy: work going on
             LinearWavyProgressIndicator(
                 progress = { fullText.searched.toFloat() / fullText.total },
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -673,30 +640,50 @@ private fun FullTextStatus(fullText: FullText) {
     }
 }
 
+@Composable
+private fun RecentSubtitle(recent: Recent, found: Found?, modifier: Modifier = Modifier) {
+    Text(
+        if (found != null) {
+            pluralStringResource(Res.plurals.results_count, found.count, found.count)
+        } else {
+            stringResource(Res.string.page_of_count, recent.position.page + 1, recent.pageCount)
+        },
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier,
+    )
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun RecentOverflowMenu(expanded: Boolean, onDismiss: () -> Unit, onForget: () -> Unit) {
-    DropdownMenuPopup(expanded = expanded, onDismissRequest = onDismiss) {
-        DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
-            DropdownMenuItem(
-                onClick = {
-                    onDismiss()
-                    onForget()
-                },
-                text = { Text(stringResource(Res.string.remove_recent)) },
-                leadingIcon = { Icon(painterResource(Res.drawable.ic_delete), contentDescription = null) },
-                shape = MenuDefaults.itemShape(0, 1).shape,
-            )
+private fun RecentOverflowButton(expanded: Boolean, onExpandedChange: (Boolean) -> Unit, onForget: () -> Unit) {
+    Box {
+        Tooltip(Res.string.more, enabled = !expanded) {
+            IconButton(onClick = { onExpandedChange(true) }, shapes = IconButtonDefaults.shapes()) {
+                Icon(painterResource(Res.drawable.ic_more_vert), contentDescription = stringResource(Res.string.more))
+            }
+        }
+        DropdownMenuPopup(expanded = expanded, onDismissRequest = { onExpandedChange(false) }) {
+            DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+                DropdownMenuItem(
+                    onClick = {
+                        onExpandedChange(false)
+                        onForget()
+                    },
+                    text = { Text(stringResource(Res.string.remove_recent)) },
+                    leadingIcon = { Icon(painterResource(Res.drawable.ic_delete), contentDescription = null) },
+                    shape = MenuDefaults.itemShape(0, 1).shape,
+                )
+            }
         }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RecentCard(recent: Recent, found: Found?, onClick: () -> Unit, onForget: () -> Unit, modifier: Modifier = Modifier) {
     var menu by remember { mutableStateOf(false) }
     Card(
-        // Grows into the document as it opens, and the document shrinks back into it
         modifier = modifier.documentBounds(recent.place, MaterialTheme.shapes.large),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -712,38 +699,21 @@ private fun RecentCard(recent: Recent, found: Found?, onClick: () -> Unit, onFor
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(end = 12.dp),
                 )
-                // Flat: a place in the document, not work going on
                 LinearProgressIndicator(
                     progress = { recent.progress },
                     drawStopIndicator = {},
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp, end = 12.dp),
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        if (found != null) {
-                            pluralStringResource(Res.plurals.results_count, found.count, found.count)
-                        } else {
-                            stringResource(Res.string.page_of_count, recent.position.page + 1, recent.pageCount)
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Box {
-                        Tooltip(Res.string.more, enabled = !menu) {
-                            IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
-                                Icon(painterResource(Res.drawable.ic_more_vert), contentDescription = stringResource(Res.string.more))
-                            }
-                        }
-                        RecentOverflowMenu(expanded = menu, onDismiss = { menu = false }, onForget = onForget)
-                    }
+                    RecentSubtitle(recent, found, Modifier.weight(1f))
+                    RecentOverflowButton(expanded = menu, onExpandedChange = { menu = it }, onForget = onForget)
                 }
             }
         }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RecentListRow(recent: Recent, found: Found?, onClick: () -> Unit, onForget: () -> Unit, modifier: Modifier = Modifier) {
     var menu by remember { mutableStateOf(false) }
@@ -779,35 +749,18 @@ private fun RecentListRow(recent: Recent, found: Found?, onClick: () -> Unit, on
                     drawStopIndicator = {},
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Text(
-                    if (found != null) {
-                        pluralStringResource(Res.plurals.results_count, found.count, found.count)
-                    } else {
-                        stringResource(Res.string.page_of_count, recent.position.page + 1, recent.pageCount)
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                RecentSubtitle(recent, found)
             }
-            Box {
-                Tooltip(Res.string.more, enabled = !menu) {
-                    IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
-                        Icon(painterResource(Res.drawable.ic_more_vert), contentDescription = stringResource(Res.string.more))
-                    }
-                }
-                RecentOverflowMenu(expanded = menu, onDismiss = { menu = false }, onForget = onForget)
-            }
+            RecentOverflowButton(expanded = menu, onExpandedChange = { menu = it }, onForget = onForget)
         }
     }
 }
 
 private val coverCache = Lru<String, ImageBitmap>(60)
 
-/** The first page as last saved; an icon until drawn */
 @Composable
 private fun Cover(recent: Recent, modifier: Modifier = Modifier) {
     val platform = LocalPlatform.current
-    // Drawn again: the one cached is stale
     val key = "${recent.cover}:${recent.uri}"
     val cover by produceState(remember(key) { coverCache[key] }, key) {
         if (value != null) return@produceState
@@ -838,13 +791,11 @@ private fun Cover(recent: Recent, modifier: Modifier = Modifier) {
     }
 }
 
-/** What Home looks for among the recent documents: by name, or [inText] */
+/** Mutable search UI state for the Home screen. */
 @Stable
 class HomeSearch {
     var searching by mutableStateOf(false)
     var query by mutableStateOf("")
     var inText by mutableStateOf(false)
-
-    /** As the reader's */
     var options by mutableStateOf(SearchOptions())
 }

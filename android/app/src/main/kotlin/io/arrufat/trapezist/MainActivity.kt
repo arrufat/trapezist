@@ -7,10 +7,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.core.os.BundleCompat
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import androidx.core.os.BundleCompat
 
 class MainActivity : ComponentActivity() {
     private val model: ViewerModel by viewModels {
@@ -25,10 +25,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         savedInstanceState?.let { BundleCompat.getParcelableArrayList(it, HANDLED, Uri::class.java) }?.let { handled = it }
-        // Restored, the activity may come back with a new intent, which a dead process never
-        // saw, or with the one that started its task, long handled: only the first is opened
         val data = intent?.data
-        // Without saved state, it may be the task's old intent, its read grant gone with the last process
+        // Without saved state this may be a stale task intent whose URI grant expired after process death.
         if (data != null && data !in handled) model.open(Place(data.toString()), quiet = savedInstanceState == null)
         data?.let(::handle)
         setContent {
@@ -61,12 +59,11 @@ class MainActivity : ComponentActivity() {
         if (handled.firstOrNull() == uri) return
         handled.remove(uri)
         handled += uri
-        // Only the task's first intent, kept first, and the last come back
+        // Preserve index 0 (task root intent) so it is never re-opened on recreation.
         while (handled.size > MAX_HANDLED_INTENTS) handled.removeAt(1)
     }
 
     private companion object {
-        /** The intents handled, oldest first */
         const val HANDLED = "handled"
         const val MAX_HANDLED_INTENTS = 8
     }

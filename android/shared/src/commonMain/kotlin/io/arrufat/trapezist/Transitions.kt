@@ -12,16 +12,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Shape
 
-/** The screens' shared transition, and the screen in it being shown or leaving */
 internal class ScreenScopes(val shared: SharedTransitionScope, val screen: AnimatedVisibilityScope)
 
 internal val LocalScreenScopes = compositionLocalOf<ScreenScopes?> { null }
 
-/**
- * The bounds of the document at [place], one for its card and its screen: going from one to the
- * other, the one grows or shrinks into the other, clipped to [shape] on the way, as Material's
- * container transform
- */
+/** Applies shared-element container transform bounds keyed by [place], clipped to [shape]. */
 @Composable
 internal fun Modifier.documentBounds(place: Place?, shape: Shape): Modifier {
     val scopes = LocalScreenScopes.current

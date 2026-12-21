@@ -12,7 +12,6 @@ import io.arrufat.trapezist.ViewerModel
 @OptIn(ExperimentalComposeUiApi::class)
 fun main() {
     val model = ViewerModel(WebPlatform, SavedStateHandle())
-    // ?file= opens a document by its address, as for tests
     urlParameter("file")?.let { model.open(urlPlace(it)) }
     ComposeViewport {
         TrapezistTheme {
@@ -21,5 +20,4 @@ fun main() {
     }
 }
 
-/** The page address's ?name= parameter */
 private fun urlParameter(name: String): String? = js("new URLSearchParams(location.search).get(name)")

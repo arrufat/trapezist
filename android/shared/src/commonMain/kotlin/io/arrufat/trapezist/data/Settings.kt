@@ -6,40 +6,39 @@ import io.arrufat.trapezist.core.Shape
 import io.arrufat.trapezist.core.TextFont
 import kotlinx.serialization.Serializable
 
-/** Books' text size in points, as the desktop app's; MuPDF's own suits its A5 pages */
+/** Default reflowable book font size in points. */
 const val DefaultTextSize = 11f
 
+/** Allowed reflowable book font size range in points. */
 val TextSizes = 6f..48f
 
+/** Two-page spread display policy. */
 enum class Spreads {
-    /** Two side by side on a tablet in landscape, when most pages are portrait. */
+    /** Two pages side by side on landscape tablets when most pages are portrait. */
     Auto,
     Single,
     Pairs,
 }
 
-/** How the pages follow each other */
+/** Page scrolling mode. */
 enum class Flow {
-    /** One under the other, scrolled */
     Continuous,
-
-    /** One screen at a time, swiped */
     Paged,
 }
 
-/** How the recent documents are ordered */
+/** Sort order for recent documents on Home. */
 enum class HomeSort { Recent, Name, NameDesc }
 
-/** How recent documents are laid out on the start screen */
+/** Visual layout for recent documents on Home. */
 enum class HomeLayout { Covers, List }
 
-/** Which recent documents are shown on the start screen */
+/** Category filter for recent documents on Home. */
 enum class HomeFilter { All, Pdf, Books, InProgress }
 
-/** Cover card size on the start screen */
+/** Cover grid card size on Home. */
 enum class CoverSize { Small, Medium, Large }
 
-/** Ink tint applied when saving or placing handwritten signatures */
+/** Ink tint applied when saving or placing handwritten signatures. */
 enum class SignatureInk(val color: Int?) {
     AsDrawn(null),
     Black(0xFF000000.toInt()),
@@ -47,44 +46,44 @@ enum class SignatureInk(val color: Int?) {
     DarkBlue(0xFF1A3C8C.toInt()),
 }
 
-/** What a page fits at its smallest */
+/** Base zoom fit mode. */
 enum class Fit {
-    /** The width, up to a comfortable reading width; whole pages when most are landscape */
     Width,
     Page,
 }
 
-/** Books' typeface, over their own, in the C API's TPZ_BOOK_FONT_* order; the core has their CSS */
+/** Book typeface override in `TPZ_BOOK_FONT_*` order. */
 enum class BookFont { Original, Serif, Sans, Mono }
 
+/** Preset ARGB colors for text markup annotations. */
 val MarkupColors = listOf(0xFFF5D42E, 0xFFF57800, 0xFFE01C24, 0xFFBF61D9, 0xFF3685E3, 0xFF33D17A).map { it.toInt() }
-/** Preset swatches matching GTK (`{0,0,0} ++ MarkupPicker.colors`): pure black first, then markup colors */
+
+/** Preset ARGB swatches for general annotations: pure black followed by [MarkupColors]. */
 val AnnotColors = listOf(0xFF000000.toInt()) + MarkupColors
+
+/** Preset ARGB colors for ink and shape strokes. */
 val PenColors = listOf(0xFF000000, 0xFFE01C24, 0xFF3685E3, 0xFF33D17A, 0xFFF57800, 0xFFBF61D9).map { it.toInt() }
 
-/** Stroke widths in points. */
+/** Preset stroke widths in points. */
 val PenWidths = listOf(1f, 2f, 4f, 8f)
 
+/** Persisted user preferences for reading, layout, Home view, and annotation tool defaults. */
 @Serializable
 data class Settings(
     val textSize: Float = DefaultTextSize,
     val bookFont: BookFont = BookFont.Original,
-    /** Books' own stylesheets */
     val publisherStyles: Boolean = true,
     val spreads: Spreads = Spreads.Auto,
-    /** In spreads, the first page alone, as a book's cover */
     val coverAlone: Boolean = true,
-    /** In spreads, the first page of each on the right; paged, swiping right goes on */
     val rightToLeft: Boolean = false,
     val pdfFlow: Flow = Flow.Continuous,
-    /** Null for the device's default: paged on phones, continuous on tablets */
+    /** Reflowable book flow override; `null` selects paged on phones and continuous on tablets. */
     val bookFlow: Flow? = null,
     val fit: Fit = Fit.Width,
-    /** Dark pages; null follows the system's theme */
+    /** Dark-page rendering override; `null` follows the system theme. */
     val dark: Boolean? = null,
-    /** Put on the annotations added, for other readers to show; blank for none */
+    /** Default author metadata written on new annotations; blank omits author. */
     val author: String = "",
-    /** The screen stays on while reading, where the platform lets it */
     val keepScreenOn: Boolean = false,
     val homeSort: HomeSort = HomeSort.Recent,
     val homeLayout: HomeLayout = HomeLayout.Covers,
@@ -102,15 +101,13 @@ data class Settings(
     val ocrLanguage: String = "eng",
     val penWidth: Float = PenWidths[1],
     val penColor: Int = PenColors[0],
-    /** Text written on pages, as last written */
     val freeTextFont: TextFont = TextFont.Sans,
     val freeTextSize: Float = 12f,
     val freeTextColor: Int = PenColors[0],
-    /** Shapes drawn, as last drawn */
     val shapeKind: Shape = Shape.Arrow,
     val shapeWidth: Float = PenWidths[1],
     val shapeColor: Int = PenColors[1],
 ) {
-    /** What lays books out: their pages are laid out again when it changes */
+    /** Tuple of reflowable layout options that require reopening a book when changed. */
     val bookLayout: Triple<Float, BookFont, Boolean> get() = Triple(textSize, bookFont, publisherStyles)
 }

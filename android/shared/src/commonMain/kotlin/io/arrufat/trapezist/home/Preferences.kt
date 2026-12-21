@@ -29,9 +29,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
+import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.TopAppBarDefaults
-import io.arrufat.trapezist.Tooltip
-import io.arrufat.trapezist.TooltipPosition
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,12 +40,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import io.arrufat.trapezist.LocalPlatform
-import io.arrufat.trapezist.reader.tools.ocrLanguageDisplayName
+import io.arrufat.trapezist.Tooltip
 import io.arrufat.trapezist.canKeepScreenOn
 import io.arrufat.trapezist.data.Flow
 import io.arrufat.trapezist.data.Settings
@@ -59,12 +58,13 @@ import io.arrufat.trapezist.reader.ConnectedChoices
 import io.arrufat.trapezist.reader.Flows
 import io.arrufat.trapezist.reader.Section
 import io.arrufat.trapezist.reader.SwitchRow
+import io.arrufat.trapezist.reader.tools.ocrLanguageDisplayName
 import io.arrufat.trapezist.resources.*
 import kotlinx.io.IOException
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-/** Signature ink colors matching GTK `Settings.signatureInk` */
 private val SignatureInks = listOf(
     Choice(SignatureInk.AsDrawn, Res.string.signature_ink_as_drawn),
     Choice(SignatureInk.Black, Res.string.signature_ink_black),
@@ -72,24 +72,19 @@ private val SignatureInks = listOf(
     Choice(SignatureInk.DarkBlue, Res.string.signature_ink_dark_blue),
 )
 
-/** Dark pages follow the system's theme unless chosen */
 private val Themes = listOf(
     Choice<Boolean?>(null, Res.string.theme_system),
     Choice<Boolean?>(false, Res.string.theme_light),
     Choice<Boolean?>(true, Res.string.theme_dark),
 )
 
-/** Books turn page by page on phones unless chosen */
 private val BookFlows = listOf(
     Choice<Flow?>(null, Res.string.flow_automatic, Res.string.flow_automatic_detail),
     Choice<Flow?>(Flow.Continuous, Res.string.flow_continuous),
     Choice<Flow?>(Flow.Paged, Res.string.flow_paged),
 )
 
-/**
- * What every document opens with, rather than the one being read: dark pages, how pages scroll,
- * how books are laid out, and who annotations are by
- */
+/** Full-screen preferences dialog for reading, book defaults, annotation author, OCR, and About. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun Preferences(settings: Settings, onSettings: ((Settings) -> Settings) -> Unit, onDismiss: () -> Unit) {
@@ -116,7 +111,7 @@ internal fun Preferences(settings: Settings, onSettings: ((Settings) -> Settings
                 LargeFlexibleTopAppBar(
                     title = { Text(stringResource(Res.string.preferences)) },
                     navigationIcon = {
-                        Tooltip(Res.string.back, TooltipPosition.Below) {
+                        Tooltip(Res.string.back, TooltipAnchorPosition.Below) {
                             IconButton(onClick = onDismiss, shapes = IconButtonDefaults.shapes()) {
                                 Icon(painterResource(Res.drawable.ic_arrow_back), contentDescription = stringResource(Res.string.back))
                             }
@@ -236,11 +231,10 @@ internal fun Preferences(settings: Settings, onSettings: ((Settings) -> Settings
 }
 
 @Composable
-private fun Heading(title: org.jetbrains.compose.resources.StringResource) {
+private fun Heading(title: StringResource) {
     Text(stringResource(title), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
 }
 
-/** Kept as typed, saved as it goes */
 @Composable
 private fun Author(author: String, onAuthor: (String) -> Unit) {
     var typed by remember { mutableStateOf(author) }

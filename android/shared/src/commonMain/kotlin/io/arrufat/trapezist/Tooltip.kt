@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
 package io.arrufat.trapezist
 
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -11,30 +13,41 @@ import androidx.compose.runtime.Composable
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
-/** Where a [Tooltip] sits relative to its anchor */
+/** Temporary bridge enum for pre-M7 callers; use [TooltipAnchorPosition] directly. Removed in M7. */
 enum class TooltipPosition { Above, Below, Start, End }
 
 /**
- * Standard Material 3 plain tooltip that appears on pointer hover and touch long-press.
- * Pass [enabled] = false while a menu anchored to [content] is open so the tooltip doesn't
- * overlap the popup.
+ * Material 3 plain tooltip displayed above [content] on pointer hover and touch long-press.
+ * Pass `enabled = false` while an anchored menu is expanded to prevent popup overlap.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Tooltip(
     text: String,
-    position: TooltipPosition = TooltipPosition.Above,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit,
+) = Tooltip(text, TooltipAnchorPosition.Above, enabled, content)
+
+/** Overload accepting a localized [StringResource] anchored above [content]. */
+@Composable
+fun Tooltip(
+    text: StringResource,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit,
+) = Tooltip(stringResource(text), TooltipAnchorPosition.Above, enabled, content)
+
+/**
+ * Material 3 plain tooltip anchored at [position] relative to [content].
+ * Pass `enabled = false` while an anchored menu is expanded to prevent popup overlap.
+ */
+@Composable
+fun Tooltip(
+    text: String,
+    position: TooltipAnchorPosition,
     enabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    val anchor = when (position) {
-        TooltipPosition.Above -> TooltipAnchorPosition.Above
-        TooltipPosition.Below -> TooltipAnchorPosition.Below
-        TooltipPosition.Start -> TooltipAnchorPosition.Start
-        TooltipPosition.End -> TooltipAnchorPosition.End
-    }
     TooltipBox(
-        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(anchor),
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(position),
         tooltip = { PlainTooltip { Text(text) } },
         state = rememberTooltipState(),
         enableUserInput = enabled,
@@ -42,10 +55,36 @@ fun Tooltip(
     )
 }
 
+/** Overload accepting a localized [StringResource] anchored at [position]. */
 @Composable
 fun Tooltip(
     text: StringResource,
-    position: TooltipPosition = TooltipPosition.Above,
+    position: TooltipAnchorPosition,
     enabled: Boolean = true,
     content: @Composable () -> Unit,
 ) = Tooltip(stringResource(text), position, enabled, content)
+
+/** Temporary bridge overload for pre-M7 callers; removed in M7. */
+@Composable
+fun Tooltip(
+    text: String,
+    position: TooltipPosition,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit,
+) = Tooltip(text, position.toAnchorPosition(), enabled, content)
+
+/** Temporary bridge overload for pre-M7 callers; removed in M7. */
+@Composable
+fun Tooltip(
+    text: StringResource,
+    position: TooltipPosition,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit,
+) = Tooltip(stringResource(text), position.toAnchorPosition(), enabled, content)
+
+private fun TooltipPosition.toAnchorPosition(): TooltipAnchorPosition = when (this) {
+    TooltipPosition.Above -> TooltipAnchorPosition.Above
+    TooltipPosition.Below -> TooltipAnchorPosition.Below
+    TooltipPosition.Start -> TooltipAnchorPosition.Start
+    TooltipPosition.End -> TooltipAnchorPosition.End
+}

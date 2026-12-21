@@ -4,12 +4,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ImageComposeScene
@@ -160,7 +162,7 @@ class UiParityRenderTest {
         }
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+    @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
     @Test
     fun tooltipAppearsOnMouseHoverAndDismissesOnExit() {
         val width = 400
@@ -170,7 +172,7 @@ class UiParityRenderTest {
             TrapezistTheme {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
                     Box(Modifier.align(Alignment.CenterEnd).padding(end = 24.dp)) {
-                        Tooltip("Highlight", TooltipPosition.Start) {
+                        Tooltip("Highlight", TooltipAnchorPosition.Start) {
                             IconButton(
                                 onClick = {},
                                 shapes = IconButtonDefaults.shapes(),
@@ -513,7 +515,6 @@ class UiParityRenderTest {
         override suspend fun pasteAnnot(page: Int, data: ByteArray, x: Float?, y: Float?): Int = 0
         override suspend fun fieldProps(page: Int, id: Int): FieldProps = FieldProps("", "", false, false, false, "")
         override suspend fun setFieldProps(page: Int, id: Int, props: FieldProps) {}
-        override suspend fun setChoiceValue(page: Int, id: Int, value: String) {}
         override suspend fun textBlockAt(page: Int, x: Float, y: Float): TextBlock? = null
         override suspend fun tableAt(page: Int, x: Float, y: Float, csv: Boolean): String? = null
         override suspend fun imageAt(page: Int, x: Float, y: Float): Boolean = false
@@ -626,6 +627,7 @@ class UiParityRenderTest {
         override val settings: JsonStore<Settings> = MemoryStore(Settings())
         override val recentList: JsonStore<RecentList> = MemoryStore(RecentList())
         override val recovery: JsonStore<Recovery?> = MemoryStore(null)
+        override fun displayName(place: Place): String = place.key.substringAfterLast('/')
         override fun keepGrant(place: Place) {}
         override fun releaseGrant(place: Place) {}
         override suspend fun hasCover(place: Place): Boolean = false

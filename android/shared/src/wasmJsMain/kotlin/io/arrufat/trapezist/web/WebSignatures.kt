@@ -14,10 +14,7 @@ import kotlinx.browser.localStorage
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 
-/**
- * Signatures kept in localStorage as PNG files in base64, one item each, named for when
- * they were drawn: a few kilobytes apiece, they outlive the page as on a phone.
- */
+/** Base64-encoded PNG signature storage backed by `localStorage`. */
 internal object WebSignatures : Signatures {
     private const val PREFIX = "trapezist.signature."
 
@@ -35,7 +32,6 @@ internal object WebSignatures : Signatures {
             image.close()
         } ?: return null
         val key = PREFIX + Clock.System.now().toEpochMilliseconds()
-        // Full, or turned off
         runCatching { localStorage.setItem(key, Base64.encode(png)) }.getOrElse { return null }
         return Signature(key)
     }
@@ -49,7 +45,6 @@ internal object WebSignatures : Signatures {
         return runCatching { Image.makeFromEncoded(png).toComposeImageBitmap() }.getOrNull()
     }
 
-    /** The PNG file's bytes; null if gone or unreadable */
     fun png(signature: Signature): ByteArray? =
         localStorage.getItem(signature.key)?.let { runCatching { Base64.decode(it) }.getOrNull() }
 }
