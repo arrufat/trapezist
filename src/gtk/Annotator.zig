@@ -39,6 +39,7 @@ const tr = i18n.tr;
 const Tool = Bar.Tool;
 const EditKind = enum { move, restyle };
 
+/// Minimum and maximum FreeText font sizes in PDF points.
 pub const MIN_FONT_PT = 6.0;
 pub const MAX_FONT_PT = 300.0;
 const EDIT_MERGE_US = 2 * std.time.us_per_s;
@@ -132,10 +133,12 @@ const Spot = struct { page: usize, at: PointPt };
 const PendingFile = union(enum) { image: Spot, change_image: AnnotRef, attach: Spot };
 const AreaDraft = struct { kind: enum { shape, redact, field }, page: usize, start: PointPt, end: PointPt };
 
+/// Owning `Window` (resolved via `@fieldParentPtr`).
 pub fn window(self: *Annotator) *Window {
     return @fieldParentPtr("annotator", self);
 }
 
+/// Release owned buffers, scratch lists, and active placement/clipboard state.
 pub fn deinit(self: *Annotator, allocator: Allocator) void {
     Transform.cancelPaste(self);
     self.signature_placement.release();
@@ -187,6 +190,7 @@ fn onToolKept(userdata: ?*anyopaque) callconv(.c) void {
     self.syncBar();
 }
 
+/// Switch active tool, committing pending drafts and updating the toolbar and cursor.
 pub fn setTool(self: *Annotator, tool: Tool) void {
     const w = self.window();
     Overlays.finishInlineText(self);
@@ -213,6 +217,7 @@ pub fn finishPending(self: *Annotator) void {
     self.commitInk();
 }
 
+/// Refresh toolbar and window action sensitivity for undo/redo.
 pub fn updateUndoRedoState(self: *Annotator) void {
     const w = self.window();
     const has_ink_strokes = self.ink.hasStrokes();
@@ -226,6 +231,7 @@ pub fn updateUndoRedoState(self: *Annotator) void {
     ui.setActionEnabled(actions, "redo", can_redo);
 }
 
+/// Undo the active inline-text edit, last uncommitted ink stroke, or document step.
 pub fn undo(self: *Annotator) void {
     const w = self.window();
     if (self.inline_text.isActive()) {
@@ -245,6 +251,7 @@ pub fn undo(self: *Annotator) void {
     Transform.drop(self);
 }
 
+/// Redo the active inline-text edit or document step.
 pub fn redo(self: *Annotator) void {
     const w = self.window();
     if (self.inline_text.isActive()) {
@@ -342,6 +349,7 @@ fn stylesNext(self: *Annotator) bool {
     return self.tool != .select and toolOf(sel.annot.annot_type) == self.tool;
 }
 
+/// Apply `rgb` to active inline text, the selected annotation, and/or the current tool default.
 pub fn setColor(self: *Annotator, rgb: [3]f32) void {
     defer self.refocusAfterToolbar();
     if (self.inline_text.isRich()) return self.restyleWords(InlineText.setColor, .{rgb});
@@ -356,6 +364,7 @@ pub fn setColor(self: *Annotator, rgb: [3]f32) void {
     self.restyle(sel, rgb, null);
 }
 
+/// Apply font `family` and `size_pt` to active inline text, selected FreeText, and/or tool defaults.
 pub fn setFont(self: *Annotator, family: Document.FreeTextFont, size_pt: f32) void {
     defer self.refocusAfterToolbar();
     if (self.inline_text.isRich()) return self.restyleWords(InlineText.setSize, .{size_pt});
@@ -370,6 +379,7 @@ pub fn setFont(self: *Annotator, family: Document.FreeTextFont, size_pt: f32) vo
     if (sel.annot.annot_type == .free_text) self.restyleFreeText(sel, family, size_pt, sel.annot.color);
 }
 
+/// Invoke `f(&self.inline_text, args...)`, resync toolbar/undo state, and restore editor focus.
 pub fn restyleWords(self: *Annotator, comptime f: anytype, args: anytype) void {
     defer self.refocusAfterToolbar();
     @call(.auto, f, .{&self.inline_text} ++ args);
@@ -377,6 +387,7 @@ pub fn restyleWords(self: *Annotator, comptime f: anytype, args: anytype) void {
     self.updateUndoRedoState();
 }
 
+/// Set markup tool kind and remark any currently selected text markup annotation.
 pub fn setMarkupKind(self: *Annotator, kind: Document.Markup) void {
     defer self.refocusAfterToolbar();
     if (self.stylesNext()) self.markup_kind = kind;
@@ -391,6 +402,7 @@ pub fn setMarkupKind(self: *Annotator, kind: Document.Markup) void {
     self.syncBar();
 }
 
+/// Set stroke width (PDF points) for ink/shape tools and any selected ink or shape annotation.
 pub fn setStrokeWidth(self: *Annotator, width_pt: f32) void {
     defer self.refocusAfterToolbar();
     if (self.stylesNext()) {
@@ -400,6 +412,7 @@ pub fn setStrokeWidth(self: *Annotator, width_pt: f32) void {
     if (sel.annot.annot_type == .ink or sel.annot.annot_type.kind() == .shape) self.restyle(sel, null, width_pt);
 }
 
+/// Set redaction overlay text for the Redact tool and any selected redaction mark.
 pub fn setOverlayText(self: *Annotator, text: [:0]const u8) void {
     if (self.stylesNext()) {
         const n = @min(text.len, self.redact_text.len);
@@ -411,6 +424,7 @@ pub fn setOverlayText(self: *Annotator, text: [:0]const u8) void {
     _ = self.editSelected(.restyle, sel.ref(), Document.setOverlayText, .{text}, tr("Couldn't change the overlay text"));
 }
 
+/// Set redaction overlay repeat flag for the Redact tool and any selected redaction mark.
 pub fn setOverlayRepeat(self: *Annotator, repeat: bool) void {
     defer self.refocusAfterToolbar();
     if (self.stylesNext()) self.redact_repeat = repeat;
@@ -419,11 +433,13 @@ pub fn setOverlayRepeat(self: *Annotator, repeat: bool) void {
     _ = self.editSelected(.restyle, sel.ref(), Document.setOverlayRepeat, .{repeat}, tr("Couldn't change the overlay text"));
 }
 
+/// Set active shape tool kind, committing any in-progress polygon first.
 pub fn setShapeKind(self: *Annotator, kind: Document.Shape) void {
     self.finishPolygon();
     self.shape_kind = kind;
 }
 
+/// Set active form-field kind and reset radio-group chaining.
 pub fn setFieldKind(self: *Annotator, kind: Document.FieldKind) void {
     self.field_kind = kind;
     self.radio_join = null;
@@ -437,6 +453,7 @@ fn refocusAfterToolbar(self: *Annotator) void {
     }
 }
 
+/// Top-most annotation under viewport coordinates `(vx, vy)`.
 pub fn annotAtViewport(self: *Annotator, vx: f64, vy: f64, include_widgets: bool) ?AnnotHit {
     return self.annotAt(self.window().hitTestViewport(vx, vy) orelse return null, include_widgets);
 }
@@ -461,6 +478,7 @@ fn freeTextAtViewport(self: *Annotator, vx: f64, vy: f64) ?AnnotHit {
     return if (hit.annot.annot_type == .free_text) hit else null;
 }
 
+/// Look up annotation `ref` in the active document, or null if absent.
 pub fn findAnnot(self: *Annotator, ref: AnnotRef) ?AnnotHit {
     const doc = self.window().doc orelse return null;
     return .{ .page_index = ref.page_index, .annot = doc.findAnnot(ref) orelse return null };
@@ -470,6 +488,7 @@ pub fn selectedAnnot(self: *Annotator) ?AnnotHit {
     return self.findAnnot(self.selected orelse return null);
 }
 
+/// True if `ref` matches the current selection.
 pub fn isSelected(self: *const Annotator, ref: AnnotRef) bool {
     const sel = self.selected orelse return false;
     return sel.eql(ref);
@@ -485,6 +504,7 @@ pub fn keepAdded(self: *Annotator, ref: AnnotRef) void {
     self.select(ref);
 }
 
+/// Select `ref` (or clear selection when null), resync the toolbar, and queue redraw.
 pub fn select(self: *Annotator, ref: ?AnnotRef) void {
     const same = if (self.selected) |cur| if (ref) |r| cur.eql(r) else false else ref == null;
     if (same) return;
@@ -556,6 +576,7 @@ fn restyle(self: *Annotator, sel: AnnotHit, rgb: ?[3]f32, border_width: ?f32) vo
     _ = self.editSelected(.restyle, sel.ref(), Document.setAnnotStyle, .{ rgb, border_width }, tr("Couldn't restyle the annotation"));
 }
 
+/// Delete annotation `ref`, cancelling any active editor covering it.
 pub fn delete(self: *Annotator, ref: AnnotRef) void {
     const w = self.window();
     Overlays.finishInlineText(self);
@@ -573,6 +594,7 @@ pub fn signedFieldStays() [*:0]const u8 {
     return tr("A signed field can't be deleted: remove its signature instead");
 }
 
+/// Handle keyboard input for signature placement, ink, polygon, or selection; returns true if consumed.
 pub fn onKey(self: *Annotator, keyval: c.guint, state: c.GdkModifierType) bool {
     if (self.signature_placement.onKey(keyval, state)) return true;
     if ((keyval == c.GDK_KEY_Return or keyval == c.GDK_KEY_Escape) and self.ink.hasPoints()) {
@@ -626,10 +648,12 @@ pub fn onKey(self: *Annotator, keyval: c.guint, state: c.GdkModifierType) bool {
     return true;
 }
 
+/// Highlight the current text selection using the active highlight color.
 pub fn highlightSelection(self: *Annotator) void {
     _ = self.addMarkup(.highlight, self.highlightColor());
 }
 
+/// Mark the current text selection (or update the open menu's markup in one undo step).
 pub fn markSelectionAs(self: *Annotator, kind: Document.Markup, rgb: [3]f32) void {
     self.markup_kind = kind;
     self.colors.set(.highlight, rgb);
@@ -703,6 +727,7 @@ fn addSignatureAtContext(self: *Annotator, path: [:0]const u8) void {
     _ = c.gtk_widget_grab_focus(w.canvas);
 }
 
+/// Prompt for a replacement image for stamp annotation `ref`.
 pub fn changeImage(self: *Annotator, ref: AnnotRef) void {
     self.chooseFile(.{ .change_image = ref }, dialogs.fileDialog(tr("Change Image"), .images));
 }
@@ -716,10 +741,12 @@ fn replaceImage(self: *Annotator, ref: AnnotRef, path: [:0]const u8) void {
     Canvas.queueDraw(w.canvas);
 }
 
+/// Add an empty note at `at` (PDF points) on `page` and open its comments popover.
 pub fn addNote(self: *Annotator, page: usize, at: PointPt) void {
     self.addNoteWith(page, at, "");
 }
 
+/// Add a note initialized with `text` at `at` (PDF points) on `page` and open its comments popover.
 pub fn addNoteWith(self: *Annotator, page: usize, at: PointPt, text: [:0]const u8) void {
     const w = self.window();
     const doc = w.doc orelse return;
@@ -729,6 +756,7 @@ pub fn addNoteWith(self: *Annotator, page: usize, at: PointPt, text: [:0]const u
     self.justAdded(.{ .page_index = page, .obj_num = obj });
 }
 
+/// Prompt for a file and attach it as an annotation icon at `at` (PDF points) on `page`.
 pub fn attachFile(self: *Annotator, page: usize, at: PointPt) void {
     self.chooseFile(.{ .attach = .{ .page = page, .at = at } }, attachments.chooser());
 }
@@ -767,6 +795,7 @@ fn justAdded(self: *Annotator, ref: AnnotRef) void {
     self.showComments(ref, true, false);
 }
 
+/// Open the comments popover for `ref` (`fresh` merges into preceding add step; `to_reply` focuses reply).
 pub fn showComments(self: *Annotator, ref: AnnotRef, fresh: bool, to_reply: bool) void {
     const w = self.window();
     const doc = w.doc orelse return;
@@ -786,22 +815,27 @@ fn onCommentsDone(owner: ?*anyopaque, err: ?[]const u8) void {
     _ = c.gtk_widget_grab_focus(w.canvas);
 }
 
+/// True if the clipboard contains a serialized Trapezist annotation payload.
 pub fn canPaste(self: *Annotator) bool {
     return Transform.canPaste(self);
 }
 
+/// Copy annotation `ref` to the clipboard and show a confirmation toast.
 pub fn copyAndTell(self: *Annotator, ref: AnnotRef) void {
     Transform.copyAndTell(self, ref);
 }
 
+/// Copy annotation `ref` to the clipboard and delete it (refuses signed signature fields).
 pub fn cut(self: *Annotator, ref: AnnotRef) void {
     Transform.cut(self, ref);
 }
 
+/// Paste an annotation from the clipboard at viewport point `at`, or in place if null.
 pub fn paste(self: *Annotator, at: ?[2]f64) void {
     Transform.paste(self, at);
 }
 
+/// Apply the active Highlight or Redact tool to the current text selection.
 pub fn markSelection(self: *Annotator) void {
     switch (self.tool) {
         .highlight => if (self.addMarkup(self.markup_kind, self.highlightColor())) |ref| self.keepAdded(ref),
@@ -821,6 +855,7 @@ fn markRedaction(self: *Annotator) void {
     self.keepAdded(.{ .page_index = page, .obj_num = obj });
 }
 
+/// Immediately redact the current text selection (undoable, no confirmation prompt).
 pub fn redactSelection(self: *Annotator) void {
     const w = self.window();
     const page = self.redactablePage() orelse return;
@@ -831,6 +866,7 @@ pub fn redactSelection(self: *Annotator) void {
     w.selection.clear(w.allocator);
 }
 
+/// Prompt for a URL or page target and create link annotations over the current text selection.
 pub fn linkSelection(self: *Annotator) void {
     const w = self.window();
     const page = self.redactablePage() orelse return;
@@ -891,6 +927,7 @@ fn commitRedactArea(self: *Annotator) void {
     self.keepAdded(.{ .page_index = area.page, .obj_num = obj });
 }
 
+/// Confirm and permanently apply all pending redaction marks across the document.
 pub fn applyRedactions(self: *Annotator) void {
     const w = self.window();
     self.finishPending();
@@ -1251,6 +1288,7 @@ pub fn inEditMode(self: *Annotator) bool {
     return c.gtk_toggle_button_get_active(self.window().annot_bar.toggle) != 0;
 }
 
+/// Prompt for a destination path to save the file embedded in attachment annotation `ref`.
 pub fn saveAttachment(self: *Annotator, ref: AnnotRef) void {
     const w = self.window();
     const doc = w.doc orelse return;
@@ -1262,6 +1300,7 @@ pub fn saveAttachment(self: *Annotator, ref: AnnotRef) void {
     w.showToast(tr("This attachment has no file"));
 }
 
+/// Begin a drag gesture at viewport `(x, y)` (with optional page hit); returns true if consumed.
 pub fn dragBegin(self: *Annotator, x: f64, y: f64, hit: ?Layout.HitResult) bool {
     const w = self.window();
     if (self.signature_placement.dragBegin(x, y)) return true;
@@ -1313,6 +1352,7 @@ pub fn dragBegin(self: *Annotator, x: f64, y: f64, hit: ?Layout.HitResult) bool 
     return true;
 }
 
+/// Update an active drag from `(x0, y0)` by `(dx, dy)` viewport pixels; returns true if consumed.
 pub fn dragUpdate(self: *Annotator, x0: f64, y0: f64, dx: f64, dy: f64, shift: bool, ctrl: bool) bool {
     const w = self.window();
     if (self.signature_placement.dragUpdate(x0 + dx, y0 + dy)) return true;
@@ -1340,6 +1380,7 @@ pub fn dragUpdate(self: *Annotator, x0: f64, y0: f64, dx: f64, dy: f64, shift: b
     return false;
 }
 
+/// Commit or clear an active drag gesture; returns true if consumed.
 pub fn dragEnd(self: *Annotator) bool {
     const w = self.window();
     if (self.signature_placement.dragEnd()) return true;
@@ -1366,6 +1407,7 @@ pub fn dragEnd(self: *Annotator) bool {
     return false;
 }
 
+/// Update hovered selection handle and polygon preview at viewport `(x, y)`.
 pub fn pointerMoved(self: *Annotator, x: f64, y: f64) enum { dragging, idle } {
     const w = self.window();
     self.signature_placement.pointerMoved(x, y);
@@ -1381,10 +1423,12 @@ pub fn pointerMoved(self: *Annotator, x: f64, y: f64) enum { dragging, idle } {
     return if (dragging) .dragging else .idle;
 }
 
+/// Drop any applied transform preview texture once `page` has re-rendered.
 pub fn pageRendered(self: *Annotator, page: usize) void {
     Transform.pageRendered(self, page);
 }
 
+/// Draw in-progress ink, redaction, shape, field, and replaced-line overlays on `page_index` at `(rx, ry)`.
 pub fn drawPage(self: *Annotator, snapshot: draw.Snapshot, page_index: usize, rx: f32, ry: f32) void {
     const px_per_pt = self.window().layout.pxPerPt();
     self.drawInk(snapshot, page_index, rx, ry, px_per_pt);
@@ -1395,6 +1439,7 @@ pub fn drawPage(self: *Annotator, snapshot: draw.Snapshot, page_index: usize, rx
     Overlays.drawReplacedLine(self, snapshot, page_index, rx, ry);
 }
 
+/// Text selection highlight color for the active tool.
 pub fn selectionColor(self: *const Annotator) draw.Color {
     return switch (self.tool) {
         .highlight => draw.rgba3(self.highlightColor(), Document.highlight_opacity),
@@ -1423,6 +1468,7 @@ fn drawInk(self: *Annotator, snapshot: draw.Snapshot, page_index: usize, rx: f32
     }
 }
 
+/// Draw selection frame, handles, active transform preview, and signature placement overlay.
 pub fn drawSelection(self: *Annotator, snapshot: draw.Snapshot) void {
     Transform.drawSelection(self, snapshot);
 }
@@ -1440,14 +1486,17 @@ fn commitInk(self: *Annotator) void {
     self.keepAdded(.{ .page_index = page, .obj_num = obj });
 }
 
+/// Commit active inline text and keep any resulting FreeText annotation selected.
 pub fn finishInlineText(self: *Annotator) void {
     Overlays.finishInlineText(self);
 }
 
+/// Prompt before embedding a non-subsettable font whole; returns true if awaiting confirmation.
 pub fn askWholeFont(self: *Annotator, then: Overlays.AfterWholeFont) bool {
     return Overlays.askWholeFont(self, then);
 }
 
+/// Open the appropriate editor (inline text, comments popover, or field properties) for `ref`.
 pub fn editAnnot(self: *Annotator, ref: AnnotRef) void {
     const hit = self.findAnnot(ref) orelse return;
     switch (hit.annot.annot_type) {
@@ -1458,10 +1507,12 @@ pub fn editAnnot(self: *Annotator, ref: AnnotRef) void {
     }
 }
 
+/// True if clicking form widget `a` fills, toggles, or signs it.
 pub fn isActionable(a: PageAnnot) bool {
     return Overlays.isActionable(a);
 }
 
+/// True if viewport point `(x, y)` hits the active field editor or the widget it covers.
 pub fn onFieldEditor(self: *Annotator, x: f64, y: f64) bool {
     return Overlays.onFieldEditor(self, x, y);
 }

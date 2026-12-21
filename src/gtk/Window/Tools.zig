@@ -21,6 +21,7 @@ const mark = i18n.mark;
 const markn = i18n.markn;
 const cast = ui.cast;
 
+/// PDF rewrite operation offered by the Tools menu.
 pub const Kind = enum {
     compress,
     flatten,
@@ -174,10 +175,12 @@ pub fn parentWindow(self: *Tools) *c.GtkWindow {
     return cast(*c.GtkWindow, self.window().window);
 }
 
+/// True while a background file-rewriting job is running.
 pub fn running(self: *const Tools) bool {
     return self.runner.running();
 }
 
+/// Cancel any running job and free staged source paths, passwords, and pending options.
 pub fn deinit(self: *Tools) void {
     self.runner.deinit();
     self.forget();
@@ -191,6 +194,7 @@ fn ready(self: *Tools) bool {
     return true;
 }
 
+/// Clear staged sources, secrets, and pending tool options.
 pub fn forget(self: *Tools) void {
     self.dropSources();
     self.from_doc = false;
@@ -263,6 +267,7 @@ fn dirty(self: *Tools) bool {
     return self.from_doc and self.window().tab.session.dirty;
 }
 
+/// Save the open document first if it is staged as a tool source and has unsaved edits.
 pub fn saveFirst(self: *Tools) bool {
     if (!self.dirty()) return true;
     const session = &self.window().tab.session;
@@ -397,6 +402,7 @@ fn askRewriteDest(self: *Tools) void {
     self.runner.askPdfDest(kind.title(), kind.suffix(), self.sources.items.len > 1);
 }
 
+/// Run OCR over the selected start-page PDF files, writing searchable copies.
 pub fn recognizeFiles(self: *Tools) void {
     if (!self.useSelected(true)) return;
     self.runner.unlockSources(showRecognize);
@@ -412,6 +418,7 @@ fn onRecognizeChosen(self: *Tools, opts: recognize.Options) void {
     self.runner.askPdfDest(tr("Save Searchable PDF"), ocr_suffix, self.sources.items.len > 1);
 }
 
+/// Strip OCR text layers from the selected start-page PDF files, writing copies.
 pub fn removeRecognizedFiles(self: *Tools) void {
     if (!self.useSelected(true)) return;
     self.pending = .remove_recognized;
@@ -422,6 +429,7 @@ fn askRemoveRecognizedDest(self: *Tools) void {
     self.runner.askPdfDest(tr("Save PDF Without Recognized Text"), no_ocr_suffix, self.sources.items.len > 1);
 }
 
+/// Sign the open PDF or start-page PDF selection with a certificate.
 pub fn sign(self: *Tools) void {
     const w = self.window();
     if (w.doc) |doc| {
@@ -444,6 +452,7 @@ pub fn signChosen(self: *Tools, batch: SignWithCertificate.Chosen) void {
     self.runner.askPdfDest(tr("Save Signed Copy"), signed_suffix, self.sources.items.len > 1);
 }
 
+/// Open the Merge PDFs dialog prefilled from the open PDF or start-page selection.
 pub fn merge(self: *Tools) void {
     const w = self.window();
     if (w.doc) |doc| {
@@ -465,6 +474,7 @@ fn askMergeDest(self: *Tools) void {
     self.runner.askDest(tr("Save Merged PDF"), false, "merged.pdf");
 }
 
+/// Open the Split PDF dialog for the open PDF or single selected PDF.
 pub fn split(self: *Tools) void {
     const w = self.window();
     if (w.doc) |doc| {
@@ -502,6 +512,7 @@ fn onSplitChosen(self: *Tools, opts: tools.split.Options) void {
     self.runner.askPdfDest(tr("Save Extracted Pages"), "pages", opts.mode != .range);
 }
 
+/// Open the Compare PDFs dialog prefilled from the open PDF or start-page selection.
 pub fn compare(self: *Tools) void {
     const w = self.window();
     if (w.doc) |doc| {
@@ -557,6 +568,7 @@ fn review(self: *Tools) void {
     if (new_win) |nw| nw.reveal();
 }
 
+/// Prompt for a destination and write a PDF comparison report between `old` and `new`.
 pub fn saveComparisonReport(self: *Tools, old: [:0]const u8, old_password: ?[:0]const u8, new: [:0]const u8, new_password: ?[:0]const u8) void {
     if (!self.ready() or !self.setSources(&.{ old, new })) return self.forget();
     if (old_password) |pw| self.passwords.items[0].set(pw);
@@ -566,6 +578,7 @@ pub fn saveComparisonReport(self: *Tools, old: [:0]const u8, old_password: ?[:0]
     self.runner.askPdfDest(tr("Save Comparison"), "compared", false);
 }
 
+/// Localized user-facing message for a comparison failure, or null for generic fallback.
 pub fn compareErrorMessage(err: anyerror) ?[*:0]const u8 {
     return switch (err) {
         error.OpenFailed => tr("Couldn't open the PDF"),
@@ -575,6 +588,7 @@ pub fn compareErrorMessage(err: anyerror) ?[*:0]const u8 {
     };
 }
 
+/// Localized strings embedded in generated comparison reports.
 pub fn compareLabels() Document.Files.CompareLabels {
     return .{
         // Translators: %s is words quoted from the document
@@ -594,6 +608,7 @@ pub fn compareLabels() Document.Files.CompareLabels {
     };
 }
 
+/// Open the Export dialog for the open document or start-page selection.
 pub fn exportDocuments(self: *Tools) void {
     if (self.window().doc != null) return self.showExport(null);
     if (!self.useSelected(false)) return;

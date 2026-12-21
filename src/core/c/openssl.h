@@ -1,4 +1,4 @@
-/* The parts of OpenSSL's libcrypto that src/core/signing.zig uses, for translate-c */
+/* OpenSSL libcrypto headers translated for `src/core/signing`. */
 
 #ifndef TPZ_OPENSSL_H
 #define TPZ_OPENSSL_H

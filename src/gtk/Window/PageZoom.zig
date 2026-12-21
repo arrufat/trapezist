@@ -222,7 +222,6 @@ fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, _: c_int, _: c_int
     const y = a.origin.y + (to.origin.y - a.origin.y) * t;
     const width = a.size.width + (to.size.width - a.size.width) * t;
     const height = a.size.height + (to.size.height - a.size.height) * t;
-    // Closing onto a picture drawn light, or onto the cover, fades into it once nearly there
     const fade_from: f32 = if (self.direction == .to_grid) 0.75 else 0.6;
     const onto_page = if (aim) |g| g.page else false;
     const fades = (self.direction == .closing or self.direction == .to_grid) and (w.dark_mode or !onto_page);

@@ -108,7 +108,7 @@ internal sealed interface ReaderModal {
                     "signaturePicker" -> SignaturePicker
                     "signaturePad" -> SignaturePad
                     is List<*> -> if (saved.firstOrNull() == "confirmLink" && saved.size == 2) {
-                        ConfirmLink(saved[1] as String)
+                        (saved[1] as? String)?.let(::ConfirmLink)
                     } else {
                         null
                     }

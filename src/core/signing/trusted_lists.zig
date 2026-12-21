@@ -2,6 +2,7 @@
 //! country's fetched when a chain names it, and cached. Their XML signatures aren't
 //! checked; they come over HTTPS from the hosts the EU's list of lists names.
 
+const builtin = @import("builtin");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const mc = @import("mupdf_c");
@@ -191,8 +192,10 @@ fn writePem(w: *std.Io.Writer, b64: []const u8) std.Io.Writer.Error!void {
     try w.writeAll("-----END CERTIFICATE-----\n");
 }
 
-/// For tests: a list of lists naming `url` for LI, and LI's list granting `der`; caller frees
-pub fn testLists(allocator: Allocator, url: []const u8, b64: []const u8) !struct { lotl: []u8, list: []u8 } {
+/// Builds test LOTL and LI trust-list XML fixtures pointing at `url` and granting base64 certificate `b64`; caller frees.
+pub const testLists = if (builtin.is_test) testListsImpl else @compileError("testLists is test-only");
+
+fn testListsImpl(allocator: Allocator, url: []const u8, b64: []const u8) !struct { lotl: []u8, list: []u8 } {
     const lotl = try std.fmt.allocPrint(allocator,
         \\<?xml version="1.0" encoding="UTF-8"?>
         \\<tsl:TrustServiceStatusList xmlns:tsl="http://uri.etsi.org/02231/v2#" xmlns:ns3="http://uri.etsi.org/02231/v2/additionaltypes#">

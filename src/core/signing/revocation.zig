@@ -5,15 +5,17 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ssl = @import("openssl_c");
 const signing = @import("../signing.zig");
+const ossl = @import("openssl.zig");
 
-const available = signing.available;
+const available = ossl.available;
 const Error = signing.Error;
 const SignerError = signing.SignerError;
 const Online = signing.Online;
 const CheckOptions = signing.CheckOptions;
 const Certificate = signing.Certificate;
-const X509 = signing.X509;
-const X509Stack = signing.X509Stack;
+const X509 = ossl.X509;
+const X509Stack = ossl.X509Stack;
+const stack = ossl.stack;
 const OcspResponse = if (available) ssl.OCSP_BASICRESP else anyopaque;
 const Crl = if (available) ssl.X509_CRL else anyopaque;
 
@@ -46,7 +48,7 @@ pub const Stored = struct {
         defer ssl.ERR_clear_error();
         switch (kind) {
             .cert => {
-                const x = signing.internal.parseX509(der_bytes) orelse return;
+                const x = ossl.parseX509(der_bytes) orelse return;
                 errdefer ssl.X509_free(x);
                 try self.certs.append(allocator, x);
             },
@@ -109,7 +111,6 @@ const Archive = struct {
 /// Fetches OCSP/CRL revocation responses for `cert`'s chain and encodes them as `adbe-revocationInfoArchival` DER.
 /// Returns `error.Revoked` if any certificate in the chain is revoked.
 pub fn keepRevocation(allocator: Allocator, online: Online, store: *ssl.X509_STORE, cert: *Certificate) SignerError!struct { archive: ?[]u8, failed: bool } {
-    const stack = signing.internal.stack;
     const chain = try chainOf(store, cert.leaf, cert.chain);
     defer stack.freeX509s(chain);
     try carryIssuers(cert, chain);
@@ -154,7 +155,6 @@ pub fn keepRevocation(allocator: Allocator, online: Online, store: *ssl.X509_STO
 }
 
 fn carryIssuers(cert: *Certificate, chain: *X509Stack) Error!void {
-    const stack = signing.internal.stack;
     const n = stack.num(chain);
     if (n < 2) return;
     const own = cert.chain orelse try stack.new();
@@ -179,7 +179,6 @@ fn chainOf(store: *ssl.X509_STORE, leaf: *X509, untrusted: ?*X509Stack) Error!*X
 const Pair = struct { cert: *X509, issuer: *X509 };
 
 fn chainPairs(allocator: Allocator, chain: *X509Stack) error{OutOfMemory}![]Pair {
-    const stack = signing.internal.stack;
     const n = stack.num(chain);
     var pairs: std.ArrayList(Pair) = .empty;
     errdefer pairs.deinit(allocator);
@@ -372,7 +371,7 @@ fn fetchOcsp(allocator: Allocator, online: Online, url: []const u8, c: *X509, is
     }
     var out: [*c]u8 = null;
     const len = ssl.i2d_OCSP_REQUEST(req, &out);
-    const body = signing.internal.ownDer(allocator, out, len, error.OutOfMemory) catch return error.OutOfMemory;
+    const body = ossl.ownDer(allocator, out, len, error.OutOfMemory) catch return error.OutOfMemory;
     defer allocator.free(body);
     return online.ask(allocator, url, .{ .body = body, .content_type = "application/ocsp-request" });
 }
@@ -396,7 +395,7 @@ fn ocspSays(basic: *OcspResponse, c: *X509, issuer: *X509) ?Said {
         if (!ocspSignedFor(basic, issuer)) return null;
         return switch (status) {
             ssl.V_OCSP_CERTSTATUS_GOOD => .{ .revoked_at = null },
-            ssl.V_OCSP_CERTSTATUS_REVOKED => .{ .revoked_at = signing.internal.epochSeconds(revoked) },
+            ssl.V_OCSP_CERTSTATUS_REVOKED => .{ .revoked_at = ossl.epochSeconds(revoked) },
             else => null,
         };
     }
@@ -404,7 +403,6 @@ fn ocspSays(basic: *OcspResponse, c: *X509, issuer: *X509) ?Said {
 }
 
 fn ocspSignedFor(basic: *ssl.OCSP_BASICRESP, issuer: *X509) bool {
-    const stack = signing.internal.stack;
     const extra = stack.of(issuer) catch return false;
     defer ssl.OPENSSL_sk_free(@ptrCast(extra));
     var found: ?*X509 = null;
@@ -435,12 +433,11 @@ fn crlSays(crl: *Crl, c: *X509, issuer: *X509) ?Said {
     }
     var entry: ?*ssl.X509_REVOKED = null;
     // Return value 2 means removeFromCRL (taken off hold).
-    if (ssl.X509_CRL_get0_by_cert(crl, &entry, c) == 1) return .{ .revoked_at = signing.internal.epochSeconds(ssl.X509_REVOKED_get0_revocationDate(entry)) };
+    if (ssl.X509_CRL_get0_by_cert(crl, &entry, c) == 1) return .{ .revoked_at = ossl.epochSeconds(ssl.X509_REVOKED_get0_revocationDate(entry)) };
     return .{ .revoked_at = null };
 }
 
 fn ocspUrl(c: *X509, buf: []u8) ?[]const u8 {
-    const stack = signing.internal.stack;
     const urls = ssl.X509_get1_ocsp(c) orelse return null;
     defer ssl.X509_email_free(urls);
     for (0..stack.num(urls)) |i| {
@@ -451,7 +448,6 @@ fn ocspUrl(c: *X509, buf: []u8) ?[]const u8 {
 }
 
 fn crlUrl(c: *X509, buf: []u8) ?[]const u8 {
-    const stack = signing.internal.stack;
     const points: *ssl.struct_stack_st_DIST_POINT = @ptrCast(ssl.X509_get_ext_d2i(c, ssl.NID_crl_distribution_points, null, null) orelse return null);
     defer ssl.CRL_DIST_POINTS_free(points);
     for (0..stack.num(points)) |i| {
@@ -462,7 +458,7 @@ fn crlUrl(c: *X509, buf: []u8) ?[]const u8 {
         for (0..stack.num(names)) |j| {
             const gn: *ssl.GENERAL_NAME = @ptrCast(@alignCast(ssl.OPENSSL_sk_value(@ptrCast(names), @intCast(j)) orelse continue));
             if (gn.type != ssl.GEN_URI) continue;
-            if (webUrl(signing.internal.octets(gn.d.uniformResourceIdentifier), buf)) |u| return u;
+            if (webUrl(ossl.octets(gn.d.uniformResourceIdentifier), buf)) |u| return u;
         }
     }
     return null;
@@ -482,7 +478,7 @@ fn archived(allocator: Allocator, si: *ssl.CMS_SignerInfo, answers: *Stored) Err
     if (i < 0) return;
     const value = ssl.X509_ATTRIBUTE_get0_type(ssl.CMS_signed_get_attr(si, i), 0) orelse return;
     if (ssl.ASN1_TYPE_get(value) != ssl.V_ASN1_SEQUENCE) return;
-    var der_bytes = signing.internal.octets(value.*.value.sequence);
+    var der_bytes = ossl.octets(value.*.value.sequence);
     const archive = der.next(&der_bytes) orelse return;
     if (archive.tag != der.sequence) return;
     var parts = archive.body;

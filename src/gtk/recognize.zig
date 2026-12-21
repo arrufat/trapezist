@@ -198,6 +198,13 @@ const State = struct {
     installed: [known.len]bool = undefined,
     downloading: bool = false,
     download: ?*async.Task(Download) = null,
+
+    pub fn deinit(self: *State) void {
+        if (self.download) |task| {
+            self.download = null;
+            task.cancel();
+        }
+    }
 };
 
 /// Recognize closes it and calls `onChosen`; only while `available`. For files, with no
@@ -282,11 +289,7 @@ fn onChanged(_: *c.GObject, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) v
 }
 
 fn onClosed(_: *c.AdwDialog, data: ?*anyopaque) callconv(.c) void {
-    const state = ui.cast(*State, data.?);
-    if (state.download) |task| {
-        state.download = null;
-        task.cancel();
-    }
+    ui.cast(*State, data.?).deinit();
 }
 
 fn finish(state: *State, code: [:0]const u8) void {

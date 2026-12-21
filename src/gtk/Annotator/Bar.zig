@@ -13,6 +13,7 @@ const Document = @import("core").Document;
 const FreeTextFont = Document.FreeTextFont;
 const Bar = @This();
 
+/// Annotation tools in toolbar display order.
 pub const Tool = enum(u8) { select, select_area, highlight, note, caret, freetext, ink, shape, image, form_field, edit_text, redact };
 
 const tool_groups = [_]usize{ 2, 3, 5, 2 };
@@ -29,6 +30,7 @@ comptime {
     std.debug.assert(font_families.len == std.enums.values(FreeTextFont).len);
 }
 
+/// User interaction events emitted by the annotation toolbar.
 pub const Event = union(enum) {
     tool: Tool,
     color: [3]f32,
@@ -165,6 +167,7 @@ const markup_specs = blk: {
     break :blk specs;
 };
 
+/// Construct the toolbar widgets and bind event callbacks; free with `destroy`.
 pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaque) !*Bar {
     const self = try std.heap.c_allocator.create(Bar);
 
@@ -400,19 +403,23 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     return self;
 }
 
+/// Free the `Bar` struct (call after GTK has destroyed its widgets).
 pub fn destroy(self: *Bar) void {
     std.heap.c_allocator.destroy(self);
 }
 
+/// Bottom revealer widget mounted in the window's toolbar view.
 pub fn widget(self: *const Bar) *c.GtkWidget {
     return self.revealer;
 }
 
+/// Show or hide the annotation toolbar.
 pub fn setRevealed(self: *Bar, revealed: bool) void {
     self.revealed = revealed;
     self.sync();
 }
 
+/// Toggle visibility of floating/side chrome (disabled in fullscreen).
 pub fn setChrome(self: *Bar, visible: bool) void {
     self.chrome = visible;
     self.sync();
@@ -466,6 +473,7 @@ fn sync(self: *Bar) void {
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.options_row), @intFromBool(self.narrow and self.has_options));
 }
 
+/// Select `tool` and display its option controls without emitting an event.
 pub fn setTool(self: *Bar, tool: Tool) void {
     self.updating = true;
     defer self.updating = false;
@@ -473,6 +481,7 @@ pub fn setTool(self: *Bar, tool: Tool) void {
     self.showOptions(tool);
 }
 
+/// Display option controls for `kind` without changing the active tool button.
 pub fn showOptions(self: *Bar, kind: Tool) void {
     self.showOptionsFor(kind, false);
 }
@@ -502,6 +511,7 @@ fn showOptionsFor(self: *Bar, kind: Tool, text: bool) void {
     self.sync();
 }
 
+/// Display rich page-text controls initialized to `look`.
 pub fn showTextLook(self: *Bar, look: InlineText.Look) void {
     if (!self.shows_text) self.showOptionsFor(.freetext, true);
     self.updating = true;
@@ -599,14 +609,17 @@ fn showSpacing(self: *Bar, spacing: f32) void {
     }
 }
 
+/// Reveal the Change Image action button for a selected stamp annotation (call after `showOptions`).
 pub fn showChangeImage(self: *Bar) void {
     c.gtk_widget_set_visible(self.change_image_btn, 1);
     self.has_options = true;
     self.sync();
 }
 
+/// Maximum character length of the redaction overlay text entry.
 pub const OVERLAY_MAX_CHARS = 120;
 
+/// Set the redaction overlay entry text without disturbing cursor position when unchanged.
 pub fn setOverlayText(self: *Bar, text: [:0]const u8) void {
     const editable = ui.cast(*c.GtkEditable, self.overlay_entry);
     if (std.mem.eql(u8, ui.textOf(editable), text)) return;
@@ -615,36 +628,42 @@ pub fn setOverlayText(self: *Bar, text: [:0]const u8) void {
     c.gtk_editable_set_text(editable, text.ptr);
 }
 
+/// Set the redaction overlay repeat toggle without emitting an event.
 pub fn setOverlayRepeat(self: *Bar, repeat: bool) void {
     self.updating = true;
     defer self.updating = false;
     c.gtk_toggle_button_set_active(ui.cast(*c.GtkToggleButton, self.repeat_btn), @intFromBool(repeat));
 }
 
+/// Set the color button and swatch highlight without emitting an event.
 pub fn setColor(self: *Bar, rgb: [3]f32) void {
     self.updating = true;
     defer self.updating = false;
     c.gtk_color_dialog_button_set_rgba(ui.cast(*c.GtkColorDialogButton, self.color_btn), &ui.rgba(rgb));
 }
 
+/// Set the active shape toggle without emitting an event.
 pub fn setShape(self: *Bar, shape: Document.Shape) void {
     self.updating = true;
     defer self.updating = false;
     c.adw_toggle_group_set_active(self.shape_group, @backingInt(shape));
 }
 
+/// Set the active form-field kind toggle without emitting an event.
 pub fn setField(self: *Bar, kind: Document.FieldKind) void {
     self.updating = true;
     defer self.updating = false;
     c.adw_toggle_group_set_active(self.field_group, @backingInt(kind));
 }
 
+/// Set the active text-markup toggle without emitting an event.
 pub fn setMarkup(self: *Bar, markup: Document.Markup) void {
     self.updating = true;
     defer self.updating = false;
     c.adw_toggle_group_set_active(self.markup_group, @backingInt(markup));
 }
 
+/// Set the FreeText font family and size (PDF points) without emitting an event.
 pub fn setFont(self: *Bar, family: FreeTextFont, size_pt: f32) void {
     self.updating = true;
     defer self.updating = false;
@@ -653,12 +672,14 @@ pub fn setFont(self: *Bar, family: FreeTextFont, size_pt: f32) void {
     updateFontSizeStep(self.font_size);
 }
 
+/// Set the line-width spinner (PDF points) without emitting an event.
 pub fn setStrokeWidth(self: *Bar, width_pt: f32) void {
     self.updating = true;
     defer self.updating = false;
     c.gtk_spin_button_set_value(self.width_spin, width_pt);
 }
 
+/// Update the Save button's sensitivity and suggested-action highlight.
 pub fn setDirty(self: *Bar, dirty: bool) void {
     c.gtk_widget_set_sensitive(self.save_btn, @intFromBool(dirty));
     if (dirty) {
@@ -668,6 +689,7 @@ pub fn setDirty(self: *Bar, dirty: bool) void {
     }
 }
 
+/// Update Undo and Redo button sensitivity.
 pub fn setUndoRedo(self: *Bar, can_undo: bool, can_redo: bool) void {
     c.gtk_widget_set_sensitive(self.undo_btn, @intFromBool(can_undo));
     c.gtk_widget_set_sensitive(self.redo_btn, @intFromBool(can_redo));

@@ -7,7 +7,6 @@ const Allocator = std.mem.Allocator;
 const xml_util = @import("../xml.zig");
 
 pub const Error = error{ NoContainer, OutOfMemory };
-pub const prefixFor = xml_util.prefixFor;
 
 const Tag = struct {
     start: usize,
@@ -264,7 +263,7 @@ test "elements are replaced in place, their attributes and all else kept" {
         \\  </metadata><manifest/></package>
     , none);
 
-    try std.testing.expectEqualStrings("dc", prefixFor(opf, "http://purl.org/dc/elements/1.1/").?);
+    try std.testing.expectEqualStrings("dc", xml_util.prefixFor(opf, "http://purl.org/dc/elements/1.1/").?);
     try std.testing.expectError(error.NoContainer, setElements(a, "<a/>", "metadata", "dc:title", &.{"x"}));
 }
 

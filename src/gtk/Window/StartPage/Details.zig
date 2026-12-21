@@ -54,7 +54,6 @@ folder_location: *c.GtkLabel,
 folder_open_btn: *c.GtkWidget,
 folder_show_row: *c.AdwActionRow,
 folder_values: [folder_facts.len]*c.GtkLabel,
-// Multi-select batch actions page
 /// "selection" or "folder"
 multi_head: *c.GtkStack,
 tools_heading: *c.GtkLabel,
@@ -130,7 +129,6 @@ pub fn create() Details {
         c.adw_entry_row_set_show_apply_button(row.*, 1);
         c.adw_preferences_group_add(cast(*c.AdwPreferencesGroup, edit_group), cast(*c.GtkWidget, row.*));
     }
-    // A paper's details from Crossref or arXiv, by its DOI or arXiv identifier
     const lookup_row = rows.navigationRow(cast(*c.AdwPreferencesGroup, edit_group), tr("_Look Up Details…"), tr("From its DOI or arXiv identifier"));
     c.adw_preferences_row_set_use_underline(cast(*c.AdwPreferencesRow, lookup_row), 1);
     c.gtk_widget_set_visible(edit_group, 0);
@@ -188,7 +186,6 @@ pub fn create() Details {
     c.adw_preferences_group_add(cast(*c.AdwPreferencesGroup, places), cast(*c.GtkWidget, folder_show_row));
     c.gtk_box_append(cast(*c.GtkBox, folder_box), places);
 
-    // Multi-select batch actions page
     const multi_box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 12);
     c.gtk_widget_set_margin_top(multi_box, 18);
     c.gtk_widget_set_margin_bottom(multi_box, 18);
@@ -227,7 +224,6 @@ pub fn create() Details {
     c.gtk_box_append(cast(*c.GtkBox, selection_box), sel_btns);
     c.gtk_box_append(cast(*c.GtkBox, multi_box), cast(*c.GtkWidget, tools_heading));
 
-    // What the selected documents say they are, given to them all
     const edit_list: *c.GtkListBox = cast(*c.GtkListBox, c.gtk_list_box_new());
     c.gtk_list_box_set_selection_mode(edit_list, c.GTK_SELECTION_NONE);
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, edit_list), "boxed-list");
@@ -241,7 +237,6 @@ pub fn create() Details {
     c.gtk_list_box_append(edit_list, batch_edit_row);
     c.gtk_box_append(cast(*c.GtkBox, multi_box), cast(*c.GtkWidget, edit_list));
 
-    // A list per section of the menus, those with tools for several files
     var batch_rows: [batch_count]*c.AdwActionRow = undefined;
     var n: usize = 0;
     inline for (menus.tool_sections) |section| if (comptime hasBatch(section)) {
@@ -250,7 +245,6 @@ pub fn create() Details {
         c.gtk_widget_add_css_class(cast(*c.GtkWidget, batch_list), "boxed-list");
         inline for (section) |tool| if (tool.batch) {
             batch_rows[n] = toolRow(batch_list, tr(tool.label), tool.document.?);
-            // Gone with its action, as the menus' entries
             c.gtk_widget_set_visible(cast(*c.GtkWidget, batch_rows[n]), @intFromBool((comptime keymap.Action.named(std.mem.span(tool.document.?))).available()));
             n += 1;
         };
@@ -262,13 +256,11 @@ pub fn create() Details {
         c.gtk_viewport_set_scroll_to_focus(cast(*c.GtkViewport, vp), 0);
     }
 
-    // Nothing listed
     const none: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
     c.adw_status_page_set_icon_name(none, App.app_id);
     c.adw_status_page_set_title(none, tr("No Recent Documents"));
     c.adw_status_page_set_description(none, tr("Documents you open show here"));
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, none), "compact");
-    // Recent documents exist, none selected
     const unselected: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
     c.adw_status_page_set_icon_name(unselected, App.app_id);
     c.adw_status_page_set_title(unselected, tr("No Document Selected"));
@@ -333,6 +325,7 @@ fn clearPendingSigned(self: *Details) void {
 }
 
 fn forgetEdited(self: *Details) void {
+    self.clearPendingSigned();
     const a = self.startPage().window().allocator;
     if (self.edit_path) |p| a.free(p);
     self.edit_path = null;
@@ -345,7 +338,6 @@ fn forgetEdited(self: *Details) void {
 /// The details `path` says of itself, to change, if it can be changed: filled again only
 /// when they differ from what was shown, so typing isn't lost to a refresh
 pub fn showEditable(self: *Details, path: []const u8, details: ?library.Details) void {
-    // None known can't be written
     const d = details orelse library.Details{};
     if (!d.writable) {
         c.gtk_widget_set_visible(self.edit_group, 0);
@@ -424,24 +416,26 @@ fn confirmSigned(self: *Details, change: library.Change) void {
 }
 
 fn onSignedResponse(self: *Details, response: [:0]const u8) void {
+    if (!std.mem.eql(u8, response, "change")) {
+        self.clearPendingSigned();
+        return;
+    }
     const pending = self.pending_signed orelse return;
     self.pending_signed = null;
     defer self.startPage().window().allocator.free(pending.value);
-    if (!std.mem.eql(u8, response, "change")) return;
     const path = self.edit_path orelse return;
     self.writeChange(path, .{ .field = pending.field, .value = pending.value });
 }
 
-/// Runs `action`, as "win.compress"
 fn hasBatch(section: []const menus.Tool) bool {
     for (section) |tool| if (tool.batch) return true;
     return false;
 }
 
+/// Create an activatable row invoking `action` (e.g. "win.compress").
 fn toolRow(list: *c.GtkListBox, title: [*:0]const u8, action: [*:0]const u8) *c.AdwActionRow {
     const row: *c.AdwActionRow = cast(*c.AdwActionRow, c.adw_action_row_new());
     c.adw_preferences_row_set_title(cast(*c.AdwPreferencesRow, row), title);
-    // The menus' labels, with their mnemonics
     c.adw_preferences_row_set_use_underline(cast(*c.AdwPreferencesRow, row), 1);
     c.gtk_list_box_row_set_activatable(cast(*c.GtkListBoxRow, row), 1);
     const arrow = c.gtk_image_new_from_icon_name("go-next-symbolic");
@@ -483,7 +477,6 @@ pub fn show(self: *Details, e: recents.Entry) void {
     c.gtk_label_set_text(self.author, if (e.author) |a| a.ptr else "");
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.author), @intFromBool(e.author != null));
 
-    // Progress
     const progress = e.progress();
     if (progress) |p| {
         c.gtk_progress_bar_set_fraction(self.progress, p.fraction);
@@ -510,7 +503,6 @@ pub fn show(self: *Details, e: recents.Entry) void {
         }
     }
 
-    // File properties (reused from the Properties dialog)
     clearBox(self.props_box);
     var when_buf: [64]u8 = undefined;
     const last_read: ?[]const u8 = if (e.opened > 0) blk: {

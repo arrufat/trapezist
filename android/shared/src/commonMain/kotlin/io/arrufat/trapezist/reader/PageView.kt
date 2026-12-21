@@ -71,16 +71,16 @@ internal fun PageView(
     val focusManager = LocalFocusManager.current
     val scope = session.scope
     val zoomSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
-    val paged = zoom.paged
-    val canPan by remember { derivedStateOf { zoom.canPan } }
-    val canPanDown by remember(rows) { derivedStateOf { zoom.paged && zoom.canPanDown(rows.height(list.firstVisibleItemIndex, zoom.fitWidth)) } }
-    val panDown = rememberScrollableState { zoom.panDownBy(it, rows.height(list.firstVisibleItemIndex, zoom.fitWidth)) }
+    val paged = nav.paged
+    val canPan by remember(zoom) { derivedStateOf { zoom.canPan } }
+    val canPanDown by remember(rows) { derivedStateOf { nav.paged && zoom.canPanDown(rows.height(list.firstVisibleItemIndex, zoom.fitWidth)) } }
+    val panDown = rememberScrollableState { zoom.panDownBy(it, nav.rows.height(list.firstVisibleItemIndex, zoom.fitWidth)) }
     val pagedPan = remember(list, zoom) { PagedPan(list, zoom) }
     BoxWithConstraints(
         modifier
-            .pinchToZoom(onPinch = { factor, from, to -> zoom.zoomBy(factor, from, to, list, rows) }, onEnd = zoom::settle)
+            .pinchToZoom(onPinch = { factor, from, to -> zoom.zoomBy(factor, from, to, list, nav.rows) }, onEnd = zoom::settle)
             .wheelZoom { factor, at ->
-                zoom.zoomBy(factor, at, at, list, rows)
+                zoom.zoomBy(factor, at, at, list, nav.rows)
                 zoom.settle()
             }
             .drawing(
@@ -110,7 +110,7 @@ internal fun PageView(
                         scope.launch {
                             val target = if (zoom.zoom > 1.01f) 1f else DoubleTapZoom
                             animate(zoom.zoom, target, animationSpec = zoomSpec) { value, _ ->
-                                zoom.zoomBy(value / zoom.zoom, at, at, list, rows)
+                                zoom.zoomBy(value / zoom.zoom, at, at, list, nav.rows)
                             }
                             zoom.settle()
                         }

@@ -138,9 +138,9 @@ kept: ?[2]c_int = null,
 pending_at: c_int = -1,
 pending: [pending_kinds.len]?*c.GtkTextTag = @splat(null),
 hangs_hash: u64 = 0,
-hangs_later: bool = false,
+hangs_idle: c.guint = 0,
 hangs_tagged: bool = false,
-look_later: bool = false,
+look_idle: c.guint = 0,
 steps: history.Stack(State) = .{},
 typing: history.Typing = .{},
 quiet: bool = false,
@@ -395,14 +395,13 @@ fn onFocusEnter(_: *c.GtkEventControllerFocus, userdata: ?*anyopaque) callconv(.
 }
 
 fn notifyLook(self: *InlineText) void {
-    if (self.view == null or self.look_later) return;
-    self.look_later = true;
-    _ = c.g_idle_add_full(c.G_PRIORITY_HIGH_IDLE, &onLookIdle, self, null);
+    if (self.view == null or self.look_idle != 0) return;
+    self.look_idle = c.g_idle_add_full(c.G_PRIORITY_HIGH_IDLE, &onLookIdle, self, null);
 }
 
 fn onLookIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *InlineText = ui.cast(*InlineText, userdata.?);
-    self.look_later = false;
+    self.look_idle = 0;
     if (self.view == null) return 0;
     if (self.on_look) |f| f(self.owner);
     return 0;
@@ -495,6 +494,8 @@ fn committed(self: *InlineText, allocator: Allocator) Allocator.Error!Committed 
 /// Dismiss the editor without committing; pass `detach == false` during canvas teardown.
 pub fn cancel(self: *InlineText, detach: bool) void {
     const view = self.view orelse return;
+    if (self.look_idle != 0) _ = c.g_source_remove(self.look_idle);
+    if (self.hangs_idle != 0) _ = c.g_source_remove(self.hangs_idle);
     freeRuns(self.runs);
     self.steps.deinit(gpa);
     self.tags.deinit(gpa);
@@ -872,14 +873,13 @@ fn updateHangs(self: *InlineText, force: bool) bool {
 }
 
 fn updateHangsLater(self: *InlineText) void {
-    if (self.hangs_later or !self.rich) return;
-    self.hangs_later = true;
-    _ = c.g_idle_add(&onHangsIdle, self);
+    if (self.hangs_idle != 0 or !self.rich) return;
+    self.hangs_idle = c.g_idle_add(&onHangsIdle, self);
 }
 
 fn onHangsIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *InlineText = ui.cast(*InlineText, userdata.?);
-    self.hangs_later = false;
+    self.hangs_idle = 0;
     if (self.updateHangs(false)) {
         self.cached_size = null;
         if (self.canvas) |canvas| Canvas.queueDraw(canvas);

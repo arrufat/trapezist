@@ -1125,7 +1125,7 @@ export class Core {
         const mem = this.#bytes();
         mem.set(b, p);
         mem[p + b.length] = 0;
-        return p;
+        return { ptr: p, len: b.length + 1 };
     }
 
     #cBytes(ptr) {
@@ -1138,9 +1138,9 @@ export class Core {
         return decoder.decode(this.#cBytes(ptr));
     }
 
-    #freeSecret(p) {
+    #freeSecret(p, len) {
         if (!p) return;
-        this.#cBytes(p).fill(0);
+        this.#bytes().fill(0, p, p + len);
         this.#x.free(p);
     }
 
@@ -1155,15 +1155,15 @@ export class Core {
             },
             str: (str) => {
                 if (str == null) return 0;
-                const p = this.#cString(str);
-                cleanups.push(() => this.#x.free(p));
-                return p;
+                const { ptr } = this.#cString(str);
+                cleanups.push(() => this.#x.free(ptr));
+                return ptr;
             },
             secret: (str) => {
                 if (str == null) return 0;
-                const p = this.#cString(str);
-                cleanups.push(() => this.#freeSecret(p));
-                return p;
+                const { ptr, len } = this.#cString(str);
+                cleanups.push(() => this.#freeSecret(ptr, len));
+                return ptr;
             },
             bytes: (arr) => {
                 const p = s.malloc(arr.length);
@@ -1226,16 +1226,19 @@ export class Core {
 
     #takePixmap(status, ctx) {
         if (status !== 0) throw new TrapezistError(statuses[status], this.#string(this.#x.tpz_render_error(ctx)));
-        const { samples, width, height, stride } = Pixmap.get(this.#view(), this.#scratch);
-        const pixels = new Uint8ClampedArray(width * height * 4);
-        const mem = this.#bytes();
-        if (stride === width * 4) {
-            pixels.set(mem.subarray(samples, samples + pixels.length));
-        } else {
-            for (let y = 0; y < height; y++) pixels.set(mem.subarray(samples + y * stride, samples + y * stride + width * 4), y * width * 4);
+        try {
+            const { samples, width, height, stride } = Pixmap.get(this.#view(), this.#scratch);
+            const pixels = new Uint8ClampedArray(width * height * 4);
+            const mem = this.#bytes();
+            if (stride === width * 4) {
+                pixels.set(mem.subarray(samples, samples + pixels.length));
+            } else {
+                for (let y = 0; y < height; y++) pixels.set(mem.subarray(samples + y * stride, samples + y * stride + width * 4), y * width * 4);
+            }
+            return { width, height, pixels };
+        } finally {
+            this.#x.tpz_pixmap_free(this.#scratch);
         }
-        this.#x.tpz_pixmap_free(this.#scratch);
-        return { width, height, pixels };
     }
 
     #list(handle, call, size, item) {

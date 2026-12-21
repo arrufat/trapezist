@@ -19,7 +19,7 @@ pub const Wrap = extern struct {
         return .{ .left = w.left, .right = w.right, .pitch = w.pitch, .alignment = @backingInt(w.alignment) };
     }
 
-    pub fn toCore(self: Wrap) ?Document.Wrap {
+    fn toCore(self: Wrap) ?Document.Wrap {
         const alignment = std.enums.fromInt(Document.Wrap.Alignment, self.alignment) orelse return null;
         if (!(self.pitch > 0) or !(self.right > self.left)) return null;
         return .{ .left = self.left, .right = self.right, .pitch = self.pitch, .alignment = alignment };

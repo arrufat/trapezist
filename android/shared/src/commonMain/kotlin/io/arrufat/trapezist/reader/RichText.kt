@@ -7,10 +7,8 @@ import io.arrufat.trapezist.core.TextBlock
 import io.arrufat.trapezist.core.TextFont
 
 /**
- * How one character of edited text looks, and whether the user changed its family, size or
- * colour: only those changed are sent, so the rest keep their own embedded fonts. [family] is
- * null for a named family that isn't one of the standard three; [documentFont] the id of its
- * font among the document's, if it is in one.
+ * Per-character style for edited text, tracking whether family, size, or color was modified.
+ * [family] is null for non-standard named families; [documentFont] identifies an embedded document font.
  */
 internal data class Look(
     val family: TextFont?,
@@ -21,21 +19,21 @@ internal data class Look(
     val italic: Boolean = false,
     val underline: Boolean = false,
     val strikethrough: Boolean = false,
-    /** ARGB, null for none */
+    /** ARGB highlight color, or null when unhighlighted. */
     val highlight: Int? = null,
     val familyChanged: Boolean = false,
     val sizeChanged: Boolean = false,
     val colorChanged: Boolean = false,
     val documentFont: Int? = null,
 ) {
-    /** In [family], standard */
+    /** Returns a copy using standard [family]. */
     fun withFamily(family: TextFont) = copy(family = family, familyName = null, documentFont = null, familyChanged = true)
 
-    /** In the family named [name], [family] its closest standard one if known */
+    /** Returns a copy using named family [name] and optional closest standard [family]. */
     fun withFamilyName(name: String, family: TextFont?) =
         copy(family = family, familyName = name, documentFont = null, familyChanged = true)
 
-    /** In [family] of the document's fonts, its faces as the document embeds them */
+    /** Returns a copy using embedded document [family]. */
     fun withDocumentFamily(family: DocumentFamily) =
         copy(family = family.family, familyName = family.name, documentFont = family.id, familyChanged = true)
 
@@ -43,11 +41,11 @@ internal data class Look(
 
     fun withColor(color: Int) = copy(color = color, colorChanged = true)
 
-    /** As a list marker shows: the item's font, but no decoration */
+    /** Copy with underline, strikethrough, and highlight cleared (for list markers). */
     val plain get() = copy(underline = false, strikethrough = false, highlight = null)
 }
 
-/** The block's characters' looks, one per UTF-16 unit of its text, as its runs report them */
+/** Per-UTF-16-unit styles for this block derived from its style runs. */
 internal fun TextBlock.looks(): List<Look> {
     val fallback = Look(family, null, fontSize, color, bold, italic)
     val looks = MutableList(text.length) { fallback }
@@ -84,10 +82,7 @@ internal fun TextBlock.looks(): List<Look> {
 private fun charCount(text: String, at: Int) =
     if (text[at].isHighSurrogate() && at + 1 < text.length && text[at + 1].isLowSurrogate()) 2 else 1
 
-/**
- * Text being edited with each character's [looks], selected from [start] to [end] (UTF-16
- * offsets, [start] <= [end]). Its changes keep [looks] in step with [text].
- */
+/** Editable text paired with per-UTF-16-unit [looks] and selection range `[start, end)`. */
 internal data class RichText(
     val text: String,
     val looks: List<Look>,
@@ -101,10 +96,8 @@ internal data class RichText(
     val collapsed get() = start == end
 
     /**
-     * After the field's edit to [newText], selected from [newStart] to [newEnd]: inserted text
-     * looks like [typing] if given, else like the character before it. Enter in a list item
-     * starts the next item, or ends the list on an empty one; Backspace right after an item's
-     * marker removes the marker.
+     * Applies a text edit with new selection [newStart]..[newEnd], handling list Enter/Backspace
+     * and styling inserted text with [typing] or the adjacent style.
      */
     fun edited(newText: String, newStart: Int, newEnd: Int, typing: Look? = null): RichText {
         enteredInList(newText, newStart, newEnd)?.let { return it }
@@ -112,7 +105,6 @@ internal data class RichText(
         return synced(newText, newStart, newEnd, typing)
     }
 
-    /** As [edited], without what lists do */
     private fun synced(newText: String, newStart: Int, newEnd: Int, typing: Look? = null): RichText {
         if (newText == text) return copy(start = minOf(newStart, newEnd), end = maxOf(newStart, newEnd))
         var prefix = 0
@@ -126,20 +118,20 @@ internal data class RichText(
         return RichText(newText, newLooks, minOf(newStart, newEnd), maxOf(newStart, newEnd))
     }
 
-    /** The selected characters, or all when none is, changed by [change] */
+    /** Applies [change] to the selected range, or all characters when collapsed. */
     fun restyled(change: (Look) -> Look): RichText {
         val (from, to) = if (collapsed) 0 to text.length else start to end
         return copy(looks = looks.mapIndexed { i, look -> if (i in from until to) change(look) else look })
     }
 
-    /** The selection's characters' looks, or the one typing would take when nothing is selected */
+    /** Styles of the selected range, or the active insertion style when collapsed. */
     fun selectedLooks(): List<Look> =
         if (collapsed) listOfNotNull(looks.getOrNull(start - 1) ?: looks.getOrNull(start)) else looks.subList(start, end)
 
-    /** The selection's, or all characters' when nothing is selected */
+    /** Styles of the selected range, or all characters when collapsed. */
     fun targetLooks(): List<Look> = if (collapsed) looks else looks.subList(start, end)
 
-    /** As [StyleRun]s for `Document.replaceText`: offsets in code points, each run's looks merged */
+    /** Merges adjacent equal styles into code-point [StyleRun]s for `Document.replaceText`. */
     fun runs(): List<StyleRun> {
         val runs = mutableListOf<StyleRun>()
         var unit = 0
@@ -169,22 +161,17 @@ internal data class RichText(
         return runs
     }
 
-    /** Whether every paragraph the selection touches is a list item of [kind] */
+    /** Whether every paragraph intersecting the selection has list kind [kind]. */
     fun isList(kind: ListKind): Boolean =
         touchedParagraphs().all { (listMarker(text, it.first, it.last + 1)?.kind ?: ListKind.None) == kind }
 
-    /** The paragraphs (between "\n") the selection touches, as `start until end` of their text */
     private fun touchedParagraphs(): List<IntRange> = paragraphs(text).filter { p ->
         start <= p.last + 1 && (p.first < end || p.first == start)
     }
 
-    /**
-     * Each touched paragraph made a [kind] item, or, when all already are, plain again; numbered
-     * items renumbered within their run
-     */
+    /** Toggles list [kind] across paragraphs intersecting the selection and renumbers numbered runs. */
     fun toggledList(kind: ListKind): RichText = replaced(listToggled(text, start, end, kind)).renumbered()
 
-    /** The runs of numbered items about the selection numbered on */
     private fun renumbered(): RichText = replaced(listRenumbered(text, start, end))
 
     private fun enteredInList(newText: String, newStart: Int, newEnd: Int): RichText? {
@@ -192,7 +179,6 @@ internal data class RichText(
         if (newText.length != text.length + 1 || newText[start] != '\n') return null
         val edit = listEnter(text, start) ?: return null
         if (!newText.regionMatches(0, text, 0, start) || !newText.regionMatches(newStart, text, start, text.length - start)) return null
-        // Enter on an empty item ends the list
         if (edit.end > edit.start) return replaced(listOf(edit)).renumbered()
         val item = text.lastIndexOf('\n', start - 1) + 1
         return synced(newText, newStart, newEnd)
@@ -208,11 +194,7 @@ internal data class RichText(
         return replaced(listOf(edit)).renumbered()
     }
 
-    /**
-     * [edits] (not overlapping) made, the selection moved along: text replacing other text
-     * looks like the first character it replaces, inserted text like [look] or the character it
-     * goes before, without decoration
-     */
+    /** Applies non-overlapping [edits], updating the selection and styling inserted text from [look] or adjacent text. */
     fun replaced(edits: List<Replacement>, look: Look? = null): RichText {
         if (edits.isEmpty()) return this
         var text = this.text
@@ -236,10 +218,10 @@ internal data class RichText(
     }
 }
 
-/** Text from [start] until [end] to become [text] */
+/** Half-open UTF-16 range `[start, end)` to replace with [text]. */
 internal data class Replacement(val start: Int, val end: Int, val text: String)
 
-/** Each paragraph of [text] (between "\n"), as `start until end` */
+/** Half-open UTF-16 ranges of paragraphs separated by `'\n'` in [text]. */
 internal fun paragraphs(text: String): List<IntRange> {
     val result = mutableListOf<IntRange>()
     var from = 0

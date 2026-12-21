@@ -115,11 +115,9 @@ fn load(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8, reloadi
     const prev = if (reloading) Canvas.getScroll(w.canvas) else geometry.ScrollPos{ .x = 0.0, .y = 0.0 };
 
     var err_buf: [256]u8 = @splat(0);
-    // Already open if the start page was previewing it
     const previewed = if (reloading or password_z != null or !self.shown()) null else w.preview.take(path_z);
     const new_doc = if (previewed) |d| d else Document.openWithLayout(w.allocator, w.io, path_z, password_z, bookLayout(), Document.default_store, &err_buf) catch |err| {
         if (err == Document.OpenError.NeedsPassword and !reloading) {
-            // Its card shows it, should it never open
             if (recents.needsPassword(w.allocator, w.io, path_z)) Window.refreshRecents();
             if (self.pending_pw_path) |old| w.allocator.free(old);
             self.pending_pw_path = w.allocator.dupeSentinel(u8, path_z, 0) catch return;
@@ -142,15 +140,12 @@ fn load(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8, reloadi
         return;
     };
 
-    // Opened again while another tab is shown: it keeps where reading was
     if (!self.shown() and t.page != null and self.path != null) {
         if (t.doc) |old| old.deinit();
         t.doc = new_doc;
         t.updatePage();
         return;
     }
-    // In a tab of its own, unless the shown tab is the start page's or a new tab's, or
-    // opens it again
     if (!self.shown() or t.page == null) {
         if (!w.tabs.attach(t)) return self.keep(new_doc, path_z, password_z);
     }
@@ -261,12 +256,10 @@ fn remember(self: *Session) ?recents.Position {
         .format = d.metadata("format", &format_buf),
         .locked = self.password != null,
     });
-    // The desktop's too, for Files' Recent and other apps' file choosers
     if (c.g_filename_to_uri(path.ptr, null, null)) |uri| {
         defer c.g_free(uri);
         _ = c.gtk_recent_manager_add_item(c.gtk_recent_manager_get_default(), uri);
     }
-    // Start pages show it first once its cover is drawn
     self.updateCardSoon(false);
     return pos;
 }
@@ -357,7 +350,6 @@ pub fn reflow(self: *Session) void {
     const old_count = w.layout.pageCount();
     if (old_count == 0) return;
 
-    // Reading position: the top of the view, or of the page shown
     const top = w.hitTestViewport(w.layout.viewport_width * 0.5, 1.0);
     const old_page = if (top) |h| h.page_index else w.currentPage();
     const from_y: f32 = if (top) |h| h.y_pt else 0.0;
@@ -422,7 +414,6 @@ pub fn save(self: *Session) void {
         self.updateCardSoon(true);
         if (!self.shown()) return;
         w.comparing.refresh();
-        // Signatures from before now cover less of the file
         w.sidebar.refreshSignatures(w.io, path, self.password);
         return;
     }

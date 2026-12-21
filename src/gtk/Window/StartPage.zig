@@ -143,7 +143,6 @@ pub fn window(self: *StartPage) *Window {
 pub fn create() StartPage {
     const root: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
 
-    // Nothing opened yet
     const none: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
     c.adw_status_page_set_title(none, tr("Open a Document"));
     c.adw_status_page_set_description(none, tr("Drop a PDF, ebook or comic here"));
@@ -151,7 +150,6 @@ pub fn create() StartPage {
     c.adw_status_page_set_child(none, none_open);
     _ = c.gtk_stack_add_named(root, cast(*c.GtkWidget, none), "none");
 
-    // Recent documents, and how searching their text goes atop them
     const search_status = cast(*c.GtkLabel, captionLabel(""));
     c.gtk_widget_set_margin_top(cast(*c.GtkWidget, search_status), 6);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, search_status), 0);
@@ -165,8 +163,6 @@ pub fn create() StartPage {
     const collection_view = Listing.create(.collection);
     _ = c.gtk_stack_add_named(root, collection_view.root, "collection");
 
-    // Header bar controls for the start page
-    // Search In: Names or Content, as radio buttons
     const scope_box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
     const scope_title = c.gtk_label_new(tr("Search In"));
     c.gtk_widget_add_css_class(scope_title, "heading");
@@ -184,14 +180,12 @@ pub fn create() StartPage {
 
     const open_header_btn = ui.iconButton("document-open-symbolic", tr("Open Document…"), &.{});
 
-    // As Files has it: the layout toggled by the button, the rest in its menu
     const view_menu = createViewMenu();
     defer c.g_object_unref(view_menu);
     const view_btn: *c.AdwSplitButton = cast(*c.AdwSplitButton, c.adw_split_button_new());
     c.adw_split_button_set_dropdown_tooltip(view_btn, tr("View Options"));
     const popover = c.gtk_popover_menu_new_from_model(cast(*c.GMenuModel, view_menu)).?;
     c.adw_split_button_set_popover(view_btn, cast(*c.GtkPopover, popover));
-    // Icon Size: smaller and larger, as in Files
     const size_box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
     c.gtk_widget_add_css_class(size_box, "linked");
     c.gtk_widget_set_halign(size_box, c.GTK_ALIGN_CENTER);
@@ -438,17 +432,14 @@ fn openPath(self: *StartPage, path: []const u8) void {
     // The card goes as the list refreshes
     const copy = w.allocator.dupeSentinel(u8, path, 0) catch return;
     defer w.allocator.free(copy);
-    // Its cover, or the page it opens on, grows into the view
     if (self.coverOf(copy)) |cover| if (cover.shown(w.page_zoom.widget)) |picture| w.page_zoom.open(picture.texture, picture.rect);
     w.tabs.open(copy, .none);
-    // Asking for a password, or failed
     if (w.doc == null) w.page_zoom.stop();
 }
 
 /// Search names, or the text in the documents; the entry keeps what it has
 pub fn openSearch(self: *StartPage, mode: SearchMode) void {
     if (!self.listing()) return;
-    // The collection's documents are searched by name only
     self.setSearchScope(if (self.view == .collection) .name else mode);
     _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, self.search_entry));
 }
@@ -496,7 +487,6 @@ pub fn closeSearch(self: *StartPage) void {
     self.search_mode = null;
     self.syncSearchButtons();
     self.window().showHeaderSearch(false);
-    // Its change searches again, as for nothing
     c.gtk_editable_set_text(cast(*c.GtkEditable, self.search_entry), "");
     self.searchChanged();
 }
@@ -508,7 +498,6 @@ fn syncSearchButtons(self: *StartPage) void {
     defer self.syncing_search = false;
     const w = self.window();
     c.gtk_widget_set_visible(self.scope_box, @intFromBool(self.search_mode != null));
-    // The options are for the content
     c.gtk_widget_set_sensitive(w.search.option_checks, @intFromBool(self.search_mode != .name));
     // Unsetting one of a group sets none
     if (self.search_mode) |mode| c.gtk_check_button_set_active(if (mode == .text) self.scope_content else self.scope_names, 1);
@@ -518,7 +507,6 @@ fn syncSearchButtons(self: *StartPage) void {
 fn onScopeToggled(check: *c.GtkCheckButton, userdata: ?*anyopaque) callconv(.c) void {
     const self: *StartPage = cast(*StartPage, userdata orelse return);
     if (self.syncing_search or self.search_mode == null) return;
-    // The popover stays open, the entry unfocused
     self.setSearchScope(if (c.gtk_check_button_get_active(check) != 0) .text else .name);
 }
 
@@ -661,7 +649,6 @@ pub fn deinit(self: *StartPage) void {
 /// List the documents still on disk
 pub fn refresh(self: *StartPage) void {
     const w = self.window();
-    // As on most refreshes, the window coming to the front, no file changed
     const list_version = recents.listVersion(w.io);
     const pictures_version = covers.dirVersion(w.io);
     if (self.listed) |l| {
@@ -673,7 +660,6 @@ pub fn refresh(self: *StartPage) void {
     const entries = list.items.items;
     var present: [recents.max]bool = @splat(false);
     var stamps: [recents.max]ui.FileStamp = @splat(.none);
-    // Of all that the cards and their details show
     var shown: std.hash.Wyhash = .init(0);
     for (entries, 0..) |e, i| {
         if (ui.fileStamp(w.io, e.path)) |s| {
@@ -683,11 +669,9 @@ pub fn refresh(self: *StartPage) void {
         }
     }
     self.files_stamp = filesStamp(list_version, pictures_version, present[0..entries.len]);
-    // Nor, if one did, anything shown
     const stamp = shown.final();
     if (self.listed != null and stamp == self.listed_stamp) {
         list.deinit();
-        // The file's size and times, and "Today" turning to "Yesterday", may have
         return self.showSelected();
     }
     self.listed_stamp = stamp;
@@ -723,7 +707,6 @@ fn listRecents(self: *StartPage) void {
 /// Filtered and searched again, as the controls say, and sorted if `sort`
 fn relist(self: *StartPage, sort: bool) void {
     for ([_]*Listing{ &self.recents_list, &self.collection }) |l| if (sort) l.resort() else l.refilter();
-    // Nothing named so: the recent documents' text may hold it
     const query = if (self.search_mode == .name) self.typed() else "";
     c.gtk_widget_set_visible(self.recents_list.search_content_btn, @intFromBool(query.len > 0));
     switch (self.view) {
@@ -856,9 +839,6 @@ fn selectedCount(self: *StartPage) usize {
     return self.shownListing().selectedCount();
 }
 
-// ---- The cards' context menu ----
-
-/// "card.*", for the selected documents
 fn addCardActions(self: *StartPage) void {
     const group = c.g_simple_action_group_new().?;
     defer c.g_object_unref(group);
@@ -880,7 +860,6 @@ fn addCardActions(self: *StartPage) void {
         ui.connect(act, "activate", &Handler.activate, self);
         c.g_action_map_add_action(cast(*c.GActionMap, group), cast(*c.GAction, act));
     }
-    // Where the menus pop up from
     c.gtk_widget_insert_action_group(self.collection.root, "card", cast(*c.GActionGroup, group));
     c.gtk_widget_insert_action_group(self.recents_list.root, "card", cast(*c.GActionGroup, group));
 }
@@ -899,7 +878,6 @@ fn openSelectedLocation(self: *StartPage) void {
 fn selectionMenu(self: *StartPage) ?*c.GMenu {
     const a = self.window().allocator;
     if (self.selectedCount() == 0) return null;
-    // A folder stands for the documents in it, at any depth
     const folder = self.shownListing().selectedFolder() != null;
     const one = self.selectedCount() == 1 and !folder;
     var pdfs = self.selectedPaths(a, true);

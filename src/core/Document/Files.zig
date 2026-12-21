@@ -168,9 +168,7 @@ pub const CompareLabels = Compare.Labels;
 pub const CompareError = Compare.Error;
 pub const Comparison = Compare.Comparison;
 pub const CompareVersion = Compare.Version;
-pub const CompareSpot = Compare.Spot;
 pub const CompareMark = Compare.Mark;
-pub const CompareKind = Compare.Kind;
 
 /// The words of two PDFs compared, to review; on any thread, with its own `ctx`
 pub const analyze = Compare.analyze;
@@ -496,9 +494,7 @@ pub fn inspect(ctx: *mupdf.Ctx, path_z: [:0]const u8) ?Properties {
     return out;
 }
 
-// ---- Several files at once ----
-
-/// Files, or parts of one, written and not
+/// Outcome counts for batch file operations.
 pub const Outcome = struct {
     succeeded: usize = 0,
     failed: usize = 0,

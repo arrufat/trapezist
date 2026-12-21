@@ -463,8 +463,10 @@ fn login(m: *const Module, session: Ulong, user: Ulong, pin: ?[]const u8) Error!
     };
 }
 
-/// An in-process card for tests: a certificate, its key and its issuer; PIN "1234"
-pub const TestCard = struct {
+/// In-process PKCS#11 test card fixture with a certificate, key, issuer, and PIN "1234".
+pub const TestCard = if (builtin.is_test) TestCardImpl else @compileError("TestCard is test-only");
+
+const TestCardImpl = struct {
     const ssl = @import("openssl_c");
 
     var key: ?*ssl.EVP_PKEY = null;

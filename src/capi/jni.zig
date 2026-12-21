@@ -541,7 +541,6 @@ const StyleRuns = struct {
         for (runs, names, 0..) |*run, *name, k| {
             name.* = optUtf8At(env, run_names, k) catch {
                 self.deinit();
-                throwStatus(env, .out_of_memory, null, "Out of memory");
                 return null;
             };
             run.* = styleRun(ints.items[k * style_ints ..][0..style_ints].*, fl.items[k * style_floats ..][0..style_floats].*, if (name.*) |n| n.ptr else null);

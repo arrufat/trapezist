@@ -35,6 +35,7 @@ items: std.ArrayList(Folder) = .empty,
 back: std.ArrayList([:0]u8) = .empty,
 forward: std.ArrayList([:0]u8) = .empty,
 going_to: ?[:0]u8 = null,
+go_idle: c.guint = 0,
 
 fn listing(self: *Folders) *Listing {
     return @fieldParentPtr("folders", self);
@@ -62,6 +63,8 @@ pub fn connect(self: *Folders, root: *c.GtkWidget) void {
 }
 
 pub fn deinit(self: *Folders, a: std.mem.Allocator) void {
+    if (self.go_idle != 0) _ = c.g_source_remove(self.go_idle);
+    self.go_idle = 0;
     self.freeItems(a);
     self.items.deinit(a);
     if (self.current) |f| a.free(f);
@@ -249,19 +252,21 @@ fn onCrumb(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     if (self.going_to) |p| a.free(p);
     self.going_to = a.dupeSentinel(u8, path, 0) catch return;
     // Defer navigation until after the button's click handler so rebuilding path_bar doesn't destroy it mid-signal.
-    _ = c.g_idle_add(&onGoTo, self);
+    if (self.go_idle != 0) _ = c.g_source_remove(self.go_idle);
+    self.go_idle = c.g_idle_add(&onGoTo, self);
 }
 
 fn onGoTo(data: ?*anyopaque) callconv(.c) c.gboolean {
-    const self: *Folders = cast(*Folders, data orelse return 0);
-    const path = self.going_to orelse return 0;
+    const self: *Folders = cast(*Folders, data orelse return c.G_SOURCE_REMOVE);
+    self.go_idle = 0;
+    const path = self.going_to orelse return c.G_SOURCE_REMOVE;
     defer {
         self.listing().owner.window().allocator.free(path);
         self.going_to = null;
     }
     const current = self.current orelse "";
     if (!std.mem.eql(u8, path, current)) self.goTo(if (path.len > 0) path else null);
-    return 0;
+    return c.G_SOURCE_REMOVE;
 }
 
 fn onNavButton(gesture: *c.GtkGestureClick, _: c_int, _: f64, _: f64, data: ?*anyopaque) callconv(.c) void {

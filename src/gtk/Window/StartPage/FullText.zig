@@ -118,11 +118,9 @@ pub fn start(self: *FullText, paths: []const [:0]const u8, query: []const u8, op
             kept.appendAssumeCapacity(.{ .path = path, .search = .init(self.allocator) });
         }
     }
-    // Those no longer searched
     for (self.entries.items) |*e| e.deinit(self.allocator);
     self.entries.deinit(self.allocator);
     self.entries = kept;
-    // The same search keeps what it found; only documents new to it are searched
     const same = if (self.query) |q| std.mem.eql(u8, q, query) and std.meta.eql(self.options, options) else false;
     for (self.entries.items) |*e| {
         if (same and e.done) continue;
@@ -144,7 +142,6 @@ pub fn start(self: *FullText, paths: []const [:0]const u8, query: []const u8, op
 /// Keep `e`'s search, `done` or not, for queries that begin with its own, and take up its
 /// finished search for `query` with `options` if it has one
 fn recall(self: *FullText, e: *Entry, done: bool, query: []const u8, options: Search.Options) void {
-    // Only those `query` begins with may be typed back to
     var i: usize = 0;
     while (i < e.past.items.len) {
         if (std.mem.startsWith(u8, query, e.past.items[i].queryText())) {
@@ -167,7 +164,6 @@ fn recall(self: *FullText, e: *Entry, done: bool, query: []const u8, options: Se
         if (keep) return self.remember(e, search);
         search.deinit();
     } else if (keep) {
-        // A copy, as the search goes on from it, looking again where it matched
         var copy: Search = .init(self.allocator);
         copy.copyFrom(&e.search) catch return copy.deinit();
         self.remember(e, copy);
@@ -224,7 +220,6 @@ fn onIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *FullText = @ptrCast(@alignCast(userdata orelse return c.G_SOURCE_REMOVE));
     const slice: ui.Slice = .short(self.io);
     const query = self.query orelse "";
-    // Told once a slice, however many documents it got done
     var updated = false;
     defer if (updated) self.on_update(self.userdata);
     while (self.next < self.entries.items.len) : (self.next += 1) {
@@ -238,7 +233,6 @@ fn onIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
                 updated = true;
                 continue;
             };
-            // Back once it's open
             self.idle = 0;
             self.waiting = true;
             return c.G_SOURCE_REMOVE;
@@ -251,7 +245,6 @@ fn onIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
                 continue;
             };
             if (!doc.searchNeedleValid(e.search.needleText(), self.options)) {
-                // The same for every document
                 self.invalid = true;
                 self.idle = 0;
                 updated = true;
@@ -299,7 +292,6 @@ fn open(self: *FullText, path: [:0]const u8) !void {
 fn onOpened(userdata: ?*anyopaque, path: [:0]const u8, doc: ?*Document) void {
     const self: *FullText = @ptrCast(@alignCast(userdata.?));
     self.opener = null;
-    // Still searched; else let go
     const entry = for (self.entries.items) |*e| {
         if (std.mem.eql(u8, e.path, path) and e.doc == null) break e;
     } else null;

@@ -24,7 +24,7 @@ const tr = i18n.tr;
 /// Corners clockwise from top-left, side midpoints clockwise from top, rotation knob, and delete button.
 pub const SelectionHandle = union(enum) { corner: u2, edge: u2, rotate, delete };
 
-pub const HANDLE_SIZE = 7.0;
+const HANDLE_SIZE = 7.0;
 pub const HANDLE_REACH = 7.0;
 const ROTATE_KNOB_GAP = 22.0;
 const SELECTION_PAD = 3.0;
@@ -61,7 +61,7 @@ pub const State = struct {
         rotate: struct { angle: f32 = 0.0 },
     };
 
-    pub fn currentRect(t: State) SelectionRect {
+    fn currentRect(t: State) SelectionRect {
         return switch (t.op) {
             .move => |m| t.rect.offset(m.dx, m.dy),
             .resize => |s| scaledRect(t.rect, s.anchor, s.sx, s.sy),

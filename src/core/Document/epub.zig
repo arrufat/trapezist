@@ -159,10 +159,15 @@ const Package = struct {
 
     fn open(fz: *mupdf.Context, path: [:0]const u8) ?Package {
         const zip = mupdf.call(fz, .fz_open_archive, .{path.ptr}) catch return null;
-        errdefer mc.fz_drop_archive(fz, zip);
         var name_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-        const name = packageName(fz, zip, &name_buf) orelse return null;
-        const opf = xml.parseEntry(fz, zip, name.ptr) orelse return null;
+        const name = packageName(fz, zip, &name_buf) orelse {
+            mc.fz_drop_archive(fz, zip);
+            return null;
+        };
+        const opf = xml.parseEntry(fz, zip, name.ptr) orelse {
+            mc.fz_drop_archive(fz, zip);
+            return null;
+        };
         return .{ .zip = zip, .opf = opf };
     }
 

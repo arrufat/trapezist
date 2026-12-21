@@ -237,7 +237,6 @@ test "a CID-keyed CFF font's charset is made to give each glyph its id as CID" {
     const dict = Dict.read(tops.item(cff, 0).?).?;
     try std.testing.expect(dict.ros);
     try std.testing.expect(isIdentity(cff[dict.charset..], 58));
-    // Once is enough
     try std.testing.expect(!identityCharset(file, 0));
 }
 

@@ -268,6 +268,7 @@ fn rewriteOptions(o: RewriteOptions) ?Document.Files.RewriteOptions {
         .bake_widgets = o.flatten_fields,
         .redraw_fields = o.redraw_fields,
     };
+    if (o.compress < 0) return null;
     if (o.compress != 0) {
         const level = std.enums.fromInt(Document.Files.CompressLevel, o.compress - 1) orelse return null;
         opts.compress = level.options();

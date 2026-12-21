@@ -65,15 +65,6 @@ pub const Kind = enum(u8) {
     underline,
     strikethrough,
     highlight,
-
-    pub fn of(d: Decoration) Kind {
-        return switch (d) {
-            .bold => .bold,
-            .italic => .italic,
-            .underline => .underline,
-            .strikethrough => .strikethrough,
-        };
-    }
 };
 
 /// Typed style override stored per `GtkTextTag` in the table.
@@ -128,7 +119,7 @@ fn rgbEql(a: [3]f32, b: [3]f32) bool {
     return @abs(a[0] - b[0]) < 0.002 and @abs(a[1] - b[1]) < 0.002 and @abs(a[2] - b[2]) < 0.002;
 }
 
-pub fn changeEql(a: Change, b: Change) bool {
+fn changeEql(a: Change, b: Change) bool {
     if (@as(Kind, a) != @as(Kind, b)) return false;
     return switch (a) {
         .family => |af| switch (af) {
@@ -146,7 +137,7 @@ pub fn changeEql(a: Change, b: Change) bool {
     };
 }
 
-pub fn shown(rgb: [3]f32, dark_mode: bool) [3]f32 {
+fn shown(rgb: [3]f32, dark_mode: bool) [3]f32 {
     return if (dark_mode) dark.color(rgb) else rgb;
 }
 

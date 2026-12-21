@@ -6,11 +6,12 @@ const mc = @import("mupdf_c");
 const ssl = @import("openssl_c");
 const mupdf = @import("../mupdf.zig");
 const signing = @import("../signing.zig");
+const ossl = @import("openssl.zig");
 const revocation = @import("revocation.zig");
 const pkcs11 = @import("pkcs11.zig");
 const trusted_lists = @import("trusted_lists.zig");
 
-const available = signing.available;
+const available = ossl.available;
 const Error = signing.Error;
 const Certificate = signing.Certificate;
 const Online = signing.Online;
@@ -21,15 +22,15 @@ const CheckOptions = signing.CheckOptions;
 const Trust = signing.Trust;
 const Revocation = signing.Revocation;
 const Stored = signing.Stored;
-const Key = signing.Key;
-const X509 = signing.X509;
-const X509Stack = signing.X509Stack;
-const stack = signing.internal.stack;
+const Key = ossl.Key;
+const X509 = ossl.X509;
+const X509Stack = ossl.X509Stack;
+const stack = ossl.stack;
 
 pub fn verifyDetached(der: []const u8, data: []const u8) Error!bool {
     if (comptime !available) return error.Unavailable;
     defer ssl.ERR_clear_error();
-    const cms = signing.internal.parseCms(der) orelse return false;
+    const cms = ossl.parseCms(der) orelse return false;
     defer ssl.CMS_ContentInfo_free(cms);
     const bio = ssl.BIO_new_mem_buf(data.ptr, std.math.cast(c_int, data.len) orelse return error.OutOfMemory) orelse return error.OutOfMemory;
     defer _ = ssl.BIO_free(bio);
@@ -37,13 +38,13 @@ pub fn verifyDetached(der: []const u8, data: []const u8) Error!bool {
 }
 
 pub fn trustForTesting(x: *X509) Error!void {
-    if (ssl.X509_STORE_add_cert(try signing.internal.trustStore(), x) != 1) return error.OutOfMemory;
+    if (ssl.X509_STORE_add_cert(try signing.testing.trustStore(), x) != 1) return error.OutOfMemory;
 }
 
 pub fn testDer(x: *X509) ![]u8 {
     var out: [*c]u8 = null;
     const n = ssl.i2d_X509(x, &out);
-    return signing.internal.ownDer(std.testing.allocator, out, n, error.TestPkiFailed);
+    return ossl.ownDer(std.testing.allocator, out, n, error.TestPkiFailed);
 }
 
 pub const TestPki = struct {
@@ -57,7 +58,7 @@ pub const TestPki = struct {
         defer ssl.PKCS12_free(file);
         var out: [*c]u8 = null;
         const n = ssl.i2d_PKCS12(file, &out);
-        return signing.internal.ownDer(std.testing.allocator, out, n, error.TestPkiFailed);
+        return ossl.ownDer(std.testing.allocator, out, n, error.TestPkiFailed);
     }
 
     pub const Issued = struct {
@@ -155,7 +156,7 @@ pub const TestPki = struct {
         if (ssl.X509_CRL_sign(list, issuer.key, ssl.EVP_sha256()) <= 0) return error.TestPkiFailed;
         var out: [*c]u8 = null;
         const n = ssl.i2d_X509_CRL(list, &out);
-        return signing.internal.ownDer(std.testing.allocator, out, n, error.TestPkiFailed);
+        return ossl.ownDer(std.testing.allocator, out, n, error.TestPkiFailed);
     }
 
     fn resign(cert: Issued, issuer: ?Issued) !void {
@@ -268,7 +269,7 @@ pub const TestNet = struct {
         defer ssl.OCSP_RESPONSE_free(resp);
         var out: [*c]u8 = null;
         const n = ssl.i2d_OCSP_RESPONSE(resp, &out);
-        return signing.internal.ownDer(allocator, out, n, error.TestPkiFailed);
+        return ossl.ownDer(allocator, out, n, error.TestPkiFailed);
     }
 
     fn token(allocator: Allocator, request: []const u8) ![]u8 {
@@ -288,7 +289,7 @@ pub const TestNet = struct {
         defer ssl.TS_RESP_free(resp);
         var out: [*c]u8 = null;
         const n = ssl.i2d_TS_RESP(resp, &out);
-        return signing.internal.ownDer(allocator, out, n, error.TestPkiFailed);
+        return ossl.ownDer(allocator, out, n, error.TestPkiFailed);
     }
 
     fn now(_: ?*ssl.TS_RESP_CTX, _: ?*anyopaque, sec: [*c]c_long, usec: [*c]c_long) callconv(.c) c_int {
@@ -357,7 +358,7 @@ fn testCardSigning(leaf: TestPki.Issued, root: TestPki.Issued, always: bool) !vo
     const card = pkcs11.TestCard.install(leaf.key, leaf_der, root_der);
     pkcs11.TestCard.always = always;
 
-    const found = try signing.internal.cardCertificatesOf(alloc, card);
+    const found = try signing.testing.cardCertificatesOf(alloc, card);
     defer pkcs11.freeFound(alloc, found);
     try std.testing.expectEqual(1, found.len);
     try std.testing.expectEqualStrings("Test Card", found[0].token);
@@ -366,8 +367,6 @@ fn testCardSigning(leaf: TestPki.Issued, root: TestPki.Issued, always: bool) !vo
     const cert = try Certificate.openCard(std.testing.io, &found[0], "1234");
     defer cert.deinit();
 
-    const ctx = mupdf.Ctx.init(std.testing.io, 0) orelse return error.OutOfMemory;
-    defer ctx.deinit();
     const data = "signed on a card";
     const sig = try testSign(cert, .{}, data, null);
     defer alloc.free(sig);
@@ -418,10 +417,10 @@ test "a certificate with given name and surnames apart is shown by them" {
 }
 
 test "only an ID ending a common name is left out of what pages show" {
-    try std.testing.expectEqualStrings("GARCÍA LÓPEZ MARÍA", signing.internal.withoutIdSuffix("GARCÍA LÓPEZ MARÍA - 12345678Z"));
-    try std.testing.expectEqualStrings("Smith - Jones", signing.internal.withoutIdSuffix("Smith - Jones"));
-    try std.testing.expectEqualStrings("Acme - R&D 2024", signing.internal.withoutIdSuffix("Acme - R&D 2024"));
-    try std.testing.expectEqualStrings("Test Signer", signing.internal.withoutIdSuffix("Test Signer"));
+    try std.testing.expectEqualStrings("GARCÍA LÓPEZ MARÍA", signing.testing.withoutIdSuffix("GARCÍA LÓPEZ MARÍA - 12345678Z"));
+    try std.testing.expectEqualStrings("Smith - Jones", signing.testing.withoutIdSuffix("Smith - Jones"));
+    try std.testing.expectEqualStrings("Acme - R&D 2024", signing.testing.withoutIdSuffix("Acme - R&D 2024"));
+    try std.testing.expectEqualStrings("Test Signer", signing.testing.withoutIdSuffix("Test Signer"));
 }
 
 test "a PKCS#12 file without a password opens with an empty one" {
@@ -458,7 +457,7 @@ test "a certificate only for encryption isn't for signing" {
 
 test "an older PKCS#12 file, encrypted with RC2, opens through the legacy provider" {
     if (comptime !available) return error.SkipZigTest;
-    if (!signing.internal.loadLegacy()) return error.SkipZigTest;
+    if (!signing.testing.loadLegacy()) return error.SkipZigTest;
     const leaf = try TestPki.issue("Test", null, "digitalSignature", false);
     defer leaf.deinit();
     const file = TestPki.p12(leaf, &.{}, "secret", ssl.NID_pbe_WithSHA1And40BitRC2_CBC, true) catch return error.SkipZigTest;
@@ -602,8 +601,6 @@ test "an issuer asked online isn't asked again while its answer is fresh" {
 
 test "a certificate its issuer says was revoked doesn't sign" {
     if (comptime !available) return error.SkipZigTest;
-    const ctx = mupdf.Ctx.init(std.testing.io, 0) orelse return error.OutOfMemory;
-    defer ctx.deinit();
     const pki = try RevocationPki.init("Revoked Signer Root CA", true, false);
     defer pki.deinit();
     TestNet.revoked = pki.leaf.cert;
@@ -838,12 +835,11 @@ test "an authority its country's EU list grants is trusted once fetched, the lis
     const sig = try testSignature(leaf, &.{ca.cert}, data);
     defer std.testing.allocator.free(sig);
 
-    var der: [*c]u8 = null;
-    const n = ssl.i2d_X509(ca.cert, &der);
-    defer ssl.CRYPTO_free(der, null, 0);
-    const b64 = try std.testing.allocator.alloc(u8, std.base64.standard.Encoder.calcSize(@intCast(n)));
+    const der = try testDer(ca.cert);
+    defer std.testing.allocator.free(der);
+    const b64 = try std.testing.allocator.alloc(u8, std.base64.standard.Encoder.calcSize(der.len));
     defer std.testing.allocator.free(b64);
-    _ = std.base64.standard.Encoder.encode(b64, der[0..@intCast(n)]);
+    _ = std.base64.standard.Encoder.encode(b64, der);
     const lists = try trusted_lists.testLists(std.testing.allocator, TestNet.list_url, b64);
     defer std.testing.allocator.free(lists.lotl);
     defer std.testing.allocator.free(lists.list);

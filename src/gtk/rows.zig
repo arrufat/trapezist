@@ -157,7 +157,7 @@ pub fn comboRow(parent: anytype, title: [*:0]const u8, labels: [*:null]const ?[*
 
 /// A flat icon button at `row`'s end, calling `handler` with `data`; it holds `value`,
 /// which must not be 0, under `key`
-pub fn suffixButton(
+fn suffixButton(
     row: *c.AdwActionRow,
     icon: [*:0]const u8,
     tip: [*:0]const u8,
@@ -266,7 +266,7 @@ pub const ReorderableList = struct {
 
     const index_key = "tpz-reorder-index";
 
-    pub fn dropIndex(from: usize, target: usize, after: bool) usize {
+    fn dropIndex(from: usize, target: usize, after: bool) usize {
         const slot = target + @intFromBool(after);
         return if (from < slot) slot - 1 else slot;
     }

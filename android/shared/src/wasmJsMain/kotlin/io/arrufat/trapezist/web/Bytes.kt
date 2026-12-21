@@ -9,12 +9,12 @@ import org.khronos.webgl.Uint8Array
 import org.khronos.webgl.get
 import org.khronos.webgl.set
 
-// Transfers byte arrays through a 1 MiB window in Kotlin/Wasm linear memory (verified via a probe
-// word against importObject.intrinsics.memory) to avoid per-byte JS interop calls; falls back to
-// element-by-element copying if the runtime memory handle is unavailable.
-
 private const val Window = 1 shl 20
 
+/**
+ * Kotlin/Wasm linear memory (`importObject.intrinsics.memory`) verified via a probe word, or
+ * `null` to fall back to byte-by-byte JS interop copying.
+ */
 private val memory: JsAny? by lazy {
     val found = generatedMemory() ?: return@lazy null
     val probe = 0x7A9E5157
@@ -25,6 +25,7 @@ private val memory: JsAny? by lazy {
     }
 }
 
+/** Copies [values] into a new JS `Uint8Array` via a 1 MiB linear-memory staging window when available. */
 internal fun bytes(values: ByteArray): Uint8Array {
     val out = Uint8Array(values.size)
     val memory = memory ?: return out.also { for (i in values.indices) it[i] = values[i] }
@@ -42,6 +43,7 @@ internal fun bytes(values: ByteArray): Uint8Array {
     return out
 }
 
+/** Copies [array] into a new Kotlin [ByteArray] via a 1 MiB linear-memory staging window when available. */
 internal fun byteArrayOf(array: Uint8Array): ByteArray {
     val out = ByteArray(array.length)
     val memory = memory ?: return out.also { for (i in out.indices) it[i] = array[i] }

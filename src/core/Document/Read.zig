@@ -492,7 +492,7 @@ pub fn pageNumbering(self: Read, allocator: Allocator, index: usize) Error!?Docu
     };
 }
 
-/// Free with `Document.freeLinks`
+/// Returns links on page `index`; caller frees each external URI and the slice.
 pub fn pageLinks(self: Read, allocator: Allocator, index: usize) Error![]Document.PageLink {
     const fz = self.fz;
     const page = try self.call(.fz_load_page, .{ self.doc, @as(c_int, @intCast(index)) }) orelse return &.{};

@@ -53,7 +53,6 @@ pub fn create() Tabs {
     c.gtk_widget_set_opacity(cast(*c.GtkWidget, view), 0);
     c.gtk_widget_set_can_target(cast(*c.GtkWidget, view), 0);
     c.gtk_widget_set_focusable(cast(*c.GtkWidget, view), 0);
-    // The keymap's, as the keys go to the window's view
     c.adw_tab_view_set_shortcuts(view, c.ADW_TAB_VIEW_SHORTCUT_NONE);
     const bar = cast(*c.AdwTabBar, c.adw_tab_bar_new());
     c.adw_tab_bar_set_view(bar, view);
@@ -126,7 +125,6 @@ fn setUpMenu(self: *Tabs) void {
         ui.connect(act, "activate", &Handler.activate, self);
         c.g_action_map_add_action(cast(*c.GActionMap, group), cast(*c.GAction, act));
     }
-    // The menu looks its actions up from the window
     c.gtk_widget_insert_action_group(cast(*c.GtkWidget, self.window().window), "tab", cast(*c.GActionGroup, group));
     self.menu_actions = cast(*c.GActionMap, group);
     ui.connect(self.view, "setup-menu", &onSetupMenu, self);
@@ -143,7 +141,6 @@ fn onSetupMenu(view: *c.AdwTabView, page: ?*c.AdwTabPage, userdata: ?*anyopaque)
     const at = c.adw_tab_view_get_page_position(view, p);
     ui.setActionEnabled(map, "move-left", at > 0);
     ui.setActionEnabled(map, "move-right", at < n - 1);
-    // The only tab is its window's already
     ui.setActionEnabled(map, "move-to-window", n > 1);
 }
 
@@ -199,7 +196,6 @@ fn onBusyChanged(_: *c.GtkWidget, _: ?*c.GParamSpec, userdata: ?*anyopaque) call
 pub fn open(self: *Tabs, path: [:0]const u8, then: keymap.Action) void {
     if (find(path)) |tab| {
         const tw = tab.window;
-        // A new tab opened for it isn't needed
         const w = self.window();
         const recents_page = if (w.doc == null and w.tab.isRecents() and self.pageCount() > 1) w.tab.page else null;
         tw.tabs.select(tab);
@@ -209,7 +205,6 @@ pub fn open(self: *Tabs, path: [:0]const u8, then: keymap.Action) void {
         return;
     }
     const w = self.window();
-    // The start page's tab, or a new tab's, unless it waits for a password
     if (w.doc == null and w.tab.isRecents() and w.tab.session.pending_pw_path == null)
         return w.tab.session.openThen(path, then);
     const tab = Tab.create(w) catch return;
@@ -272,9 +267,7 @@ pub fn attach(self: *Tabs, tab: *Tab) bool {
     const w = self.window();
     if (std.mem.findScalar(*Tab, self.pending.items, tab)) |i| _ = self.pending.swapRemove(i);
     const show = tab == w.tab or !self.busy();
-    // Shown once it has its page
     if (show and tab != w.tab) self.switchTo(tab, false);
-    // A new tab's has its page already
     if (tab.page == null) self.addPage(tab);
     if (show and tab.page != null) c.adw_tab_view_set_selected_page(self.view, tab.page);
     return show;
@@ -306,7 +299,6 @@ fn pageCount(self: *Tabs) c_int {
 pub fn newTab(self: *Tabs) void {
     const w = self.window();
     if (self.busy()) return;
-    // The start page is one too, as a browser's new tab is, the new one beside it
     if (w.tab.page == null) self.addPage(w.tab);
     const tab = Tab.create(w) catch return;
     self.addPage(tab);
@@ -429,7 +421,6 @@ fn switchTo(self: *Tabs, tab: *Tab, do_unpark: bool) void {
     self.shown_frame = self.frame();
     self.park();
     w.tab = tab;
-    // The start page's, which never opened anything
     if (old.page == null and std.mem.findScalar(*Tab, self.pending.items, old) == null) {
         if (old.session.pending_pw_path != null)
             self.pending.append(w.allocator, old) catch old.destroy()
@@ -487,13 +478,11 @@ fn onSelectedPage(view: *c.AdwTabView, _: ?*c.GParamSpec, userdata: ?*anyopaque)
     const self: *Tabs = cast(*Tabs, userdata orelse return);
     const w = self.window();
     const page = c.adw_tab_view_get_selected_page(view) orelse {
-        // The last tab went to another window
         if (w.doc != null) self.toStart();
         return;
     };
     const tab = Tab.of(page);
     if (tab == w.tab) return;
-    // The work on the shown document needs it shown
     if (self.busy() and w.tab.page != null and w.doc != null) {
         c.adw_tab_view_set_selected_page(view, w.tab.page);
         return;
@@ -541,7 +530,6 @@ fn onPageDetached(_: *c.AdwTabView, page: *c.AdwTabPage, _: c_int, userdata: ?*a
     if (std.mem.findScalar(*Tab, self.list.items, tab)) |i| _ = self.list.orderedRemove(i);
     self.syncActions();
     if (tab.closing) return;
-    // Should the view not have selected another first
     if (tab == self.window().tab) {
         const next = if (c.adw_tab_view_get_selected_page(self.view)) |p| Tab.of(p) else tab;
         if (next != tab) self.switchTo(next, true) else self.toStart();
@@ -573,7 +561,6 @@ pub fn openWindow(self: *Tabs) void {
 fn onCreateWindow(_: *c.AdwTabView, userdata: ?*anyopaque) callconv(.c) ?*c.AdwTabView {
     const self: *Tabs = cast(*Tabs, userdata orelse return null);
     const new = self.newWindow() orelse return null;
-    // The tab comes in once it is returned
     c.gtk_window_present(cast(*c.GtkWindow, new.window));
     return new.tabs.view;
 }
@@ -588,7 +575,6 @@ pub fn closeShown(self: *Tabs) void {
 fn onClosePage(view: *c.AdwTabView, page: *c.AdwTabPage, userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *Tabs = cast(*Tabs, userdata orelse return 0);
     const w = self.window();
-    // One at a time
     if (self.closing_page != null or self.closing_window) {
         c.adw_tab_view_close_page_finish(view, page, 0);
         return 1;
@@ -612,7 +598,6 @@ fn onCloseChoice(self: *Tabs, choice: dialogs.UnsavedChoice, saving: []const boo
     switch (choice) {
         .cancel => return c.adw_tab_view_close_page_finish(self.view, page, 0),
         .discard => {},
-        // Close only if the save succeeded
         .save => if (saving.len > 0 and saving[0]) {
             tab.session.save();
             if (tab.session.dirty) return c.adw_tab_view_close_page_finish(self.view, page, 0);
@@ -628,7 +613,6 @@ fn finishClose(self: *Tabs, page: *c.AdwTabPage) void {
     const tab = Tab.of(page);
     tab.closing = true;
     if (c.adw_tab_view_get_n_pages(self.view) == 1) {
-        // Its tab stays the start page's
         w.backToStart();
         tab.page = null;
         c.adw_tab_view_close_page_finish(self.view, page, 1);
@@ -637,7 +621,6 @@ fn finishClose(self: *Tabs, page: *c.AdwTabPage) void {
     }
     if (tab.isShown()) {
         w.closeDocument(true);
-        // Its neighbour shows in its place
         if (c.adw_tab_view_select_next_page(self.view) == 0) _ = c.adw_tab_view_select_previous_page(self.view);
     }
     tab.page = null;
@@ -680,7 +663,6 @@ fn onWindowCloseChoice(self: *Tabs, choice: dialogs.UnsavedChoice, saving: []con
         .save => for (self.unsaved.items, 0..) |tab, i| {
             if (i >= saving.len or !saving[i]) continue;
             tab.session.save();
-            // Stays open on what couldn't be saved
             if (tab.session.dirty) return self.select(tab);
         },
     }

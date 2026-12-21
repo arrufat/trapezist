@@ -546,3 +546,47 @@ test('capabilities, numbering, polygon, caret, forms, attachments, rewriteEx, me
         core.freeComparison(cmp.handle);
     }
 });
+
+test('zeroes secrets containing embedded NUL bytes before freeing', async () => {
+    const { Wasi } = await import('./wasi.js');
+    const wasi = new Wasi();
+    const { instance } = await WebAssembly.instantiate(fs.readFileSync(wasm), wasi.imports());
+    wasi.memory = instance.exports.memory;
+    instance.exports._initialize();
+    const tail = new TextEncoder().encode('SECRET_TAIL_AFTER_NUL');
+    const secret = 'pre\0SECRET_TAIL_AFTER_NUL';
+    const secretLen = new TextEncoder().encode(secret).length + 1;
+    const allocs = new Map();
+    let checked = false;
+    const target = instance.exports;
+    const spy = {
+        ...target,
+        malloc(n) {
+            const p = target.malloc(n);
+            allocs.set(p, n);
+            return p;
+        },
+        free(p) {
+            const n = allocs.get(p);
+            allocs.delete(p);
+            if (n === secretLen) {
+                const bytes = new Uint8Array(target.memory.buffer, p, n);
+                assert.ok(bytes.every((b) => b === 0), 'secret buffer must be zeroed before free');
+                checked = true;
+            }
+            return target.free(p);
+        },
+    };
+    const spied = new Core(spy);
+    assert.equal(spied.isUnrestrictedMemory(samplePdf(), secret), true);
+    assert.ok(checked, 'expected secret allocation to be observed and zeroed');
+    const mem = new Uint8Array(instance.exports.memory.buffer);
+    let found = false;
+    for (let i = 0; i <= mem.length - tail.length; i++) {
+        if (mem[i] === tail[0] && tail.every((b, j) => mem[i + j] === b)) {
+            found = true;
+            break;
+        }
+    }
+    assert.equal(found, false, 'secret tail must not remain in WASM linear memory');
+});

@@ -84,7 +84,8 @@ pub const AlertOptions = struct {
     prefer_wide_layout: bool = false,
 };
 
-/// Present an AdwAlertDialog via `adw_alert_dialog_choose`; `onResponse` runs once on choice or close.
+/// Present an AdwAlertDialog via `adw_alert_dialog_choose`; `onResponse` runs once on choice or close,
+/// and is skipped if `parent` is destroyed while the alert is open.
 pub fn alert(
     parent: ?*c.GtkWidget,
     opts: AlertOptions,
@@ -92,7 +93,33 @@ pub fn alert(
     target: *T,
     comptime onResponse: fn (*T, [:0]const u8) void,
 ) *c.AdwAlertDialog {
-    const Handler = struct {
+    const Ctx = struct {
+        target: *T,
+        parent: ?*c.GtkWidget,
+        cancellable: *c.GCancellable,
+        destroy_id: c.gulong,
+
+        fn onParentDestroy(_: *c.GtkWidget, data: ?*anyopaque) callconv(.c) void {
+            const ctx = ui.cast(*@This(), data.?);
+            ctx.parent = null;
+            ctx.destroy_id = 0;
+            c.g_cancellable_cancel(ctx.cancellable);
+        }
+
+        fn onAlertChosen(source: ?*c.GObject, res: ?*c.GAsyncResult, data: ?*anyopaque) callconv(.c) void {
+            const ctx = ui.cast(*@This(), data.?);
+            const id = c.adw_alert_dialog_choose_finish(ui.cast(*c.AdwAlertDialog, source.?), res);
+            const cancelled = c.g_cancellable_is_cancelled(ctx.cancellable) != 0;
+            if (ctx.parent) |p| {
+                if (ctx.destroy_id != 0) c.g_signal_handler_disconnect(ui.cast(*c.GObject, p), ctx.destroy_id);
+            }
+            c.g_object_unref(ctx.cancellable);
+            const t = ctx.target;
+            gpa.destroy(ctx);
+            if (!cancelled) onResponse(t, std.mem.span(id));
+        }
+    };
+    const DirectHandler = struct {
         fn cb(source: ?*c.GObject, res: ?*c.GAsyncResult, data: ?*anyopaque) callconv(.c) void {
             const id = c.adw_alert_dialog_choose_finish(ui.cast(*c.AdwAlertDialog, source.?), res);
             onResponse(ui.cast(*T, data.?), std.mem.span(id));
@@ -107,7 +134,28 @@ pub fn alert(
     if (opts.default_response) |d| c.adw_alert_dialog_set_default_response(dialog, d);
     c.adw_alert_dialog_set_close_response(dialog, opts.close_response);
     if (opts.prefer_wide_layout) c.adw_alert_dialog_set_prefer_wide_layout(dialog, 1);
-    c.adw_alert_dialog_choose(dialog, parent, null, &Handler.cb, target);
+    if (parent) |p| {
+        if (gpa.create(Ctx)) |ctx| {
+            const cancellable = c.g_cancellable_new().?;
+            ctx.* = .{
+                .target = target,
+                .parent = p,
+                .cancellable = cancellable,
+                .destroy_id = 0,
+            };
+            ctx.destroy_id = c.g_signal_connect_data(
+                ui.cast(*c.GObject, p),
+                "destroy",
+                @ptrCast(&Ctx.onParentDestroy),
+                ctx,
+                null,
+                0,
+            );
+            c.adw_alert_dialog_choose(dialog, p, cancellable, &Ctx.onAlertChosen, ctx);
+            return dialog;
+        } else |_| {}
+    }
+    c.adw_alert_dialog_choose(dialog, parent, null, &DirectHandler.cb, target);
     return dialog;
 }
 

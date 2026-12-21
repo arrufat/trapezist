@@ -59,10 +59,7 @@ pub const cmap_footer =
 /// Tesseract's Apache-2.0 glyphless font (`pdf.ttf`): one blank glyph, 0.5 em wide, 1.0 em tall.
 const glyphless = @embedFile("glyphless.ttf");
 
-// ---- Edit-level PDF text-layer operations ----
-
-/// Overlays each layer's lines as invisible `/TpzOcr` text on its target page.
-pub fn addTextLayers(ed: Edit, layers: []const TextLayer) Error!void {
+fn addTextLayers(ed: Edit, layers: []const TextLayer) Error!void {
     const font = try glyphlessFont(ed);
     defer mc.pdf_drop_obj(ed.fz, font);
     for (layers) |l| {
@@ -85,9 +82,7 @@ fn readingOrder(_: void, a: ocr.Line, b: ocr.Line) bool {
     return a.box.x0 < b.box.x0;
 }
 
-/// Removes previously overlaid OCR words whose centers fall inside `area_pt`.
-/// Returns true if any words were removed.
-pub fn removeTextLayerIn(ed: Edit, index: usize, area_pt: geometry.RectPt) Error!bool {
+fn removeTextLayerIn(ed: Edit, index: usize, area_pt: geometry.RectPt) Error!bool {
     const area = mupdf.fzRect(area_pt);
     var arena: std.heap.ArenaAllocator = .init(ed.allocator);
     defer arena.deinit();
@@ -102,8 +97,7 @@ pub fn removeTextLayerIn(ed: Edit, index: usize, area_pt: geometry.RectPt) Error
     return true;
 }
 
-/// Reports whether page `index` has OCR text-layer words centered inside `area_pt`.
-pub fn hasTextLayerIn(ed: Edit, index: usize, area_pt: geometry.RectPt) Error!bool {
+fn hasTextLayerIn(ed: Edit, index: usize, area_pt: geometry.RectPt) Error!bool {
     const area = mupdf.fzRect(area_pt);
     var arena: std.heap.ArenaAllocator = .init(ed.allocator);
     defer arena.deinit();
@@ -158,15 +152,13 @@ pub fn retypeTextLayer(ed: Edit, index: usize, band_pt: geometry.RectPt, text: [
     try addTextLayer(ed, index, all.items, font);
 }
 
-/// Removes OCR text layers from all `pages`; returns how many pages had a layer removed.
-pub fn removeTextLayers(ed: Edit, pages: []const usize) Error!usize {
+fn removeTextLayers(ed: Edit, pages: []const usize) Error!usize {
     var n: usize = 0;
     for (pages) |p| n += @intFromBool(try removeTextLayer(ed, p));
     return n;
 }
 
-/// Reports whether page `index` has an OCR text layer (`/TpzOcr` form XObject).
-pub fn hasTextLayer(ed: Edit, index: usize) mupdf.Error!bool {
+fn hasTextLayer(ed: Edit, index: usize) mupdf.Error!bool {
     const xo = try pageXObjects(ed, index) orelse return false;
     const n: usize = @intCast(try ed.call(.pdf_dict_len, .{xo}));
     for (0..n) |i| if (try isTextLayer(ed, try ed.call(.pdf_dict_get_val, .{ xo, @as(c_int, @intCast(i)) }))) return true;
@@ -446,8 +438,6 @@ fn writeIdentityCMap(out: *std.Io.Writer) std.Io.Writer.Error!void {
     }
     try out.writeAll(cmap_footer);
 }
-
-// ---- Document-level & standalone OCR workflows ----
 
 /// Adds invisible OCR text layers in a single undo step.
 pub fn addTextLayersDoc(doc: *Document, texts: []const TextLayer) !void {

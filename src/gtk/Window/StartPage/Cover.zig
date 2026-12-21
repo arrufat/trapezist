@@ -149,7 +149,6 @@ pub fn swing(self: *Cover, open: bool, easing: c.AdwEasing) void {
     if (self.page_path == null) return;
     if (open and self.ensurePage() == null) return;
     const to: f64 = if (open) open_angle else 0.0;
-    // There or on its way, as the pointer moves over it
     const heading = if (self.animation) |a|
         if (c.adw_animation_get_state(a) == c.ADW_ANIMATION_PLAYING) c.adw_timed_animation_get_value_to(cast(*c.AdwTimedAnimation, a)) else self.angle
     else
@@ -297,7 +296,6 @@ const Pixels = struct {
 /// draws a 3D transform in pieces as only part of the window redraws, seams showing
 /// between them. Drawn `out_scale` pixels per box unit
 fn turn(self: *Cover, degrees: f32, w: f32, h: f32, out_scale: f32) ?struct { texture: *c.GdkTexture, rect: c.graphene_rect_t } {
-    // Downloaded as it starts turning
     if (self.pixels == null) self.pixels = Pixels.of(self.allocator, self.cover, w);
     const px = self.pixels orelse return null;
     // The cover's pixels per box unit
@@ -419,7 +417,6 @@ fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int, heig
     const h: f32 = @floatFromInt(height);
     const whole: c.graphene_rect_t = .{ .origin = .{ .x = 0, .y = 0 }, .size = .{ .width = w, .height = h } };
     if (self.page_path == null or self.angle <= 0.0) {
-        // Shut: neither its pixels, the page nor the last frame turned are needed until it opens
         if (self.turned) |t| c.g_object_unref(t);
         self.turned = null;
         self.turned_angle = -1.0;
@@ -436,7 +433,6 @@ fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int, heig
 
     if (useGpuTurn()) return turnGpu(snapshot, self.cover, @floatCast(self.angle), w, h);
 
-    // As many pixels as the screen shows, none finer than the cover's own
     const cover_scale = @as(f32, @floatFromInt(c.gdk_texture_get_width(self.cover))) / w;
     const out_scale = @min(@as(f32, @floatCast(Canvas.getSurfaceScale(self.widget))), cover_scale);
     if (self.turned_angle != self.angle or self.turned_scale != out_scale) {

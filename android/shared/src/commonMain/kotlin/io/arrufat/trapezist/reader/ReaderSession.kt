@@ -426,7 +426,7 @@ internal fun rememberReaderSession(
     val scope = rememberCoroutineScope()
     val platform = LocalPlatform.current
     val search = rememberSaveable(saver = SearchState.Saver) { SearchState() }
-    val zoom = rememberSaveable(saver = ZoomState.Saver) { ZoomState().apply { this.paged = paged } }
+    val zoom = rememberSaveable(saver = ZoomState.Saver) { ZoomState(paged = paged) }
     val history = rememberSaveable(saver = HistorySaver) { mutableStateListOf() }
     val forwardHistory = rememberSaveable(saver = HistorySaver) { mutableStateListOf() }
     val anchor = rememberSaveable(stateSaver = PositionSaver) { mutableStateOf(opened.start) }
@@ -559,7 +559,6 @@ internal fun rememberReaderSession(
             modalState = modal,
         )
     }
-    LaunchedEffect(zoom, paged) { if (zoom.paged != paged) zoom.paged = paged }
     LaunchedEffect(session, rows) { session.annotations.follow() }
     return session
 }

@@ -27,15 +27,18 @@ import kotlinx.coroutines.await
 import kotlinx.coroutines.launch
 import org.khronos.webgl.Uint8Array
 
+/** Returns the standard Material 3 light or dark [ColorScheme] (no dynamic wallpaper colors on Web). */
 @Composable
 actual fun platformColorScheme(dark: Boolean): ColorScheme = if (dark) darkColorScheme() else lightColorScheme()
 
+/** Opens a single-file browser `<input type="file">` picker for supported document formats. */
 @Composable
 actual fun rememberOpenDocument(onPick: (Place) -> Unit): () -> Unit {
     val current = rememberUpdatedState(onPick)
     return remember { { pickFileJs(DocumentTypes) { file -> current.value(placeOf(file)) } } }
 }
 
+/** Opens a multi-file browser `<input type="file" multiple>` picker for supported document formats. */
 @Composable
 actual fun rememberOpenDocuments(onPick: (List<Place>) -> Unit): () -> Unit {
     val current = rememberUpdatedState(onPick)
@@ -49,12 +52,14 @@ actual fun rememberOpenDocuments(onPick: (List<Place>) -> Unit): () -> Unit {
     }
 }
 
+/** Returns a synthetic download [Place] so saving triggers a browser download with the given name and MIME type. */
 @Composable
 actual fun rememberSaveCopyAs(onPick: (Place?) -> Unit): (name: String, mimeType: String) -> Unit {
     val current = rememberUpdatedState(onPick)
     return remember { { name, mimeType -> current.value(downloadPlace(name, mimeType)) } }
 }
 
+/** Triggers a browser Blob download of raw bytes and reports success to [onResult]. */
 @Composable
 actual fun rememberSaveBytes(onResult: (Boolean) -> Unit): (name: String, mimeType: String, bytes: ByteArray) -> Unit {
     val currentResult = rememberUpdatedState(onResult)
@@ -66,6 +71,7 @@ actual fun rememberSaveBytes(onResult: (Boolean) -> Unit): (name: String, mimeTy
     }
 }
 
+/** Opens a browser file picker filtered by [mimeTypes] and reads the chosen file into a [PickedFile]. */
 @Composable
 actual fun rememberPickFile(mimeTypes: List<String>, onPick: (PickedFile?) -> Unit): () -> Unit {
     val scope = rememberCoroutineScope()
@@ -88,6 +94,7 @@ actual fun rememberPickFile(mimeTypes: List<String>, onPick: (PickedFile?) -> Un
     }
 }
 
+/** Opens a browser image picker (PNG/JPEG) and delivers its bytes as a [JsPicture]. */
 @Composable
 actual fun rememberPickImage(onPick: (Picture?) -> Unit): () -> Unit {
     val scope = rememberCoroutineScope()
@@ -138,6 +145,7 @@ private const val ImageTypes = "image/png,image/jpeg"
 
 private const val DocumentTypes = ".pdf,.epub,.cbz,.cbr,.fb2,.mobi,.xps,.oxps,application/pdf,application/epub+zip"
 
+/** Full-width [DialogProperties] for browser dialogs. */
 actual fun fullScreenDialog(): DialogProperties = DialogProperties(usePlatformDefaultWidth = false)
 
 private fun pickFileJs(accept: String, onCancel: () -> Unit = {}, onPick: (JsAny) -> Unit) {
@@ -166,19 +174,25 @@ private fun pickFilesJs(accept: String, onPick: (JsArray<JsAny?>) -> Unit) {
     )
 }
 
+/** No-op on Web (browser tabs have no system bars to hide). */
 @Composable
 actual fun ImmersiveBars(hidden: Boolean) {}
 
+/** Status bar insets on Web. */
 actual val WindowInsets.Companion.statusBarsAlways: WindowInsets
     @Composable get() = statusBars
 
+/** Navigation bar insets on Web. */
 actual val WindowInsets.Companion.navigationBarsAlways: WindowInsets
     @Composable get() = navigationBars
 
+/** Always `false` on Web. */
 actual val canKeepScreenOn: Boolean = false
 
+/** No-op on Web. */
 @Composable
 actual fun KeepScreenOn() {}
 
+/** Returns `null` on Web (canvas document printing is unsupported). */
 @Composable
 actual fun rememberPrint(): ((Document) -> Unit)? = null

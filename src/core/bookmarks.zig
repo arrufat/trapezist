@@ -67,7 +67,6 @@ pub fn apply(allocator: std.mem.Allocator, items: []const Item, i: usize, edit: 
         .indent => {
             out.appendSliceAssumeCapacity(items);
             for (out.items[i..e]) |*it| it.depth += 1;
-            // The new parent may have had no children
             out.items[prevSibling(items, i).?].open = true;
         },
         .outdent => {
@@ -90,9 +89,7 @@ pub fn apply(allocator: std.mem.Allocator, items: []const Item, i: usize, edit: 
 /// Where item `i` is after `edit` made a list `new_len` long, to keep it chosen
 pub fn indexAfter(items: []const Item, i: usize, edit: Edit, new_len: usize) usize {
     return switch (edit) {
-        // Where the previous one starts
         .move_up => prevStart(items, i),
-        // Past the next one, children and all
         .move_down => blk: {
             const next = subtreeEnd(items, i);
             break :blk i + subtreeEnd(items, next) - next;
@@ -213,7 +210,6 @@ test "an edited bookmark is found where it went" {
 
 test "a new bookmark goes where its page comes, beside the item before it" {
     const a = std.testing.allocator;
-    // Pages 0, 1 and 2
     const items = testItems(&.{ .{ "A", 0 }, .{ "A1", 1 }, .{ "B", 0 } });
     const mid = try insert(a, &items, .{ .title = "New", .page = 1, .y_pt = 100, .depth = 5, .obj = 9 });
     defer a.free(mid);

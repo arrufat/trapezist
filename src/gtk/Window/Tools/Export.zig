@@ -52,8 +52,7 @@ pub fn start(
         .pages = pages,
         .file = if (file) w.allocator.dupeSentinel(u8, path, 0) catch null else null,
     };
-    _ = ui.copyZTrunc(&self.done, done);
-    self.done_len = @min(done.len, self.done.len - 1);
+    self.done_len = ui.copyZTrunc(&self.done, done).len;
 
     w.progress.show(self, tr("Exporting…"), &onStop);
     self.idle = c.g_idle_add(&onIdle, self);

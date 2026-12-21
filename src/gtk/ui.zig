@@ -7,6 +7,7 @@ const draw = @import("draw.zig");
 const PageCache = @import("core").cache.PageCache;
 const CacheKey = @import("core").cache.CacheKey;
 const Document = @import("core").Document;
+const mupdf = @import("core").mupdf;
 
 /// Main-thread idle work budget; yield to the UI once `over()` is true.
 pub const Slice = struct {
@@ -44,13 +45,13 @@ pub fn copyZ(buf: []u8, text: []const u8) ?[:0]const u8 {
     return buf[0..text.len :0];
 }
 
-/// Copy `text` into `buf` with a NUL terminator, truncating to fit (`buf.len > 0`).
+/// Copy `text` into `buf` with a NUL terminator, truncating on a UTF-8 boundary to fit (`buf.len > 0`).
 pub fn copyZTrunc(buf: []u8, text: []const u8) [:0]const u8 {
     std.debug.assert(buf.len > 0);
-    const n = @min(text.len, buf.len - 1);
-    @memcpy(buf[0..n], text[0..n]);
-    buf[n] = 0;
-    return buf[0..n :0];
+    const prefix = mupdf.utf8Prefix(text, buf.len - 1);
+    @memcpy(buf[0..prefix.len], prefix);
+    buf[prefix.len] = 0;
+    return buf[0..prefix.len :0];
 }
 
 /// Borrowed text of a `GtkEditable`.

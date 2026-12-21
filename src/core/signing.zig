@@ -1,6 +1,7 @@
 //! PAdES baseline certificate signing and verification over OpenSSL (PKCS#12 and PKCS#11).
 //! MuPDF's built-in OpenSSL signer uses SHA-1 and omits issuer chains, which validators reject.
 
+const builtin = @import("builtin");
 const std = @import("std");
 const http = @import("http.zig");
 const Allocator = std.mem.Allocator;
@@ -9,19 +10,27 @@ const ssl = @import("openssl_c");
 const mupdf = @import("mupdf.zig");
 pub const pkcs11 = @import("signing/pkcs11.zig");
 pub const trusted_lists = @import("signing/trusted_lists.zig");
+const ossl = @import("signing/openssl.zig");
 const revocation = @import("signing/revocation.zig");
-const signing_tests = @import("signing/tests.zig");
+const signing_tests = if (builtin.is_test) @import("signing/tests.zig") else void;
+
+const stack = ossl.stack;
+const parseX509 = ossl.parseX509;
+const parseCms = ossl.parseCms;
+const octets = ossl.octets;
+const epochSeconds = ossl.epochSeconds;
+const ownDer = ossl.ownDer;
 
 pub const Revocation = revocation.Revocation;
 pub const Stored = revocation.Stored;
 
-pub const TestPki = signing_tests.TestPki;
-pub const TestNet = signing_tests.TestNet;
-pub const verifyDetached = signing_tests.verifyDetached;
-pub const trustForTesting = signing_tests.trustForTesting;
-pub const testDer = signing_tests.testDer;
+pub const TestPki = if (builtin.is_test) signing_tests.TestPki else @compileError("TestPki is test-only");
+pub const TestNet = if (builtin.is_test) signing_tests.TestNet else @compileError("TestNet is test-only");
+pub const verifyDetached = if (builtin.is_test) signing_tests.verifyDetached else @compileError("verifyDetached is test-only");
+pub const trustForTesting = if (builtin.is_test) signing_tests.trustForTesting else @compileError("trustForTesting is test-only");
+pub const testDer = if (builtin.is_test) signing_tests.testDer else @compileError("testDer is test-only");
 
-pub const available = @hasDecl(ssl, "CMS_sign");
+pub const available = ossl.available;
 
 pub const Error = error{
     Unavailable,
@@ -64,9 +73,9 @@ pub fn signLater(allocator: Allocator, signer: Prepared, online: Online, url: ?[
     return .{ .der = der, .timestamp_failed = if (stamp) |st| st.failed else false };
 }
 
-pub const Key = if (available) ssl.EVP_PKEY else anyopaque;
-pub const X509 = if (available) ssl.X509 else anyopaque;
-pub const X509Stack = if (available) ssl.struct_stack_st_X509 else anyopaque;
+pub const Key = ossl.Key;
+pub const X509 = ossl.X509;
+pub const X509Stack = ossl.X509Stack;
 
 /// Extra placeholder space beyond a dry-run signature for a timestamp token and its chain.
 const spare_room: usize = 16 * 1024;
@@ -246,16 +255,6 @@ pub fn cardUri(found: *const pkcs11.Found, buf: []u8) ?[:0]const u8 {
     return buf[0 .. w.end - 1 :0];
 }
 
-fn parseX509(der: []const u8) ?*X509 {
-    var p: [*c]const u8 = der.ptr;
-    return ssl.d2i_X509(null, &p, std.math.cast(c_long, der.len) orelse return null);
-}
-
-fn parseCms(der: []const u8) ?*ssl.CMS_ContentInfo {
-    var p: [*c]const u8 = der.ptr;
-    return ssl.d2i_CMS_ContentInfo(null, &p, std.math.cast(c_long, der.len) orelse return null);
-}
-
 const PrivateKey = union(enum) {
     file: *Key,
     card: *pkcs11.Key,
@@ -315,7 +314,7 @@ pub const Certificate = struct {
         };
         var chain: ?*X509Stack = null;
         errdefer freeChain(chain);
-        for (found.issuers) |der| if (parseX509(der)) |x| try stack.pushNew(&chain, x);
+        for (found.issuers) |der| if (parseX509(der)) |x| try pushNew(&chain, x);
         const key = try pkcs11.Key.open(io, found, algorithm, pin);
         return .{ .key = .{ .card = key }, .leaf = leaf, .chain = chain };
     }
@@ -519,12 +518,6 @@ fn firstSignerInfo(cms: *ssl.CMS_ContentInfo) ?*ssl.CMS_SignerInfo {
     return @ptrCast(@alignCast(ssl.OPENSSL_sk_value(@ptrCast(infos), 0) orelse return null));
 }
 
-fn octets(s: ?*const ssl.ASN1_STRING) []const u8 {
-    const data = ssl.ASN1_STRING_get0_data(s) orelse return &.{};
-    const n = if (comptime @hasDecl(ssl, "ASN1_STRING_get_length")) ssl.ASN1_STRING_get_length(s) else ssl.ASN1_STRING_length(s);
-    return data[0..@intCast(@max(0, n))];
-}
-
 fn signerCert(cms: *ssl.CMS_ContentInfo, certs: ?*X509Stack) ?*X509 {
     const si = firstSignerInfo(cms) orelse return null;
     const cs = certs orelse return null;
@@ -630,12 +623,6 @@ fn tokenOf(allocator: Allocator, response: []const u8, imprint: *const [32]u8, n
     return ownDer(allocator, out, len, error.TimestampFailed);
 }
 
-fn ownDer(allocator: Allocator, out: [*c]u8, len: c_int, comptime fail: anytype) (error{OutOfMemory} || @TypeOf(fail))![]u8 {
-    if (len <= 0) return fail;
-    defer ssl.CRYPTO_free(out, null, 0);
-    return allocator.dupe(u8, out[0..@intCast(len)]);
-}
-
 fn timestampOf(allocator: Allocator, si: *ssl.CMS_SignerInfo) Error!?Timestamp {
     const i = ssl.CMS_unsigned_get_attr_by_NID(si, ssl.NID_id_smime_aa_timeStampToken, -1);
     if (i < 0) return null;
@@ -647,9 +634,11 @@ fn timestampOf(allocator: Allocator, si: *ssl.CMS_SignerInfo) Error!?Timestamp {
     defer ssl.PKCS7_free(token);
     const tst = ssl.PKCS7_to_TS_TST_INFO(token) orelse return null;
     defer ssl.TS_TST_INFO_free(tst);
+    const server = try serverName(allocator, token);
+    errdefer allocator.free(server);
     return .{
         .time = epochSeconds(ssl.TS_TST_INFO_get_time(tst)),
-        .server = try serverName(allocator, token),
+        .server = server,
         .holds = try tokenHolds(token, tst, si),
     };
 }
@@ -844,7 +833,9 @@ fn signedAttributes(allocator: Allocator, si: *ssl.CMS_SignerInfo) Error![]u8 {
     while (i < ssl.CMS_signed_get_attr_count(si)) : (i += 1) {
         var out: [*c]u8 = null;
         const n = ssl.i2d_X509_ATTRIBUTE(ssl.CMS_signed_get_attr(si, i), &out);
-        try parts.append(allocator, try ownDer(allocator, out, n, error.SigningFailed));
+        const attr = try ownDer(allocator, out, n, error.SigningFailed);
+        errdefer allocator.free(attr);
+        try parts.append(allocator, attr);
     }
     std.mem.sortUnstable([]u8, parts.items, {}, struct {
         fn lessThan(_: void, a: []u8, b: []u8) bool {
@@ -1042,60 +1033,18 @@ fn entryUtf8(name: ?*const ssl.X509_NAME, nid: c_int) ?[]u8 {
     return out[0..@intCast(n)];
 }
 
-fn epochSeconds(time: ?*const ssl.ASN1_TIME) i64 {
-    const t = time orelse return 0;
-    const epoch = ssl.ASN1_TIME_set(null, 0) orelse return 0;
-    defer ssl.ASN1_TIME_free(epoch);
-    var days: c_int = 0;
-    var secs: c_int = 0;
-    if (ssl.ASN1_TIME_diff(&days, &secs, epoch, t) != 1) return 0;
-    return @as(i64, days) * std.time.s_per_day + secs;
-}
-
 fn freeChain(chain: ?*X509Stack) void {
     if (chain) |ch| stack.freeX509s(ch);
 }
 
-/// Direct `OPENSSL_sk_*` wrappers for OpenSSL `STACK_OF` macros that `translate-c` omits.
-const stack = struct {
-    pub fn num(s: anytype) usize {
-        return @intCast(@max(0, ssl.OPENSSL_sk_num(@ptrCast(s))));
-    }
-
-    pub fn freeX509s(s: anytype) void {
-        ssl.OPENSSL_sk_pop_free(@ptrCast(s), @ptrCast(&ssl.X509_free));
-    }
-
-    pub fn x509(s: anytype, i: usize) *X509 {
-        return @ptrCast(@alignCast(ssl.OPENSSL_sk_value(@ptrCast(s), @intCast(i)).?));
-    }
-
-    pub fn new() error{OutOfMemory}!*X509Stack {
-        return @ptrCast(ssl.OPENSSL_sk_new_null() orelse return error.OutOfMemory);
-    }
-
-    pub fn push(s: *X509Stack, x: *X509) error{OutOfMemory}!void {
-        if (ssl.OPENSSL_sk_push(@ptrCast(s), x) != 0) return;
+fn pushNew(s: *?*X509Stack, x: *X509) error{OutOfMemory}!void {
+    const st = s.* orelse stack.new() catch {
         ssl.X509_free(x);
         return error.OutOfMemory;
-    }
-
-    pub fn pushNew(s: *?*X509Stack, x: *X509) error{OutOfMemory}!void {
-        const st = s.* orelse new() catch {
-            ssl.X509_free(x);
-            return error.OutOfMemory;
-        };
-        s.* = st;
-        try push(st, x);
-    }
-
-    pub fn of(x: *X509) error{OutOfMemory}!*X509Stack {
-        const st = try new();
-        if (ssl.OPENSSL_sk_push(@ptrCast(st), x) != 0) return st;
-        ssl.OPENSSL_sk_free(@ptrCast(st));
-        return error.OutOfMemory;
-    }
-};
+    };
+    s.* = st;
+    try stack.push(st, x);
+}
 
 const LegacyState = enum(u8) { unloaded, loaded, missing };
 var legacy_state: std.atomic.Value(LegacyState) = .init(.unloaded);
@@ -1112,30 +1061,17 @@ fn loadLegacy() bool {
     return mine == .loaded;
 }
 
-const _stack = stack;
-const _parseX509 = parseX509;
-const _parseCms = parseCms;
-const _octets = octets;
-const _epochSeconds = epochSeconds;
-const _ownDer = ownDer;
 const _trustStore = trustStore;
 const _withoutIdSuffix = withoutIdSuffix;
 const _loadLegacy = loadLegacy;
 const _cardCertificatesOf = cardCertificatesOf;
 
-/// Internal helpers shared with `signing/revocation.zig` and `signing/tests.zig`.
-pub const internal = struct {
-    pub const stack = _stack;
-    pub const parseX509 = _parseX509;
-    pub const parseCms = _parseCms;
-    pub const octets = _octets;
-    pub const epochSeconds = _epochSeconds;
-    pub const ownDer = _ownDer;
+pub const testing = if (builtin.is_test) struct {
     pub const trustStore = _trustStore;
     pub const withoutIdSuffix = _withoutIdSuffix;
     pub const loadLegacy = _loadLegacy;
     pub const cardCertificatesOf = _cardCertificatesOf;
-};
+} else @compileError("signing.testing is test-only");
 
 test {
     _ = signing_tests;

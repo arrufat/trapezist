@@ -152,7 +152,6 @@ pub fn create(allocator: Allocator, window: *Window) !*PageGrid {
     ui.setAccessibleLabel(canvas, tr("Organize Pages"));
     const scrolled = ui.scrolledFor(canvas, .{ .vexpand = true });
 
-    // Undo, redo and add pages at the start; selection actions at the end
     const bar: *c.GtkActionBar = cast(*c.GtkActionBar, c.gtk_action_bar_new());
     const history = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
     c.gtk_widget_add_css_class(history, "linked");
@@ -204,20 +203,17 @@ pub fn create(allocator: Allocator, window: *Window) !*PageGrid {
     };
 
     connect(ui.onClick(canvas, 0, &onPressed, self), "released", &onReleased, self);
-    // Its own keys first, then the shortcuts it shares with the page view
     ui.onKey(canvas, true, &onCanvasKey, self);
     c.gtk_widget_add_controller(canvas, shortcuts.viewController());
     // Right clicks are `onPressed`'s
     ui.onContextMenu(canvas, PageGrid, self, .{ .show = contextMenuAt, .keyboardPoint = contextMenuPoint, .right_click = false });
     _ = ui.onDrag(canvas, 1, &onDragBegin, &onDragUpdate, &onDragEnd, self);
 
-    // Ctrl+scroll sizes the thumbnails
     const scroll = c.gtk_event_controller_scroll_new(c.GTK_EVENT_CONTROLLER_SCROLL_VERTICAL).?;
     c.gtk_event_controller_set_propagation_phase(scroll, c.GTK_PHASE_CAPTURE);
     connect(scroll, "scroll", &onCtrlScroll, self);
     c.gtk_widget_add_controller(cast(*c.GtkWidget, scrolled), scroll);
 
-    // PDFs dropped between pages are inserted there, rather than opened
     const drop: *c.GtkDropTarget = c.gtk_drop_target_new(c.gdk_file_list_get_type(), c.GDK_ACTION_COPY).?;
     connect(drop, "motion", &onDropMotion, self);
     connect(drop, "leave", &onDropLeave, self);
@@ -504,7 +500,6 @@ fn deleteSelection(self: *PageGrid) void {
 fn extractSelection(self: *PageGrid) void {
     const pages = self.selection() catch return;
     defer self.allocator.free(pages);
-    // Opens Export, preset to a PDF of those pages
     self.window.tools.extractPages(pages);
 }
 
@@ -514,7 +509,6 @@ fn moveSelection(self: *PageGrid, before: usize) void {
     const pages = self.selection() catch return;
     defer self.allocator.free(pages);
     if (pages.len == 0) return;
-    // Already contiguous and in place
     const contiguous = pages[pages.len - 1] - pages[0] + 1 == pages.len;
     if (contiguous and before >= pages[0] and before <= pages[pages.len - 1] + 1) return;
     d.movePages(pages, before) catch return self.window.showDocError(tr("Couldn't move the pages"));
@@ -944,7 +938,6 @@ fn drawDrop(self: *PageGrid, snapshot: draw.Snapshot, accent: c.GdkRGBA) void {
     draw.roundedRect(snapshot, @floatCast(ins.x - 2.0 - scroll.x), @floatCast(ins.y - scroll.y), 4.0, @floatCast(ins.height), 2.0, draw.withAlpha(accent, 1.0));
     if (self.drag_mode != .pages) return;
 
-    // The grabbed page at half size, with a count badge
     const page = self.drag_page orelse self.focus;
     const r = self.layout.rects[page];
     const scale: f32 = 0.5;

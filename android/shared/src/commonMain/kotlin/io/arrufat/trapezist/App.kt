@@ -44,7 +44,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -83,14 +82,14 @@ fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides
     val copier = rememberSaveCopy { target ->
         if (target != null) model.save(to = target) else model.dismissSaveProblem()
     }
-    var pendingSave by remember { mutableStateOf<((Place) -> Unit)?>(null) }
+    val pendingSave = remember { PendingSave() }
     val toolSaver = rememberSaveCopyAs { target ->
-        val pending = pendingSave ?: return@rememberSaveCopyAs
-        pendingSave = null
+        val pending = pendingSave.onSave ?: return@rememberSaveCopyAs
+        pendingSave.onSave = null
         if (target != null) pending(target)
     }
     fun saveToolOutput(name: String, mimeType: String = "application/pdf", run: (Place) -> Unit) {
-        pendingSave = run
+        pendingSave.onSave = run
         toolSaver(name, mimeType)
     }
     val formDataSavedMsg = stringResource(Res.string.form_data_exported)
@@ -170,7 +169,7 @@ fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides
                                 modifier = Modifier.documentBounds(target.place, MaterialTheme.shapes.large),
                             ) {
                                 if (open) {
-                                    val host = remember(target, pick, copier, toolSaver, formDataSaver) {
+                                    val host = remember(model, target, pick, copier, toolSaver, formDataSaver) {
                                         val toolsHost = ToolsHost(
                                             onRewrite = { run ->
                                                 val suffix = run.tool.suffix ?: "copy"
@@ -392,3 +391,5 @@ private fun Prompt(onOpen: () -> Unit, failure: Viewing.Failed? = null) = BoxWit
 }
 
 private data class Organizing(val opened: Opened)
+
+private class PendingSave(var onSave: ((Place) -> Unit)? = null)

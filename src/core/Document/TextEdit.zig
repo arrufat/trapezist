@@ -316,7 +316,7 @@ pub const WholeFont = struct {
 pub const Fit = enum { fits, overflows };
 
 /// Character from an existing PDF text line with glyph id, font, baseline, and decoration metadata.
-pub const LineChar = struct {
+const LineChar = struct {
     char: u21,
     /// Glyph id, -1 for a continuation character of a ligature, or 0 if unknown.
     gid: c_int = 0,
@@ -332,7 +332,7 @@ pub const LineChar = struct {
 };
 
 /// Text and markup below a retyped block, shifted down if the block grows.
-pub const Below = struct {
+const Below = struct {
     chars: []const LineChar = &.{},
     marks: []const Rect = &.{},
     bands: []const Rect = &.{},
@@ -341,7 +341,7 @@ pub const Below = struct {
 };
 
 /// Internal specification passed into `replaceText` under the document lock.
-pub const RetypedLine = struct {
+const RetypedLine = struct {
     text: []const u8,
     origin: Point,
     was: []const LineChar = &.{},
@@ -385,8 +385,6 @@ fn sameRow(a: f32, b: f32, size: f32) bool {
 fn isLetter(char: u21) bool {
     return if (char < 128) std.ascii.isAlphabetic(@intCast(char)) else !FontMap.isSpace(char);
 }
-
-// ---- Document-level text inspection & editing orchestration ----
 
 /// Returns the horizontal LTR text line at `(x_pt, y_pt)`, or null if none or non-editable.
 pub fn lineAt(doc: *Document, allocator: Allocator, page_index: usize, x_pt: f32, y_pt: f32) ?TextLine {
@@ -937,7 +935,6 @@ fn charsOfLines(doc: *Document, page_index: usize, lines: []const *const mupdf.S
     var boxes: std.ArrayList(mc.fz_rect) = .empty;
     defer boxes.deinit(doc.allocator);
     const from = out.items.len;
-    defer settleDecorations(doc.allocator, decorated.rects, out.items[from..], boxes.items, marks) catch {};
     const used = try doc.allocator.alloc(bool, glyphs.len);
     defer doc.allocator.free(used);
     @memset(used, false);
@@ -959,8 +956,10 @@ fn charsOfLines(doc: *Document, page_index: usize, lines: []const *const mupdf.S
             const gid = if (drawn) -1 else glyphOf(glyphs[0..@intCast(count)], used, c);
             const decor = decorated.of(c.c, c.origin);
             const flags: u16 = if (decor) |d| d.flags else 0;
-            try boxes.append(doc.allocator, mc.fz_rect_from_quad(c.quad));
-            try out.append(doc.allocator, .{
+            try boxes.ensureUnusedCapacity(doc.allocator, 1);
+            try out.ensureUnusedCapacity(doc.allocator, 1);
+            boxes.appendAssumeCapacity(mc.fz_rect_from_quad(c.quad));
+            out.appendAssumeCapacity(.{
                 .underline = flags & mc.FZ_STEXT_UNDERLINE != 0,
                 .strikethrough = flags & mc.FZ_STEXT_STRIKEOUT != 0,
                 .highlight = if (decor) |d| d.highlight else null,
@@ -975,6 +974,7 @@ fn charsOfLines(doc: *Document, page_index: usize, lines: []const *const mupdf.S
             });
         }
     }
+    try settleDecorations(doc.allocator, decorated.rects, out.items[from..], boxes.items, marks);
 }
 
 fn settleDecorations(allocator: Allocator, rects: []const Decorations.Mark, chars: []LineChar, boxes: []const mc.fz_rect, marks: ?*std.ArrayList(mc.fz_rect)) !void {
@@ -1077,8 +1077,6 @@ const Decorations = struct {
     }
 };
 
-// ---- Edit-level PDF text replacement ----
-
 fn eraseText(ed: Edit, page_index: usize, area: Rect) Error!void {
     try eraseIn(ed, page_index, area, mc.PDF_REDACT_TEXT_REMOVE, mc.PDF_REDACT_LINE_ART_NONE);
 }
@@ -1106,7 +1104,7 @@ fn eraseLine(ed: Edit, page_index: usize, remove: Rect, marks: []const Rect) Err
 }
 
 /// Returns `face`'s full file size in bytes if MuPDF cannot subset it for `chars`, else null.
-pub fn wholeFontSize(ed: Edit, face: installed_fonts.FaceKey, chars: []const u21) Error!?usize {
+fn wholeFontSize(ed: Edit, face: installed_fonts.FaceKey, chars: []const u21) Error!?usize {
     var inst = try LineWriter.Installed.open(ed, face.path, face.index, null) orelse return null;
     defer inst.deinit(ed.fz, ed.allocator);
     for (chars) |char| {
@@ -1123,7 +1121,7 @@ pub fn wholeFontSize(ed: Edit, face: installed_fonts.FaceKey, chars: []const u21
 
 /// Erases text overlapping `remove` (and its decoration vectors), then stamps `line` and any
 /// pushed-down following lines over page `page_index`.
-pub fn replaceText(ed: Edit, page_index: usize, remove: Rect, line: RetypedLine) Error!Fit {
+fn replaceText(ed: Edit, page_index: usize, remove: Rect, line: RetypedLine) Error!Fit {
     const alloc = ed.allocator;
     const pv = try ed.pageView(page_index);
 
@@ -1309,7 +1307,7 @@ pub fn replaceText(ed: Edit, page_index: usize, remove: Rect, line: RetypedLine)
 }
 
 /// Lowest descender y-coordinate (y-down) across `chars`.
-pub fn bottomOf(fz: *mc.fz_context, chars: []const LineChar) f32 {
+fn bottomOf(fz: *mc.fz_context, chars: []const LineChar) f32 {
     var bottom = -std.math.inf(f32);
     for (chars) |ch| bottom = @max(bottom, ch.origin.y - mc.fz_font_descender(fz, ch.font) * ch.size);
     return bottom;

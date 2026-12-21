@@ -67,13 +67,17 @@ internal class ReaderNavigation(
     private val metricsState: State<ViewportMetrics>,
     private val outlineState: State<List<OutlineItem>?>,
 ) {
+    init {
+        zoom.pagedSource = { metricsState.value.paged }
+    }
+
     /** Saved reading position preserved across row layout changes. */
     var anchor by anchorState
 
     val metrics: ViewportMetrics get() = metricsState.value
     val rows: Rows get() = metrics.rows
     val fitsPage: Boolean get() = metrics.fitsPage
-    val paged: Boolean get() = zoom.paged
+    val paged: Boolean get() = metrics.paged
     val rightToLeft: Boolean get() = metrics.rightToLeft
     val density: Float get() = metrics.density
     val clearTop: Int get() = metrics.clearTop

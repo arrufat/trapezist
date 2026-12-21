@@ -213,7 +213,6 @@ pub fn recompute(self: *Layout) void {
         return;
     }
 
-    // Compute max page dimensions (in CSS px at 100% zoom) for fit modes.
     var max_w_css: f64 = 1.0;
     var max_h_css: f64 = 1.0;
     for (self.page_sizes_pt) |raw_sz| {
@@ -330,7 +329,6 @@ pub fn visibleRange(self: *const Layout, scroll_y: f64, viewport_h: f64, prefetc
     var vis_start = self.firstPageEndingAtOrAfter(scroll_y);
     if (vis_start < n) vis_start = self.rowStart(vis_start);
 
-    // First page whose top > view_bottom
     const vis_end = vis_start + std.sort.partitionPoint(PageRect, self.page_rects[vis_start..], view_bottom, struct {
         fn startsAtOrAbove(bottom: f64, r: PageRect) bool {
             return r.y <= bottom;
@@ -473,7 +471,6 @@ pub fn hitTest(self: *const Layout, doc_x: f64, doc_y: f64) ?HitResult {
     if (lo >= n) return null;
     const inv_scale = 1.0 / self.pxPerPt();
 
-    // Check candidate page and its dual-page sibling(s) sharing the same row
     const check_start = if (lo > 0) lo - 1 else 0;
     const check_end = @min(n, lo + 2);
     for (check_start..check_end) |idx| {
@@ -509,11 +506,9 @@ pub fn zoomAnchorScroll(
     }
     const ratio = new_zoom / old_zoom;
 
-    // Vertical scales proportionally around anchor_y
     const doc_y = old_scroll_y + anchor_y;
     const new_y = @max(0.0, doc_y * ratio - anchor_y);
 
-    // Horizontal accounts for horizontal centering offset when total width changes
     const old_center_x = old_total_w * 0.5;
     const new_center_x = new_total_w * 0.5;
     const rel_x = (old_scroll_x + anchor_x) - old_center_x;

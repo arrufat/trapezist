@@ -183,7 +183,7 @@ pub fn begin(
     self.grabFocus();
 }
 
-pub fn grabFocus(self: *FieldEditor) void {
+fn grabFocus(self: *FieldEditor) void {
     const target = self.entry orelse self.choice_btn orelse self.box orelse return;
     _ = c.gtk_widget_grab_focus(target);
 }

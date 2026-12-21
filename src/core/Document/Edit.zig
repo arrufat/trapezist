@@ -56,11 +56,11 @@ pub fn annotType(self: Edit, annot: *Annot) mupdf.Error!AnnotType {
     return self.call(.pdf_annot_type, .{annot});
 }
 
-pub fn makeRect(x0: f32, y0: f32, x1: f32, y1: f32) Rect {
+fn makeRect(x0: f32, y0: f32, x1: f32, y1: f32) Rect {
     return .{ .x0 = x0, .y0 = y0, .x1 = x1, .y1 = y1 };
 }
 
-pub fn isEmpty(r: Rect) bool {
+fn isEmpty(r: Rect) bool {
     return mc.fz_is_empty_rect(r) != 0;
 }
 
@@ -177,9 +177,7 @@ pub fn inInk(fz: *mc.fz_context, image: *mc.fz_image, ink: ?[3]u8) mupdf.Error!*
     return inked(fz, image, in);
 }
 
-/// Returns an owned image tinted to `ink` while preserving alpha.
-/// Images without alpha are returned unchanged (retained) to avoid filling them solid.
-pub fn inked(fz: *mc.fz_context, image: *mc.fz_image, ink: [3]u8) mupdf.Error!*mc.fz_image {
+fn inked(fz: *mc.fz_context, image: *mc.fz_image, ink: [3]u8) mupdf.Error!*mc.fz_image {
     const pix = (try mupdf.call(fz, .fz_get_pixmap_from_image, .{ image, null, null, null, null })).?;
     defer mc.fz_drop_pixmap(fz, pix);
     if (mc.fz_pixmap_alpha(fz, pix) == 0) return mc.fz_keep_image(fz, image).?;
@@ -497,8 +495,7 @@ fn redactOptions() mc.pdf_redact_options {
     return opts;
 }
 
-/// Applies Redact annotation `obj_num` on `page_index`, filling with its color or black.
-pub fn redact(self: Edit, page_index: usize, obj_num: i32) Error!void {
+fn redact(self: Edit, page_index: usize, obj_num: i32) Error!void {
     const page = try self.loadPage(self.pdf, page_index);
     defer self.dropPage(page);
     var opts = redactOptions();

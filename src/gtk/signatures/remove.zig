@@ -64,6 +64,7 @@ fn remove(w: *Window) void {
         return;
     };
     var pw: Secret = .{};
+    defer pw.clear();
     if (w.tab.session.password) |p| pw.set(p);
     self.* = .{ .window = w };
     // Suspend file monitor while rewriting the open file so it does not trigger an external-change reload.
@@ -78,7 +79,6 @@ fn remove(w: *Window) void {
         .on_done = &Removal.done,
         .deinit = &Removal.deinitWork,
     }) catch {
-        pw.clear();
         gpa.free(path_copy);
         gpa.destroy(self);
         w.tab.session.watch(path);

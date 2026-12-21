@@ -22,6 +22,7 @@ pub const Folder = Folders.Folder;
 
 const recount_delay_ms = 250;
 
+/// Backing data source for a start-page listing.
 pub const Source = enum {
     collection,
     recents,
@@ -91,6 +92,7 @@ columns_built: bool = false,
 pending: Pending = .none,
 connected: bool = false,
 
+/// Build a start-page listing widget backed by `source`.
 pub fn create(source: Source) Listing {
     const store = c.gtk_string_list_new(null).?;
     const filter = c.gtk_custom_filter_new(null, null, null).?;
@@ -190,6 +192,7 @@ pub fn create(source: Source) Listing {
     };
 }
 
+/// Attach signals, gestures, and collection observers once `self` is pinned inside `owner`.
 pub fn connect(self: *Listing, owner: *StartPage) void {
     self.owner = owner;
     c.gtk_custom_filter_set_filter_func(self.filter, &matchItem, self, null);
@@ -252,6 +255,7 @@ fn syncViewModel(self: *Listing) void {
     if (c.gtk_column_view_get_model(self.columns) != cols_model) c.gtk_column_view_set_model(self.columns, cols_model);
 }
 
+/// Release owned stores, stamps, folders, and signal subscriptions.
 pub fn deinit(self: *Listing) void {
     const a = self.owner.window().allocator;
     if (self.connected and self.source == .collection) collection.unsubscribe(self);
@@ -275,6 +279,7 @@ fn freeStamps(self: *Listing) void {
 
 const Pending = enum { none, rebind, refilter, resort };
 
+/// Notify the listing that it is now visible, flushing any deferred collection updates.
 pub fn shown(self: *Listing) void {
     if (self.source == .collection) collection.ensureScanned();
     self.syncState();
@@ -290,14 +295,17 @@ fn waitFor(self: *Listing, work: Pending) bool {
     return true;
 }
 
+/// True when this listing supports hierarchical folder browsing (Collection view).
 pub fn browsing(self: *const Listing) bool {
     return self.source == .collection;
 }
 
+/// True when active search or filter flattens subfolder hierarchy into matching documents.
 pub fn flattened(self: *const Listing) bool {
     return self.owner.nameQuery().len > 0 or self.owner.filter != .all;
 }
 
+/// Sole selected folder item, or null if selection is empty, multiple, or a document.
 pub fn selectedFolder(self: *Listing) ?*const Folder {
     if (self.folders.items.items.len == 0) return null;
     const bitset = c.gtk_selection_model_get_selection(cast(*c.GtkSelectionModel, self.selection)) orelse return null;
@@ -306,18 +314,22 @@ pub fn selectedFolder(self: *Listing) ?*const Folder {
     return self.folders.atPos(c.gtk_bitset_get_minimum(bitset));
 }
 
+/// Navigate into folder `path`, or to the top-level library roots when null.
 pub fn goTo(self: *Listing, path: ?[]const u8) void {
     self.folders.goTo(path);
 }
 
+/// Navigate to the parent directory of the current folder.
 pub fn goUp(self: *Listing) void {
     self.folders.goUp();
 }
 
+/// Navigate backward or forward in folder browsing history.
 pub fn goBack(self: *Listing, forward: bool) void {
     self.folders.goBack(forward);
 }
 
+/// Scroll the active grid or column view back to the first item.
 pub fn scrollToTop(self: *Listing) void {
     if (c.g_list_model_get_n_items(self.visible) == 0) return;
     switch (self.layout()) {
@@ -391,6 +403,7 @@ fn reload(self: *Listing) void {
     self.syncState();
 }
 
+/// Replace all entries of `store` with `items` (either `[:0]const u8` or structs with `.path`).
 pub fn replaceAll(self: *Listing, store: *c.GtkStringList, items: anytype) error{OutOfMemory}!void {
     try self.splice(store, 0, c.g_list_model_get_n_items(cast(*c.GListModel, store)), items);
 }
@@ -511,16 +524,19 @@ fn syncMatches(self: *Listing) void {
     c.gtk_stack_set_visible_child_name(self.layouts, name);
 }
 
+/// Active layout mode (forced to `.covers` during full-text search on Recents).
 pub fn layout(self: *const Listing) settings.StartLayout {
     if (self.source == .recents and self.owner.searchingText()) return .covers;
     return settings.current.start_layout;
 }
 
+/// Synchronize view stack and column sort indicator with the current layout setting.
 pub fn applyLayout(self: *Listing) void {
     self.syncMatches();
     self.syncColumnSort();
 }
 
+/// Resize all bound cover cards to match the current cover-size preference.
 pub fn applyCoverSize(self: *Listing) void {
     const size = settings.coverSize();
     for (self.bound.items) |list_item| {
@@ -531,6 +547,7 @@ pub fn applyCoverSize(self: *Listing) void {
     }
 }
 
+/// Bound `Cover` controller for `path` in covers layout, if currently realized.
 pub fn coverOf(self: *Listing, path: []const u8) ?*Cover {
     if (self.layout() != .covers) return null;
     for (self.bound.items) |list_item| {
@@ -554,10 +571,12 @@ fn onCardLeave(motion: *c.GtkEventControllerMotion, _: ?*anyopaque) callconv(.c)
     cover.pointerLeft();
 }
 
+/// Re-evaluate filter predicates and folder summaries without re-sorting.
 pub fn refilter(self: *Listing) void {
     self.relist(false);
 }
 
+/// Re-evaluate filter predicates, folder summaries, and sort order.
 pub fn resort(self: *Listing) void {
     self.relist(true);
 }
@@ -828,11 +847,13 @@ fn rebind(self: *Listing, path: []const u8) void {
     }
 }
 
+/// Rebind every realized card or list row with current metadata and covers.
 pub fn rebindAll(self: *Listing) void {
     if (self.waitFor(.rebind)) return;
     for (self.bound.items) |list_item| self.bindAgain(list_item);
 }
 
+/// Refresh only text captions on realized cards (e.g. search-match snippets).
 pub fn recaption(self: *Listing) void {
     for (self.bound.items) |list_item| {
         if (isCard(list_item)) self.bindCard(list_item, false);
@@ -1146,20 +1167,24 @@ fn appendInFolder(self: *Listing, allocator: std.mem.Allocator, out: *std.ArrayL
     }
 }
 
+/// Number of currently selected items (documents and folders).
 pub fn selectedCount(self: *Listing) usize {
     const bitset = c.gtk_selection_model_get_selection(cast(*c.GtkSelectionModel, self.selection)) orelse return 0;
     defer c.gtk_bitset_unref(bitset);
     return @intCast(c.gtk_bitset_get_size(bitset));
 }
 
+/// Select all visible items in the listing.
 pub fn selectAll(self: *Listing) void {
     _ = c.gtk_selection_model_select_all(cast(*c.GtkSelectionModel, self.selection));
 }
 
+/// Clear the current selection.
 pub fn clearSelection(self: *Listing) void {
     _ = c.gtk_selection_model_unselect_all(cast(*c.GtkSelectionModel, self.selection));
 }
 
+/// Scroll to and select `path` if present in the visible model.
 pub fn select(self: *Listing, path: []const u8) void {
     const n = c.g_list_model_get_n_items(cast(*c.GListModel, self.selection));
     var i: c.guint = 0;
@@ -1174,6 +1199,7 @@ pub fn select(self: *Listing, path: []const u8) void {
     }
 }
 
+/// Sole selected document row, or null when selection is empty, multiple, or a folder.
 pub fn selectedRow(self: *Listing) ?Row {
     if (self.selectedCount() != 1) return null;
     const pos = self.firstSelected() orelse return null;

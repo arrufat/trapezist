@@ -44,8 +44,7 @@ pub fn isSpace(ch: u8) bool {
     return ch == ' ' or ch == '\t' or ch == '\r' or ch == '\n';
 }
 
-/// Advances `from` past XML whitespace characters.
-pub fn skipSpace(xml: []const u8, from: usize) usize {
+fn skipSpace(xml: []const u8, from: usize) usize {
     var p = from;
     while (p < xml.len and isSpace(xml[p])) p += 1;
     return p;

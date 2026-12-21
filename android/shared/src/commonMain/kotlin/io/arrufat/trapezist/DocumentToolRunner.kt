@@ -28,6 +28,8 @@ import io.arrufat.trapezist.resources.tool_failed
 import io.arrufat.trapezist.resources.tool_wrote
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.io.IOException
@@ -75,13 +77,14 @@ class DocumentToolRunner(
 
     private var splitParts: List<Pair<String, Copy>> = emptyList()
     private var splitSavedCount = 0
+    private var generation = 0
 
     private fun startTool(
         retry: () -> Unit,
         discarding: Place?,
         saveFirst: (Opened) -> Boolean = { it.edits.unsaved },
         notifyFailure: Boolean = false,
-        work: suspend (Opened) -> Unit,
+        work: suspend (Opened, Int) -> Unit,
     ) {
         val opened = currentOpened() ?: return
         if (opened.edits.saving || progress == ToolProgress.Running) return
@@ -89,20 +92,22 @@ class DocumentToolRunner(
             saveThen(retry)
             return
         }
+        val gen = generation
         progress = ToolProgress.Running
         scope.launch {
             try {
-                work(opened)
+                work(opened, gen)
             } catch (e: IOException) {
-                toolFailed(discarding, e, notifyFailure)
+                toolFailed(gen, discarding, e, notifyFailure)
             } catch (e: IllegalArgumentException) {
-                toolFailed(discarding, e, notifyFailure)
+                toolFailed(gen, discarding, e, notifyFailure)
             }
         }
     }
 
-    private suspend fun toolFailed(discarding: Place?, e: Exception, notify: Boolean = false) {
+    private suspend fun toolFailed(gen: Int, discarding: Place?, e: Exception, notify: Boolean = false) {
         if (discarding != null) withContext(NonCancellable) { documents.discard(discarding) }
+        if (gen != generation) return
         if (notify) {
             progress = null
             platform.notify(e.message ?: getString(Res.string.tool_failed))
@@ -118,10 +123,21 @@ class DocumentToolRunner(
         saveFirst: (Opened) -> Boolean = { it.edits.unsaved },
         notifyFailure: Boolean = false,
         make: suspend (Opened) -> Copy,
-    ): Unit = startTool(retry, discarding = to, saveFirst = saveFirst, notifyFailure = notifyFailure) { opened ->
-        val written = withContext(NonCancellable) { make(opened) }
-        progress = null
-        deliver(written, to, name)
+    ): Unit = startTool(retry, discarding = to, saveFirst = saveFirst, notifyFailure = notifyFailure) { opened, gen ->
+        var written: Copy? = null
+        try {
+            withContext(NonCancellable) {
+                written = make(opened)
+            }
+            currentCoroutineContext().ensureActive()
+            if (gen != generation) return@startTool
+            progress = null
+            val claimed = written!!
+            written = null
+            deliver(claimed, to, name)
+        } finally {
+            written?.close()
+        }
     }
 
     private suspend fun writeOwned(copy: Copy, to: Place): Copy = try {
@@ -160,7 +176,7 @@ class DocumentToolRunner(
         retry = { runExport(request, to, name) },
         discarding = to,
         saveFirst = { it.document.isPdf && it.edits.unsaved },
-    ) { opened ->
+    ) { opened, gen ->
         withContext(NonCancellable) {
             val copy = opened.document.export(request.format, request.pages, request.dpi)
             try {
@@ -169,6 +185,8 @@ class DocumentToolRunner(
                 copy.close()
             }
         }
+        currentCoroutineContext().ensureActive()
+        if (gen != generation) return@startTool
         progress = null
         platform.notify(getString(Res.string.tool_wrote, name))
     }
@@ -208,17 +226,26 @@ class DocumentToolRunner(
 
     /** Splits the open PDF into multiple parts and queues them for sequential destination picking. */
     fun runSplitMulti(request: SplitRequest): Unit =
-        startTool(retry = { runSplitMulti(request) }, discarding = null) { opened ->
-            val parts = withContext(NonCancellable) {
-                documents.splitPdf(opened.document.copy, opened.document.openPassword, request.mode)
-            }
-            if (parts.isEmpty()) {
-                progress = ToolProgress.Failed(null)
-            } else {
-                releaseSplitParts()
-                splitParts = parts
-                splitSavedCount = 0
-                pendingSplitPart = PendingSplitPart(0, parts.first().first)
+        startTool(retry = { runSplitMulti(request) }, discarding = null) { opened, gen ->
+            var parts: List<Pair<String, Copy>>? = null
+            try {
+                withContext(NonCancellable) {
+                    parts = documents.splitPdf(opened.document.copy, opened.document.openPassword, request.mode)
+                }
+                currentCoroutineContext().ensureActive()
+                if (gen != generation) return@startTool
+                val claimed = parts.orEmpty()
+                parts = null
+                if (claimed.isEmpty()) {
+                    progress = ToolProgress.Failed(null)
+                } else {
+                    releaseSplitParts()
+                    splitParts = claimed
+                    splitSavedCount = 0
+                    pendingSplitPart = PendingSplitPart(0, claimed.first().first)
+                }
+            } finally {
+                parts?.forEach { it.second.close() }
             }
         }
 
@@ -233,8 +260,9 @@ class DocumentToolRunner(
     fun onSplitDestination(target: Place?) {
         val parts = splitParts
         if (parts.isEmpty()) return
+        val gen = generation
         if (target == null) {
-            finishMultiSplit(failed = false)
+            finishMultiSplit(gen, failed = false)
             return
         }
         val (_, copy) = parts.first()
@@ -248,24 +276,27 @@ class DocumentToolRunner(
                         copy.close()
                     }
                 }
+                currentCoroutineContext().ensureActive()
+                if (gen != generation) return@launch
                 splitSavedCount++
                 val remaining = splitParts
                 if (remaining.isEmpty()) {
-                    finishMultiSplit(failed = false)
+                    finishMultiSplit(gen, failed = false)
                 } else {
                     pendingSplitPart = PendingSplitPart(splitSavedCount, remaining.first().first)
                 }
             } catch (e: IOException) {
-                toolFailed(target, e)
-                finishMultiSplit(failed = true)
+                toolFailed(gen, target, e)
+                finishMultiSplit(gen, failed = true)
             } catch (e: IllegalArgumentException) {
-                toolFailed(target, e)
-                finishMultiSplit(failed = true)
+                toolFailed(gen, target, e)
+                finishMultiSplit(gen, failed = true)
             }
         }
     }
 
-    private fun finishMultiSplit(failed: Boolean) {
+    private fun finishMultiSplit(gen: Int, failed: Boolean) {
+        if (gen != generation) return
         releaseSplitParts()
         val saved = splitSavedCount
         splitSavedCount = 0
@@ -301,6 +332,7 @@ class DocumentToolRunner(
             saveThen { if (compared === saving) compare(request) }
             return
         }
+        val gen = generation
         val analyzing = Compared.Analyzing(request)
         showCompared(analyzing)
         scope.launch {
@@ -311,7 +343,7 @@ class DocumentToolRunner(
             } catch (e: IllegalArgumentException) {
                 Compared.Failed(request, e.message, needsPassword = false)
             }
-            if (compared === analyzing) compared = outcome else (outcome as? Compared.Shown)?.comparison?.close()
+            if (gen == generation && compared === analyzing) compared = outcome else (outcome as? Compared.Shown)?.comparison?.close()
         }
     }
 
@@ -343,6 +375,7 @@ class DocumentToolRunner(
                     throw e
                 }
             }
+            currentCoroutineContext().ensureActive()
             return made!!.also { made = null }
         } finally {
             made?.close()
@@ -387,16 +420,18 @@ class DocumentToolRunner(
     fun exportFormData(format: FormDataFormat, onReady: (name: String, mimeType: String, bytes: ByteArray) -> Unit) {
         val opened = currentOpened() ?: return
         if (!opened.document.isPdf) return
+        val gen = generation
         scope.launch {
             try {
                 val bytes = opened.document.exportFormData(format)
+                if (gen != generation) return@launch
                 val ext = if (format == FormDataFormat.Fdf) "fdf" else "xfdf"
                 val mime = if (format == FormDataFormat.Fdf) "application/vnd.fdf" else "application/vnd.adobe.xfdf"
                 onReady("${opened.document.name}.$ext", mime, bytes)
             } catch (e: IOException) {
-                platform.notify(e.message ?: getString(Res.string.cant_edit))
+                if (gen == generation) platform.notify(e.message ?: getString(Res.string.cant_edit))
             } catch (e: IllegalArgumentException) {
-                platform.notify(e.message ?: getString(Res.string.cant_edit))
+                if (gen == generation) platform.notify(e.message ?: getString(Res.string.cant_edit))
             }
         }
     }
@@ -405,9 +440,11 @@ class DocumentToolRunner(
     fun importFormData(bytes: ByteArray) {
         val opened = currentOpened() ?: return
         if (!opened.document.isPdf) return
+        val gen = generation
         scope.launch {
             try {
                 val count = opened.document.importFormData(bytes)
+                if (gen != generation) return@launch
                 if (count > 0) {
                     opened.edits.apply(Changed(null))
                     platform.notify(getPluralString(Res.plurals.form_data_imported, count, count))
@@ -415,9 +452,9 @@ class DocumentToolRunner(
                     platform.notify(getString(Res.string.form_data_none_imported))
                 }
             } catch (e: IOException) {
-                platform.notify(e.message ?: getString(Res.string.cant_edit))
+                if (gen == generation) platform.notify(e.message ?: getString(Res.string.cant_edit))
             } catch (e: IllegalArgumentException) {
-                platform.notify(e.message ?: getString(Res.string.cant_edit))
+                if (gen == generation) platform.notify(e.message ?: getString(Res.string.cant_edit))
             }
         }
     }
@@ -430,6 +467,7 @@ class DocumentToolRunner(
 
     /** Releases all transient tool state (queued split copies, comparison, status) when closing a document. */
     fun reset() {
+        generation++
         releaseSplitParts()
         splitSavedCount = 0
         progress = null

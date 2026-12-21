@@ -117,18 +117,19 @@ pub const Task = struct {
 
 /// Single malloc block for `tpz_free`: an array of `T`, followed by aligned sub-arrays,
 /// followed by NUL-terminated strings.
-pub fn Block(comptime T: type) type {
+fn Block(comptime T: type) type {
     return struct {
         items: []T,
         rest: []u8,
 
-        pub fn alloc(n: usize, extra_bytes: usize) ?@This() {
+        fn alloc(n: usize, extra_bytes: usize) ?@This() {
             comptime std.debug.assert(@alignOf(T) <= @alignOf(std.c.max_align_t));
-            const head = n * @sizeOf(T);
-            const raw: [*]u8 = @ptrCast(std.c.malloc(head + extra_bytes) orelse return null);
+            const head = std.math.mul(usize, n, @sizeOf(T)) catch return null;
+            const total = std.math.add(usize, head, extra_bytes) catch return null;
+            const raw: [*]u8 = @ptrCast(std.c.malloc(@max(total, 1)) orelse return null);
             return .{
                 .items = @as([*]T, @ptrCast(@alignCast(raw)))[0..n],
-                .rest = raw[head .. head + extra_bytes],
+                .rest = raw[head..total],
             };
         }
 
@@ -159,14 +160,30 @@ pub fn Block(comptime T: type) type {
 pub fn BlockBuilder(comptime T: type) type {
     return struct {
         extra: usize = 0,
+        overflow: bool = false,
+
+        fn addBytes(self: *@This(), bytes: usize) void {
+            self.extra = std.math.add(usize, self.extra, bytes) catch {
+                self.overflow = true;
+                return;
+            };
+        }
 
         pub fn addArray(self: *@This(), comptime U: type, n: usize) void {
             comptime std.debug.assert(@sizeOf(T) % @alignOf(U) == 0);
-            self.extra += n * @sizeOf(U);
+            const bytes = std.math.mul(usize, n, @sizeOf(U)) catch {
+                self.overflow = true;
+                return;
+            };
+            self.addBytes(bytes);
         }
 
         pub fn addStr(self: *@This(), s: []const u8) void {
-            self.extra += s.len + 1;
+            const bytes = std.math.add(usize, s.len, 1) catch {
+                self.overflow = true;
+                return;
+            };
+            self.addBytes(bytes);
         }
 
         pub fn addOptStr(self: *@This(), s: ?[]const u8) void {
@@ -174,6 +191,7 @@ pub fn BlockBuilder(comptime T: type) type {
         }
 
         pub fn build(self: @This(), n: usize) ?Block(T) {
+            if (self.overflow) return null;
             return Block(T).alloc(n, self.extra);
         }
     };

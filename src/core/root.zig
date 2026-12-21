@@ -1,5 +1,4 @@
-//! The document core, without GTK: what the desktop app and libtrapezist share. As a module
-//! of its own, it can only import files in this folder, so no GTK code creeps in.
+//! Platform-independent document core shared by the desktop UI and `libtrapezist`.
 
 pub const Document = @import("Document.zig");
 pub const mupdf = @import("mupdf.zig");

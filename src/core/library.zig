@@ -605,7 +605,6 @@ test "a DOI or arXiv identifier is found in text, less the punctuation after it"
     try std.testing.expectEqual(Identifier.Kind.arxiv, arxiv.kind);
     try std.testing.expectEqualStrings("2101.00001v2", arxiv.id);
     try std.testing.expectEqualStrings("hep-th/9901001", scanIdentifier("ARXIV: hep-th/9901001").?.id);
-    // A version number or a price is no DOI
     try std.testing.expect(scanIdentifier("version 10.12 costs 110.00/month, arXiv:12.3") == null);
 }
 
@@ -652,7 +651,6 @@ test "a PDF's details are probed, written back into it and read again" {
         try std.testing.expectEqual(@as(u32, 1), p.details.pages);
         try std.testing.expect(p.details.title == null);
         try std.testing.expect(std.mem.startsWith(u8, p.details.format.?, "PDF"));
-        // Letter, fit into 40×50
         try std.testing.expect(p.cover.?.width <= 40 and p.cover.?.height == 50);
     }
 
@@ -670,7 +668,6 @@ test "a PDF's details are probed, written back into it and read again" {
         try std.testing.expect(p.cover == null);
     }
 
-    // Appended keywords go once
     for (0..2) |_| try write(alloc, io, path, &.{.{ .field = .keywords, .value = "AI", .mode = .append }});
     try write(alloc, io, path, &.{.{ .field = .keywords, .value = "Vision", .mode = .append }});
     try write(alloc, io, path, &.{.{ .field = .keywords, .value = "vision", .mode = .append }});
@@ -761,7 +758,6 @@ test "an EPUB's details are written into its package, the rest of the book kept"
     try std.testing.expectEqualStrings("About it", p.details.subject.?);
     try std.testing.expectEqualStrings("Fiction, Paris", p.details.keywords.?);
     try std.testing.expectEqual(@as(?u16, 1999), p.details.year);
-    // Still a book MuPDF reads, its "mimetype" first and stored
     try std.testing.expectEqual(@as(u32, 1), p.details.pages);
     try std.testing.expect(p.cover != null);
     var head: [38]u8 = undefined;
@@ -771,14 +767,12 @@ test "an EPUB's details are written into its package, the rest of the book kept"
     try std.testing.expectEqualStrings("mimetype", head[30..38]);
     try std.testing.expectEqual(@as(u16, 0), std.mem.readInt(u16, head[8..10], .little));
 
-    // Removing a field takes its elements out
     try write(alloc, io, path, &.{.{ .field = .keywords, .value = "" }});
     const q = try probe(alloc, io, path, null);
     defer q.deinit(alloc);
     try std.testing.expect(q.details.keywords == null);
     try std.testing.expectEqualStrings("Zoë", q.details.author.?);
 
-    // Each author an element of their own
     try write(alloc, io, path, &.{.{ .field = .author, .value = "Zoë; Ann Lee" }});
     const r = try probe(alloc, io, path, null);
     defer r.deinit(alloc);
@@ -839,7 +833,6 @@ test "a comic's details are written into its ComicInfo.xml, made if missing" {
     try std.testing.expectEqual(@as(u32, 1), p.details.pages);
     try std.testing.expect(p.cover != null);
 
-    // An existing one keeps what isn't changed
     try write(alloc, io, path, &.{.{ .field = .author, .value = "Georges Remi" }});
     const q = try probe(alloc, io, path, null);
     defer q.deinit(alloc);
@@ -851,7 +844,6 @@ test "a comic's details come from its ComicInfo.xml" {
     const alloc = std.testing.allocator;
     const io = std.testing.io;
     const path = tests.tmpPath("trapezist_library_comic_test.cbz");
-    // A 1×1 PNG
     const png = "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0aIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\x0d\x0a\x2d\xb4\x00\x00\x00\x00IEND\xaeB`\x82";
     try tests.writeZip(io, path, &.{
         .{ "001.png", png },

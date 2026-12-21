@@ -5,12 +5,11 @@ const ESUCCESS = 0;
 const EBADF = 8;
 const ENOSYS = 52;
 
-const decoder = new TextDecoder();
-
 /** WASI host imports bound to a WebAssembly.Memory instance. */
 export class Wasi {
     /** Set after WebAssembly.instantiate before calling _initialize(). */
     memory = null;
+    #decoders = { 1: new TextDecoder(), 2: new TextDecoder() };
 
     #view() {
         return new DataView(this.memory.buffer);
@@ -45,13 +44,19 @@ export class Wasi {
                 const view = this.#view();
                 let text = '';
                 let total = 0;
-                for (let i = 0; i < count; i++) {
-                    const ptr = view.getUint32(iovs + i * 8, true);
-                    const len = view.getUint32(iovs + i * 8 + 4, true);
-                    text += decoder.decode(new Uint8Array(this.memory.buffer, ptr, len), { stream: i + 1 < count });
-                    total += len;
+                const dec = this.#decoders[fd];
+                try {
+                    for (let i = 0; i < count; i++) {
+                        const ptr = view.getUint32(iovs + i * 8, true);
+                        const len = view.getUint32(iovs + i * 8 + 4, true);
+                        text += dec.decode(new Uint8Array(this.memory.buffer, ptr, len), { stream: i + 1 < count });
+                        total += len;
+                    }
+                    if (total > 0) (fd === 1 ? console.log : console.warn)(text.replace(/\n$/, ''));
+                } catch (e) {
+                    this.#decoders[fd] = new TextDecoder();
+                    throw e;
                 }
-                (fd === 1 ? console.log : console.warn)(text.replace(/\n$/, ''));
                 view.setUint32(written, total, true);
                 return ESUCCESS;
             },

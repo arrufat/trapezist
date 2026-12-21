@@ -181,11 +181,7 @@ pub const Signature = struct {
     }
 };
 
-// ---- Edit-level signature field & appearance helpers ----
-
-/// Signs `target` on `page_index` with a placeholder digest using `signer` and writes
-/// PAdES `/SubFilter`, `/Name`, `/Reason`, and `/Location`. Returns the widget object number.
-pub fn signField(ed: Edit, page_index: usize, target: SignTarget, signer: *mc.pdf_pkcs7_signer, opts: SignOptions, holder: [:0]const u8, shown: [:0]const u8) Error!i32 {
+fn signField(ed: Edit, page_index: usize, target: SignTarget, signer: *mc.pdf_pkcs7_signer, opts: SignOptions, holder: [:0]const u8, shown: [:0]const u8) Error!i32 {
     const page = try ed.loadPage(ed.pdf, page_index);
     defer ed.dropPage(page);
     const created = switch (target) {
@@ -261,8 +257,6 @@ pub fn addSignatureField(ed: Edit, page: *Page, rect: Rect, lock: bool) Error!*A
     }
     return annot;
 }
-
-// ---- Document-level & standalone signing workflows ----
 
 /// Three-stage signing transaction for UIs splitting document-thread save and worker-thread signing.
 pub const PendingSignature = struct {

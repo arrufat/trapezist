@@ -49,7 +49,7 @@ pub const Replacement = struct {
     }
 };
 
-pub const BULLET = "• ";
+const BULLET = "• ";
 
 const Paragraph = struct {
     start: usize,
@@ -141,7 +141,6 @@ pub fn renumber(gpa: Allocator, text: []const u21, from: usize, to: usize) Alloc
     const last = if (touched_end < text.len) paragraphAt(text, touched_end + 1).start else touched_end;
 
     var it: Paragraphs = .{ .text = text };
-    // The run being numbered: its next number, and its delimiter
     var next: ?usize = null;
     var delimiter: u8 = '.';
     var in_run = false;
@@ -179,7 +178,6 @@ pub fn renumber(gpa: Allocator, text: []const u21, from: usize, to: usize) Alloc
             len += 1;
         }
         const want = buf[0..len];
-        // Unchanged if the same
         const same = want.len == p.marker and for (want, text[p.start..][0..p.marker]) |a, b| {
             if (a != b) break false;
         } else true;
@@ -204,7 +202,6 @@ pub fn enter(text: []const u21, caret: usize) ?Replacement {
     } else if (p.kind == .numbered and own[0] < 128 and std.ascii.isAlphabetic(@intCast(own[0])) and
         own.len > 1 and (own[1] == '.' or own[1] == ')') and own[0] != 'z' and own[0] != 'Z')
     {
-        // "a)" goes on to "b)"
         buf[len] = @as(u8, @intCast(own[0])) + 1;
         len += 1;
         len += encode(buf[len..], own[1..]);
@@ -230,6 +227,7 @@ pub fn kindAt(text: []const u21, at: usize) Kind {
 /// The markers' character ranges, one for each item, in order
 pub fn markers(gpa: Allocator, text: []const u21) Allocator.Error![][2]usize {
     var list: std.ArrayList([2]usize) = .empty;
+    errdefer list.deinit(gpa);
     var it: Paragraphs = .{ .text = text };
     while (it.next()) |p| if (p.marker > 0) try list.append(gpa, .{ p.start, p.start + p.marker });
     return list.toOwnedSlice(gpa);

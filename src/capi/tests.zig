@@ -960,6 +960,7 @@ test "C API rewrites a PDF: protected, unprotected, and compressed in memory" {
 
     var to_locked: Dest = .{ .path = locked.ptr };
     try std.testing.expectEqual(Status.invalid_argument, tools.tpz_rewrite_ex(&fileSource(src.ptr, null), &to_locked, &.{ .base = .{ .compress = 9 } }, &err, err.len));
+    try std.testing.expectEqual(Status.invalid_argument, tools.tpz_rewrite_ex(&fileSource(src.ptr, null), &to_locked, &.{ .base = .{ .compress = std.math.minInt(i32) } }, &err, err.len));
     try std.testing.expectEqual(Status.invalid_argument, tools.tpz_rewrite_ex(&.{}, &to_locked, null, &err, err.len));
     const protect: RewriteExOptions = .{ .base = .{ .password = 2, .user_password = "open", .owner_password = "own", .deny_copy = true } };
     try std.testing.expectEqual(Status.ok, tools.tpz_rewrite_ex(&fileSource(src.ptr, null), &to_locked, &protect, &err, err.len));

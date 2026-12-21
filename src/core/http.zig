@@ -68,14 +68,12 @@ const CappedWriter = struct {
     }
 };
 
+/// Performs an HTTP GET or POST up to `max_bytes`; caller frees returned slice.
 pub fn fetch(io: std.Io, allocator: Allocator, url: []const u8, post: ?Post) anyerror![]u8 {
-    return fetchToLimit(io, allocator, url, post, max_bytes);
+    return fetchToLimitWithProgress(io, allocator, url, post, max_bytes, null);
 }
 
-fn fetchToLimit(io: std.Io, allocator: Allocator, url: []const u8, post: ?Post, limit: usize) anyerror![]u8 {
-    return fetchToLimitWithProgress(io, allocator, url, post, limit, null);
-}
-
+/// Performs an HTTP GET or POST capped at `limit` bytes, optionally updating `progress`; caller frees returned slice.
 pub fn fetchToLimitWithProgress(io: std.Io, allocator: Allocator, url: []const u8, post: ?Post, limit: usize, progress: ?*Progress) anyerror![]u8 {
     var client: std.http.Client = .{ .allocator = allocator, .io = io };
     defer client.deinit();
@@ -83,7 +81,6 @@ pub fn fetchToLimitWithProgress(io: std.Io, allocator: Allocator, url: []const u
     var out: CappedWriter = .init(allocator, limit, &buf, progress);
     defer out.deinit();
 
-    // Fast path for non-progress or POST requests
     if (progress == null or post != null) {
         const headers = [_]std.http.Header{.{ .name = "Content-Type", .value = if (post) |p| p.content_type else "" }};
         const result = try client.fetch(.{
@@ -91,7 +88,6 @@ pub fn fetchToLimitWithProgress(io: std.Io, allocator: Allocator, url: []const u
             .method = if (post != null) .POST else .GET,
             .payload = if (post) |p| p.body else null,
             .extra_headers = if (post != null) &headers else &.{},
-            // Who asks, and nothing of the user
             .headers = .{ .user_agent = .{ .override = user_agent } },
             .response_writer = &out.interface,
         });

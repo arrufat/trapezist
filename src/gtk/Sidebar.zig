@@ -6,6 +6,7 @@ const Allocator = std.mem.Allocator;
 const c = @import("c");
 
 const Document = @import("core").Document;
+const mupdf = @import("core").mupdf;
 const PageAnnot = Document.PageAnnot;
 const Renderer = @import("Renderer.zig");
 const Search = @import("core").Search;
@@ -537,11 +538,10 @@ fn stampPreview(doc: *Document, page_idx: usize, a: PageAnnot) ?*c.GtkWidget {
 
 fn oneLine(buf: []u8, text: []const u8) [:0]const u8 {
     const trimmed = std.mem.trim(u8, text, " \t\r\n");
-    var len = @min(trimmed.len, buf.len - 1);
-    while (len < trimmed.len and len > 0 and trimmed[len] & 0xC0 == 0x80) len -= 1;
-    for (trimmed[0..len], buf[0..len]) |ch, *out| out.* = if (ch == '\n' or ch == '\r') ' ' else ch;
-    buf[len] = 0;
-    return buf[0..len :0];
+    const prefix = mupdf.utf8Prefix(trimmed, buf.len - 1);
+    for (prefix, buf[0..prefix.len]) |ch, *out| out.* = if (ch == '\n' or ch == '\r') ' ' else ch;
+    buf[prefix.len] = 0;
+    return buf[0..prefix.len :0];
 }
 
 fn packColor(rgb: [3]f32) usize {

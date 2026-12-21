@@ -1321,7 +1321,7 @@ pub fn addLinks(self: *Document, page_index: usize, rects: []const SelectionRect
     self.edited(page_index);
 }
 
-pub fn freeLinks(allocator: Allocator, links: []const PageLink) void {
+fn freeLinks(allocator: Allocator, links: []const PageLink) void {
     for (links) |lnk| switch (lnk.target) {
         .external => |uri| allocator.free(uri),
         .internal => {},
@@ -2476,8 +2476,7 @@ pub fn addSignatureData(self: *Document, page_index: usize, data: []const u8, x_
     return self.addStamp(page_index, .{ .data = data }, x_pt, y_pt, max_w, max_h, .{ .ink = ink });
 }
 
-/// Every pixel of a premultiplied picture in `ink`, keeping its transparency; `order`
-/// says where red, green and blue are in each 4-byte pixel
+/// Tints premultiplied 4-byte-per-pixel RGBA/BGRA pixels to `ink` while preserving alpha.
 pub fn tintPremultiplied(pixels: []u8, width: usize, height: usize, stride: usize, ink: [3]u8) void {
     for (0..height) |y| {
         const row = pixels[y * stride ..][0 .. width * 4];
@@ -2652,17 +2651,17 @@ pub fn remark(self: *Document, page_index: usize, obj_num: i32, kind: Markup, rg
     return obj;
 }
 
-/// One Redact annotation over all `rects`
-/// How a redacted area looks once applied
+/// Visual options for an applied redaction area.
 pub const Redaction = struct {
-    /// What covers the area; null for black
+    /// RGB fill color once applied; null for black.
     fill: ?[3]f32 = null,
-    /// Drawn on the area, such as "REDACTED"; empty for none
+    /// Overlay text drawn over the applied redaction; empty for none.
     text: [:0]const u8 = "",
-    /// `text` repeated to fill the area
+    /// Repeats `text` to fill the redacted area when true.
     repeat: bool = false,
 };
 
+/// Creates one Redact annotation covering all `rects` on `page_index`; returns its object number.
 pub fn addRedaction(self: *Document, page_index: usize, rects: []const SelectionRect, opts: Redaction) !i32 {
     if (rects.len == 0) return error.InvalidArgument;
     return self.addAnnot(page_index, "Mark for Redaction", false, .{ .type = mc.PDF_ANNOT_REDACT, .quads = @ptrCast(rects), .rgb = opts.fill, .overlay_text = opts.text, .overlay_repeat = opts.repeat });

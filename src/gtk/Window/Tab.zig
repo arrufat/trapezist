@@ -138,7 +138,6 @@ pub fn updatePage(self: *const Tab) void {
     const escaped = c.g_markup_escape_text(tip.ptr, @intCast(tip.len));
     defer c.g_free(escaped);
     c.adw_tab_page_set_tooltip(page, escaped);
-    // Found by them too in the tab overview's search, as by its title and file
     var author_buf: [256]u8 = undefined;
     var subject_buf: [256]u8 = undefined;
     var keywords_buf: [256]u8 = undefined;
