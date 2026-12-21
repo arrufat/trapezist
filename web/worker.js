@@ -1,16 +1,14 @@
-// The module worker that owns trapezist.wasm, for trapezist.js. Calls run one at a time,
-// in the order they came, each in a task of its own, so a cancel sent while others run
-// reaches a call before it starts.
-//
-// Messages in: { id, method, args } for a Core method, { id, method: 'load', args: [url] }
-// first, and { cancel: id }. Out: { id, result } or { id, error: { name, status, message } }.
+// Module worker hosting trapezist.wasm for trapezist.js.
+// Protocol:
+//   in:  { id, method, args } | { cancel: id }  ('load' with [wasmUrl] must be sent first)
+//   out: { id, result } | { id, error: { name, status, message } }
 
 import { Core } from './core.js';
 
 let core = null;
 const queue = [];
 const cancelled = new Set();
-// A task per call, unlike setTimeout's, which browsers delay once nested
+// MessageChannel schedules one macrotask per call without browser setTimeout throttling.
 const tick = new MessageChannel();
 let scheduled = false;
 
@@ -60,19 +58,11 @@ async function run({ id, method, args }) {
     }
 }
 
-/** Pixels and files go across without a copy */
+/** Collects ArrayBuffers to transfer zero-copy back to the main thread. */
 function transferables(result) {
-    if (result instanceof Uint8Array) return [result.buffer];
-    if (result?.pixels) return [result.pixels.buffer];
-    if (result?.pageSizes) return [result.pageSizes.buffer];
-    if (result?.bytes instanceof Uint8Array) return [result.bytes.buffer];
-    if (Array.isArray(result)) {
-        const list = [];
-        for (const item of result) {
-            if (item instanceof Uint8Array) list.push(item.buffer);
-            else if (item?.bytes instanceof Uint8Array) list.push(item.bytes.buffer);
-        }
-        return list;
-    }
+    if (ArrayBuffer.isView(result)) return [result.buffer];
+    if (ArrayBuffer.isView(result?.pixels)) return [result.pixels.buffer];
+    if (ArrayBuffer.isView(result?.pageSizes)) return [result.pageSizes.buffer];
+    if (ArrayBuffer.isView(result?.bytes)) return [result.bytes.buffer];
     return [];
 }

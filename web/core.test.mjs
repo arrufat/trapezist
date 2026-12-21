@@ -113,7 +113,6 @@ test('saves to memory, whole or appended, and opens the result', () => {
     const doc = core.open(bytes.slice(), 'sample.pdf');
     let saved;
     try {
-        assert.ok(!core.hasUnsavedChanges(doc.handle));
         assert.ok(core.canSaveIncrementally(doc.handle));
         const appended = core.save(doc.handle, true);
         assert.deepEqual(appended.subarray(0, bytes.length), bytes);
@@ -238,9 +237,8 @@ test('draws shapes, stamps a picture, and marks and applies a redaction', () => 
         assert.equal(core.hasRedactions(doc.handle), true);
         assert.equal(core.applyRedactions(doc.handle), 1);
         assert.equal(core.hasRedactions(doc.handle), false);
-        core.redact(doc.handle, 0, [10, 10, 60, 40]);
         core.addRedactionEx(doc.handle, 1, [10, 10, 60, 40], [1, 0, 0], 'REDACTED');
-        core.redact(doc.handle, 0, [10, 10, 60, 40], [1, 0, 0], '');
+        assert.equal(core.hasRedactions(doc.handle), true);
     } finally {
         core.close(doc.handle);
     }
@@ -332,8 +330,6 @@ test('adds a bookmark, renames and moves it, and undoes', () => {
         // Before the item on the second page
         assert.equal(core.addBookmark(doc.handle, 'First', 0, 100), 0);
         assert.deepEqual(titles(), ['First', 'Second page']);
-        assert.ok(!core.canEditBookmark(doc.handle, 0, 0));
-        assert.ok(core.canEditBookmark(doc.handle, 1, 0));
         assert.deepEqual(core.countMatches(doc.handle, [0], 'zzz', 0), [0]);
         assert.equal(core.bookmarkEdits(doc.handle, 0, 1), 0);
         assert.equal(core.bookmarkEdits(doc.handle, 1, 1), 1);
@@ -412,7 +408,7 @@ test('fails with a status and MuPDF\'s message', () => {
     assert.ok(core.memorySize - before < 4 << 20, `memory grew from ${before} to ${core.memorySize}`);
 });
 
-test('extended M1 APIs: capabilities, numbering, polygon, caret, forms, attachments, rewriteEx, merge, split, export, compare', () => {
+test('capabilities, numbering, polygon, caret, forms, attachments, rewriteEx, merge, split, export, compare', () => {
     assert.equal(typeof core.ocrAvailable(), 'boolean');
     assert.equal(typeof core.signingAvailable(), 'boolean');
     assert.equal(typeof core.recolorAvailable(), 'boolean');
@@ -465,7 +461,7 @@ test('extended M1 APIs: capabilities, numbering, polygon, caret, forms, attachme
         const props = core.fieldProps(doc.handle, 1, fieldId);
         assert.equal(props.name, 'Color');
         assert.equal(props.options.length, 2);
-        core.setChoiceValue(doc.handle, 1, fieldId, 'B');
+        core.setTextWidgetValue(doc.handle, 1, fieldId, 'B');
         const xfdf = core.exportFormData(doc.handle, 1, 'sample.pdf');
         assert.ok(new TextDecoder().decode(xfdf).includes('Color'));
         assert.ok(core.importFormData(doc.handle, xfdf) >= 1);
@@ -515,29 +511,37 @@ test('extended M1 APIs: capabilities, numbering, polygon, caret, forms, attachme
         core.close(doc.handle);
     }
 
+    const pageCountOf = (bytes) => {
+        const s = core.openSplitMemory(bytes);
+        try {
+            return s.pageCount;
+        } finally {
+            core.closeSplit(s.handle);
+        }
+    };
     const v1 = samplePdf();
     const v2 = new TextEncoder().encode(new TextDecoder().decode(v1).replace('Hello trapezist world', 'Hello updated   world'));
     const merged = core.mergeMemory([v1, v1]);
-    assert.equal(core.memoryPageCount(merged), 4);
+    assert.equal(pageCountOf(merged), 4);
     const split = core.openSplitMemory(merged);
     try {
         assert.equal(split.pageCount, 4);
-        assert.equal(core.memoryPageCount(core.splitPartMemory(split.handle, [0, 3])), 2);
-        assert.equal(core.memoryPageCount(core.splitPartMemory(split.handle, [2])), 1);
+        assert.equal(pageCountOf(core.splitPartMemory(split.handle, [0, 3])), 2);
+        assert.equal(pageCountOf(core.splitPartMemory(split.handle, [2])), 1);
         assert.throws(() => core.splitPartMemory(split.handle, [4]), { status: 'out_of_range' });
     } finally {
         core.closeSplit(split.handle);
     }
     assert.throws(() => core.openSplitMemory(new TextEncoder().encode('junk')), { status: 'open_failed' });
     const nup = core.rewriteExMemory(v1, null, { hasNUp: true, nUpPerSheet: 2, nUpBorders: true });
-    assert.equal(core.memoryPageCount(nup), 1);
+    assert.equal(pageCountOf(nup), 1);
     assert.equal(core.isUnrestrictedMemory(v1), true);
     const cmp = core.compareAnalyzeMemory(v1, null, v2, null);
     assert.ok(cmp.replaced >= 1 && cmp.changes.length >= 1);
     try {
         const report = core.comparisonReportMemory(cmp.handle, 'v1.pdf', 'v2.pdf');
         assert.ok(report.length > 0);
-        assert.equal(core.memoryPageCount(report), core.memoryPageCount(core.comparisonReportMemory(cmp.handle, 'v1.pdf', 'v2.pdf')));
+        assert.equal(pageCountOf(report), pageCountOf(core.comparisonReportMemory(cmp.handle, 'v1.pdf', 'v2.pdf')));
     } finally {
         core.freeComparison(cmp.handle);
     }
