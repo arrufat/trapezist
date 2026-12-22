@@ -59,8 +59,8 @@ jobs:
         run: |
           set -euo pipefail
           version="${{ steps.version.outputs.version }}"
-          # Only a non-dev build on a tag publishes to /app/; everything else goes to /dev/.
-          if [[ "${{ github.ref_type }}" == "tag" && "$version" != *-dev* ]]; then
+          # Release tag pushes publish to /app/; manual runs (workflow_dispatch) always go to /dev/.
+          if [[ "${{ github.event_name }}" == "push" && "${{ github.ref_type }}" == "tag" && "$version" != *-dev* ]]; then
             folder=app
           else
             folder=dev
@@ -91,7 +91,7 @@ jobs:
       cancel-in-progress: false
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url }}${{ needs.build.outputs.folder }}/
     permissions:
       contents: write
       pages: write
