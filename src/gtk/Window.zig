@@ -108,6 +108,7 @@ floating_hide_timer: c.guint = 0,
 annot_bar: *Annotator.Bar,
 progress: Progress,
 doc_menu_btn: *c.GtkWidget,
+home_btn: *c.GtkWidget,
 page_slot: *c.GtkWidget,
 organize_done: *c.GtkWidget,
 start_page: StartPage,
@@ -225,6 +226,10 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
 
     const sidebar_btn = ui.iconButton("sidebar-show-symbolic", tr("Toggle Sidebar"), &.{});
     c.adw_header_bar_pack_start(header_bar, sidebar_btn);
+
+    const home_btn = ui.iconButton("go-home-symbolic", tr("Library"), &.{});
+    c.gtk_widget_set_visible(home_btn, 0);
+    c.adw_header_bar_pack_start(header_bar, home_btn);
 
     const page_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 4));
     const page_entry: *c.GtkEntry = cast(*c.GtkEntry, c.gtk_entry_new());
@@ -378,6 +383,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .annot_bar = annot_bar,
         .progress = progress,
         .doc_menu_btn = doc_menu_btn,
+        .home_btn = home_btn,
         .page_slot = page_slot,
         .organize_done = organize_done,
         .start_page = start_page,
@@ -405,6 +411,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     self.preview.connect();
     connect(win, "notify::is-active", &onActiveChanged, self);
     connect(sidebar_btn, "clicked", actionSignal(.toggle_sidebar), self);
+    connect(home_btn, "clicked", &onHomeClicked, self);
     connect(zoom_in_btn, "clicked", actionSignal(.zoom_in), self);
     connect(zoom_out_btn, "clicked", actionSignal(.zoom_out), self);
     connect(zoom_button, "clicked", &onZoomCycleClicked, self);
@@ -675,6 +682,7 @@ pub fn syncSave(self: *Window) void {
 
 fn showStartChrome(self: *Window, start: bool) void {
     c.gtk_stack_set_visible_child_name(self.sidebar_stack, if (start) "start" else "document");
+    c.gtk_widget_set_visible(self.home_btn, @intFromBool(!start));
     c.gtk_widget_set_visible(self.page_slot, @intFromBool(!start));
     c.gtk_widget_set_visible(self.doc_menu_btn, @intFromBool(!start));
     if (start) {
@@ -1172,6 +1180,10 @@ pub fn leaveOrganize(self: *Window, page: ?usize) void {
     if (page) |p| Viewport.jumpToPage(self, p) else Viewport.scheduleVisibleRenders(self);
     if (zoom_texture) |t| self.page_zoom.fromGrid(t, zoom_from.?, zoom_page);
     _ = c.gtk_widget_grab_focus(self.canvas);
+}
+
+fn onHomeClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
+    cast(*Window, userdata orelse return).tabs.showHome();
 }
 
 fn onCompareDone(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {

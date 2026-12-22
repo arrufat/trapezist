@@ -187,6 +187,7 @@ fn onBusyChanged(_: *c.GtkWidget, _: ?*c.GParamSpec, userdata: ?*anyopaque) call
     const self: *Tabs = cast(*Tabs, userdata orelse return);
     const busy_now = self.busy();
     c.gtk_widget_set_sensitive(cast(*c.GtkWidget, self.bar), @intFromBool(!busy_now));
+    c.gtk_widget_set_sensitive(self.window().home_btn, @intFromBool(!busy_now));
 }
 
 /// Open `path` in a new tab, or show the one it's open in, in any window; then run `then`
@@ -290,6 +291,18 @@ fn addPage(self: *Tabs, tab: *Tab) void {
 
 fn pageCount(self: *Tabs) c_int {
     return c.adw_tab_view_get_n_pages(self.view);
+}
+
+/// Show an open start-page tab if there is one, otherwise open a new one.
+pub fn showHome(self: *Tabs) void {
+    if (self.busy()) return;
+    for (self.list.items) |tab| {
+        if (tab.isRecents() and tab.document() == null and tab.page != null) {
+            self.select(tab);
+            return;
+        }
+    }
+    self.newTab();
 }
 
 /// A tab showing the recent documents, for the next one opened
