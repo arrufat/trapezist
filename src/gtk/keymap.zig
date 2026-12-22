@@ -96,6 +96,8 @@ pub const Action = enum {
     // Menu only
     toggle_odd_left,
     toggle_rtl,
+    show_list,
+    show_grid,
     rotate_cw,
     rotate_ccw,
     history_back,
@@ -282,6 +284,8 @@ pub const Action = enum {
             .toggle_continuous => .{ .name = "continuous", .toggle = true },
             .toggle_odd_left => .{ .name = "odd-left", .toggle = true },
             .toggle_rtl => .{ .name = "rtl", .toggle = true },
+            .show_list => .{ .name = "show-list" },
+            .show_grid => .{ .name = "show-grid" },
             .rotate_cw => .{ .name = "rotate-cw", .organize = true },
             .rotate_ccw => .{ .name = "rotate-ccw", .organize = true },
             .history_back => .{ .name = "history-back" },
@@ -423,6 +427,8 @@ pub const shortcut_sections = [_]struct { [*:0]const u8, []const Shortcut }{
         .{ .title = i18n.mark("Toggle Sidebar"), .accel = "<Control>b Tab", .action = .toggle_sidebar },
         .{ .title = i18n.mark("Toggle Header Bar"), .accel = "<Control>h", .action = .toggle_chrome },
         .{ .title = i18n.mark("Fullscreen"), .accel = "F11", .action = .toggle_fullscreen },
+        .{ .title = i18n.mark("Show List"), .accel = "<Control>1", .subtitle = i18n.mark("In the library and recent documents"), .action = .show_list },
+        .{ .title = i18n.mark("Show Covers"), .accel = "<Control>2", .subtitle = i18n.mark("In the library and recent documents"), .action = .show_grid },
     } },
     .{ i18n.mark("Annotations"), &.{
         .{ .title = i18n.mark("Annotation Toolbar"), .accel = "e", .action = .toggle_annotate },

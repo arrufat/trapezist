@@ -1230,6 +1230,8 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
         .history_back => return self.start_page.browse(.back),
         .history_forward => return self.start_page.browse(.forward),
         .prev_change => return self.start_page.browse(.up),
+        .show_list => return self.start_page.setLayout(.list),
+        .show_grid => return self.start_page.setLayout(.covers),
         else => {},
     };
     if (action.info().pdf and !self.hasPdf() and !(self.doc == null and (action.info().files or action.info().opens))) return;
@@ -1247,7 +1249,7 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
         }
     }
     switch (action) {
-        .none => {},
+        .none, .show_list, .show_grid => {},
         .organize_pages => if (self.organizing()) self.leaveOrganize(null) else self.enterOrganize(self.currentPage()),
         .page_rotate_cw => self.rotateContextPage(90),
         .page_rotate_ccw => self.rotateContextPage(-90),

@@ -379,13 +379,18 @@ fn syncViewButton(self: *StartPage) void {
     }
 }
 
-fn onLayoutClicked(_: *c.AdwSplitButton, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *StartPage = cast(*StartPage, userdata orelse return);
-    settings.setStartLayout(if (settings.current.start_layout == .list) .covers else .list);
+pub fn setLayout(self: *StartPage, layout: settings.StartLayout) void {
+    if (settings.current.start_layout == layout) return;
+    settings.setStartLayout(layout);
     self.collection.applyLayout();
     self.recents_list.applyLayout();
     self.syncViewButton();
     self.showSelected();
+}
+
+fn onLayoutClicked(_: *c.AdwSplitButton, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    self.setLayout(if (settings.current.start_layout == .list) .covers else .list);
 }
 
 fn onCoverSmaller(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
