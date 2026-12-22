@@ -3,6 +3,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const c = @import("c");
 const ui = @import("../ui.zig");
+const menus = @import("../menus.zig");
 const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
 const Canvas = @import("../Canvas.zig");
@@ -98,10 +99,7 @@ pub fn begin(
 
             const group = c.g_simple_action_group_new();
             defer c.g_object_unref(group);
-            const clear = c.g_simple_action_new("clear", null);
-            defer c.g_object_unref(clear);
-            ui.connect(clear, "activate", &onClear, self);
-            c.g_action_map_add_action(ui.cast(*c.GActionMap, group), ui.cast(*c.GAction, clear));
+            menus.addAction(ui.cast(*c.GActionMap, group), "clear", FieldEditor, self, onClear);
             c.gtk_widget_insert_action_group(box, "field", ui.cast(*c.GActionGroup, group));
         },
         .choice => {
@@ -153,10 +151,7 @@ pub fn begin(
             choose = c.g_simple_action_new_stateful("choose", c.g_variant_get_type(value), value);
             ui.connect(choose.?, "activate", &onChoose, self);
             c.g_action_map_add_action(ui.cast(*c.GActionMap, group), ui.cast(*c.GAction, choose.?));
-            const clear = c.g_simple_action_new("clear", null);
-            defer c.g_object_unref(clear);
-            ui.connect(clear, "activate", &onClear, self);
-            c.g_action_map_add_action(ui.cast(*c.GActionMap, group), ui.cast(*c.GAction, clear));
+            menus.addAction(ui.cast(*c.GActionMap, group), "clear", FieldEditor, self, onClear);
             c.gtk_widget_insert_action_group(box, "field", ui.cast(*c.GActionGroup, group));
         },
         .toggle => {
@@ -283,8 +278,7 @@ pub fn cancel(self: *FieldEditor, allocator: Allocator, detach: bool) void {
     self.* = .{ .canvas = self.canvas };
 }
 
-fn onClear(_: *c.GSimpleAction, _: ?*c.GVariant, data: ?*anyopaque) callconv(.c) void {
-    const self = ui.cast(*FieldEditor, data.?);
+fn onClear(self: *FieldEditor) void {
     if (self.choose) |a| return self.chooseValue(a, c.g_variant_new_string("").?);
     const entry = self.entry orelse return;
     c.gtk_editable_set_text(ui.cast(*c.GtkEditable, entry), "");

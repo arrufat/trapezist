@@ -1,4 +1,7 @@
 //! Main document canvas: rendering, layout/zoom/scroll navigation, hit-testing, hover, and input gestures.
+//! Functions take the `Window`; the fields are gesture and idle state private to this file.
+const Viewport = @This();
+
 const std = @import("std");
 const c = @import("c");
 
@@ -22,6 +25,22 @@ const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
 const cast = ui.cast;
 const connect = ui.connect;
+
+zoom_label_idle: c.guint = 0,
+page_info_idle: c.guint = 0,
+press_x: f64 = 0.0,
+press_y: f64 = 0.0,
+flip_accum: f64 = 0.0,
+flip_blocked: bool = false,
+pinch_start_zoom: f64 = 1.0,
+drag_start_scroll_x: f64 = 0.0,
+drag_start_scroll_y: f64 = 0.0,
+panning: bool = false,
+
+pub fn deinit(self: *Viewport) void {
+    ui.removeSource(&self.zoom_label_idle);
+    ui.removeSource(&self.page_info_idle);
+}
 
 const FlipDir = enum { next, prev };
 
@@ -339,12 +358,12 @@ pub fn jumpToPage(w: *Window, page_index: usize) void {
 
 /// Defer zoom button tooltip/icon update to idle (widgets must not mutate during size allocation).
 pub fn updateZoomLabel(w: *Window) void {
-    if (w.zoom_label_idle == 0) w.zoom_label_idle = c.g_idle_add(&onZoomLabelIdle, w);
+    if (w.viewport.zoom_label_idle == 0) w.viewport.zoom_label_idle = c.g_idle_add(&onZoomLabelIdle, w);
 }
 
 fn onZoomLabelIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const w: *Window = cast(*Window, userdata orelse return c.G_SOURCE_REMOVE);
-    w.zoom_label_idle = 0;
+    w.viewport.zoom_label_idle = 0;
     var buf: [96]u8 = undefined;
     const pct: u32 = @intFromFloat(@round(w.layout.zoom * 100.0));
     const now: [*:0]const u8, const next: [*:0]const u8, const icon: [*:0]const u8 = switch (w.layout.zoom_mode) {
@@ -439,12 +458,12 @@ fn drawLinks(w: *Window, snapshot: draw.Snapshot, doc: *Document, page: usize, r
 }
 
 fn listPageInfoLater(w: *Window) void {
-    if (w.page_info_idle == 0) w.page_info_idle = c.g_idle_add(&onPageInfoIdle, w);
+    if (w.viewport.page_info_idle == 0) w.viewport.page_info_idle = c.g_idle_add(&onPageInfoIdle, w);
 }
 
 fn onPageInfoIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const w: *Window = cast(*Window, userdata orelse return c.G_SOURCE_REMOVE);
-    w.page_info_idle = 0;
+    w.viewport.page_info_idle = 0;
     const doc = w.doc orelse return c.G_SOURCE_REMOVE;
     const vis = w.layout.visibleRange(scrollPos(w).y, w.layout.viewport_height, 0);
     for (vis.start..vis.end) |p| {
@@ -544,7 +563,7 @@ fn onCanvasScaleChanged(userdata: ?*anyopaque, scale: f64) void {
 // ---- Hit-Testing, Hover & Cursor ----
 
 pub fn updateCanvasCursor(w: *Window) void {
-    const cursor_name: ?[*:0]const u8 = if (w.panning) "grabbing" else if (w.annotator.signature_placement.cursor()) |name| name else if (w.annotator.hover_handle) |h| switch (h) {
+    const cursor_name: ?[*:0]const u8 = if (w.viewport.panning) "grabbing" else if (w.annotator.signature_placement.cursor()) |name| name else if (w.annotator.hover_handle) |h| switch (h) {
         .corner => |i| if (i % 2 == 0) "nwse-resize" else "nesw-resize",
         .edge => |i| if (i % 2 == 0) "ns-resize" else "ew-resize",
         .rotate => "tpz-rotate",
@@ -702,29 +721,29 @@ fn onCtrlScroll(ctrl: *c.GtkEventControllerScroll, _: f64, dy: f64, userdata: ?*
 fn onFlipScroll(ctrl: *c.GtkEventControllerScroll, _: f64, dy: f64, userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const w: *Window = cast(*Window, userdata orelse return 0);
     const dir = edgeDirection(w, dy) orelse {
-        w.flip_accum = 0.0;
+        w.viewport.flip_accum = 0.0;
         return 0;
     };
-    if (w.flip_blocked) return 1;
-    if (w.flip_accum * dy < 0) w.flip_accum = 0.0;
+    if (w.viewport.flip_blocked) return 1;
+    if (w.viewport.flip_accum * dy < 0) w.viewport.flip_accum = 0.0;
     const wheel = c.gtk_event_controller_scroll_get_unit(ctrl) == c.GDK_SCROLL_UNIT_WHEEL;
-    w.flip_accum += dy;
-    if (@abs(w.flip_accum) < (if (wheel) 1.0 else FLIP_THRESHOLD_PX)) return 1;
-    w.flip_accum = 0.0;
-    w.flip_blocked = !wheel;
+    w.viewport.flip_accum += dy;
+    if (@abs(w.viewport.flip_accum) < (if (wheel) 1.0 else FLIP_THRESHOLD_PX)) return 1;
+    w.viewport.flip_accum = 0.0;
+    w.viewport.flip_blocked = !wheel;
     flipRow(w, dir);
     return 1;
 }
 
 fn onFlipScrollEnd(_: *c.GtkEventControllerScroll, userdata: ?*anyopaque) callconv(.c) void {
     const w: *Window = cast(*Window, userdata orelse return);
-    w.flip_accum = 0.0;
-    w.flip_blocked = false;
+    w.viewport.flip_accum = 0.0;
+    w.viewport.flip_blocked = false;
 }
 
 fn onPinchBegin(_: *c.GtkGestureZoom, _: ?*c.GdkEventSequence, userdata: ?*anyopaque) callconv(.c) void {
     const w: *Window = cast(*Window, userdata orelse return);
-    w.pinch_start_zoom = w.layout.zoom;
+    w.viewport.pinch_start_zoom = w.layout.zoom;
 }
 
 fn onPinchScaleChanged(gesture: *c.GtkGestureZoom, scale: f64, userdata: ?*anyopaque) callconv(.c) void {
@@ -732,26 +751,26 @@ fn onPinchScaleChanged(gesture: *c.GtkGestureZoom, scale: f64, userdata: ?*anyop
     var cx: f64 = w.layout.viewport_width * 0.5;
     var cy: f64 = w.layout.viewport_height * 0.5;
     _ = c.gtk_gesture_get_bounding_box_center(cast(*c.GtkGesture, gesture), &cx, &cy);
-    applyZoom(w, .manual, w.pinch_start_zoom * scale, cx, cy);
+    applyZoom(w, .manual, w.viewport.pinch_start_zoom * scale, cx, cy);
 }
 
 fn onDragBegin(_: *c.GtkGestureDrag, _: f64, _: f64, userdata: ?*anyopaque) callconv(.c) void {
     const w: *Window = cast(*Window, userdata orelse return);
     const pos = Canvas.getScroll(w.canvas);
-    w.drag_start_scroll_x = pos.x;
-    w.drag_start_scroll_y = pos.y;
-    w.panning = true;
+    w.viewport.drag_start_scroll_x = pos.x;
+    w.viewport.drag_start_scroll_y = pos.y;
+    w.viewport.panning = true;
     updateCanvasCursor(w);
 }
 
 fn onDragUpdate(_: *c.GtkGestureDrag, offset_x: f64, offset_y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const w: *Window = cast(*Window, userdata orelse return);
-    Canvas.setScroll(w.canvas, w.drag_start_scroll_x - offset_x, w.drag_start_scroll_y - offset_y);
+    Canvas.setScroll(w.canvas, w.viewport.drag_start_scroll_x - offset_x, w.viewport.drag_start_scroll_y - offset_y);
 }
 
 fn onDragEnd(_: *c.GtkGestureDrag, _: f64, _: f64, userdata: ?*anyopaque) callconv(.c) void {
     const w: *Window = cast(*Window, userdata orelse return);
-    w.panning = false;
+    w.viewport.panning = false;
     updateCanvasCursor(w);
 }
 
@@ -764,8 +783,8 @@ fn onSelectDragBegin(gesture: *c.GtkGestureDrag, start_x: f64, start_y: f64, use
         return;
     }
     w.selection.dragging = false;
-    w.press_x = start_x;
-    w.press_y = start_y;
+    w.viewport.press_x = start_x;
+    w.viewport.press_y = start_y;
     if (w.layout.pageCount() == 0) return;
 
     const hit = hitTestViewport(w, start_x, start_y);
@@ -793,11 +812,11 @@ fn onSelectDragBegin(gesture: *c.GtkGestureDrag, start_x: f64, start_y: f64, use
 fn onSelectDragUpdate(gesture: *c.GtkGestureDrag, offset_x: f64, offset_y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const w: *Window = cast(*Window, userdata orelse return);
     const mods = c.gtk_event_controller_get_current_event_state(cast(*c.GtkEventController, gesture));
-    if (w.annotator.dragUpdate(w.press_x, w.press_y, offset_x, offset_y, (mods & c.GDK_SHIFT_MASK) != 0, (mods & c.GDK_CONTROL_MASK) != 0)) return;
+    if (w.annotator.dragUpdate(w.viewport.press_x, w.viewport.press_y, offset_x, offset_y, (mods & c.GDK_SHIFT_MASK) != 0, (mods & c.GDK_CONTROL_MASK) != 0)) return;
     const doc = w.doc orelse return;
     const page = w.selection.page orelse return;
     if (!w.selection.dragging and @abs(offset_x) < 4.0 and @abs(offset_y) < 4.0) return;
-    const pt = viewportToPagePt(w, page, w.press_x + offset_x, w.press_y + offset_y);
+    const pt = viewportToPagePt(w, page, w.viewport.press_x + offset_x, w.viewport.press_y + offset_y);
     w.selection.extend(w.allocator, doc, pt);
     Canvas.queueDraw(w.canvas);
 }
@@ -810,7 +829,7 @@ fn onSelectDragEnd(_: *c.GtkGestureDrag, _: f64, _: f64, userdata: ?*anyopaque) 
     w.selection.dragging = false;
     w.selection.snap = .chars;
     if (dragged and w.selection.shape == .block) Canvas.queueDraw(w.canvas);
-    if (!dragged and snap != .chars) if (textHitAt(w, w.press_x, w.press_y)) |hit| {
+    if (!dragged and snap != .chars) if (textHitAt(w, w.viewport.press_x, w.viewport.press_y)) |hit| {
         w.selection.selectAround(w.allocator, w.doc.?, hit.page_index, .{ .x = hit.x_pt, .y = hit.y_pt }, snap);
         Canvas.queueDraw(w.canvas);
         return;

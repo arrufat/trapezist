@@ -107,9 +107,7 @@ pub export fn tpz_outline(doc: *Document, out: *?[*]OutlineItem, count: *i32) St
         .y = item.y_pt,
         .depth = @intCast(item.depth),
     };
-    out.* = block.items.ptr;
-    count.* = @intCast(items.len);
-    return .ok;
+    return block.finish(out, count);
 }
 
 fn bookmarkEdit(edit: i32, title: ?[*:0]const u8) ?bookmarks.Edit {
@@ -155,9 +153,7 @@ pub export fn tpz_page_labels(doc: *Document, out: *?[*]?[*:0]const u8, count: *
     for (0..n) |i| builder.addOptStr(doc.pageLabel(i));
     var block = builder.build(n) orelse return .out_of_memory;
     for (block.items, 0..) |*dst, i| dst.* = block.optString(doc.pageLabel(i));
-    out.* = block.items.ptr;
-    count.* = @intCast(n);
-    return .ok;
+    return block.finish(out, count);
 }
 
 pub export fn tpz_page_links(doc: *Document, page: i32, out: *?[*]Link, count: *i32) Status {
@@ -182,9 +178,7 @@ pub export fn tpz_page_links(doc: *Document, page: i32, out: *?[*]Link, count: *
             .external => |uri| dst.uri = block.string(uri),
         }
     }
-    out.* = block.items.ptr;
-    count.* = @intCast(links.len);
-    return .ok;
+    return block.finish(out, count);
 }
 
 pub const Search = struct { needle: [:0]u8, options: Document.SearchOptions };
@@ -275,9 +269,7 @@ pub export fn tpz_search_page(doc: *Document, page: i32, query: ?[*:0]const u8, 
             .match_len = @intCast(m.match_len),
         };
     }
-    out.* = block.items.ptr;
-    count.* = @intCast(found.items.len);
-    return .ok;
+    return block.finish(out, count);
 }
 
 pub export fn tpz_text_at(doc: *Document, page: i32, x: f32, y: f32) bool {
@@ -364,9 +356,7 @@ pub export fn tpz_layers(doc: *Document, out: *?[*]Layer, count: *i32) Status {
         .shown = item.shown,
         .locked = item.locked,
     };
-    out.* = block.items.ptr;
-    count.* = @intCast(items.len);
-    return .ok;
+    return block.finish(out, count);
 }
 
 pub export fn tpz_toggle_layer(doc: *Document, index: i32) Status {
@@ -428,9 +418,7 @@ pub export fn tpz_fonts(doc: *Document, out: *?[*]FontInfo, count: *i32) Status 
         .embedded = f.embedded != 0,
         .subset = f.subset != 0,
     };
-    out.* = block.items.ptr;
-    count.* = @intCast(list.len);
-    return .ok;
+    return block.finish(out, count);
 }
 
 pub export fn tpz_attachments(doc: *Document, out: *?[*]Attachment, count: *i32) Status {
@@ -455,9 +443,7 @@ pub export fn tpz_attachments(doc: *Document, out: *?[*]Attachment, count: *i32)
             .index_or_obj_num = idx_or_obj,
         };
     }
-    out.* = block.items.ptr;
-    count.* = @intCast(list.len);
-    return .ok;
+    return block.finish(out, count);
 }
 
 fn attachmentPlace(doc: *const Document, page: i32, index_or_obj_num: i32) ?Document.Attachment.Place {
@@ -570,7 +556,5 @@ fn signatureBlock(list: []const Document.Signature, out: *?[*]Signature, count: 
             .removable = s.removable,
         };
     }
-    out.* = block.items.ptr;
-    count.* = @intCast(list.len);
-    return .ok;
+    return block.finish(out, count);
 }

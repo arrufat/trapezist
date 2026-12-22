@@ -57,8 +57,7 @@ pub fn stop(self: *Cropping, told: bool) void {
 
 fn finish(self: *Cropping) void {
     const a = self.window.?.allocator;
-    if (self.idle != 0) _ = c.g_source_remove(self.idle);
-    self.idle = 0;
+    ui.removeSource(&self.idle);
     self.window.?.progress.hide(self);
     a.free(self.pages);
     a.free(self.boxes);

@@ -289,7 +289,7 @@ internal class AnnotationSession(
         editor.edit {
             document.updateFreeText(cur.page, cur.id, cur.comment, font, size, color)
             opened.edits.apply(Changed(cur.page))
-            val updated = document.annots(cur.page).firstOrNull { it.id == cur.id }
+            val updated = annotOf(cur.page, cur.id)
             picked = updated?.picked(cur.page) ?: cur.copy(
                 color = color,
                 width = 0f,
@@ -322,25 +322,21 @@ internal class AnnotationSession(
     }
 
     fun copyAnnot(page: Int, id: Int) {
-        scope.launch {
-            editor.tryEdit {
-                annotClip = document.copyAnnot(page, id)
-                platform.notify(getString(Res.string.annot_copied))
-            }
+        editor.edit {
+            annotClip = document.copyAnnot(page, id)
+            platform.notify(getString(Res.string.annot_copied))
         }
     }
 
     fun cutAnnot(page: Int, id: Int) {
-        scope.launch {
-            editor.tryEdit {
-                annotClip = document.copyAnnot(page, id)
-                document.deleteAnnot(page, id)
-                if (picked?.page == page && picked?.id == id) picked = null
-                if (placing?.page == page && placing?.id == id) placing = null
-                if (selectedField?.page == page && selectedField?.annot?.id == id) selectedField = null
-                opened.edits.apply(Changed(page))
-                platform.notify(getString(Res.string.annot_cut))
-            }
+        editor.edit {
+            annotClip = document.copyAnnot(page, id)
+            document.deleteAnnot(page, id)
+            if (picked?.page == page && picked?.id == id) picked = null
+            if (placing?.page == page && placing?.id == id) placing = null
+            if (selectedField?.page == page && selectedField?.annot?.id == id) selectedField = null
+            opened.edits.apply(Changed(page))
+            platform.notify(getString(Res.string.annot_cut))
         }
     }
 
@@ -387,7 +383,7 @@ internal class AnnotationSession(
         val targetPage = center?.page ?: nav.currentPage.value
         editor.editPage(targetPage) {
             val id = document.pasteAnnot(targetPage, clip, center?.x, center?.y)
-            val pasted = document.annots(targetPage).firstOrNull { it.id == id }
+            val pasted = annotOf(targetPage, id)
             if (pasted != null) picked = selectAnnotWithExtras(targetPage, pasted)
             platform.notify(getString(Res.string.annot_pasted))
         }
@@ -413,11 +409,9 @@ internal class AnnotationSession(
 
     fun openFieldProperties(field: Listed? = selectedField) {
         val target = field ?: return
-        scope.launch {
-            editor.tryEdit {
-                val props = document.fieldProps(target.page, target.annot.id)
-                showModal(ReaderModal.FieldProps(FieldPropsEditing(target, props)))
-            }
+        editor.edit {
+            val props = document.fieldProps(target.page, target.annot.id)
+            showModal(ReaderModal.FieldProps(FieldPropsEditing(target, props)))
         }
     }
 
@@ -430,7 +424,7 @@ internal class AnnotationSession(
         val pts = poly.pointsArray()
         editor.editPage(poly.page) {
             val id = document.addPolygon(poly.page, pts, poly.color, poly.width)
-            document.annots(poly.page).firstOrNull { it.id == id }?.let { picked = it.picked(poly.page) }
+            annotOf(poly.page, id)?.let { picked = it.picked(poly.page) }
         }
     }
 
@@ -569,6 +563,15 @@ internal class AnnotationSession(
         }
     }
 
+    private suspend fun annotOf(page: Int, id: Int): Annot? = document.annots(page).firstOrNull { it.id == id }
+
+    /** Picks the stamp [annot] with its frame to move and resize it. */
+    fun selectStamp(page: Int, annot: Annot) {
+        val aspect = (annot.x1 - annot.x0) / (annot.y1 - annot.y0)
+        if (aspect > 0) placing = Placing(page, annot.id, null, annot.rect, aspect, document.pageSizes[page])
+        picked = annot.picked(page)
+    }
+
     /** Places a picked image on the current page, or replaces the image of [changingStampImage]. */
     fun placePicture(image: Picture) {
         val replacing = changingStampImage
@@ -577,24 +580,16 @@ internal class AnnotationSession(
             val (page, id) = replacing
             editor.editPage(page) {
                 document.setStampImage(page, id, image)
-                val updated = document.annots(page).firstOrNull { it.id == id }
-                if (updated != null) {
-                    val aspect = (updated.x1 - updated.x0) / (updated.y1 - updated.y0)
-                    if (aspect > 0) placing = Placing(page, id, null, updated.rect, aspect, document.pageSizes[page])
-                    picked = updated.picked(page)
-                }
+                annotOf(page, id)?.let { selectStamp(page, it) }
             }
             return
         }
         settle()
-        val (on, size, box) = nav.boxInView { Size(it.width / 2, it.height / 3) }
+        val (on, _, box) = nav.boxInView { Size(it.width / 2, it.height / 3) }
         val (x, y, width, height) = box
         editor.editPage(on) {
             val id = document.addImage(on, image, x, y, width, height)
-            val addedAnnot = document.annots(on).firstOrNull { it.id == id } ?: return@editPage
-            val aspect = (addedAnnot.x1 - addedAnnot.x0) / (addedAnnot.y1 - addedAnnot.y0)
-            if (aspect > 0) placing = Placing(on, id, null, addedAnnot.rect, aspect, size)
-            picked = addedAnnot.picked(on)
+            annotOf(on, id)?.let { selectStamp(on, it) }
         }
     }
 
@@ -768,7 +763,7 @@ internal class AnnotationSession(
                     val join = if (kind == FieldKind.Radio && radioJoin?.first == drafted.page) radioJoin!!.second else 0
                     editor.editPage(drafted.page) {
                         val id = document.addField(drafted.page, kind, box[0], box[1], box[2], box[3], join)
-                        val addedAnnot = document.annots(drafted.page).firstOrNull { it.id == id }
+                        val addedAnnot = annotOf(drafted.page, id)
                         if (addedAnnot != null) {
                             selectedField = Listed(drafted.page, addedAnnot)
                             if (kind == FieldKind.Radio) radioJoin = drafted.page to id
@@ -781,7 +776,7 @@ internal class AnnotationSession(
                     val overlayRepeat = settings.redactOverlayRepeat
                     editor.editPage(drafted.page) {
                         val id = document.addRedaction(drafted.page, drafted.box, fill, overlayText, overlayRepeat)
-                        document.annots(drafted.page).firstOrNull { it.id == id }?.let {
+                        annotOf(drafted.page, id)?.let {
                             picked = it.picked(drafted.page, overlayText, overlayRepeat)
                         }
                     }
@@ -792,7 +787,7 @@ internal class AnnotationSession(
                     editor.editPage(drafted.page) {
                         val (a, b) = drafted.from to drafted.to
                         val id = document.addShape(drafted.page, shape, a.x, a.y, b.x, b.y, drafted.color, drafted.width)
-                        document.annots(drafted.page).firstOrNull { it.id == id }?.let { picked = it.picked(drafted.page) }
+                        annotOf(drafted.page, id)?.let { picked = it.picked(drafted.page) }
                     }
                 }
             }

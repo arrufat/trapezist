@@ -81,38 +81,33 @@ internal sealed interface ReaderModal {
     data class PageAttachment(val viewing: PageAttachmentViewing) : ReaderModal
 
     companion object {
+        private val restorable: Map<String, ReaderModal> by lazy {
+            mapOf(
+                "goTo" to GoToPage,
+                "display" to Display,
+                "properties" to Properties,
+                "shortcuts" to Shortcuts,
+                "about" to About,
+                "exportFormData" to ExportFormData,
+                "signaturePicker" to SignaturePicker,
+                "signaturePad" to SignaturePad,
+            )
+        }
+
         /** Persists simple configuration-safe modals across recreation; transient modals restore as `null`. */
         val Saver: Saver<ReaderModal?, Any> = Saver(
             save = { modal ->
-                when (modal) {
-                    GoToPage -> "goTo"
-                    Display -> "display"
-                    Properties -> "properties"
-                    Shortcuts -> "shortcuts"
-                    About -> "about"
-                    ExportFormData -> "exportFormData"
-                    SignaturePicker -> "signaturePicker"
-                    SignaturePad -> "signaturePad"
-                    is ConfirmLink -> listOf("confirmLink", modal.uri)
-                    else -> ""
+                if (modal is ConfirmLink) {
+                    listOf("confirmLink", modal.uri)
+                } else {
+                    restorable.entries.firstOrNull { it.value == modal }?.key ?: ""
                 }
             },
             restore = { saved ->
-                when (saved) {
-                    "goTo" -> GoToPage
-                    "display" -> Display
-                    "properties" -> Properties
-                    "shortcuts" -> Shortcuts
-                    "about" -> About
-                    "exportFormData" -> ExportFormData
-                    "signaturePicker" -> SignaturePicker
-                    "signaturePad" -> SignaturePad
-                    is List<*> -> if (saved.firstOrNull() == "confirmLink" && saved.size == 2) {
-                        (saved[1] as? String)?.let(::ConfirmLink)
-                    } else {
-                        null
-                    }
-                    else -> null
+                if (saved is List<*>) {
+                    (saved.getOrNull(1) as? String)?.takeIf { saved[0] == "confirmLink" }?.let(::ConfirmLink)
+                } else {
+                    restorable[saved]
                 }
             },
         )

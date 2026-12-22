@@ -112,8 +112,7 @@ pub fn show(
     const grayscale = rows.switchRow(levels, tr("Grayscale"), tr("Turn colors gray, for black and white printing"), last.grayscale);
 
     const objects = d.group(tr("Objects"), null);
-    const garbage_row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
-    c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, garbage_row), tr("Garbage Collection"));
+    const garbage_row = rows.actionRow(objects, tr("Garbage Collection"), null);
     const scale = c.gtk_scale_new_with_range(c.GTK_ORIENTATION_HORIZONTAL, 0, garbage_levels.len - 1, 1);
     const range = ui.cast(*c.GtkRange, scale);
     c.gtk_scale_set_draw_value(ui.cast(*c.GtkScale, scale), 0);
@@ -123,7 +122,6 @@ pub fn show(
     c.gtk_widget_set_valign(scale, c.GTK_ALIGN_CENTER);
     c.gtk_range_set_value(range, @floatFromInt(last.garbage));
     c.adw_action_row_add_suffix(garbage_row, scale);
-    c.adw_preferences_group_add(objects, ui.cast(*c.GtkWidget, garbage_row));
     c.adw_action_row_set_subtitle(garbage_row, tr(garbage_levels[last.garbage]));
     ui.connect(scale, "value-changed", &onGarbageChanged, state);
 

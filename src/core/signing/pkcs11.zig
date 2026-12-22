@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
+const secret = @import("../secret.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Error = error{
@@ -411,10 +412,7 @@ pub const Key = struct {
     pub fn release(key: *Key) void {
         if (key.refs.fetchSub(1, .acq_rel) != 1) return;
         _ = key.module.call(.close_session, .{key.session});
-        if (key.pin) |p| {
-            std.crypto.secureZero(u8, p);
-            std.heap.c_allocator.free(p);
-        }
+        secret.free(std.heap.c_allocator, key.pin);
         std.heap.c_allocator.destroy(key);
     }
 

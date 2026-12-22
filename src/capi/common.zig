@@ -153,37 +153,29 @@ fn Block(comptime T: type) type {
         pub fn optString(self: *@This(), s: ?[]const u8) ?[*:0]const u8 {
             return if (s) |t| self.string(t) else null;
         }
+
+        /// Hands the block to a C caller, who frees it with `tpz_free`.
+        pub fn finish(self: @This(), out: anytype, count: *i32) Status {
+            out.* = self.items.ptr;
+            count.* = @intCast(self.items.len);
+            return .ok;
+        }
     };
 }
 
 /// Two-pass sizing helper for packing variable sub-arrays and strings into a `Block(T)`.
 pub fn BlockBuilder(comptime T: type) type {
     return struct {
+        /// Saturates on overflow, which `build` turns into null.
         extra: usize = 0,
-        overflow: bool = false,
-
-        fn addBytes(self: *@This(), bytes: usize) void {
-            self.extra = std.math.add(usize, self.extra, bytes) catch {
-                self.overflow = true;
-                return;
-            };
-        }
 
         pub fn addArray(self: *@This(), comptime U: type, n: usize) void {
             comptime std.debug.assert(@sizeOf(T) % @alignOf(U) == 0);
-            const bytes = std.math.mul(usize, n, @sizeOf(U)) catch {
-                self.overflow = true;
-                return;
-            };
-            self.addBytes(bytes);
+            self.extra +|= n *| @sizeOf(U);
         }
 
         pub fn addStr(self: *@This(), s: []const u8) void {
-            const bytes = std.math.add(usize, s.len, 1) catch {
-                self.overflow = true;
-                return;
-            };
-            self.addBytes(bytes);
+            self.extra +|= s.len +| 1;
         }
 
         pub fn addOptStr(self: *@This(), s: ?[]const u8) void {
@@ -191,7 +183,7 @@ pub fn BlockBuilder(comptime T: type) type {
         }
 
         pub fn build(self: @This(), n: usize) ?Block(T) {
-            if (self.overflow) return null;
+            if (self.extra == std.math.maxInt(usize)) return null;
             return Block(T).alloc(n, self.extra);
         }
     };
@@ -222,7 +214,7 @@ pub fn errBuf(err: ?[*]u8, err_len: usize) []u8 {
 }
 
 pub fn setErr(err: []u8, msg: []const u8) void {
-    if (err.len > 0) Document.copyZ(err, msg);
+    if (err.len > 0) _ = Document.copyZ(err, msg);
 }
 
 pub fn caughtFailed(ctx: *mupdf.Ctx, err: []u8, st: Status) Status {

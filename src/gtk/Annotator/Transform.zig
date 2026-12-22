@@ -1,5 +1,4 @@
 //! Selection frame, handles, move/resize/rotate transforms, snapping, and annotation clipboard.
-const Transform = @This();
 
 const std = @import("std");
 const c = @import("c");

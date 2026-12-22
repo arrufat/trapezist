@@ -35,6 +35,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +56,8 @@ import io.arrufat.trapezist.reader.ToolProgress
 import io.arrufat.trapezist.rememberOpenDocument
 import io.arrufat.trapezist.rememberOpenDocuments
 import io.arrufat.trapezist.resources.*
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -111,10 +114,9 @@ internal fun MergePdfsToolView(
     val running = progress == ToolProgress.Running
     val openLabel = "${document.name}.pdf"
     val items = remember(document) { mutableStateListOf<MergeSource>(MergeSource.OpenDocument(openLabel)) }
+    val scope = rememberCoroutineScope()
     val addPdfs = rememberOpenDocuments { places ->
-        places.forEach { place ->
-            items += MergeSource.External(place, platform.displayName(place))
-        }
+        scope.launch { items += places.map { MergeSource.External(it, platform.displayName(it)) } }
     }
 
     Text(
@@ -293,6 +295,18 @@ internal fun SplitPdfToolView(
     )
 }
 
+/** Picker for one side of a comparison; a new pick replaces one whose name is still being read. */
+@Composable
+private fun rememberCompareSide(onPicked: (CompareSide) -> Unit): () -> Unit {
+    val platform = LocalPlatform.current
+    val scope = rememberCoroutineScope()
+    val naming = remember { mutableStateOf<Job?>(null) }
+    return rememberOpenDocument { place ->
+        naming.value?.cancel()
+        naming.value = scope.launch { onPicked(CompareSide.External(place, platform.displayName(place))) }
+    }
+}
+
 /** Compare Files tool view with Old/New selectors, swap, inline diff list, and PDF report export. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
@@ -307,7 +321,6 @@ internal fun CompareFilesToolView(
     onJump: (page: Int, y: Float) -> Unit,
     onBack: () -> Unit,
 ) {
-    val platform = LocalPlatform.current
     val asked = compared?.request
     val openSide = remember(document) { CompareSide.OpenDocument("${document.name}.pdf") }
     var oldSide by remember(document) { mutableStateOf<CompareSide?>(asked?.old) }
@@ -321,12 +334,12 @@ internal fun CompareFilesToolView(
 
     val running = comparing || progress == ToolProgress.Running
 
-    val pickOld = rememberOpenDocument { place ->
-        oldSide = CompareSide.External(place, platform.displayName(place))
+    val pickOld = rememberCompareSide {
+        oldSide = it
         onForget()
     }
-    val pickNew = rememberOpenDocument { place ->
-        newSide = CompareSide.External(place, platform.displayName(place))
+    val pickNew = rememberCompareSide {
+        newSide = it
         onForget()
     }
 

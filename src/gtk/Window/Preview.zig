@@ -55,7 +55,7 @@ pub fn deinit(self: *Preview) void {
     self.close(false);
     if (self.wanted) |w| allocator.free(w);
     if (self.query) |q| allocator.free(q);
-    if (self.jump_idle != 0) _ = c.g_source_remove(self.jump_idle);
+    ui.removeSource(&self.jump_idle);
     self.search.deinit();
     self.completed.deinit(allocator);
     self.sidebar.deinit();
@@ -113,8 +113,7 @@ fn setWanted(self: *Preview, path: []const u8, page: usize) void {
 }
 
 fn cancelSettle(self: *Preview) void {
-    if (self.settle_timer != 0) _ = c.g_source_remove(self.settle_timer);
-    self.settle_timer = 0;
+    ui.removeSource(&self.settle_timer);
 }
 
 fn onSettled(userdata: ?*anyopaque) callconv(.c) c.gboolean {
@@ -273,8 +272,7 @@ pub fn openAtFirstMatch(self: *Preview) void {
 }
 
 fn stopSearchScan(self: *Preview) void {
-    if (self.search_idle != 0) _ = c.g_source_remove(self.search_idle);
-    self.search_idle = 0;
+    ui.removeSource(&self.search_idle);
 }
 
 fn clearSearch(self: *Preview) void {

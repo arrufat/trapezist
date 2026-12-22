@@ -3,6 +3,7 @@ const CardSession = @This();
 
 const std = @import("std");
 const c = @import("c");
+const secret = @import("core").secret;
 const signing = @import("core").signing;
 const async = @import("../async.zig");
 const settings = @import("../settings.zig");
@@ -110,10 +111,7 @@ pub fn unlock(self: *CardSession, found: *const signing.pkcs11.Found, pin: ?[]co
         .on_done = &onUnlockDone,
         .deinit = &deinitUnlock,
     }) catch {
-        if (pin_copy) |p| {
-            std.crypto.secureZero(u8, p);
-            gpa.free(p);
-        }
+        secret.free(gpa, pin_copy);
         c.g_object_unref(self.alert);
         return false;
     };
@@ -233,10 +231,7 @@ fn onUnlockDone(w: *UnlockWork) void {
 
 fn deinitUnlock(_: std.mem.Allocator, w: *UnlockWork) void {
     if (w.result) |cert| cert.deinit() else |_| {}
-    if (w.pin) |p| {
-        std.crypto.secureZero(u8, p);
-        gpa.free(p);
-    }
+    secret.free(gpa, w.pin);
     ui.unrefLater(w.alert);
 }
 

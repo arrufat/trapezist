@@ -6,6 +6,7 @@ const std = @import("std");
 const signing = @import("core").signing;
 const Document = @import("core").Document;
 const mupdf = @import("core").mupdf;
+const tr = @import("../../i18n.zig").tr;
 const Tools = @import("../Tools.zig");
 const tools = @import("../../tools.zig");
 const recognize = @import("../../recognize.zig");
@@ -32,8 +33,14 @@ pub const Task = union(enum) {
         return task == .rewrite or task == .compare or task == .sign;
     }
 
-    pub fn cancelable(task: Task) bool {
-        return task == .recognize or task == .compare or task == .sign;
+    /// What to say once stopped; null if the task can't be canceled.
+    pub fn stoppedMessage(task: Task) ?[*:0]const u8 {
+        return switch (task) {
+            .recognize => tr("Stopped recognizing text"),
+            .compare => tr("Stopped comparing"),
+            .sign => tr("Signing stopped"),
+            else => null,
+        };
     }
 };
 
@@ -92,9 +99,7 @@ pub fn reason(job: *const Job) ?[]const u8 {
 }
 
 fn setError(job: *Job) void {
-    const msg = mupdf.caughtMessage(job.ctx);
-    const n = @min(msg.len, job.message.len - 1);
-    @memcpy(job.message[0..n], msg[0..n]);
+    _ = Document.copyZ(&job.message, mupdf.caughtMessage(job.ctx));
 }
 
 fn tally(job: *Job, out: Document.Files.Outcome) void {

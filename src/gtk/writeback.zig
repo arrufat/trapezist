@@ -120,7 +120,7 @@ const Job = struct {
     }
 
     fn deinit(allocator: Allocator, self: *Job) void {
-        freePaths(allocator, self.paths);
+        ui.freePaths(allocator, self.paths);
         for (self.before) |b| if (b) |d| d.deinit(allocator);
         allocator.free(self.before);
         for (self.changes) |ch| allocator.free(ch.value);
@@ -166,7 +166,7 @@ pub fn write(allocator: Allocator, io: Io, paths: []const []const u8, changes: [
 
     const owned_paths = on_disk.toOwnedSlice(allocator) catch return;
     var job = Job.init(allocator, io, owned_paths, changes) catch {
-        freePaths(allocator, owned_paths);
+        ui.freePaths(allocator, owned_paths);
         return;
     };
     const total: u32 = @intCast(owned_paths.len);
@@ -180,11 +180,6 @@ pub fn write(allocator: Allocator, io: Io, paths: []const []const u8, changes: [
         collection.setWriting(null);
         Job.deinit(allocator, &job);
     };
-}
-
-fn freePaths(allocator: Allocator, paths: [][:0]u8) void {
-    for (paths) |p| allocator.free(p);
-    allocator.free(paths);
 }
 
 fn activeWindow() ?*Window {

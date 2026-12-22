@@ -9,7 +9,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
@@ -34,7 +33,7 @@ private const val MaxZoom = 6f
  * [area] from the layout first; all in pixels.
  */
 @Stable
-class ZoomState(zoom: Float = 1f, pan: Float = 0f, panDown: Float = 0f, paged: Boolean = false) {
+class ZoomState(zoom: Float = 1f, pan: Float = 0f, panDown: Float = 0f, private val pagedSource: () -> Boolean) {
     /** Live, following the fingers */
     var zoom by mutableFloatStateOf(zoom)
         private set
@@ -52,15 +51,8 @@ class ZoomState(zoom: Float = 1f, pan: Float = 0f, panDown: Float = 0f, paged: B
     var margin = 0
     var viewport = 0
 
-    private var pagedState by mutableStateOf(paged)
-    internal var pagedSource: (() -> Boolean)? = null
-
     /** A row a screen, swiped across, rather than rows scrolled down */
-    var paged: Boolean
-        get() = pagedSource?.invoke() ?: pagedState
-        set(value) {
-            pagedState = value
-        }
+    val paged: Boolean get() = pagedSource()
 
     /** Paged, the top and height of where a row shows whole, clear of the system bars */
     var areaTop = 0
@@ -161,9 +153,9 @@ class ZoomState(zoom: Float = 1f, pan: Float = 0f, panDown: Float = 0f, paged: B
     }
 
     companion object {
-        val Saver: Saver<ZoomState, *> = listSaver(
-            save = { listOf(it.zoom, it.pan, it.panDown, if (it.paged) 1f else 0f) },
-            restore = { ZoomState(it[0], it[1], it[2], paged = (it.getOrNull(3) ?: 0f) != 0f) },
+        fun saver(paged: () -> Boolean): Saver<ZoomState, *> = listSaver(
+            save = { listOf(it.zoom, it.pan, it.panDown) },
+            restore = { ZoomState(it[0], it[1], it[2], paged) },
         )
     }
 }

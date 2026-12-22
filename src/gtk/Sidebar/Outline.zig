@@ -68,7 +68,7 @@ pub fn connectSignals(self: *Outline) void {
 }
 
 pub fn deinit(self: *Outline) void {
-    if (self.scroll_idle != 0) _ = c.g_source_remove(self.scroll_idle);
+    ui.removeSource(&self.scroll_idle);
     self.targets.deinit(self.allocator);
 }
 

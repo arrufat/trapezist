@@ -12,6 +12,7 @@ pub const cache = @import("cache.zig");
 pub const page_ranges = @import("page_ranges.zig");
 pub const ocr = @import("ocr.zig");
 pub const signing = @import("signing.zig");
+pub const secret = @import("secret.zig");
 pub const library = @import("library.zig");
 pub const http = @import("http.zig");
 pub const installed_fonts = @import("installed_fonts.zig");

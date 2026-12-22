@@ -57,7 +57,7 @@ pub const SignaturePicker = struct {
     /// Returns picker widget for saved signatures (newest first), or null if none exist.
     pub fn create(allocator: Allocator, annotator: *Annotator) ?*c.GtkWidget {
         const paths = signatures.list(allocator, annotator.window().io);
-        defer signatures.freeList(allocator, paths);
+        defer ui.freePaths(allocator, paths);
         if (paths.len == 0) return null;
         return signatures.pickerButtons(paths, &onClicked, annotator);
     }
@@ -816,24 +816,16 @@ fn onCommentsDone(owner: ?*anyopaque, err: ?[]const u8) void {
 }
 
 /// True if the clipboard contains a serialized Trapezist annotation payload.
-pub fn canPaste(self: *Annotator) bool {
-    return Transform.canPaste(self);
-}
+pub const canPaste = Transform.canPaste;
 
 /// Copy annotation `ref` to the clipboard and show a confirmation toast.
-pub fn copyAndTell(self: *Annotator, ref: AnnotRef) void {
-    Transform.copyAndTell(self, ref);
-}
+pub const copyAndTell = Transform.copyAndTell;
 
 /// Copy annotation `ref` to the clipboard and delete it (refuses signed signature fields).
-pub fn cut(self: *Annotator, ref: AnnotRef) void {
-    Transform.cut(self, ref);
-}
+pub const cut = Transform.cut;
 
 /// Paste an annotation from the clipboard at viewport point `at`, or in place if null.
-pub fn paste(self: *Annotator, at: ?[2]f64) void {
-    Transform.paste(self, at);
-}
+pub const paste = Transform.paste;
 
 /// Apply the active Highlight or Redact tool to the current text selection.
 pub fn markSelection(self: *Annotator) void {
@@ -1424,9 +1416,7 @@ pub fn pointerMoved(self: *Annotator, x: f64, y: f64) enum { dragging, idle } {
 }
 
 /// Drop any applied transform preview texture once `page` has re-rendered.
-pub fn pageRendered(self: *Annotator, page: usize) void {
-    Transform.pageRendered(self, page);
-}
+pub const pageRendered = Transform.pageRendered;
 
 /// Draw in-progress ink, redaction, shape, field, and replaced-line overlays on `page_index` at `(rx, ry)`.
 pub fn drawPage(self: *Annotator, snapshot: draw.Snapshot, page_index: usize, rx: f32, ry: f32) void {
@@ -1469,9 +1459,7 @@ fn drawInk(self: *Annotator, snapshot: draw.Snapshot, page_index: usize, rx: f32
 }
 
 /// Draw selection frame, handles, active transform preview, and signature placement overlay.
-pub fn drawSelection(self: *Annotator, snapshot: draw.Snapshot) void {
-    Transform.drawSelection(self, snapshot);
-}
+pub const drawSelection = Transform.drawSelection;
 
 fn commitInk(self: *Annotator) void {
     const w = self.window();
@@ -1487,14 +1475,10 @@ fn commitInk(self: *Annotator) void {
 }
 
 /// Commit active inline text and keep any resulting FreeText annotation selected.
-pub fn finishInlineText(self: *Annotator) void {
-    Overlays.finishInlineText(self);
-}
+pub const finishInlineText = Overlays.finishInlineText;
 
 /// Prompt before embedding a non-subsettable font whole; returns true if awaiting confirmation.
-pub fn askWholeFont(self: *Annotator, then: Overlays.AfterWholeFont) bool {
-    return Overlays.askWholeFont(self, then);
-}
+pub const askWholeFont = Overlays.askWholeFont;
 
 /// Open the appropriate editor (inline text, comments popover, or field properties) for `ref`.
 pub fn editAnnot(self: *Annotator, ref: AnnotRef) void {
@@ -1508,14 +1492,10 @@ pub fn editAnnot(self: *Annotator, ref: AnnotRef) void {
 }
 
 /// True if clicking form widget `a` fills, toggles, or signs it.
-pub fn isActionable(a: PageAnnot) bool {
-    return Overlays.isActionable(a);
-}
+pub const isActionable = Overlays.isActionable;
 
 /// True if viewport point `(x, y)` hits the active field editor or the widget it covers.
-pub fn onFieldEditor(self: *Annotator, x: f64, y: f64) bool {
-    return Overlays.onFieldEditor(self, x, y);
-}
+pub const onFieldEditor = Overlays.onFieldEditor;
 
 test {
     _ = Ink;

@@ -48,15 +48,33 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
+private val BalancedCustom =
+    CustomCompress(garbage = 3, objectStreams = true, cleanContent = true, imageDpi = 150, jpegQuality = 75)
+
 private enum class CompressPreset(
     val label: StringResource,
     val detail: StringResource,
     val compression: Compression?,
+    /** What the custom options start from after this preset. */
+    val custom: CustomCompress,
 ) {
-    Lossless(Res.string.lossless, Res.string.lossless_detail, Compression.Lossless),
-    Balanced(Res.string.balanced, Res.string.balanced_detail, Compression.Balanced),
-    Smallest(Res.string.smallest, Res.string.smallest_detail, Compression.Smallest),
-    Custom(Res.string.compress_custom, Res.string.compress_custom_detail, null),
+    Lossless(Res.string.lossless, Res.string.lossless_detail, Compression.Lossless, CustomCompress(garbage = 3, objectStreams = true)),
+    Balanced(Res.string.balanced, Res.string.balanced_detail, Compression.Balanced, BalancedCustom),
+    Smallest(
+        Res.string.smallest,
+        Res.string.smallest_detail,
+        Compression.Smallest,
+        CustomCompress(
+            garbage = 4,
+            objectStreams = true,
+            maxEffort = true,
+            cleanContent = true,
+            sanitize = true,
+            imageDpi = 100,
+            jpegQuality = 50,
+        ),
+    ),
+    Custom(Res.string.compress_custom, Res.string.compress_custom_detail, null, BalancedCustom),
 }
 
 private val GarbageDescriptions = listOf(
@@ -66,21 +84,6 @@ private val GarbageDescriptions = listOf(
     Res.string.compress_garbage_3,
     Res.string.compress_garbage_4,
 )
-
-private fun presetCustomDefaults(preset: CompressPreset): CustomCompress = when (preset) {
-    CompressPreset.Lossless -> CustomCompress(garbage = 3, objectStreams = true)
-    CompressPreset.Balanced -> CustomCompress(garbage = 3, objectStreams = true, cleanContent = true, imageDpi = 150, jpegQuality = 75)
-    CompressPreset.Smallest -> CustomCompress(
-        garbage = 4,
-        objectStreams = true,
-        maxEffort = true,
-        cleanContent = true,
-        sanitize = true,
-        imageDpi = 100,
-        jpegQuality = 50,
-    )
-    CompressPreset.Custom -> CustomCompress(garbage = 3, objectStreams = true, cleanContent = true, imageDpi = 150, jpegQuality = 75)
-}
 
 /** PDF compression tool with presets, custom options, and capability-gated grayscale conversion. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -95,20 +98,20 @@ internal fun CompressToolView(
     var preset by remember { mutableStateOf(CompressPreset.Balanced) }
     var grayscale by remember { mutableStateOf(false) }
 
-    var garbage by remember { mutableIntStateOf(3) }
-    var objectStreams by remember { mutableStateOf(true) }
-    var maxEffort by remember { mutableStateOf(false) }
-    var cleanContent by remember { mutableStateOf(true) }
-    var sanitize by remember { mutableStateOf(false) }
-    var subsetFonts by remember { mutableStateOf(false) }
-    var downsample by remember { mutableStateOf(true) }
-    var imageDpi by remember { mutableFloatStateOf(150f) }
-    var recompress by remember { mutableStateOf(true) }
-    var jpegQuality by remember { mutableFloatStateOf(75f) }
+    var garbage by remember { mutableIntStateOf(BalancedCustom.garbage) }
+    var objectStreams by remember { mutableStateOf(BalancedCustom.objectStreams) }
+    var maxEffort by remember { mutableStateOf(BalancedCustom.maxEffort) }
+    var cleanContent by remember { mutableStateOf(BalancedCustom.cleanContent) }
+    var sanitize by remember { mutableStateOf(BalancedCustom.sanitize) }
+    var subsetFonts by remember { mutableStateOf(BalancedCustom.subsetFonts) }
+    var downsample by remember { mutableStateOf(BalancedCustom.imageDpi > 0) }
+    var imageDpi by remember { mutableFloatStateOf(BalancedCustom.imageDpi.toFloat()) }
+    var recompress by remember { mutableStateOf(BalancedCustom.jpegQuality > 0) }
+    var jpegQuality by remember { mutableFloatStateOf(BalancedCustom.jpegQuality.toFloat()) }
 
     fun applyPresetToCustom(next: CompressPreset) {
         if (next != CompressPreset.Custom) {
-            val d = presetCustomDefaults(next)
+            val d = next.custom
             garbage = d.garbage
             objectStreams = d.objectStreams
             maxEffort = d.maxEffort
@@ -215,7 +218,7 @@ internal fun CompressToolView(
                         grayscale = useGrayscale,
                     )
                 } else {
-                    presetCustomDefaults(preset).copy(grayscale = useGrayscale)
+                    preset.custom.copy(grayscale = useGrayscale)
                 }
                 Rewrite(customCompress = base)
             } else {

@@ -22,6 +22,7 @@ const Status = capi.Status;
 const Document = capi.Document;
 const RenderContext = capi.RenderContext;
 const allocator = common.allocator;
+const secret = core.secret;
 
 comptime {
     std.debug.assert(builtin.cpu.arch.endian() == .little);
@@ -352,11 +353,6 @@ fn release(p: anytype) void {
     capi.tpz_free(@ptrCast(p));
 }
 
-fn freeSecret(s: ?[:0]u8) void {
-    if (s) |t| std.crypto.secureZero(u8, t);
-    free(s);
-}
-
 fn ptr(s: ?[:0]u8) ?[*:0]const u8 {
     return if (s) |t| t.ptr else null;
 }
@@ -600,7 +596,7 @@ const Native = struct {
         const p = utf8(env, path) orelse return 0;
         defer free(p);
         const pw = optUtf8(env, password) catch return 0;
-        defer freeSecret(pw);
+        defer secret.free(allocator, pw);
         const options: capi.OpenOptions = .{
             .password = ptr(pw),
             .em = em,
@@ -1669,7 +1665,7 @@ const Native = struct {
         const p = utf8(env, path) orelse return null;
         defer free(p);
         const pw = optUtf8(env, password) catch return null;
-        defer freeSecret(pw);
+        defer secret.free(allocator, pw);
         const list = Document.offlineCheckedSignaturesOf(allocator, common.io(), p, pw) catch |e| {
             throwStatus(env, common.failed(e, .read_failed), null, "Can't check signatures");
             return null;
@@ -1732,7 +1728,7 @@ const Native = struct {
         const p = utf8(env, path) orelse return 0;
         defer free(p);
         const pw = optUtf8(env, password) catch return 0;
-        defer freeSecret(pw);
+        defer secret.free(allocator, pw);
         var out: bool = false;
         if (!read(env, tools.tpz_is_unrestricted(&fileSource(p, pw), &out), "Can't check permissions")) return 0;
         return jbool(out);
@@ -1760,11 +1756,11 @@ const Native = struct {
         const d = utf8(env, dst) orelse return;
         defer free(d);
         const pw = optUtf8(env, password) catch return;
-        defer freeSecret(pw);
+        defer secret.free(allocator, pw);
         const u = optUtf8(env, user) catch return;
-        defer freeSecret(u);
+        defer secret.free(allocator, u);
         const o = optUtf8(env, owner) catch return;
-        defer freeSecret(o);
+        defer secret.free(allocator, o);
         const mt = optUtf8(env, mark_text) catch return;
         defer free(mt);
         if (int_params == null or jni(env, "GetArrayLength", .{int_params}) != 10) {
@@ -1857,7 +1853,7 @@ const Native = struct {
         var made: usize = 0;
         defer for (0..made) |idx| {
             free(owned_paths[idx]);
-            freeSecret(owned_pws[idx]);
+            secret.free(allocator, owned_pws[idx]);
         };
         const pw_len: usize = if (passwords != null) @intCast(jni(env, "GetArrayLength", .{passwords})) else 0;
         for (0..n) |idx| {
@@ -1881,7 +1877,7 @@ const Native = struct {
         const s = utf8(env, src) orelse return 0;
         defer free(s);
         const pw = optUtf8(env, password) catch return 0;
-        defer freeSecret(pw);
+        defer secret.free(allocator, pw);
         var split: ?*capi.Split = null;
         var err: ErrBuf = .{};
         const st = tools.tpz_split_open(&fileSource(s, pw), &split, &err.bytes, err.bytes.len);
@@ -1923,11 +1919,11 @@ const Native = struct {
         const op = utf8(env, old_path) orelse return 0;
         defer free(op);
         const opw = optUtf8(env, old_password) catch return 0;
-        defer freeSecret(opw);
+        defer secret.free(allocator, opw);
         const np = utf8(env, new_path) orelse return 0;
         defer free(np);
         const npw = optUtf8(env, new_password) catch return 0;
-        defer freeSecret(npw);
+        defer secret.free(allocator, npw);
         var cmp: ?*capi.Comparison = null;
         var err: ErrBuf = .{};
         const st = tools.tpz_compare_analyze(&fileSource(op, opw), &fileSource(np, npw), &cmp, &err.bytes, err.bytes.len);
@@ -1985,9 +1981,9 @@ const Native = struct {
         const s = utf8(env, src) orelse return;
         defer free(s);
         const pw = optUtf8(env, password) catch return;
-        defer freeSecret(pw);
+        defer secret.free(allocator, pw);
         const cpw = optUtf8(env, cert_password) catch return;
-        defer freeSecret(cpw);
+        defer secret.free(allocator, cpw);
         const r = optUtf8(env, reason) catch return;
         defer free(r);
         const l = optUtf8(env, location) catch return;
@@ -2005,7 +2001,7 @@ const Native = struct {
         const s = utf8(env, src) orelse return;
         defer free(s);
         const pw = optUtf8(env, password) catch return;
-        defer freeSecret(pw);
+        defer secret.free(allocator, pw);
         const d = utf8(env, dst) orelse return;
         defer free(d);
         var err: ErrBuf = .{};

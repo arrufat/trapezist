@@ -46,12 +46,37 @@ pub fn copyZ(buf: []u8, text: []const u8) ?[:0]const u8 {
 }
 
 /// Copy `text` into `buf` with a NUL terminator, truncating on a UTF-8 boundary to fit (`buf.len > 0`).
-pub fn copyZTrunc(buf: []u8, text: []const u8) [:0]const u8 {
-    std.debug.assert(buf.len > 0);
-    const prefix = mupdf.utf8Prefix(text, buf.len - 1);
-    @memcpy(buf[0..prefix.len], prefix);
-    buf[prefix.len] = 0;
-    return buf[0..prefix.len :0];
+pub const copyZTrunc = @import("core").Document.copyZ;
+
+/// Free an owned list of owned paths.
+pub fn freePaths(allocator: std.mem.Allocator, list: []const [:0]u8) void {
+    for (list) |p| allocator.free(p);
+    allocator.free(list);
+}
+
+/// Remove the main loop source `id` if set, and zero it.
+pub fn removeSource(id: *c.guint) void {
+    if (id.* != 0) _ = c.g_source_remove(id.*);
+    id.* = 0;
+}
+
+/// Window holding `widget`, if any.
+pub fn rootWindow(widget: anytype) ?*c.GtkWindow {
+    return cast(*c.GtkWindow, c.gtk_widget_get_root(cast(*c.GtkWidget, widget)) orelse return null);
+}
+
+/// First widget of type `gtype` at or under `widget`.
+pub fn findDescendant(comptime T: type, widget: *c.GtkWidget, gtype: c.GType) ?*T {
+    if (isA(widget, gtype)) return cast(*T, widget);
+    var child = c.gtk_widget_get_first_child(widget);
+    while (child) |ch| : (child = c.gtk_widget_get_next_sibling(ch)) {
+        if (findDescendant(T, ch, gtype)) |found| return found;
+    }
+    return null;
+}
+
+pub fn clearBox(box: *c.GtkBox) void {
+    while (c.gtk_widget_get_first_child(cast(*c.GtkWidget, box))) |child| c.gtk_box_remove(box, child);
 }
 
 /// Borrowed text of a `GtkEditable`.

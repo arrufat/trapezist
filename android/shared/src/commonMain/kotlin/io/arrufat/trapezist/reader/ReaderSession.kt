@@ -102,7 +102,7 @@ internal class ReaderSession(
         }
 
     val chromeVisible: Boolean
-        get() = if (keepsChrome) !chromeHidden || search.active || annotations.annotating else chrome || search.active || annotations.annotating
+        get() = (if (keepsChrome) !chromeHidden else chrome) || search.active || annotations.annotating
 
     fun toggleChrome() {
         if (keepsChrome) chromeHidden = !chromeHidden else chrome = !chrome
@@ -117,36 +117,31 @@ internal class ReaderSession(
             else -> tab
         }
 
-    val canDismiss: Boolean
-        get() = annotations.pendingAttachment != null ||
-            annotations.areaSelection != null ||
-            annotations.imageHit != null ||
-            annotations.selection != null ||
-            annotations.polygonDraft != null ||
-            annotations.placing != null ||
-            annotations.selectedField != null ||
-            annotations.picked != null ||
-            search.active ||
-            annotations.annotating
+    /** Closes the innermost active overlay, search, or annotation mode; `null` if none is active. */
+    private val innermost: (() -> Unit)?
+        get() = when {
+            annotations.pendingAttachment != null -> ({ annotations.pendingAttachment = null })
+            annotations.areaSelection != null -> ({ annotations.areaSelection = null })
+            annotations.imageHit != null -> ({ annotations.imageHit = null })
+            annotations.selection != null -> ({ annotations.selection = null })
+            annotations.polygonDraft != null -> ({ annotations.polygonDraft = null })
+            annotations.placing != null -> ({ annotations.endPlacing(false) })
+            annotations.selectedField != null -> ({
+                annotations.selectedField = null
+                annotations.radioJoin = null
+            })
+            annotations.picked != null -> ({ annotations.picked = null })
+            search.active -> ({ search.close() })
+            annotations.annotating -> ({ annotations.stopAnnotating() })
+            else -> null
+        }
+
+    val canDismiss: Boolean get() = innermost != null
 
     /** Dismisses the innermost active overlay, search, or annotation mode; returns `false` if none. */
     fun dismiss(): Boolean {
-        when {
-            annotations.pendingAttachment != null -> annotations.pendingAttachment = null
-            annotations.areaSelection != null -> annotations.areaSelection = null
-            annotations.imageHit != null -> annotations.imageHit = null
-            annotations.selection != null -> annotations.selection = null
-            annotations.polygonDraft != null -> annotations.polygonDraft = null
-            annotations.placing != null -> annotations.endPlacing(false)
-            annotations.selectedField != null -> {
-                annotations.selectedField = null
-                annotations.radioJoin = null
-            }
-            annotations.picked != null -> annotations.picked = null
-            search.active -> search.close()
-            annotations.annotating -> annotations.stopAnnotating()
-            else -> return false
-        }
+        val close = innermost ?: return false
+        close()
         return true
     }
 
@@ -341,11 +336,7 @@ internal class ReaderSession(
                 annotations.picked = null
                 editor.openAttachmentAnnot(hit.page, hit.annot.id)
             }
-            hit.annot.type == Annot.STAMP -> hit.annot.let {
-                val aspect = (it.x1 - it.x0) / (it.y1 - it.y0)
-                if (aspect > 0) annotations.placing = Placing(hit.page, it.id, null, it.rect, aspect, document.pageSizes[hit.page])
-                annotations.picked = it.picked(hit.page)
-            }
+            hit.annot.type == Annot.STAMP -> annotations.selectStamp(hit.page, hit.annot)
             hit.annot.type == Annot.NOTE || hit.annot.type == Annot.CARET -> {
                 val alreadyPicked = annotations.picked?.page == hit.page && annotations.picked?.id == hit.annot.id
                 if (annotations.annotating && !alreadyPicked) {
@@ -426,7 +417,6 @@ internal fun rememberReaderSession(
     val scope = rememberCoroutineScope()
     val platform = LocalPlatform.current
     val search = rememberSaveable(saver = SearchState.Saver) { SearchState() }
-    val zoom = rememberSaveable(saver = ZoomState.Saver) { ZoomState(paged = paged) }
     val history = rememberSaveable(saver = HistorySaver) { mutableStateListOf() }
     val forwardHistory = rememberSaveable(saver = HistorySaver) { mutableStateListOf() }
     val anchor = rememberSaveable(stateSaver = PositionSaver) { mutableStateOf(opened.start) }
@@ -446,11 +436,13 @@ internal fun rememberReaderSession(
             paged = paged,
             rightToLeft = rightToLeft,
             density = LocalDensity.current.density,
-            clearTop = clearTopPx,
-            clearBottom = clearBottomPx,
             haptics = LocalHapticFeedback.current,
         ),
     )
+    val clearTopState = rememberUpdatedState(clearTopPx)
+    val clearBottomState = rememberUpdatedState(clearBottomPx)
+    val pagedSource = { metricsState.value.paged }
+    val zoom = rememberSaveable(saver = ZoomState.saver(pagedSource)) { ZoomState(pagedSource = pagedSource) }
     val settingsState = rememberUpdatedState(settings)
     val darkState = rememberUpdatedState(settings.dark ?: isSystemInDarkTheme())
     val hostState = rememberUpdatedState(host)
@@ -506,6 +498,8 @@ internal fun rememberReaderSession(
             forwardHistory = forwardHistory,
             anchorState = anchor,
             metricsState = metricsState,
+            clearTopState = clearTopState,
+            clearBottomState = clearBottomState,
             outlineState = outlineState,
         )
         lateinit var annotations: AnnotationSession

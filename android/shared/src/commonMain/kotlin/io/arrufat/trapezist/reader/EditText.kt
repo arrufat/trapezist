@@ -158,7 +158,7 @@ internal fun AddWholeFontDialog(font: WholeFont, onAdd: () -> Unit, onDismiss: (
         title = { Text(stringResource(Res.string.add_whole_font_title)) },
         text = { Text(stringResource(Res.string.add_whole_font_body, font.family, byteSize(font.bytes))) },
         confirmButton = { Button(onClick = onAdd, shapes = ButtonDefaults.shapes()) { Text(stringResource(Res.string.add_font)) } },
-        dismissButton = { TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text(stringResource(Res.string.cancel)) } },
+        dismissButton = { DismissButton(onDismiss) },
     )
 }
 
@@ -388,9 +388,7 @@ internal fun EditTextSheet(
         val changed = rich.text != block.text || (restyled && looksChanged) || newAlignment != null || newSpacing != null
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = { close(onDismiss) }, shapes = ButtonDefaults.shapes()) {
-                Text(stringResource(Res.string.cancel))
-            }
+            DismissButton({ close(onDismiss) })
             Button(
                 enabled = changed,
                 shapes = ButtonDefaults.shapes(),

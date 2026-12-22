@@ -121,7 +121,7 @@ pub fn deinit() void {
     items.deinit(gpa);
     positions.deinit(gpa);
     listeners.deinit(gpa);
-    if (roots.len > 0) settings.freeFolders(gpa, roots);
+    if (roots.len > 0) ui.freePaths(gpa, roots);
     roots = &.{};
     roots_read = false;
     cache_loaded = false;
@@ -142,7 +142,7 @@ pub fn get(path: []const u8) ?*const Item {
 }
 
 fn readRoots() void {
-    if (roots.len > 0) settings.freeFolders(gpa, roots);
+    if (roots.len > 0) ui.freePaths(gpa, roots);
     roots = settings.libraryFolders(gpa) catch &.{};
     roots_read = true;
 }
@@ -357,7 +357,7 @@ const Scan = struct {
         var keys = self.known.keyIterator();
         while (keys.next()) |k| allocator.free(k.*);
         self.known.deinit(allocator);
-        settings.freeFolders(allocator, self.folders);
+        ui.freePaths(allocator, self.folders);
     }
 
     fn run(self: *Scan, ch: *ScanChannel) void {

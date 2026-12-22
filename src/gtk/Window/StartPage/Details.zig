@@ -454,17 +454,11 @@ fn wrapCentered(label: *c.GtkLabel) void {
     c.gtk_widget_set_hexpand(cast(*c.GtkWidget, label), 1);
 }
 
-fn clearBox(box: *c.GtkBox) void {
-    while (c.gtk_widget_get_first_child(cast(*c.GtkWidget, box))) |child| {
-        c.gtk_box_remove(box, child);
-    }
-}
-
 /// No document selected, of those `listed` if any
 pub fn showNone(self: *Details, listed: bool) void {
     self.shown_path_len = 0;
     self.shown_stamp = 0;
-    clearBox(self.props_box);
+    ui.clearBox(self.props_box);
     c.gtk_stack_set_visible_child_name(self.content, if (listed) "unselected" else "none");
 }
 
@@ -503,7 +497,7 @@ pub fn show(self: *Details, e: recents.Entry) void {
         }
     }
 
-    clearBox(self.props_box);
+    ui.clearBox(self.props_box);
     var when_buf: [64]u8 = undefined;
     const last_read: ?[]const u8 = if (e.opened > 0) blk: {
         const opened = c.g_date_time_new_from_unix_local(e.opened) orelse break :blk null;

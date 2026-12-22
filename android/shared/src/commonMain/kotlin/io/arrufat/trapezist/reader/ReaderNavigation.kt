@@ -6,6 +6,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
@@ -39,15 +40,13 @@ internal inline fun upperBound(size: Int, predicate: (Int) -> Boolean): Int {
 }
 
 /** Reactive layout and viewport metrics provided to [ReaderNavigation]. */
-@Stable
-internal class ViewportMetrics(
+@Immutable
+internal data class ViewportMetrics(
     val rows: Rows,
     val fitsPage: Boolean,
     val paged: Boolean,
     val rightToLeft: Boolean,
     val density: Float,
-    val clearTop: Int,
-    val clearBottom: Int,
     val haptics: HapticFeedback,
 )
 
@@ -65,12 +64,10 @@ internal class ReaderNavigation(
     val forwardHistory: History,
     anchorState: MutableState<Position>,
     private val metricsState: State<ViewportMetrics>,
+    clearTopState: State<Int>,
+    clearBottomState: State<Int>,
     private val outlineState: State<List<OutlineItem>?>,
 ) {
-    init {
-        zoom.pagedSource = { metricsState.value.paged }
-    }
-
     /** Saved reading position preserved across row layout changes. */
     var anchor by anchorState
 
@@ -80,8 +77,10 @@ internal class ReaderNavigation(
     val paged: Boolean get() = metrics.paged
     val rightToLeft: Boolean get() = metrics.rightToLeft
     val density: Float get() = metrics.density
-    val clearTop: Int get() = metrics.clearTop
-    val clearBottom: Int get() = metrics.clearBottom
+
+    /** Kept out of [metrics]: they follow the keyboard's animation, and only event handlers read them. */
+    val clearTop by clearTopState
+    val clearBottom by clearBottomState
     val haptics: HapticFeedback get() = metrics.haptics
 
     val currentPage: State<Int> = derivedStateOf { centerPage(list, rows) }
@@ -116,12 +115,14 @@ internal class ReaderNavigation(
 
     val canGoForward: Boolean get() = forwardHistory.isNotEmpty()
 
+    private fun recordPosition(on: History) {
+        on += positionOf(list, rows) ?: return
+        if (on.size > HistoryDepth) on.removeAt(0)
+    }
+
     /** Records the current position on [history], clears [forwardHistory], and jumps to ([target], [y]). */
     val jump: Jump = { target, y ->
-        positionOf(list, rows)?.let {
-            history += it
-            if (history.size > HistoryDepth) history.removeAt(0)
-        }
+        recordPosition(history)
         forwardHistory.clear()
         scope.launch {
             if (paged) {
@@ -136,19 +137,13 @@ internal class ReaderNavigation(
 
     fun back() {
         val to = history.removeLastOrNull() ?: return
-        positionOf(list, rows)?.let {
-            forwardHistory += it
-            if (forwardHistory.size > HistoryDepth) forwardHistory.removeAt(0)
-        }
+        recordPosition(forwardHistory)
         scrollToPosition(to)
     }
 
     fun forward() {
         val to = forwardHistory.removeLastOrNull() ?: return
-        positionOf(list, rows)?.let {
-            history += it
-            if (history.size > HistoryDepth) history.removeAt(0)
-        }
+        recordPosition(history)
         scrollToPosition(to)
     }
 

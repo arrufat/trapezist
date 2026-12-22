@@ -176,7 +176,7 @@ fn isEmbedded(fz: *mc.fz_context, obj: *mc.pdf_obj) mupdf.Error!bool {
     var font = obj;
     if (try mupdf.get(fz, obj, "Subtype") == name("Type0")) {
         const kids = try mupdf.get(fz, obj, "DescendantFonts");
-        font = try mupdf.call(fz, .pdf_array_get, .{ kids, @as(c_int, 0) }) orelse return false;
+        font = try mupdf.arrayGet(fz, kids, 0) orelse return false;
     }
     const descriptor = try mupdf.get(fz, font, "FontDescriptor") orelse return false;
     for ([_]*mc.pdf_obj{ name("FontFile"), name("FontFile2"), name("FontFile3") }) |key| {

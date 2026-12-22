@@ -5,6 +5,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const c = @import("c");
+const ui = @import("ui.zig");
 const Document = @import("core").Document;
 const RenderedPixmap = Document.RenderedPixmap;
 const CacheKey = @import("core").cache.CacheKey;
@@ -111,7 +112,7 @@ pub fn deinit(self: *Renderer) void {
 
     self.workers.await(self.io) catch {};
     // A pending notification could reach a window that is gone
-    if (self.idle_source != 0) _ = c.g_source_remove(self.idle_source);
+    ui.removeSource(&self.idle_source);
 
     for (self.completed.items) |item| {
         item.pixmap.deinit();

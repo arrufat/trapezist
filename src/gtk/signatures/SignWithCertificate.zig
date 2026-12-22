@@ -780,7 +780,7 @@ fn handwrittenRow(state: *State, group: *c.AdwPreferencesGroup) void {
     state.image_button = button;
     state.image_row = ui.cast(*c.GtkWidget, row);
     const saved = signatures.list(gpa, state.window.io);
-    defer signatures.freeList(gpa, saved);
+    defer ui.freePaths(gpa, saved);
     setImage(state, if (saved.len > 0) saved[0] else null);
 }
 
@@ -802,7 +802,7 @@ fn createPopover(button: ?*c.GtkMenuButton, data: ?*anyopaque) callconv(.c) void
     const state = ui.cast(*State, data.?);
     const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 6);
     const saved = signatures.list(gpa, state.window.io);
-    defer signatures.freeList(gpa, saved);
+    defer ui.freePaths(gpa, saved);
     if (saved.len > 0) c.gtk_box_append(ui.cast(*c.GtkBox, box), signatures.pickerButtons(saved, &onPicked, state));
     const manage = c.gtk_button_new_with_mnemonic(tr("_Manage Signatures…"));
     c.gtk_widget_add_css_class(manage, "flat");
@@ -832,7 +832,7 @@ fn onManageClicked(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     // Keep `alert` and `state` alive until the manager closes.
     _ = c.g_object_ref(state.alert);
     const saved = signatures.list(gpa, state.window.io);
-    defer signatures.freeList(gpa, saved);
+    defer ui.freePaths(gpa, saved);
     if (state.newest_seen) |n| gpa.free(n);
     state.newest_seen = if (saved.len > 0) gpa.dupeSentinel(u8, saved[0], 0) catch null else null;
     ui.connect(manager, "closed", &onManagerClosed, state);
@@ -843,7 +843,7 @@ fn onManagerClosed(_: *c.AdwDialog, data: ?*anyopaque) callconv(.c) void {
     defer c.g_object_unref(state.alert);
     if (state.closed) return;
     const saved = signatures.list(gpa, state.window.io);
-    defer signatures.freeList(gpa, saved);
+    defer ui.freePaths(gpa, saved);
     const kept = if (state.image) |img| for (saved) |p| {
         if (std.mem.eql(u8, p, img)) break true;
     } else false else true;

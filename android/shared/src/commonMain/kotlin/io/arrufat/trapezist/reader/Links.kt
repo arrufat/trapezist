@@ -25,7 +25,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -81,7 +80,7 @@ internal fun ConfirmLink(uri: String, onOpen: () -> Unit, onDismiss: () -> Unit)
         title = { Text(stringResource(Res.string.open_link)) },
         text = { Text(uri) },
         confirmButton = { Button(onClick = onOpen, shapes = ButtonDefaults.shapes()) { Text(stringResource(Res.string.open)) } },
-        dismissButton = { TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text(stringResource(Res.string.cancel)) } },
+        dismissButton = { DismissButton(onDismiss) },
     )
 }
 
@@ -120,9 +119,7 @@ internal fun AddLinkDialog(
             ) { Text(stringResource(Res.string.add)) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) {
-                Text(stringResource(Res.string.cancel))
-            }
+            DismissButton(onDismiss)
         },
     )
 }

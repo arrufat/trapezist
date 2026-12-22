@@ -112,9 +112,9 @@ fn rebuild(self: *FileList) void {
 
 fn onAddClicked(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const self = ui.cast(*FileList, data.?);
-    const root = c.gtk_widget_get_root(self.parent) orelse return;
+    const root = ui.rootWindow(self.parent) orelse return;
     dialogs.showOpenMultipleDialog(
-        ui.cast(*c.GtkWindow, root),
+        root,
         dialogs.fileDialog(self.add_title, .pdf),
         FileList,
         self,

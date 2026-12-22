@@ -183,7 +183,7 @@ fn startJob(self: *Runner, task: Job.Task, dest: [:0]const u8) !void {
     });
     t.pending = .merge;
     w.syncToolActions();
-    w.progress.show(self, title, if (task.cancelable()) &onStopJob else null);
+    w.progress.show(self, title, if (task.stoppedMessage() != null) &onStopJob else null);
     if (t.from_doc) w.tab.session.watch(null);
 }
 
@@ -193,12 +193,7 @@ fn onStopJob(data: *anyopaque) void {
     const t = self.owner();
     const w = t.window();
     const job = task.state();
-    const msg: [*:0]const u8 = switch (job.task) {
-        .recognize => tr("Stopped recognizing text"),
-        .compare => tr("Stopped comparing"),
-        .sign => tr("Signing stopped"),
-        else => unreachable,
-    };
+    const msg = job.task.stoppedMessage() orelse return;
     _ = job.stop.set();
     self.task = null;
     task.cancel();

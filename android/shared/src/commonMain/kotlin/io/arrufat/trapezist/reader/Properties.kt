@@ -528,9 +528,7 @@ internal fun PageAttachmentSheet(
                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
             ) { Text(stringResource(Res.string.delete)) }
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = { close(onDismiss) }, shapes = ButtonDefaults.shapes()) {
-                Text(stringResource(Res.string.close))
-            }
+            DismissButton({ close(onDismiss) }, Res.string.close)
             Button(onClick = { close(onSave) }, shapes = ButtonDefaults.shapes()) {
                 Icon(painterResource(Res.drawable.ic_download), contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.size(6.dp))

@@ -33,9 +33,7 @@ fun LeaveDialog(name: String, onSave: () -> Unit, onDiscard: () -> Unit, onStay:
             ) {
                 Text(stringResource(Res.string.discard))
             }
-            TextButton(onClick = onStay, shapes = ButtonDefaults.shapes()) {
-                Text(stringResource(Res.string.cancel))
-            }
+            DismissButton(onStay)
         },
     )
 }
@@ -68,9 +66,7 @@ fun SaveProblemDialog(problem: SaveProblem, onOverwrite: () -> Unit, onSaveCopy:
                     Text(stringResource(Res.string.overwrite))
                 }
             }
-            TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) {
-                Text(stringResource(Res.string.cancel))
-            }
+            DismissButton(onDismiss)
         },
     )
 }

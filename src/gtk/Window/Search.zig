@@ -90,7 +90,7 @@ pub fn create(allocator: Allocator) WindowSearch {
 }
 
 pub fn deinit(self: *WindowSearch) void {
-    if (self.select_idle != 0) _ = c.g_source_remove(self.select_idle);
+    ui.removeSource(&self.select_idle);
     self.stopScan();
     self.search.deinit();
     c.g_object_unref(self.root);
@@ -179,8 +179,7 @@ pub fn leave(self: *WindowSearch, focus_canvas: bool) void {
 }
 
 fn stopScan(self: *WindowSearch) void {
-    if (self.idle != 0) _ = c.g_source_remove(self.idle);
-    self.idle = 0;
+    ui.removeSource(&self.idle);
 }
 
 pub fn clear(self: *WindowSearch, update_ui: bool) void {

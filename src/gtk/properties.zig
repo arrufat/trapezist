@@ -316,10 +316,7 @@ fn fillFonts(page: *c.AdwPreferencesPage, doc: *Document) void {
 
     const g = rows.group(page, null, null);
     for (fonts) |*f| {
-        const row = c.adw_action_row_new();
-        const pref = ui.cast(*c.AdwPreferencesRow, row);
-        c.adw_preferences_row_set_use_markup(pref, 0);
-        c.adw_preferences_row_set_title(pref, &f.name);
+        const row = rows.plainRow(g, @ptrCast(&f.name));
         const embedding = if (f.subset != 0)
             tr("Embedded subset")
         else if (f.embedded != 0)
@@ -335,7 +332,6 @@ fn fillFonts(page: *c.AdwPreferencesPage, doc: *Document) void {
         });
         c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, row), details.ptr);
         c.adw_action_row_set_subtitle_selectable(ui.cast(*c.AdwActionRow, row), 1);
-        c.adw_preferences_group_add(g, row);
     }
 }
 
@@ -360,10 +356,7 @@ fn addSignatures(page: *c.AdwPreferencesPage, doc: *Document, checked: ?Signatur
     else
         tr("Checked against the system's trusted authorities; revocation only as the file says"));
     for (sigs) |sig| {
-        const row = c.adw_action_row_new();
-        const pref = ui.cast(*c.AdwPreferencesRow, row);
-        c.adw_preferences_row_set_use_markup(pref, 0);
-        c.adw_preferences_row_set_title(pref, status.signer(sig));
+        const row = rows.plainRow(g, status.signer(sig));
 
         // One line each: whether it holds, when, why, where, and whether the file
         // changed since
@@ -376,7 +369,6 @@ fn addSignatures(page: *c.AdwPreferencesPage, doc: *Document, checked: ?Signatur
         } else |_| {};
         c.adw_action_row_set_subtitle_selectable(ui.cast(*c.AdwActionRow, row), 1);
         if (status.icon(sig)) |name| c.adw_action_row_add_prefix(ui.cast(*c.AdwActionRow, row), c.gtk_image_new_from_icon_name(name));
-        c.adw_preferences_group_add(g, row);
     }
 }
 
@@ -403,10 +395,7 @@ fn fillAttachments(state: *State) void {
     ui.connect(add, "clicked", &onAttachFile, state);
     c.adw_preferences_group_set_header_suffix(g, add);
     for (state.attachments, 0..) |a, i| {
-        const row = c.adw_action_row_new();
-        const pref = ui.cast(*c.AdwPreferencesRow, row);
-        c.adw_preferences_row_set_use_markup(pref, 0);
-        c.adw_preferences_row_set_title(pref, a.name.ptr);
+        const row = rows.plainRow(g, a.name.ptr);
         var buf: [128]u8 = undefined;
         var label_buf: [24]u8 = undefined;
         const size = if (a.size) |n| c.g_format_size(n) else null;
@@ -420,20 +409,10 @@ fn fillAttachments(state: *State) void {
                 i18n.print(&buf, tr("Page %s"), .{ui.pageLabel(state.doc, ref.page_index, &label_buf).ptr}).ptr,
         };
         if (subtitle) |sub| c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, row), sub);
-        const save = rowButton(row, i, "document-save-as-symbolic", tr("Save As…"), state, &onSaveAttachment);
-        _ = rowButton(row, i, "user-trash-symbolic", tr("Remove"), state, &onRemoveAttachment);
+        const save = rows.suffixButton(row, "document-save-as-symbolic", tr("Save As…"), true, "tpz-index", i + 1, &onSaveAttachment, state);
+        _ = rows.suffixButton(row, "user-trash-symbolic", tr("Remove"), true, "tpz-index", i + 1, &onRemoveAttachment, state);
         c.adw_action_row_set_activatable_widget(ui.cast(*c.AdwActionRow, row), save);
-        c.adw_preferences_group_add(g, row);
     }
-}
-
-fn rowButton(row: *c.GtkWidget, index: usize, icon: [*:0]const u8, tooltip: [*:0]const u8, state: *State, cb: *const fn (*c.GtkButton, ?*anyopaque) callconv(.c) void) *c.GtkWidget {
-    const btn = ui.iconButton(icon, tooltip, &.{"flat"});
-    c.gtk_widget_set_valign(btn, c.GTK_ALIGN_CENTER);
-    c.g_object_set_data(ui.cast(*c.GObject, btn), "tpz-index", @ptrFromInt(index + 1));
-    ui.connect(btn, "clicked", cb, state);
-    c.adw_action_row_add_suffix(ui.cast(*c.AdwActionRow, row), btn);
-    return btn;
 }
 
 fn chosenAttachment(btn: *c.GtkButton, state: *State) ?Document.Attachment {
@@ -444,7 +423,7 @@ fn chosenAttachment(btn: *c.GtkButton, state: *State) ?Document.Attachment {
 fn onSaveAttachment(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     const a = chosenAttachment(btn, state) orelse return;
-    attachments.save(rootWindow(btn) orelse return, state.toasts, state.doc, a.place, a.name);
+    attachments.save(ui.rootWindow(btn) orelse return, state.toasts, state.doc, a.place, a.name);
 }
 
 fn onRemoveAttachment(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
@@ -461,7 +440,7 @@ fn onRemoveAttachment(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
 fn onAttachFile(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     // Modal, so the dialog and its state outlive it
-    dialogs.showOpenDialog(rootWindow(btn) orelse return, attachments.chooser(), State, state, onAttachChosen);
+    dialogs.showOpenDialog(ui.rootWindow(btn) orelse return, attachments.chooser(), State, state, onAttachChosen);
 }
 
 fn onAttachChosen(state: *State, path: [:0]const u8) void {
@@ -530,7 +509,7 @@ fn fitEditing(state: *State) void {
 
 /// The page clamps its groups to 600 px; fill the window instead
 fn widen(page: *c.AdwPreferencesPage) void {
-    if (findClamp(ui.cast(*c.GtkWidget, page))) |clamp| {
+    if (ui.findDescendant(c.AdwClamp, ui.cast(*c.GtkWidget, page), c.adw_clamp_get_type())) |clamp| {
         c.adw_clamp_set_maximum_size(clamp, std.math.maxInt(c_int));
         c.adw_clamp_set_tightening_threshold(clamp, std.math.maxInt(c_int));
     }
@@ -554,7 +533,7 @@ fn onCloseRequest(_: *c.GtkWindow, data: ?*anyopaque) callconv(.c) c.gboolean {
 
 fn onDestroy(_: *c.GtkWidget, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
-    if (state.reread_idle != 0) _ = c.g_source_remove(state.reread_idle);
+    ui.removeSource(&state.reread_idle);
     Document.freeAttachments(state.allocator, state.attachments);
     state.allocator.destroy(state);
 }
@@ -619,15 +598,6 @@ fn stateApply(state: *State) void {
     }
 }
 
-fn findClamp(w: *c.GtkWidget) ?*c.AdwClamp {
-    if (ui.isA(w, c.adw_clamp_get_type())) return ui.cast(*c.AdwClamp, w);
-    var child = c.gtk_widget_get_first_child(w);
-    while (child) |ch| : (child = c.gtk_widget_get_next_sibling(ch)) {
-        if (findClamp(ch)) |found| return found;
-    }
-    return null;
-}
-
 fn setText(obj: *c.GtkWidget, text: []const u8) void {
     const dup = c.g_strndup(text.ptr, text.len);
     c.g_object_set_data_full(@ptrCast(obj), "tpz-text", dup, &c.g_free);
@@ -647,15 +617,11 @@ fn onOpenWith(btn: *c.GtkButton, _: ?*anyopaque) callconv(.c) void {
     const launcher = fileLauncher(btn);
     defer c.g_object_unref(launcher);
     c.gtk_file_launcher_set_always_ask(launcher, 1);
-    c.gtk_file_launcher_launch(launcher, rootWindow(btn), null, null, null);
+    c.gtk_file_launcher_launch(launcher, ui.rootWindow(btn), null, null, null);
 }
 
 fn onOpenLocation(btn: *c.GtkButton, _: ?*anyopaque) callconv(.c) void {
-    ui.showInFolder(rootWindow(btn), getText(btn));
-}
-
-fn rootWindow(w: *c.GtkButton) ?*c.GtkWindow {
-    return ui.cast(*c.GtkWindow, c.gtk_widget_get_root(ui.cast(*c.GtkWidget, w)) orelse return null);
+    ui.showInFolder(ui.rootWindow(btn), getText(btn));
 }
 
 const DateRow = struct {

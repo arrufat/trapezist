@@ -369,16 +369,13 @@ fn fetchOcsp(allocator: Allocator, online: Online, url: []const u8, c: *X509, is
         ssl.OCSP_CERTID_free(id);
         return error.OutOfMemory;
     }
-    var out: [*c]u8 = null;
-    const len = ssl.i2d_OCSP_REQUEST(req, &out);
-    const body = ossl.ownDer(allocator, out, len, error.OutOfMemory) catch return error.OutOfMemory;
+    const body = ossl.encode(allocator, ssl.i2d_OCSP_REQUEST, req, error.OutOfMemory) catch return error.OutOfMemory;
     defer allocator.free(body);
     return online.ask(allocator, url, .{ .body = body, .content_type = "application/ocsp-request" });
 }
 
 fn ocspBasic(der_bytes: []const u8) ?*OcspResponse {
-    var p: [*c]const u8 = der_bytes.ptr;
-    const resp = ssl.d2i_OCSP_RESPONSE(null, &p, std.math.cast(c_long, der_bytes.len) orelse return null) orelse return null;
+    const resp = ossl.decode(ssl.d2i_OCSP_RESPONSE, der_bytes) orelse return null;
     defer ssl.OCSP_RESPONSE_free(resp);
     if (ssl.OCSP_response_status(resp) != ssl.OCSP_RESPONSE_STATUS_SUCCESSFUL) return null;
     return ssl.OCSP_response_get1_basic(resp);
@@ -404,7 +401,7 @@ fn ocspSays(basic: *OcspResponse, c: *X509, issuer: *X509) ?Said {
 
 fn ocspSignedFor(basic: *ssl.OCSP_BASICRESP, issuer: *X509) bool {
     const extra = stack.of(issuer) catch return false;
-    defer ssl.OPENSSL_sk_free(@ptrCast(extra));
+    defer stack.free(extra);
     var found: ?*X509 = null;
     if (ssl.OCSP_resp_get0_signer(basic, &found, extra) != 1) return false;
     const responder = found orelse return false;
@@ -415,14 +412,13 @@ fn ocspSignedFor(basic: *ssl.OCSP_BASICRESP, issuer: *X509) bool {
             ssl.X509_get_extended_key_usage(responder) & ssl.XKU_OCSP_SIGN != 0);
     if (!authorized) return false;
     const only = stack.of(responder) catch return false;
-    defer ssl.OPENSSL_sk_free(@ptrCast(only));
+    defer stack.free(only);
     defer ssl.ERR_clear_error();
     return ssl.OCSP_basic_verify(basic, only, null, ssl.OCSP_NOVERIFY | ssl.OCSP_NOINTERN) == 1;
 }
 
 fn parseCrl(der_bytes: []const u8) ?*Crl {
-    var p: [*c]const u8 = der_bytes.ptr;
-    return ssl.d2i_X509_CRL(null, &p, std.math.cast(c_long, der_bytes.len) orelse return null);
+    return ossl.decode(ssl.d2i_X509_CRL, der_bytes);
 }
 
 fn crlSays(crl: *Crl, c: *X509, issuer: *X509) ?Said {
@@ -441,7 +437,7 @@ fn ocspUrl(c: *X509, buf: []u8) ?[]const u8 {
     const urls = ssl.X509_get1_ocsp(c) orelse return null;
     defer ssl.X509_email_free(urls);
     for (0..stack.num(urls)) |i| {
-        const url: [*:0]const u8 = @ptrCast(ssl.OPENSSL_sk_value(@ptrCast(urls), @intCast(i)) orelse continue);
+        const url: [*:0]const u8 = @ptrCast(stack.at(u8, urls, i) orelse continue);
         if (webUrl(std.mem.span(url), buf)) |u| return u;
     }
     return null;
@@ -451,12 +447,12 @@ fn crlUrl(c: *X509, buf: []u8) ?[]const u8 {
     const points: *ssl.struct_stack_st_DIST_POINT = @ptrCast(ssl.X509_get_ext_d2i(c, ssl.NID_crl_distribution_points, null, null) orelse return null);
     defer ssl.CRL_DIST_POINTS_free(points);
     for (0..stack.num(points)) |i| {
-        const dp: *ssl.DIST_POINT = @ptrCast(@alignCast(ssl.OPENSSL_sk_value(@ptrCast(points), @intCast(i)) orelse continue));
+        const dp = stack.at(ssl.DIST_POINT, points, i) orelse continue;
         const name = dp.distpoint orelse continue;
         if (name.*.type != 0) continue;
         const names = name.*.name.fullname orelse continue;
         for (0..stack.num(names)) |j| {
-            const gn: *ssl.GENERAL_NAME = @ptrCast(@alignCast(ssl.OPENSSL_sk_value(@ptrCast(names), @intCast(j)) orelse continue));
+            const gn = stack.at(ssl.GENERAL_NAME, names, j) orelse continue;
             if (gn.type != ssl.GEN_URI) continue;
             if (webUrl(ossl.octets(gn.d.uniformResourceIdentifier), buf)) |u| return u;
         }

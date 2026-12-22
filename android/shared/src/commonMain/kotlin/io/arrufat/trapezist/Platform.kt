@@ -137,7 +137,7 @@ interface Platform {
     val recovery: JsonStore<Recovery?>
 
     /** Returns a human-readable file name for [place]. */
-    fun displayName(place: Place): String
+    suspend fun displayName(place: Place): String
 
     /** Persists read/write URI grants for [place] where applicable. */
     fun keepGrant(place: Place)
@@ -263,3 +263,6 @@ expect fun fullScreenDialog(): DialogProperties
 @OptionalExpectation
 @Target(AnnotationTarget.CLASS)
 expect annotation class Keep()
+
+/** File stem without extension, falling back to [name] when blank. */
+internal fun fileStem(name: String): String = name.substringBeforeLast('.').ifBlank { name }

@@ -198,9 +198,7 @@ internal fun ChoicePickerSheet(
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            TextButton(onClick = { close(onDismiss) }, shapes = ButtonDefaults.shapes()) {
-                Text(stringResource(Res.string.cancel))
-            }
+            DismissButton({ close(onDismiss) })
         }
     }
 }
@@ -323,9 +321,7 @@ internal fun FieldPropertiesSheet(
                 ) { Text(stringResource(Res.string.delete)) }
             }
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = { close(onDismiss) }, shapes = ButtonDefaults.shapes()) {
-                Text(stringResource(Res.string.cancel))
-            }
+            DismissButton({ close(onDismiss) })
             Button(
                 enabled = canApply,
                 shapes = ButtonDefaults.shapes(),

@@ -136,11 +136,6 @@ pub fn libraryFolders(allocator: std.mem.Allocator) std.mem.Allocator.Error![][:
     return out.toOwnedSlice(allocator);
 }
 
-pub fn freeFolders(allocator: std.mem.Allocator, folders: []const [:0]u8) void {
-    for (folders) |f| allocator.free(f);
-    allocator.free(folders);
-}
-
 /// Save user-selected library folders; empty reverts to the default Documents folder.
 pub fn setLibraryFolders(folders: []const []const u8) void {
     var arena: std.heap.ArenaAllocator = .init(std.heap.c_allocator);
@@ -329,7 +324,7 @@ pub fn setWindowState(width: c_int, height: c_int, maximized: bool) void {
 
 /// Reflow open books once changes settle, as each reflow is slow
 fn reflowSoon() void {
-    if (reflow_timeout != 0) _ = c.g_source_remove(reflow_timeout);
+    ui.removeSource(&reflow_timeout);
     reflow_timeout = c.g_timeout_add(400, &onReflowTimeout, null);
 }
 
@@ -633,8 +628,7 @@ fn addCacheRow(
     path_fn: *const fn ([]u8) ?[:0]const u8,
     on_click: *const fn (*c.GtkButton, ?*anyopaque) callconv(.c) void,
 ) void {
-    const row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
-    c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), title);
+    const row = rows.actionRow(group, title, null);
     const btn = c.gtk_button_new_with_label(tr("Clear"));
     c.gtk_widget_set_valign(btn, c.GTK_ALIGN_CENTER);
     c.gtk_widget_add_css_class(btn, "destructive-action");
@@ -642,7 +636,6 @@ fn addCacheRow(
     c.g_object_set_data(ui.cast(*c.GObject, btn), "tpz-row", row);
     updateCacheRow(row, btn, path_fn);
     ui.connect(btn, "clicked", on_click, null);
-    c.adw_preferences_group_add(group, ui.cast(*c.GtkWidget, row));
 }
 
 fn onClearCovers(btn: *c.GtkButton, _: ?*anyopaque) callconv(.c) void {
@@ -685,11 +678,8 @@ fn showDownloadedLanguages() void {
     if (clear_all_langs_btn) |btn| c.gtk_widget_set_visible(btn, @intFromBool(langs.len > 1));
 
     if (langs.len == 0) {
-        const row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
-        c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), tr("No languages downloaded"));
-        c.gtk_widget_add_css_class(ui.cast(*c.GtkWidget, row), "dim-label");
-        const widget = ui.cast(*c.GtkWidget, row);
-        c.adw_preferences_group_add(group, widget);
+        const widget = ui.cast(*c.GtkWidget, rows.actionRow(group, tr("No languages downloaded"), null));
+        c.gtk_widget_add_css_class(widget, "dim-label");
         lang_rows.append(a, widget) catch {};
         return;
     }
@@ -855,7 +845,7 @@ fn showFolders() void {
     for (folder_rows.items) |row| c.adw_preferences_group_remove(group, row);
     folder_rows.clearRetainingCapacity();
     const folders = libraryFolders(a) catch return;
-    defer freeFolders(a, folders);
+    defer ui.freePaths(a, folders);
     for (folders) |folder| {
         const row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
         c.adw_preferences_row_set_use_markup(ui.cast(*c.AdwPreferencesRow, row), 0);
@@ -887,7 +877,7 @@ fn onLibraryGroupGone(_: *c.GtkWidget, _: ?*anyopaque) callconv(.c) void {
 }
 
 fn onAddFolder(button: *c.GtkButton, _: ?*anyopaque) callconv(.c) void {
-    const parent = ui.cast(*c.GtkWindow, c.gtk_widget_get_root(ui.cast(*c.GtkWidget, button)));
+    const parent = ui.rootWindow(button) orelse return;
     // The button only stands for a target, never used
     dialogs.showFolderDialog(parent, tr("Add a Folder of Documents"), c.GtkButton, button, onFolderAdded);
 }
@@ -895,7 +885,7 @@ fn onAddFolder(button: *c.GtkButton, _: ?*anyopaque) callconv(.c) void {
 fn onFolderAdded(_: *c.GtkButton, added: [:0]const u8) void {
     const a = std.heap.c_allocator;
     const folders = libraryFolders(a) catch return;
-    defer freeFolders(a, folders);
+    defer ui.freePaths(a, folders);
     var list: std.ArrayList([]const u8) = .empty;
     defer list.deinit(a);
     for (folders) |f| {
@@ -911,7 +901,7 @@ fn onRemoveFolder(button: *c.GtkButton, _: ?*anyopaque) callconv(.c) void {
     const removed = std.mem.span(@as([*:0]const u8, @ptrCast(c.g_object_get_data(ui.cast(*c.GObject, button), "tpz-folder") orelse return)));
     const a = std.heap.c_allocator;
     const folders = libraryFolders(a) catch return;
-    defer freeFolders(a, folders);
+    defer ui.freePaths(a, folders);
     var list: std.ArrayList([]const u8) = .empty;
     defer list.deinit(a);
     for (folders) |f| if (!std.mem.eql(u8, f, removed)) list.append(a, f) catch return;
@@ -938,6 +928,7 @@ fn showModule(row: *c.AdwActionRow) void {
 }
 
 fn onChooseModule(button: *c.GtkButton, row: ?*anyopaque) callconv(.c) void {
+    const parent = ui.rootWindow(button) orelse return;
     const dialog = dialogs.fileDialog(tr("Choose Smart Card Module"), .modules);
     const folder = if (smartCardModule()) |m| std.Io.Dir.path.dirname(m) else if (builtin.os.tag == .linux) "/usr/lib/pkcs11" else null;
     if (folder) |f| {
@@ -948,7 +939,6 @@ fn onChooseModule(button: *c.GtkButton, row: ?*anyopaque) callconv(.c) void {
             if (c.g_file_query_exists(file, null) != 0) c.gtk_file_dialog_set_initial_folder(dialog, file);
         }
     }
-    const parent = ui.cast(*c.GtkWindow, c.gtk_widget_get_root(ui.cast(*c.GtkWidget, button)));
     const action_row = ui.cast(*c.AdwActionRow, row.?);
     _ = c.g_object_ref(action_row);
     dialogs.showOpenDialog(parent, dialog, c.AdwActionRow, action_row, onModuleChosen);

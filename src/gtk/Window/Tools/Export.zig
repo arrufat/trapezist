@@ -75,8 +75,7 @@ fn discard(self: *Export) void {
 
 fn finish(self: *Export) void {
     const w = self.window();
-    if (self.idle != 0) _ = c.g_source_remove(self.idle);
-    self.idle = 0;
+    ui.removeSource(&self.idle);
     w.progress.hide(self);
     if (self.file) |f| w.allocator.free(f);
     self.file = null;

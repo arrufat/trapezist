@@ -189,14 +189,14 @@ internal fun NoteSheet(
             }
             Spacer(Modifier.weight(1f))
             if (noting.editable || canReply) {
-                TextButton(onClick = { close(onDismiss) }, shapes = ButtonDefaults.shapes()) { Text(stringResource(Res.string.cancel)) }
+                DismissButton({ close(onDismiss) })
                 Button(
                     onClick = { close { onSave(text.takeIf { changed }, reply.trim().takeIf { replying }) } },
                     enabled = changed || replying,
                     shapes = ButtonDefaults.shapes(),
                 ) { Text(stringResource(if (replying && !changed) Res.string.reply else Res.string.save)) }
             } else {
-                TextButton(onClick = { close(onDismiss) }, shapes = ButtonDefaults.shapes()) { Text(stringResource(Res.string.close)) }
+                DismissButton({ close(onDismiss) }, Res.string.close)
             }
         }
     }

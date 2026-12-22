@@ -342,7 +342,7 @@ class DocumentToolRunnerTest {
         override val settings: JsonStore<Settings> = MemoryStore(Settings())
         override val recentList: JsonStore<RecentList> = MemoryStore(RecentList())
         override val recovery: JsonStore<Recovery?> = MemoryStore(null)
-        override fun displayName(place: Place): String = place.key.substringAfterLast('/')
+        override suspend fun displayName(place: Place): String = place.key.substringAfterLast('/')
         override fun keepGrant(place: Place) {}
         override fun releaseGrant(place: Place) {}
         override suspend fun hasCover(place: Place): Boolean = false

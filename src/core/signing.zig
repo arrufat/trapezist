@@ -19,7 +19,6 @@ const parseX509 = ossl.parseX509;
 const parseCms = ossl.parseCms;
 const octets = ossl.octets;
 const epochSeconds = ossl.epochSeconds;
-const ownDer = ossl.ownDer;
 
 pub const Revocation = revocation.Revocation;
 pub const Stored = revocation.Stored;
@@ -270,8 +269,7 @@ pub const Certificate = struct {
     pub fn open(bytes: []const u8, password: [:0]const u8) Error!Certificate {
         if (comptime !available) return error.Unavailable;
         defer ssl.ERR_clear_error();
-        var p: [*c]const u8 = bytes.ptr;
-        const p12 = ssl.d2i_PKCS12(null, &p, std.math.cast(c_long, bytes.len) orelse return error.NotPkcs12) orelse return error.NotPkcs12;
+        const p12 = ossl.decode(ssl.d2i_PKCS12, bytes) orelse return error.NotPkcs12;
         defer ssl.PKCS12_free(p12);
 
         var pass: ?[*:0]const u8 = password.ptr;
@@ -515,14 +513,14 @@ pub fn check(allocator: Allocator, fz: *mc.fz_context, der: []const u8, in: *mc.
 fn firstSignerInfo(cms: *ssl.CMS_ContentInfo) ?*ssl.CMS_SignerInfo {
     const infos = ssl.CMS_get0_SignerInfos(cms) orelse return null;
     if (stack.num(infos) < 1) return null;
-    return @ptrCast(@alignCast(ssl.OPENSSL_sk_value(@ptrCast(infos), 0) orelse return null));
+    return stack.at(ssl.CMS_SignerInfo, infos, 0);
 }
 
 fn signerCert(cms: *ssl.CMS_ContentInfo, certs: ?*X509Stack) ?*X509 {
     const si = firstSignerInfo(cms) orelse return null;
     const cs = certs orelse return null;
     for (0..stack.num(cs)) |i| {
-        const x: *X509 = @ptrCast(@alignCast(ssl.OPENSSL_sk_value(@ptrCast(cs), @intCast(i)) orelse continue));
+        const x = stack.at(X509, cs, i) orelse continue;
         if (ssl.CMS_SignerInfo_cert_cmp(si, x) == 0) return x;
     }
     return null;
@@ -603,14 +601,11 @@ fn timestampRequest(allocator: Allocator, imprint: *const [32]u8, nonce: u64) St
         ssl.ASN1_INTEGER_set_uint64(n, nonce) != 1 or
         ssl.TS_REQ_set_nonce(req, n) != 1 or
         ssl.TS_REQ_set_cert_req(req, 1) != 1) return error.TimestampFailed;
-    var out: [*c]u8 = null;
-    const len = ssl.i2d_TS_REQ(req, &out);
-    return ownDer(allocator, out, len, error.TimestampFailed);
+    return ossl.encode(allocator, ssl.i2d_TS_REQ, req, error.TimestampFailed);
 }
 
 fn tokenOf(allocator: Allocator, response: []const u8, imprint: *const [32]u8, nonce: u64) StampError![]u8 {
-    var p: [*c]const u8 = response.ptr;
-    const resp = ssl.d2i_TS_RESP(null, &p, std.math.cast(c_long, response.len) orelse return error.TimestampFailed) orelse return error.TimestampFailed;
+    const resp = ossl.decode(ssl.d2i_TS_RESP, response) orelse return error.TimestampFailed;
     defer ssl.TS_RESP_free(resp);
     const status = ssl.ASN1_INTEGER_get(ssl.TS_STATUS_INFO_get0_status(ssl.TS_RESP_get_status_info(resp)));
     if (status != 0 and status != 1) return error.TimestampFailed;
@@ -618,9 +613,7 @@ fn tokenOf(allocator: Allocator, response: []const u8, imprint: *const [32]u8, n
     if (!std.mem.eql(u8, octets(ssl.TS_MSG_IMPRINT_get_msg(ssl.TS_TST_INFO_get_msg_imprint(tst))), imprint)) return error.TimestampFailed;
     var got: u64 = 0;
     if (ssl.ASN1_INTEGER_get_uint64(&got, ssl.TS_TST_INFO_get_nonce(tst)) != 1 or got != nonce) return error.TimestampFailed;
-    var out: [*c]u8 = null;
-    const len = ssl.i2d_PKCS7(ssl.TS_RESP_get_token(resp) orelse return error.TimestampFailed, &out);
-    return ownDer(allocator, out, len, error.TimestampFailed);
+    return ossl.encode(allocator, ssl.i2d_PKCS7, ssl.TS_RESP_get_token(resp) orelse return error.TimestampFailed, error.TimestampFailed);
 }
 
 fn timestampOf(allocator: Allocator, si: *ssl.CMS_SignerInfo) Error!?Timestamp {
@@ -629,8 +622,7 @@ fn timestampOf(allocator: Allocator, si: *ssl.CMS_SignerInfo) Error!?Timestamp {
     const value = ssl.X509_ATTRIBUTE_get0_type(ssl.CMS_unsigned_get_attr(si, i), 0) orelse return null;
     if (ssl.ASN1_TYPE_get(value) != ssl.V_ASN1_SEQUENCE) return null;
     const der = octets(value.*.value.sequence);
-    var p: [*c]const u8 = der.ptr;
-    const token = ssl.d2i_PKCS7(null, &p, std.math.cast(c_long, der.len) orelse return null) orelse return null;
+    const token = ossl.decode(ssl.d2i_PKCS7, der) orelse return null;
     defer ssl.PKCS7_free(token);
     const tst = ssl.PKCS7_to_TS_TST_INFO(token) orelse return null;
     defer ssl.TS_TST_INFO_free(tst);
@@ -645,9 +637,9 @@ fn timestampOf(allocator: Allocator, si: *ssl.CMS_SignerInfo) Error!?Timestamp {
 
 fn serverName(allocator: Allocator, token: *ssl.PKCS7) Error![:0]u8 {
     const signers = ssl.PKCS7_get0_signers(token, null, 0);
-    defer if (signers) |s| ssl.OPENSSL_sk_free(@ptrCast(s));
+    defer if (signers) |s| stack.free(s);
     if (signers) |s| if (stack.num(s) > 0) {
-        const x: *X509 = @ptrCast(@alignCast(ssl.OPENSSL_sk_value(@ptrCast(s), 0)));
+        const x = stack.x509(s, 0);
         if (try nameEntry(allocator, ssl.X509_get_subject_name(x), ssl.NID_commonName)) |n| return n;
     };
     return allocator.dupeSentinel(u8, "", 0);
@@ -811,9 +803,7 @@ const Cms = struct {
             error.OutOfMemory => return error.OutOfMemory,
             error.TimestampFailed => st.failed = true,
         };
-        var out: [*c]u8 = null;
-        const n = ssl.i2d_CMS_ContentInfo(self.cms, &out);
-        return ownDer(allocator, out, n, error.SigningFailed);
+        return ossl.encode(allocator, ssl.i2d_CMS_ContentInfo, self.cms, error.SigningFailed);
     }
 
     fn abandon(self: *Cms) void {
@@ -831,9 +821,7 @@ fn signedAttributes(allocator: Allocator, si: *ssl.CMS_SignerInfo) Error![]u8 {
     }
     var i: c_int = 0;
     while (i < ssl.CMS_signed_get_attr_count(si)) : (i += 1) {
-        var out: [*c]u8 = null;
-        const n = ssl.i2d_X509_ATTRIBUTE(ssl.CMS_signed_get_attr(si, i), &out);
-        const attr = try ownDer(allocator, out, n, error.SigningFailed);
+        const attr = try ossl.encode(allocator, ssl.i2d_X509_ATTRIBUTE, ssl.CMS_signed_get_attr(si, i), error.SigningFailed);
         errdefer allocator.free(attr);
         try parts.append(allocator, attr);
     }
@@ -892,9 +880,7 @@ fn digestInfo(allocator: Allocator, md: *const ssl.EVP_MD, digest: []const u8) E
     ssl.X509_SIG_getm(sig, &alg, &value);
     if (ssl.X509_ALGOR_set0(alg, ssl.OBJ_nid2obj(ssl.EVP_MD_get_type(md)), ssl.V_ASN1_NULL, null) != 1 or
         ssl.ASN1_OCTET_STRING_set(value, digest.ptr, @intCast(digest.len)) != 1) return error.OutOfMemory;
-    var out: [*c]u8 = null;
-    const n = ssl.i2d_X509_SIG(sig, &out);
-    return ownDer(allocator, out, n, error.SigningFailed);
+    return ossl.encode(allocator, ssl.i2d_X509_SIG, sig, error.SigningFailed);
 }
 
 fn ecdsaDer(allocator: Allocator, raw: []const u8) Error![]u8 {
@@ -912,9 +898,7 @@ fn ecdsaDer(allocator: Allocator, raw: []const u8) Error![]u8 {
         ssl.BN_free(s);
         return error.SigningFailed;
     }
-    var out: [*c]u8 = null;
-    const n = ssl.i2d_ECDSA_SIG(sig, &out);
-    return ownDer(allocator, out, n, error.SigningFailed);
+    return ossl.encode(allocator, ssl.i2d_ECDSA_SIG, sig, error.SigningFailed);
 }
 
 const Stamp = struct {

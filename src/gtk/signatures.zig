@@ -38,7 +38,7 @@ pub fn list(allocator: std.mem.Allocator, io: std.Io) [][:0]u8 {
         paths.append(allocator, path) catch allocator.free(path);
     }
     const items = paths.toOwnedSlice(allocator) catch {
-        freeList(allocator, paths.items);
+        ui.freePaths(allocator, paths.items);
         return &.{};
     };
     const text = dir.readFileAlloc(io, "order", allocator, .limited(1 << 20)) catch null;
@@ -97,7 +97,7 @@ test "signatures keep their order, with new ones first" {
 
 fn move(allocator: std.mem.Allocator, io: std.Io, from: usize, to: usize) void {
     const paths = list(allocator, io);
-    defer freeList(allocator, paths);
+    defer ui.freePaths(allocator, paths);
     if (from >= paths.len or to >= paths.len or from == to) return;
     const moving = paths[from];
     if (from < to) {
@@ -113,12 +113,6 @@ fn newerFirst(_: void, a: [:0]u8, b: [:0]u8) bool {
     // Names are microsecond digits: longer or lexicographically greater is newer.
     if (a.len != b.len) return a.len > b.len;
     return std.mem.order(u8, a, b) == .gt;
-}
-
-/// Free a slice returned by `list`.
-pub fn freeList(allocator: std.mem.Allocator, paths: []const [:0]u8) void {
-    for (paths) |p| allocator.free(p);
-    if (paths.len > 0) allocator.free(paths);
 }
 
 /// Import a signature image by keying out light background pixels and cropping to the ink bounds.
@@ -227,7 +221,7 @@ fn onMove(data: ?*anyopaque, from: usize, to: usize) void {
 fn onRemove(data: ?*anyopaque, index: usize) void {
     const m = ui.cast(*Manager, data.?);
     const paths = list(m.allocator, m.io);
-    defer freeList(m.allocator, paths);
+    defer ui.freePaths(m.allocator, paths);
     if (index < paths.len) std.Io.Dir.deleteFileAbsolute(m.io, paths[index]) catch {};
     scheduleRefresh(m);
 }
@@ -274,7 +268,7 @@ fn refresh(m: *Manager) void {
     for (m.rows.items) |row| c.adw_preferences_group_remove(m.group, row);
     m.rows.clearRetainingCapacity();
     const paths = list(m.allocator, m.io);
-    defer freeList(m.allocator, paths);
+    defer ui.freePaths(m.allocator, paths);
     c.adw_preferences_group_set_description(m.group, if (paths.len == 0) tr("Draw a signature or import a picture of one") else null);
     for (paths, 0..) |path, i| {
         const row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
@@ -411,8 +405,8 @@ fn onDraw(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
 
 fn onImport(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const m = ui.cast(*Manager, data.?);
-    const root = c.gtk_widget_get_root(ui.cast(*c.GtkWidget, m.dialog)) orelse return;
-    dialogs.showOpenDialog(ui.cast(*c.GtkWindow, root), dialogs.fileDialog(tr("Import Signature"), .images), Manager, m, onImportChosen);
+    const root = ui.rootWindow(m.dialog) orelse return;
+    dialogs.showOpenDialog(root, dialogs.fileDialog(tr("Import Signature"), .images), Manager, m, onImportChosen);
 }
 
 fn onImportChosen(m: *Manager, path: [:0]const u8) void {
@@ -422,7 +416,7 @@ fn onImportChosen(m: *Manager, path: [:0]const u8) void {
 
 fn onManagerClosed(_: *c.AdwDialog, data: ?*anyopaque) callconv(.c) void {
     const m = ui.cast(*Manager, data.?);
-    if (m.refresh_id != 0) _ = c.g_source_remove(m.refresh_id);
+    ui.removeSource(&m.refresh_id);
     m.rows.deinit(m.allocator);
     m.allocator.destroy(m);
 }

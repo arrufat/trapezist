@@ -563,7 +563,7 @@ pub fn attachments(self: Read, allocator: Allocator) Error![]Document.Attachment
 
     const tree = try self.call(.pdf_load_name_tree, .{ pdf, mupdf.pdfName("EmbeddedFiles") });
     defer mc.pdf_drop_obj(fz, tree);
-    const n: usize = @intCast(try self.call(.pdf_dict_len, .{tree}));
+    const n = try mupdf.dictLen(fz, tree);
     for (0..n) |i| {
         const fs = try self.call(.pdf_dict_get_val, .{ tree, @as(c_int, @intCast(i)) });
         try self.appendAttachment(allocator, &list, fs, .{ .document = i });
@@ -604,7 +604,7 @@ pub fn attachmentData(self: Read, allocator: Allocator, place: Document.Attachme
         .document => |i| blk: {
             const tree = try self.call(.pdf_load_name_tree, .{ pdf, mupdf.pdfName("EmbeddedFiles") });
             defer mc.pdf_drop_obj(fz, tree);
-            if (i >= try self.call(.pdf_dict_len, .{tree})) return mupdf.fail(fz, "No such attachment");
+            if (i >= try mupdf.dictLen(fz, tree)) return mupdf.fail(fz, "No such attachment");
             break :blk try self.embeddedFile(try self.call(.pdf_dict_get_val, .{ tree, @as(c_int, @intCast(i)) }));
         },
         .annot => |ref| blk: {
@@ -919,7 +919,7 @@ pub fn signatureSlot(self: Read, num: i32) Error!?Document.SignatureSlot {
 fn slotOf(self: Read, field: *mupdf.Obj) Error!?Document.SignatureSlot {
     const fz = self.fz;
     const range = try mupdf.get(fz, try mupdf.get(fz, field, "V"), "ByteRange");
-    if (try self.call(.pdf_array_len, .{range}) != 4) return null;
+    if (try mupdf.arrayLen(fz, range) != 4) return null;
     var n: [4]u64 = undefined;
     for (&n, 0..) |*v, i| v.* = std.math.cast(u64, try self.call(.pdf_to_int64, .{try mupdf.arrayGet(fz, range, i)})) orelse return null;
     if (n[0] != 0) return null;
@@ -962,7 +962,7 @@ fn actionIsJs(fz: *mc.fz_context, action: ?*mupdf.Obj) mupdf.Error!bool {
 fn actionsHaveJs(fz: *mc.fz_context, obj: ?*mupdf.Obj) mupdf.Error!bool {
     if (try actionIsJs(fz, try mupdf.get(fz, obj, "A"))) return true;
     const aa = try mupdf.get(fz, obj, "AA");
-    const n: usize = @intCast(try mupdf.call(fz, .pdf_dict_len, .{aa}));
+    const n = try mupdf.dictLen(fz, aa);
     for (0..n) |i| {
         if (try actionIsJs(fz, try mupdf.call(fz, .pdf_dict_get_val, .{ aa, @as(c_int, @intCast(i)) }))) return true;
     }
@@ -1021,7 +1021,7 @@ pub fn fonts(self: Read, allocator: Allocator) Error![]Document.FontInfo {
                 try scan.form(normal, 0);
             } else {
                 // One appearance per state, e.g. checkbox on and off
-                const states: usize = @intCast(try self.call(.pdf_dict_len, .{normal}));
+                const states = try mupdf.dictLen(fz, normal);
                 for (0..states) |s| try scan.form(try self.call(.pdf_dict_get_val, .{ normal, @as(c_int, @intCast(s)) }), 0);
             }
         }
@@ -1056,10 +1056,10 @@ const FontScan = struct {
         const fz = scan.fz;
         if (depth > 32 or try mupdf.call(fz, .pdf_is_dict, .{res}) == 0) return;
         const font_dict = try mupdf.get(fz, res, "Font");
-        const font_count: usize = @intCast(try mupdf.call(fz, .pdf_dict_len, .{font_dict}));
+        const font_count = try mupdf.dictLen(fz, font_dict);
         for (0..font_count) |i| try scan.addFont(try mupdf.call(fz, .pdf_dict_get_val, .{ font_dict, @as(c_int, @intCast(i)) }));
         const xobjects = try mupdf.get(fz, res, "XObject");
-        const xobject_count: usize = @intCast(try mupdf.call(fz, .pdf_dict_len, .{xobjects}));
+        const xobject_count = try mupdf.dictLen(fz, xobjects);
         for (0..xobject_count) |i| {
             const x = try mupdf.call(fz, .pdf_dict_get_val, .{ xobjects, @as(c_int, @intCast(i)) });
             if (try mupdf.isName(fz, try mupdf.get(fz, x, "Subtype"), "Form")) try scan.form(x, depth);

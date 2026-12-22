@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const c = @import("c");
+const secret = @import("core").secret;
 const ui = @import("ui.zig");
 const keymap = @import("keymap.zig");
 const i18n = @import("i18n.zig");
@@ -35,7 +36,7 @@ pub const FileMonitor = struct {
     }
 
     pub fn destroy(self: *FileMonitor) void {
-        if (self.timeout_id != 0) _ = c.g_source_remove(self.timeout_id);
+        ui.removeSource(&self.timeout_id);
         _ = c.g_signal_handlers_disconnect_matched(self.monitor, c.G_SIGNAL_MATCH_DATA, 0, 0, null, null, self);
         _ = c.g_file_monitor_cancel(self.monitor);
         c.g_object_unref(self.monitor);
@@ -48,7 +49,7 @@ pub const FileMonitor = struct {
             c.G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT, c.G_FILE_MONITOR_EVENT_CREATED, c.G_FILE_MONITOR_EVENT_MOVED_IN => {},
             else => return,
         }
-        if (self.timeout_id != 0) _ = c.g_source_remove(self.timeout_id);
+        ui.removeSource(&self.timeout_id);
         self.timeout_id = c.g_timeout_add(180, &onSettled, self);
     }
 
@@ -97,7 +98,7 @@ pub fn alert(
         target: *T,
         parent: ?*c.GtkWidget,
         cancellable: *c.GCancellable,
-        destroy_id: c.gulong,
+        destroy_id: c.gulong = 0,
 
         fn onParentDestroy(_: *c.GtkWidget, data: ?*anyopaque) callconv(.c) void {
             const ctx = ui.cast(*@This(), data.?);
@@ -119,12 +120,6 @@ pub fn alert(
             if (!cancelled) onResponse(t, std.mem.span(id));
         }
     };
-    const DirectHandler = struct {
-        fn cb(source: ?*c.GObject, res: ?*c.GAsyncResult, data: ?*anyopaque) callconv(.c) void {
-            const id = c.adw_alert_dialog_choose_finish(ui.cast(*c.AdwAlertDialog, source.?), res);
-            onResponse(ui.cast(*T, data.?), std.mem.span(id));
-        }
-    };
     const dialog = alertDialog(opts.heading, opts.body);
     if (opts.extra_child) |child| c.adw_alert_dialog_set_extra_child(dialog, child);
     for (opts.responses) |r| {
@@ -134,28 +129,10 @@ pub fn alert(
     if (opts.default_response) |d| c.adw_alert_dialog_set_default_response(dialog, d);
     c.adw_alert_dialog_set_close_response(dialog, opts.close_response);
     if (opts.prefer_wide_layout) c.adw_alert_dialog_set_prefer_wide_layout(dialog, 1);
-    if (parent) |p| {
-        if (gpa.create(Ctx)) |ctx| {
-            const cancellable = c.g_cancellable_new().?;
-            ctx.* = .{
-                .target = target,
-                .parent = p,
-                .cancellable = cancellable,
-                .destroy_id = 0,
-            };
-            ctx.destroy_id = c.g_signal_connect_data(
-                ui.cast(*c.GObject, p),
-                "destroy",
-                @ptrCast(&Ctx.onParentDestroy),
-                ctx,
-                null,
-                0,
-            );
-            c.adw_alert_dialog_choose(dialog, p, cancellable, &Ctx.onAlertChosen, ctx);
-            return dialog;
-        } else |_| {}
-    }
-    c.adw_alert_dialog_choose(dialog, parent, null, &DirectHandler.cb, target);
+    const ctx = gpa.create(Ctx) catch return dialog;
+    ctx.* = .{ .target = target, .parent = parent, .cancellable = c.g_cancellable_new().? };
+    if (parent) |p| ctx.destroy_id = c.g_signal_connect_data(ui.cast(*c.GObject, p), "destroy", @ptrCast(&Ctx.onParentDestroy), ctx, null, 0);
+    c.adw_alert_dialog_choose(dialog, parent, ctx.cancellable, &Ctx.onAlertChosen, ctx);
     return dialog;
 }
 
@@ -264,10 +241,7 @@ fn prompt(
             self.settled = true;
             if (self.accepted) |value| {
                 self.accepted = null;
-                defer {
-                    std.crypto.secureZero(u8, value);
-                    gpa.free(value);
-                }
+                defer secret.free(gpa, @as(?[:0]u8, value));
                 onSubmit(self.target, value);
             } else if (onCancel) |cancel| {
                 cancel(self.target);
@@ -277,10 +251,7 @@ fn prompt(
         /// With the dialog, as either signal may come last
         fn free(data: ?*anyopaque) callconv(.c) void {
             const self = ui.cast(*@This(), data.?);
-            if (self.accepted) |value| {
-                std.crypto.secureZero(u8, value);
-                gpa.free(value);
-            }
+            secret.free(gpa, self.accepted);
             gpa.destroy(self);
         }
 

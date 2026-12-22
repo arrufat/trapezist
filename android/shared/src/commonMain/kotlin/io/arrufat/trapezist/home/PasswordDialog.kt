@@ -17,7 +17,6 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -33,6 +32,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.Tooltip
 import io.arrufat.trapezist.Viewing
+import io.arrufat.trapezist.reader.DismissButton
 import io.arrufat.trapezist.resources.*
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -94,9 +94,7 @@ fun PasswordDialog(pending: Viewing.NeedsPassword, onSubmit: (String) -> Unit, o
             }
         },
         dismissButton = {
-            TextButton(onClick = onCancel, shapes = ButtonDefaults.shapes()) {
-                Text(stringResource(Res.string.cancel))
-            }
+            DismissButton(onCancel)
         },
         textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
     )

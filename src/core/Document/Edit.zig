@@ -727,7 +727,7 @@ fn copyAnnot(self: Edit, src: ?*Obj, page: *Page, map: ?*mc.pdf_graft_map) mupdf
     const annot: *Annot = (try self.call(.pdf_create_annot_raw, .{ page, mc.pdf_annot_type_from_string(self.fz, subtype) })).?;
     errdefer mc.pdf_drop_annot(self.fz, annot);
     const dst = mc.pdf_annot_obj(self.fz, annot);
-    for (0..@intCast(try self.call(.pdf_dict_len, .{src}))) |i| {
+    for (0..try mupdf.dictLen(self.fz, src)) |i| {
         const key = (try self.call(.pdf_dict_get_key, .{ src, @as(c_int, @intCast(i)) })).?;
         if (try self.copySkips(key)) continue;
         const val = try self.call(.pdf_dict_get_val, .{ src, @as(c_int, @intCast(i)) });
@@ -1048,7 +1048,7 @@ fn attachmentEntries(self: Edit) Error!Entries {
     const tree = try self.call(.pdf_load_name_tree, .{ self.pdf, name("EmbeddedFiles") });
     var e: Entries = .{ .tree = tree };
     errdefer e.deinit(self);
-    const n: usize = @intCast(try self.call(.pdf_dict_len, .{tree}));
+    const n = try mupdf.dictLen(self.fz, tree);
     for (0..n) |i| {
         const k = try self.call(.pdf_dict_get_key, .{ tree, @as(c_int, @intCast(i)) });
         const v = try self.call(.pdf_dict_get_val, .{ tree, @as(c_int, @intCast(i)) }) orelse continue;
@@ -1256,9 +1256,9 @@ pub fn removePageNumbering(self: Edit, index: usize) Error!void {
 /// Replaces the PDF outline with depth-first `items`; empty removes `/Outlines`.
 /// Existing items keep their action, color, and style; new items link to their target page.
 pub fn setOutline(self: Edit, items: []const Document.OutlineItem) Error!void {
-    const root = try self.call(.pdf_dict_get, .{ try self.call(.pdf_trailer, .{self.pdf}), name("Root") });
+    const root = try mupdf.get(self.fz, try self.call(.pdf_trailer, .{self.pdf}), "Root");
     if (items.len == 0) return self.call(.pdf_dict_del, .{ root, name("Outlines") });
-    var outlines = try self.call(.pdf_dict_get, .{ root, name("Outlines") });
+    var outlines = try mupdf.get(self.fz, root, "Outlines");
     if (try self.call(.pdf_is_dict, .{outlines}) == 0) {
         outlines = try self.call(.pdf_add_new_dict, .{ self.pdf, @as(c_int, 4) });
         try self.call(.pdf_dict_put_drop, .{ root, name("Outlines"), outlines });

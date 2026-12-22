@@ -143,8 +143,7 @@ fn onHoldTimeout(userdata: ?*anyopaque) callconv(.c) c.gboolean {
 }
 
 fn release(self: *PageZoom) void {
-    if (self.hold_timeout != 0) _ = c.g_source_remove(self.hold_timeout);
-    self.hold_timeout = 0;
+    ui.removeSource(&self.hold_timeout);
     if (self.animation) |a| {
         self.animation = null;
         _ = c.g_signal_handlers_disconnect_matched(a, c.G_SIGNAL_MATCH_DATA, 0, 0, null, null, self);

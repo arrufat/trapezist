@@ -9,14 +9,31 @@ pub const Key = if (available) ssl.EVP_PKEY else anyopaque;
 pub const X509 = if (available) ssl.X509 else anyopaque;
 pub const X509Stack = if (available) ssl.struct_stack_st_X509 else anyopaque;
 
-pub fn parseX509(der: []const u8) ?*X509 {
+fn Decoded(comptime d2i: anytype) type {
+    return @typeInfo(@TypeOf(d2i)).@"fn".return_type.?;
+}
+
+/// Parses DER with an OpenSSL `d2i_*` function; null if malformed.
+pub fn decode(comptime d2i: anytype, der: []const u8) Decoded(d2i) {
     var p: [*c]const u8 = der.ptr;
-    return ssl.d2i_X509(null, &p, std.math.cast(c_long, der.len) orelse return null);
+    return d2i(null, &p, std.math.cast(c_long, der.len) orelse return null);
+}
+
+/// Serializes `obj` to DER with an OpenSSL `i2d_*` function; caller frees.
+pub fn encode(allocator: Allocator, comptime i2d: anytype, obj: anytype, comptime fail: anytype) (error{OutOfMemory} || @TypeOf(fail))![]u8 {
+    var out: [*c]u8 = null;
+    const len = i2d(obj, &out);
+    if (len <= 0) return fail;
+    defer ssl.CRYPTO_free(out, null, 0);
+    return allocator.dupe(u8, out[0..@intCast(len)]);
+}
+
+pub fn parseX509(der: []const u8) ?*X509 {
+    return decode(ssl.d2i_X509, der);
 }
 
 pub fn parseCms(der: []const u8) ?*ssl.CMS_ContentInfo {
-    var p: [*c]const u8 = der.ptr;
-    return ssl.d2i_CMS_ContentInfo(null, &p, std.math.cast(c_long, der.len) orelse return null);
+    return decode(ssl.d2i_CMS_ContentInfo, der);
 }
 
 pub fn octets(s: ?*const ssl.ASN1_STRING) []const u8 {
@@ -35,12 +52,6 @@ pub fn epochSeconds(time: ?*const ssl.ASN1_TIME) i64 {
     return @as(i64, days) * std.time.s_per_day + secs;
 }
 
-pub fn ownDer(allocator: Allocator, out: [*c]u8, len: c_int, comptime fail: anytype) (error{OutOfMemory} || @TypeOf(fail))![]u8 {
-    if (len <= 0) return fail;
-    defer ssl.CRYPTO_free(out, null, 0);
-    return allocator.dupe(u8, out[0..@intCast(len)]);
-}
-
 /// Direct `OPENSSL_sk_*` wrappers for OpenSSL `STACK_OF` macros that `translate-c` omits.
 pub const stack = struct {
     pub fn num(s: anytype) usize {
@@ -51,8 +62,16 @@ pub const stack = struct {
         ssl.OPENSSL_sk_pop_free(@ptrCast(s), @ptrCast(&ssl.X509_free));
     }
 
+    pub fn free(s: anytype) void {
+        ssl.OPENSSL_sk_free(@ptrCast(s));
+    }
+
+    pub fn at(comptime T: type, s: anytype, i: usize) ?*T {
+        return @ptrCast(@alignCast(ssl.OPENSSL_sk_value(@ptrCast(s), @intCast(i))));
+    }
+
     pub fn x509(s: anytype, i: usize) *X509 {
-        return @ptrCast(@alignCast(ssl.OPENSSL_sk_value(@ptrCast(s), @intCast(i)).?));
+        return at(X509, s, i).?;
     }
 
     pub fn new() error{OutOfMemory}!*X509Stack {
@@ -68,7 +87,7 @@ pub const stack = struct {
     pub fn of(x: *X509) error{OutOfMemory}!*X509Stack {
         const st = try new();
         if (ssl.OPENSSL_sk_push(@ptrCast(st), x) != 0) return st;
-        ssl.OPENSSL_sk_free(@ptrCast(st));
+        free(st);
         return error.OutOfMemory;
     }
 };

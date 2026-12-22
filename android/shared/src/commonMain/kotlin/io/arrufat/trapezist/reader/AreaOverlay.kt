@@ -78,11 +78,7 @@ internal fun BoxScope.AreaSelectionOverlay(
         if (isPdf) FloatingAction(Res.string.redact_area, Res.drawable.ic_redact, onRedact)
         if (onCopyTable != null) FloatingAction(Res.string.copy_table, Res.drawable.ic_table, onCopyTable)
         if (onSaveTableCsv != null) FloatingAction(Res.string.save_csv, Res.drawable.ic_download, onSaveTableCsv)
-        Tooltip(Res.string.close) {
-            IconButton(onClick = onDismiss, shapes = IconButtonDefaults.shapes()) {
-                Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.close))
-            }
-        }
+        FloatingClose(onDismiss)
     }
 }
 
@@ -117,10 +113,16 @@ internal fun BoxScope.ImageActionOverlay(
     ) {
         if (onCopyImage != null) FloatingAction(Res.string.copy_image, Res.drawable.ic_content_copy, onCopyImage)
         FloatingAction(Res.string.save_image, Res.drawable.ic_download, onSaveImage)
-        Tooltip(Res.string.close) {
-            IconButton(onClick = onDismiss, shapes = IconButtonDefaults.shapes()) {
-                Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.close))
-            }
+        FloatingClose(onDismiss)
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun FloatingClose(onClick: () -> Unit) {
+    Tooltip(Res.string.close) {
+        IconButton(onClick = onClick, shapes = IconButtonDefaults.shapes()) {
+            Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.close))
         }
     }
 }

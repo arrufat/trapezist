@@ -22,6 +22,7 @@ import io.arrufat.trapezist.data.RecentList
 import io.arrufat.trapezist.data.Recovery
 import io.arrufat.trapezist.data.Settings
 import io.arrufat.trapezist.data.StoreJson
+import io.arrufat.trapezist.fileStem
 import kotlin.js.Promise
 import kotlinx.browser.localStorage
 import kotlinx.coroutines.CoroutineDispatcher
@@ -50,7 +51,7 @@ object WebPlatform : Platform {
 
     override val recovery: JsonStore<Recovery?> = MemoryJson(null)
 
-    override fun displayName(place: Place): String = when {
+    override suspend fun displayName(place: Place): String = when {
         place.key.startsWith(PICKED) -> PickedFiles[place]?.let(::fileName)
             ?: place.key.removePrefix(PICKED).substringAfter(':').ifBlank { place.key }
         place.key.startsWith(URL) -> place.key.removePrefix(URL).substringAfterLast('/').substringBefore('?').ifBlank { place.key }
@@ -136,7 +137,7 @@ private object WebDocuments : Documents {
             }
             else -> throw NoAccessException()
         }
-        return MemoryCopy(bytes, fileName, fileName.substringBeforeLast('.').ifBlank { fileName })
+        return MemoryCopy(bytes, fileName, fileStem(fileName))
     }
 
     override suspend fun stamp(place: Place): Stamp {

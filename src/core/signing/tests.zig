@@ -42,23 +42,19 @@ pub fn trustForTesting(x: *X509) Error!void {
 }
 
 pub fn testDer(x: *X509) ![]u8 {
-    var out: [*c]u8 = null;
-    const n = ssl.i2d_X509(x, &out);
-    return ossl.ownDer(std.testing.allocator, out, n, error.TestPkiFailed);
+    return ossl.encode(std.testing.allocator, ssl.i2d_X509, x, error.TestPkiFailed);
 }
 
 pub const TestPki = struct {
     var next_serial: std.atomic.Value(c_long) = .init(1);
 
     pub fn p12(leaf: Issued, issuers: []const *X509, password: [:0]const u8, nid: c_int, with_key: bool) ![]u8 {
-        const ca: *X509Stack = @ptrCast(ssl.OPENSSL_sk_new_null() orelse return error.OutOfMemory);
-        defer ssl.OPENSSL_sk_free(@ptrCast(ca));
+        const ca = try stack.new();
+        defer stack.free(ca);
         for (issuers) |x| _ = ssl.OPENSSL_sk_push(@ptrCast(ca), x);
         const file = ssl.PKCS12_create(password.ptr, "Test", if (with_key) leaf.key else null, leaf.cert, ca, nid, nid, 0, 0, 0) orelse return error.TestPkiFailed;
         defer ssl.PKCS12_free(file);
-        var out: [*c]u8 = null;
-        const n = ssl.i2d_PKCS12(file, &out);
-        return ossl.ownDer(std.testing.allocator, out, n, error.TestPkiFailed);
+        return ossl.encode(std.testing.allocator, ssl.i2d_PKCS12, file, error.TestPkiFailed);
     }
 
     pub const Issued = struct {
@@ -154,9 +150,7 @@ pub const TestPki = struct {
         }
         _ = ssl.X509_CRL_sort(list);
         if (ssl.X509_CRL_sign(list, issuer.key, ssl.EVP_sha256()) <= 0) return error.TestPkiFailed;
-        var out: [*c]u8 = null;
-        const n = ssl.i2d_X509_CRL(list, &out);
-        return ossl.ownDer(std.testing.allocator, out, n, error.TestPkiFailed);
+        return ossl.encode(std.testing.allocator, ssl.i2d_X509_CRL, list, error.TestPkiFailed);
     }
 
     fn resign(cert: Issued, issuer: ?Issued) !void {
@@ -248,8 +242,7 @@ pub const TestNet = struct {
     fn ocsp(allocator: Allocator, request: []const u8) ![]u8 {
         _ = @atomicRmw(usize, &asked, .Add, 1, .monotonic);
         const signer = ocsp_signer orelse return error.HttpFailed;
-        var p: [*c]const u8 = request.ptr;
-        const req = ssl.d2i_OCSP_REQUEST(null, &p, @intCast(request.len)) orelse return error.TestPkiFailed;
+        const req = ossl.decode(ssl.d2i_OCSP_REQUEST, request) orelse return error.TestPkiFailed;
         defer ssl.OCSP_REQUEST_free(req);
         const id = ssl.OCSP_onereq_get0_id(ssl.OCSP_request_onereq_get0(req, 0) orelse return error.TestPkiFailed) orelse return error.TestPkiFailed;
         var serial: ?*ssl.ASN1_INTEGER = null;
@@ -267,9 +260,7 @@ pub const TestNet = struct {
         if (ssl.OCSP_basic_sign(bs, signer.cert, signer.key, ssl.EVP_sha256(), null, 0) != 1) return error.TestPkiFailed;
         const resp = ssl.OCSP_response_create(ssl.OCSP_RESPONSE_STATUS_SUCCESSFUL, bs) orelse return error.TestPkiFailed;
         defer ssl.OCSP_RESPONSE_free(resp);
-        var out: [*c]u8 = null;
-        const n = ssl.i2d_OCSP_RESPONSE(resp, &out);
-        return ossl.ownDer(allocator, out, n, error.TestPkiFailed);
+        return ossl.encode(allocator, ssl.i2d_OCSP_RESPONSE, resp, error.TestPkiFailed);
     }
 
     fn token(allocator: Allocator, request: []const u8) ![]u8 {
@@ -287,9 +278,7 @@ pub const TestNet = struct {
         defer _ = ssl.BIO_free(bio);
         const resp = ssl.TS_RESP_create_response(ctx, bio) orelse return error.TestPkiFailed;
         defer ssl.TS_RESP_free(resp);
-        var out: [*c]u8 = null;
-        const n = ssl.i2d_TS_RESP(resp, &out);
-        return ossl.ownDer(allocator, out, n, error.TestPkiFailed);
+        return ossl.encode(allocator, ssl.i2d_TS_RESP, resp, error.TestPkiFailed);
     }
 
     fn now(_: ?*ssl.TS_RESP_CTX, _: ?*anyopaque, sec: [*c]c_long, usec: [*c]c_long) callconv(.c) c_int {
@@ -373,8 +362,7 @@ fn testCardSigning(leaf: TestPki.Issued, root: TestPki.Issued, always: bool) !vo
     try std.testing.expect(try verifyDetached(sig, data));
     try std.testing.expectEqual(1, pkcs11.TestCard.signed);
 
-    var p: [*c]const u8 = sig.ptr;
-    const cms = ssl.d2i_CMS_ContentInfo(null, &p, @intCast(sig.len)) orelse return error.TestUnexpectedResult;
+    const cms = ossl.parseCms(sig) orelse return error.TestUnexpectedResult;
     defer ssl.CMS_ContentInfo_free(cms);
     const certs = ssl.CMS_get1_certs(cms) orelse return error.TestUnexpectedResult;
     defer stack.freeX509s(certs);
@@ -890,13 +878,12 @@ test "a signature signs what it reads, as PAdES, with the issuers" {
     data[1000] +%= 1;
     try std.testing.expect(!try verifyDetached(sig, data));
 
-    var p: [*c]const u8 = sig.ptr;
-    const cms = ssl.d2i_CMS_ContentInfo(null, &p, @intCast(sig.len)) orelse return error.TestUnexpectedResult;
+    const cms = ossl.parseCms(sig) orelse return error.TestUnexpectedResult;
     defer ssl.CMS_ContentInfo_free(cms);
     const certs = ssl.CMS_get1_certs(cms) orelse return error.TestUnexpectedResult;
     defer stack.freeX509s(certs);
     try std.testing.expectEqual(2, stack.num(certs));
-    const si: ?*ssl.CMS_SignerInfo = @ptrCast(ssl.OPENSSL_sk_value(@ptrCast(ssl.CMS_get0_SignerInfos(cms)), 0));
+    const si = stack.at(ssl.CMS_SignerInfo, ssl.CMS_get0_SignerInfos(cms), 0);
     try std.testing.expect(ssl.CMS_signed_get_attr_by_NID(si, ssl.NID_id_smime_aa_signingCertificateV2, -1) >= 0);
     try std.testing.expect(ssl.CMS_signed_get_attr_by_NID(si, ssl.NID_pkcs9_signingTime, -1) < 0);
     var md: ?*ssl.X509_ALGOR = null;

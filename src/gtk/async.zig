@@ -57,10 +57,6 @@ pub fn Task(comptime T: type) type {
             return &self.data;
         }
 
-        pub fn isCanceled(self: *const Self) bool {
-            return self.cancel_flag.load(.acquire);
-        }
-
         /// Non-blocking cancel from the main thread; suppresses `on_done` and lets the worker clean up if still running.
         pub fn cancel(self: *Self) void {
             self.cancel_flag.store(true, .release);
@@ -91,10 +87,7 @@ pub fn Task(comptime T: type) type {
         }
 
         fn stopTimer(self: *Self) void {
-            if (self.timer_id != 0) {
-                _ = c.g_source_remove(self.timer_id);
-                self.timer_id = 0;
-            }
+            ui.removeSource(&self.timer_id);
         }
 
         fn deinitData(self: *Self) void {
@@ -170,7 +163,6 @@ pub fn BatchChannel(comptime Context: type, comptime Msg: type) type {
         queue: std.ArrayList(Msg) = .empty,
         done: bool = false,
         canceled: bool = false,
-        waiter: bool = false,
         data_cleaned: bool = false,
         idle_id: c.guint = 0,
 
@@ -191,7 +183,7 @@ pub fn BatchChannel(comptime Context: type, comptime Msg: type) type {
         pub fn send(self: *Self, msg: Msg) void {
             self.mutex.lockUncancelable(self.io);
             defer self.mutex.unlock(self.io);
-            if (self.canceled or self.waiter) {
+            if (self.canceled) {
                 self.cb.free_msg(self.allocator, msg);
                 return;
             }
@@ -218,7 +210,6 @@ pub fn BatchChannel(comptime Context: type, comptime Msg: type) type {
             self.cancel_flag.store(true, .release);
             self.mutex.lockUncancelable(self.io);
             self.canceled = true;
-            self.waiter = true;
             while (!self.done) self.cond.waitUncancelable(self.io, &self.mutex);
             const idle = self.idle_id;
             self.idle_id = 0;
@@ -251,9 +242,9 @@ pub fn BatchChannel(comptime Context: type, comptime Msg: type) type {
             self.cb.work(&self.data, self);
             self.mutex.lockUncancelable(self.io);
             self.done = true;
-            if (self.waiter) {
+            if (self.canceled) {
                 self.cond.signal(self.io);
-            } else if (!self.canceled and self.idle_id == 0) {
+            } else if (self.idle_id == 0) {
                 self.idle_id = c.g_idle_add_full(c.G_PRIORITY_DEFAULT_IDLE, &onDrain, self, null);
             }
             self.mutex.unlock(self.io);

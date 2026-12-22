@@ -74,7 +74,7 @@ class DesktopPlatform(
     override val recovery: JsonStore<Recovery?> =
         FileJsonStore(File(dataDir, "recovery.json"), Recovery.serializer().nullable, null)
 
-    override fun displayName(place: Place): String = File(place.key).name.ifBlank { place.key }
+    override suspend fun displayName(place: Place): String = File(place.key).name.ifBlank { place.key }
 
     override fun keepGrant(place: Place) {}
 
@@ -175,11 +175,14 @@ private fun encodeImage(picture: ImageBitmap, format: EncodedImageFormat, qualit
     }
 }
 
-internal fun writeAtomically(file: File, bytes: ByteArray) {
+internal fun writeAtomically(file: File, bytes: ByteArray) = replaceFile(file, file.name) { it.writeBytes(bytes) }
+
+/** Replaces [file] with what [fill] writes to a temporary file beside it, named from [prefix]. */
+private inline fun replaceFile(file: File, prefix: String, fill: (File) -> Unit) {
     file.parentFile?.mkdirs()
-    val tmp = File.createTempFile(file.name, ".tmp", file.parentFile)
+    val tmp = File.createTempFile(prefix, ".tmp", file.parentFile)
     try {
-        tmp.writeBytes(bytes)
+        fill(tmp)
         moveReplacing(tmp, file)
     } catch (e: Exception) {
         tmp.delete()
@@ -215,14 +218,12 @@ private class DesktopDocuments(copies: File) : JniDocuments(copies) {
     override suspend fun write(copy: Copy, place: Place) = withContext(Dispatchers.IO) {
         val source = (copy as FileCopy).file
         val target = File(place.key)
-        val parent = target.parentFile ?: throw IOException("No parent directory for ${target.path}")
-        parent.mkdirs()
-        val tmp = File.createTempFile(".tpz-save", ".tmp", parent)
+        if (target.parentFile == null) throw IOException("No parent directory for ${target.path}")
         try {
-            source.inputStream().use { from -> tmp.outputStream().use { to -> from.copyTo(to) } }
-            moveReplacing(tmp, target)
+            replaceFile(target, ".tpz-save") { tmp ->
+                source.inputStream().use { from -> tmp.outputStream().use { to -> from.copyTo(to) } }
+            }
         } catch (e: Exception) {
-            tmp.delete()
             throw IOException(e.message, e)
         }
     }

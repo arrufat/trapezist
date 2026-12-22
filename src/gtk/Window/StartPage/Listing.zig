@@ -259,8 +259,7 @@ fn syncViewModel(self: *Listing) void {
 pub fn deinit(self: *Listing) void {
     const a = self.owner.window().allocator;
     if (self.connected and self.source == .collection) collection.unsubscribe(self);
-    if (self.recount_source != 0) _ = c.g_source_remove(self.recount_source);
-    self.recount_source = 0;
+    ui.removeSource(&self.recount_source);
     self.bound.deinit(a);
     self.freeStamps();
     c.g_object_unref(self.filter);

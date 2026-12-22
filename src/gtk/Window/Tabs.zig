@@ -11,6 +11,7 @@ const keymap = @import("../keymap.zig");
 const covers = @import("../covers.zig");
 const dialogs = @import("../dialogs.zig");
 const ui = @import("../ui.zig");
+const menus = @import("../menus.zig");
 const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
 const cast = ui.cast;
@@ -115,15 +116,11 @@ fn setUpMenu(self: *Tabs) void {
     defer c.g_object_unref(group);
     inline for (menu_items) |a| {
         const Handler = struct {
-            fn activate(_: *c.GSimpleAction, _: ?*c.GVariant, data: ?*anyopaque) callconv(.c) void {
-                const tabs = cast(*Tabs, data.?);
+            fn onMenuPage(tabs: *Tabs) void {
                 if (tabs.menu_page) |page| a[1](tabs, page);
             }
         };
-        const act = c.g_simple_action_new(a[0], null);
-        defer c.g_object_unref(act);
-        ui.connect(act, "activate", &Handler.activate, self);
-        c.g_action_map_add_action(cast(*c.GActionMap, group), cast(*c.GAction, act));
+        menus.addAction(cast(*c.GActionMap, group), a[0], Tabs, self, Handler.onMenuPage);
     }
     c.gtk_widget_insert_action_group(cast(*c.GtkWidget, self.window().window), "tab", cast(*c.GActionGroup, group));
     self.menu_actions = cast(*c.GActionMap, group);

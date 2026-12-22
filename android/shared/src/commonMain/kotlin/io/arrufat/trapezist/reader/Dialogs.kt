@@ -27,6 +27,13 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
+/** Text button leaving a dialog or sheet without applying anything. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun DismissButton(onClick: () -> Unit, label: StringResource = Res.string.cancel) {
+    TextButton(onClick = onClick, shapes = ButtonDefaults.shapes()) { Text(stringResource(label)) }
+}
+
 /** Confirmation dialog for irreversible actions with an error-styled [confirm] button. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -54,9 +61,7 @@ internal fun ConfirmDestructiveDialog(
             ) { Text(stringResource(confirm)) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) {
-                Text(stringResource(Res.string.cancel))
-            }
+            DismissButton(onDismiss)
         },
     )
 }
@@ -100,9 +105,7 @@ internal fun RedactOverlayTextDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) {
-                Text(stringResource(Res.string.cancel))
-            }
+            DismissButton(onDismiss)
         },
     )
 }
@@ -135,9 +138,7 @@ internal fun ExportFormDataDialog(onExport: (FormDataFormat) -> Unit, onDismiss:
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) {
-                Text(stringResource(Res.string.cancel))
-            }
+            DismissButton(onDismiss)
         },
     )
 }

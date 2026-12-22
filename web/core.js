@@ -291,8 +291,7 @@ export class Core {
 
     pageLabels(handle) {
         const labels = this.#list(handle, (out, count) => this.#x.tpz_page_labels(handle, out, count), 4, (v, p) => {
-            const ptr = v.getUint32(p, true);
-            return ptr ? this.#string(ptr) : null;
+            return this.#optString(v.getUint32(p, true));
         });
         return labels.length ? labels : null;
     }
@@ -300,7 +299,7 @@ export class Core {
     pageLinks(handle, page) {
         return this.#list(handle, (out, count) => this.#x.tpz_page_links(handle, page, out, count), Link.size, (v, p) => {
             const l = Link.get(v, p);
-            return { ...l, uri: l.uri ? this.#string(l.uri) : null };
+            return { ...l, uri: this.#optString(l.uri) };
         });
     }
 
@@ -364,8 +363,8 @@ export class Core {
             return {
                 ...rest,
                 ...rect,
-                contents: contents ? this.#string(contents) : null,
-                author: author ? this.#string(author) : null,
+                contents: this.#optString(contents),
+                author: this.#optString(author),
             };
         });
     }
@@ -565,9 +564,7 @@ export class Core {
     }
 
     extractPages(handle, pages) {
-        const sc = this.#scratch;
-        this.#scope((s) => this.#check(this.#x.tpz_extract_pages_memory(handle, s.ints(pages), pages.length, sc, sc + 4), handle));
-        return this.#takeBytes();
+        return this.#scope((s) => this.#bytesFrom(handle, (out, len) => this.#x.tpz_extract_pages_memory(handle, s.ints(pages), pages.length, out, len)));
     }
 
     canSaveIncrementally(handle) {
@@ -575,9 +572,7 @@ export class Core {
     }
 
     save(handle, incremental) {
-        const sc = this.#scratch;
-        this.#check(this.#x.tpz_save_memory(handle, incremental ? 1 : 0, sc, sc + 4), handle);
-        return this.#takeBytes();
+        return this.#bytesFrom(handle, (out, len) => this.#x.tpz_save_memory(handle, incremental ? 1 : 0, out, len));
     }
 
     // ---- Extended Annotations, Forms, Editing, Inspection & Tools ----
@@ -628,9 +623,7 @@ export class Core {
     }
 
     copyAnnot(handle, page, id) {
-        const sc = this.#scratch;
-        this.#check(this.#x.tpz_copy_annot(handle, page, id, sc, sc + 4), handle);
-        return this.#takeBytes();
+        return this.#bytesFrom(handle, (out, len) => this.#x.tpz_copy_annot(handle, page, id, out, len));
     }
 
     pasteAnnot(handle, page, data, x = null, y = null) {
@@ -698,9 +691,7 @@ export class Core {
     }
 
     exportFormData(handle, format, pdfName) {
-        const sc = this.#scratch;
-        this.#scope((s) => this.#check(this.#x.tpz_export_form_data(handle, format, s.str(pdfName), sc, sc + 4), handle));
-        return this.#takeBytes();
+        return this.#scope((s) => this.#bytesFrom(handle, (out, len) => this.#x.tpz_export_form_data(handle, format, s.str(pdfName), out, len)));
     }
 
     importFormData(handle, data) {
@@ -716,7 +707,7 @@ export class Core {
                     start: r.start,
                     length: r.length,
                     family: r.family,
-                    familyName: r.familyName ? this.#string(r.familyName) : null,
+                    familyName: this.#optString(r.familyName),
                     size: r.size,
                     rgb: r.rgb,
                     highlight: r.hasHighlight === 1 ? r.highlight : null,
@@ -795,9 +786,7 @@ export class Core {
     }
 
     documentFontFile(handle, id) {
-        const sc = this.#scratch;
-        this.#check(this.#x.tpz_document_font_file(handle, id, sc, sc + 4), handle);
-        return this.#takeBytes(true);
+        return this.#bytesFrom(handle, (out, len) => this.#x.tpz_document_font_file(handle, id, out, len), true);
     }
 
     tableAt(handle, page, x, y, csv) {
@@ -817,9 +806,7 @@ export class Core {
     }
 
     renderAreaPng(handle, page, x0, y0, x1, y1, scale) {
-        const sc = this.#scratch;
-        this.#check(this.#x.tpz_render_area_png(handle, page, x0, y0, x1, y1, scale, sc, sc + 4), handle);
-        return this.#takeBytes();
+        return this.#bytesFrom(handle, (out, len) => this.#x.tpz_render_area_png(handle, page, x0, y0, x1, y1, scale, out, len));
     }
 
     pageNumbering(handle, page) {
@@ -856,9 +843,7 @@ export class Core {
     }
 
     attachmentData(handle, page, indexOrObjNum) {
-        const sc = this.#scratch;
-        this.#check(this.#x.tpz_attachment_data(handle, page, indexOrObjNum, sc, sc + 4), handle);
-        return this.#takeBytes();
+        return this.#bytesFrom(handle, (out, len) => this.#x.tpz_attachment_data(handle, page, indexOrObjNum, out, len));
     }
 
     addAttachment(handle, name, data) {
@@ -900,19 +885,17 @@ export class Core {
     }
 
     recognizePages(handle, pages, language, skipText) {
-        const list = pages && pages.length > 0 ? pages : null;
         return this.#scope((s) => {
             const lang = s.str(language);
-            const p = list ? s.ints(list) : 0;
-            return this.#id(handle, (n) => this.#x.tpz_recognize_pages(handle, p, list ? list.length : 0, lang, skipText ? 1 : 0, 0, n));
+            const [p, count] = s.pages(pages);
+            return this.#id(handle, (n) => this.#x.tpz_recognize_pages(handle, p, count, lang, skipText ? 1 : 0, 0, n));
         });
     }
 
     removeRecognizedText(handle, pages) {
-        const list = pages && pages.length > 0 ? pages : null;
         return this.#scope((s) => {
-            const p = list ? s.ints(list) : 0;
-            return this.#id(handle, (n) => this.#x.tpz_remove_recognized_text(handle, p, list ? list.length : 0, n));
+            const [p, count] = s.pages(pages);
+            return this.#id(handle, (n) => this.#x.tpz_remove_recognized_text(handle, p, count, n));
         });
     }
 
@@ -928,11 +911,10 @@ export class Core {
     }
 
     exportMemory(handle, format, pages, dpi, name = null) {
-        const list = pages && pages.length > 0 ? pages : null;
         this.#scope((s) => {
             const n = s.str(name);
-            const p = list ? s.ints(list) : 0;
-            this.#check(this.#x.tpz_export(handle, format, p, list ? list.length : 0, dpi, n, this.#memoryDest()), handle);
+            const [p, count] = s.pages(pages);
+            this.#check(this.#x.tpz_export(handle, format, p, count, dpi, n, this.#memoryDest()), handle);
         });
         return this.#takeBytes();
     }
@@ -1138,6 +1120,10 @@ export class Core {
         return decoder.decode(this.#cBytes(ptr));
     }
 
+    #optString(ptr) {
+        return ptr ? this.#string(ptr) : null;
+    }
+
     #freeSecret(p, len) {
         if (!p) return;
         this.#bytes().fill(0, p, p + len);
@@ -1182,6 +1168,8 @@ export class Core {
                 new Int32Array(this.#x.memory.buffer, p, arr.length).set(arr);
                 return p;
             },
+            /** Pointer and count of a page list; both 0 for every page */
+            pages: (list) => (list?.length ? [s.ints(list), list.length] : [0, 0]),
             struct: (codec, obj) => {
                 const p = s.malloc(codec.size);
                 this.#bytes().fill(0, p, p + codec.size);
@@ -1282,6 +1270,11 @@ export class Core {
         } finally {
             this.#x.tpz_free(ptr);
         }
+    }
+
+    #bytesFrom(handle, call, nullable = false) {
+        this.#check(call(this.#scratch, this.#scratch + 4), handle);
+        return this.#takeBytes(nullable);
     }
 
     #id(handle, call) {

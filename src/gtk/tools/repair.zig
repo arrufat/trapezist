@@ -39,13 +39,10 @@ pub fn show(
 
     // What was found, as a row of its own, not as a group's title
     if (broken) |is_broken| {
-        const status = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
-        c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, status), if (is_broken) tr("File Is Damaged") else tr("No Damage Found"));
-        c.adw_action_row_set_subtitle(status, if (is_broken) tr("The repaired copy opens in other apps too") else tr("The file is intact"));
+        const status = rows.actionRow(d.group(null, null), if (is_broken) tr("File Is Damaged") else tr("No Damage Found"), if (is_broken) tr("The repaired copy opens in other apps too") else tr("The file is intact"));
         const icon = c.gtk_image_new_from_icon_name(if (is_broken) "dialog-warning-symbolic" else "object-select-symbolic");
         c.gtk_widget_add_css_class(icon, if (is_broken) "warning" else "success");
         c.adw_action_row_add_prefix(status, icon);
-        c.adw_preferences_group_add(d.group(null, null), ui.cast(*c.GtkWidget, status));
     }
 
     const forms = d.group(tr("Forms"), null);

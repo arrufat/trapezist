@@ -40,6 +40,7 @@ import io.arrufat.trapezist.core.ExportFormat
 import io.arrufat.trapezist.core.zipped
 import io.arrufat.trapezist.reader.Choice
 import io.arrufat.trapezist.reader.ConnectedChoices
+import io.arrufat.trapezist.reader.DismissButton
 import io.arrufat.trapezist.reader.Section
 import io.arrufat.trapezist.reader.SliderRow
 import io.arrufat.trapezist.reader.ToolProgress
@@ -333,9 +334,7 @@ internal fun ToolActionRow(
     ) {
         extra?.invoke()
         if (running && onCancel != null) {
-            TextButton(onClick = onCancel, shapes = ButtonDefaults.shapes()) {
-                Text(stringResource(Res.string.cancel))
-            }
+            DismissButton(onCancel)
         } else {
             TextButton(onClick = onBack, enabled = !running, shapes = ButtonDefaults.shapes()) {
                 Text(stringResource(Res.string.back))

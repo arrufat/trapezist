@@ -27,6 +27,20 @@ fn add(parent: anytype, row: anytype, title: [*:0]const u8, subtitle: ?[*:0]cons
     }
 }
 
+pub fn actionRow(parent: anytype, title: [*:0]const u8, subtitle: ?[*:0]const u8) *c.AdwActionRow {
+    const row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
+    add(parent, row, title, subtitle);
+    return row;
+}
+
+/// An action row whose texts come from the file, so not read as Pango markup
+pub fn plainRow(parent: anytype, title: [*:0]const u8) *c.AdwActionRow {
+    const row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
+    c.adw_preferences_row_set_use_markup(ui.cast(*c.AdwPreferencesRow, row), 0);
+    add(parent, row, title, null);
+    return row;
+}
+
 pub fn switchRow(parent: anytype, title: [*:0]const u8, subtitle: ?[*:0]const u8, active: bool) *c.AdwSwitchRow {
     const row = ui.cast(*c.AdwSwitchRow, c.adw_switch_row_new());
     c.adw_switch_row_set_active(row, @intFromBool(active));
@@ -124,22 +138,13 @@ pub fn setUnit(row: *c.AdwSpinRow, comptime unit: [:0]const u8) void {
         }
     };
     // The row's own text doesn't reach its spin button
-    const spin = findSpinButton(ui.cast(*c.GtkWidget, row)) orelse return;
+    const spin = ui.findDescendant(c.GtkSpinButton, ui.cast(*c.GtkWidget, row), c.gtk_spin_button_get_type()) orelse return;
     // Numeric spin buttons refuse the unit
     c.adw_spin_row_set_numeric(row, 0);
     c.gtk_editable_set_width_chars(ui.cast(*c.GtkEditable, spin), 3 + unit.len);
     ui.connect(spin, "output", &Unit.output, null);
     ui.connect(spin, "input", &Unit.input, null);
     c.gtk_spin_button_update(spin);
-}
-
-fn findSpinButton(widget: *c.GtkWidget) ?*c.GtkSpinButton {
-    if (ui.isA(widget, c.gtk_spin_button_get_type())) return ui.cast(*c.GtkSpinButton, widget);
-    var child = c.gtk_widget_get_first_child(widget);
-    while (child) |ch| : (child = c.gtk_widget_get_next_sibling(ch)) {
-        if (findSpinButton(ch)) |spin| return spin;
-    }
-    return null;
 }
 
 /// `labels` are marked with `i18n.mark` and translated here
@@ -157,7 +162,7 @@ pub fn comboRow(parent: anytype, title: [*:0]const u8, labels: [*:null]const ?[*
 
 /// A flat icon button at `row`'s end, calling `handler` with `data`; it holds `value`,
 /// which must not be 0, under `key`
-fn suffixButton(
+pub fn suffixButton(
     row: *c.AdwActionRow,
     icon: [*:0]const u8,
     tip: [*:0]const u8,
@@ -166,13 +171,14 @@ fn suffixButton(
     value: usize,
     handler: anytype,
     data: ?*anyopaque,
-) void {
+) *c.GtkWidget {
     const btn = ui.iconButton(icon, tip, &.{"flat"});
     c.gtk_widget_set_valign(btn, c.GTK_ALIGN_CENTER);
     c.gtk_widget_set_sensitive(btn, @intFromBool(sensitive));
     c.g_object_set_data(ui.cast(*c.GObject, btn), key, @ptrFromInt(value));
     ui.connect(btn, "clicked", handler, data);
     c.adw_action_row_add_suffix(row, btn);
+    return btn;
 }
 
 /// A row that opens more, with an arrow at its end; connect to its "activated"
@@ -291,10 +297,10 @@ pub const ReorderableList = struct {
             }
         }
         if (self.show_single_move or count > 1) {
-            suffixButton(row, "go-up-symbolic", tr("Move Up"), index > 0, index_key, index + 1, &onMoveUp, @constCast(self));
-            suffixButton(row, "go-down-symbolic", tr("Move Down"), index + 1 < count, index_key, index + 1, &onMoveDown, @constCast(self));
+            _ = suffixButton(row, "go-up-symbolic", tr("Move Up"), index > 0, index_key, index + 1, &onMoveUp, @constCast(self));
+            _ = suffixButton(row, "go-down-symbolic", tr("Move Down"), index + 1 < count, index_key, index + 1, &onMoveDown, @constCast(self));
         }
-        suffixButton(row, self.remove_icon, self.remove_tip orelse tr("Remove"), true, index_key, index + 1, &onRemove, @constCast(self));
+        _ = suffixButton(row, self.remove_icon, self.remove_tip orelse tr("Remove"), true, index_key, index + 1, &onRemove, @constCast(self));
     }
 
     fn indexOf(obj: *anyopaque) ?usize {

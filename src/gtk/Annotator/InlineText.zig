@@ -494,8 +494,8 @@ fn committed(self: *InlineText, allocator: Allocator) Allocator.Error!Committed 
 /// Dismiss the editor without committing; pass `detach == false` during canvas teardown.
 pub fn cancel(self: *InlineText, detach: bool) void {
     const view = self.view orelse return;
-    if (self.look_idle != 0) _ = c.g_source_remove(self.look_idle);
-    if (self.hangs_idle != 0) _ = c.g_source_remove(self.hangs_idle);
+    ui.removeSource(&self.look_idle);
+    ui.removeSource(&self.hangs_idle);
     freeRuns(self.runs);
     self.steps.deinit(gpa);
     self.tags.deinit(gpa);

@@ -14,9 +14,6 @@ import kotlinx.coroutines.withContext
 internal fun storageDigest(text: String): String =
     MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray()).toHexString(endIndex = 16)
 
-/** File stem without extension, falling back to [name] when blank. */
-internal fun fileStem(name: String): String = name.substringBeforeLast('.').ifBlank { name }
-
 /** Alphanumeric lowercase extension of [name], defaulting to `"pdf"`. */
 internal fun safeExtension(name: String): String =
     name.substringAfterLast('.', "pdf").lowercase().filter { it in 'a'..'z' || it in '0'..'9' }.ifEmpty { "pdf" }

@@ -79,6 +79,16 @@ class DocumentToolRunner(
     private var splitSavedCount = 0
     private var generation = 0
 
+    /** Runs [block]; returns what it failed with, leaving cancellation and programming errors to propagate. */
+    private inline fun failureOf(block: () -> Unit): Exception? = try {
+        block()
+        null
+    } catch (e: IOException) {
+        e
+    } catch (e: IllegalArgumentException) {
+        e
+    }
+
     private fun startTool(
         retry: () -> Unit,
         discarding: Place?,
@@ -95,13 +105,7 @@ class DocumentToolRunner(
         val gen = generation
         progress = ToolProgress.Running
         scope.launch {
-            try {
-                work(opened, gen)
-            } catch (e: IOException) {
-                toolFailed(gen, discarding, e, notifyFailure)
-            } catch (e: IllegalArgumentException) {
-                toolFailed(gen, discarding, e, notifyFailure)
-            }
+            failureOf { work(opened, gen) }?.let { toolFailed(gen, discarding, it, notifyFailure) }
         }
     }
 
@@ -268,7 +272,7 @@ class DocumentToolRunner(
         val (_, copy) = parts.first()
         splitParts = parts.drop(1)
         scope.launch {
-            try {
+            val failure = failureOf {
                 withContext(NonCancellable) {
                     try {
                         documents.write(copy, target)
@@ -285,11 +289,9 @@ class DocumentToolRunner(
                 } else {
                     pendingSplitPart = PendingSplitPart(splitSavedCount, remaining.first().first)
                 }
-            } catch (e: IOException) {
-                toolFailed(gen, target, e)
-                finishMultiSplit(gen, failed = true)
-            } catch (e: IllegalArgumentException) {
-                toolFailed(gen, target, e)
+            }
+            if (failure != null) {
+                toolFailed(gen, target, failure)
                 finishMultiSplit(gen, failed = true)
             }
         }
@@ -416,46 +418,36 @@ class DocumentToolRunner(
         writeOwned(documents.removeLatestSignature(opened.document.copy, opened.document.openPassword), to)
     }
 
-    /** Exports AcroForm values in [format] and delivers `(name, mimeType, bytes)` to [onReady]. */
-    fun exportFormData(format: FormDataFormat, onReady: (name: String, mimeType: String, bytes: ByteArray) -> Unit) {
+    /** Runs [work] on the open PDF, notifying of a failure unless the document closed meanwhile. */
+    private fun launchFormData(work: suspend (Opened, Int) -> Unit) {
         val opened = currentOpened() ?: return
         if (!opened.document.isPdf) return
         val gen = generation
         scope.launch {
-            try {
-                val bytes = opened.document.exportFormData(format)
-                if (gen != generation) return@launch
-                val ext = if (format == FormDataFormat.Fdf) "fdf" else "xfdf"
-                val mime = if (format == FormDataFormat.Fdf) "application/vnd.fdf" else "application/vnd.adobe.xfdf"
-                onReady("${opened.document.name}.$ext", mime, bytes)
-            } catch (e: IOException) {
-                if (gen == generation) platform.notify(e.message ?: getString(Res.string.cant_edit))
-            } catch (e: IllegalArgumentException) {
-                if (gen == generation) platform.notify(e.message ?: getString(Res.string.cant_edit))
-            }
+            val failure = failureOf { work(opened, gen) } ?: return@launch
+            if (gen == generation) platform.notify(failure.message ?: getString(Res.string.cant_edit))
         }
     }
 
+    /** Exports AcroForm values in [format] and delivers `(name, mimeType, bytes)` to [onReady]. */
+    fun exportFormData(format: FormDataFormat, onReady: (name: String, mimeType: String, bytes: ByteArray) -> Unit) =
+        launchFormData { opened, gen ->
+            val bytes = opened.document.exportFormData(format)
+            if (gen != generation) return@launchFormData
+            val ext = if (format == FormDataFormat.Fdf) "fdf" else "xfdf"
+            val mime = if (format == FormDataFormat.Fdf) "application/vnd.fdf" else "application/vnd.adobe.xfdf"
+            onReady("${opened.document.name}.$ext", mime, bytes)
+        }
+
     /** Imports FDF or XFDF form data [bytes] into the open PDF. */
-    fun importFormData(bytes: ByteArray) {
-        val opened = currentOpened() ?: return
-        if (!opened.document.isPdf) return
-        val gen = generation
-        scope.launch {
-            try {
-                val count = opened.document.importFormData(bytes)
-                if (gen != generation) return@launch
-                if (count > 0) {
-                    opened.edits.apply(Changed(null))
-                    platform.notify(getPluralString(Res.plurals.form_data_imported, count, count))
-                } else {
-                    platform.notify(getString(Res.string.form_data_none_imported))
-                }
-            } catch (e: IOException) {
-                if (gen == generation) platform.notify(e.message ?: getString(Res.string.cant_edit))
-            } catch (e: IllegalArgumentException) {
-                if (gen == generation) platform.notify(e.message ?: getString(Res.string.cant_edit))
-            }
+    fun importFormData(bytes: ByteArray) = launchFormData { opened, gen ->
+        val count = opened.document.importFormData(bytes)
+        if (gen != generation) return@launchFormData
+        if (count > 0) {
+            opened.edits.apply(Changed(null))
+            platform.notify(getPluralString(Res.plurals.form_data_imported, count, count))
+        } else {
+            platform.notify(getString(Res.string.form_data_none_imported))
         }
     }
 

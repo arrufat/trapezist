@@ -27,8 +27,7 @@ const State = struct {
 
     fn deinit(self: *State) void {
         const a = self.window.allocator;
-        for (self.paths) |p| a.free(p);
-        a.free(self.paths);
+        ui.freePaths(a, self.paths);
         a.destroy(self);
     }
 };

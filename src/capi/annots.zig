@@ -82,9 +82,7 @@ pub export fn tpz_page_annots(doc: *Document, page: i32, out: *?[*]Annot, count:
             .font = @backingInt(Document.FreeTextFont.of(std.mem.sliceTo(&a.font_name, 0))),
         };
     }
-    out.* = block.items.ptr;
-    count.* = @intCast(annots.len);
-    return .ok;
+    return block.finish(out, count);
 }
 
 pub export fn tpz_set_annot_author(name: ?[*:0]const u8) void {
@@ -254,7 +252,7 @@ pub export fn tpz_add_polygon(doc: *Document, page: i32, points: ?[*]const f32, 
 pub export fn tpz_add_caret(doc: *Document, page: i32, x0: f32, y0: f32, x1: f32, y1: f32, rgb: *const [3]f32, text: ?[*:0]const u8, id: *i32) Status {
     id.* = 0;
     const i = common.pageIndex(doc, page) orelse return .out_of_range;
-    const r: Rect = .{ .x0 = @min(x0, x1), .y0 = @min(y0, y1), .x1 = @max(x0, x1), .y1 = @max(y0, y1) };
+    const r: Rect = .spanning(.{ .x = x0, .y = y0 }, .{ .x = x1, .y = y1 });
     id.* = doc.addCaretWithText(i, r, rgb.*, common.optSpan(text)) catch |e| return common.editFailed(e);
     return .ok;
 }

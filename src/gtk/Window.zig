@@ -123,6 +123,7 @@ renderer: ?*Renderer = null,
 /// Active tab (or the start-page placeholder tab).
 tab: *Tab,
 tabs: Tabs,
+viewport: Viewport = .{},
 annotator: Annotator = .{},
 selection: TextSelection = .{},
 context: ContextActions = .{},
@@ -137,15 +138,11 @@ cache: ui.TextureCache,
 /// Shared thumbnail texture cache for the sidebar and Organize Pages.
 thumbs: ui.TextureCache,
 history: JumpHistory,
-zoom_label_idle: c.guint = 0,
-page_info_idle: c.guint = 0,
 position_timer: c.guint = 0,
 /// Page index last rendered as the start-page hover preview for this document.
 pictured_page: ?usize = null,
 /// Target reading position set before the canvas was first mapped.
 unshown_position: ?recents.Position = null,
-press_x: f64 = 0.0,
-press_y: f64 = 0.0,
 context_link_uri: ?[:0]u8 = null,
 context_annot: ?Document.AnnotRef = null,
 context_signature: ?i32 = null,
@@ -164,8 +161,6 @@ chrome_visible: bool = true,
 dark_mode: bool = false,
 show_links: bool = false,
 shown_row: usize = 0,
-flip_accum: f64 = 0.0,
-flip_blocked: bool = false,
 hover: Hover = .none,
 last_reported_page: usize = std.math.maxInt(usize),
 chapter: ?usize = null,
@@ -175,10 +170,6 @@ chapter_marks_gen: ?u32 = null,
 pointer_inside: bool = false,
 pointer_x: f64 = 0.0,
 pointer_y: f64 = 0.0,
-pinch_start_zoom: f64 = 1.0,
-drag_start_scroll_x: f64 = 0.0,
-drag_start_scroll_y: f64 = 0.0,
-panning: bool = false,
 
 /// Create a window, hidden until `reveal`.
 pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
@@ -706,33 +697,19 @@ fn hasPdf(self: *const Window) bool {
 
 // ---- Viewport Forwarding Surface ----
 
-pub fn scrollPos(self: *const Window) geometry.ScrollPos {
-    return Viewport.scrollPos(self);
-}
+pub const scrollPos = Viewport.scrollPos;
 
-pub fn currentPage(self: *const Window) usize {
-    return Viewport.currentPage(self);
-}
+pub const currentPage = Viewport.currentPage;
 
-pub fn hitTestViewport(self: *const Window, vx: f64, vy: f64) ?Layout.HitResult {
-    return Viewport.hitTestViewport(self, vx, vy);
-}
+pub const hitTestViewport = Viewport.hitTestViewport;
 
-pub fn viewportToPagePt(self: *const Window, page: usize, vx: f64, vy: f64) PointPt {
-    return Viewport.viewportToPagePt(self, page, vx, vy);
-}
+pub const viewportToPagePt = Viewport.viewportToPagePt;
 
-pub fn screenRect(self: *Window, page: usize, r: SelectionRect, min_size_pt: f32) ?geometry.ViewRect {
-    return Viewport.screenRect(self, page, r, min_size_pt);
-}
+pub const screenRect = Viewport.screenRect;
 
-pub fn pageDrawn(self: *Window, page_index: usize) bool {
-    return Viewport.pageDrawn(self, page_index);
-}
+pub const pageDrawn = Viewport.pageDrawn;
 
-pub fn jumpTo(self: *Window, page_index: usize, y_pt: f32) void {
-    Viewport.jumpTo(self, page_index, y_pt);
-}
+pub const jumpTo = Viewport.jumpTo;
 
 pub fn showPage(self: *Window, page_index: usize) void {
     Viewport.jumpToLocation(self, page_index, 0.0, false);
@@ -742,41 +719,25 @@ pub fn showPageAt(self: *Window, page_index: usize, y_pt: f32) void {
     Viewport.jumpToLocation(self, page_index, y_pt, false);
 }
 
-pub fn scrollToView(self: *Window, x: f64, y: f64, page: ?usize) void {
-    Viewport.scrollToView(self, x, y, page);
-}
+pub const scrollToView = Viewport.scrollToView;
 
-pub fn readingPosition(self: *const Window) ?recents.Position {
-    return Viewport.readingPosition(self);
-}
+pub const readingPosition = Viewport.readingPosition;
 
-pub fn showReadingPosition(self: *Window, pos: recents.Position) void {
-    Viewport.showReadingPosition(self, pos);
-}
+pub const showReadingPosition = Viewport.showReadingPosition;
 
-pub fn imageAtViewport(self: *Window, vx: f64, vy: f64) ?Layout.HitResult {
-    return Viewport.imageAtViewport(self, vx, vy);
-}
+pub const imageAtViewport = Viewport.imageAtViewport;
 
-pub fn textAtViewport(self: *Window, vx: f64, vy: f64) bool {
-    return Viewport.textAtViewport(self, vx, vy);
-}
+pub const textAtViewport = Viewport.textAtViewport;
 
-pub fn updateCanvasCursor(self: *Window) void {
-    Viewport.updateCanvasCursor(self);
-}
+pub const updateCanvasCursor = Viewport.updateCanvasCursor;
 
 pub fn queueCanvasDraw(self: *Window) void {
     Canvas.queueDraw(self.canvas);
 }
 
-pub fn spotAt(self: *const Window, fraction: f64) Layout.Spot {
-    return Viewport.spotAt(self, fraction);
-}
+pub const spotAt = Viewport.spotAt;
 
-pub fn scrollToSpot(self: *Window, page: usize, y_pt: f32, fraction: f64) void {
-    Viewport.scrollToSpot(self, page, y_pt, fraction);
-}
+pub const scrollToSpot = Viewport.scrollToSpot;
 
 // ---- Toasts & Titles ----
 
@@ -1028,7 +989,7 @@ fn onActiveChanged(win: *c.GtkWindow, _: ?*c.GParamSpec, userdata: ?*anyopaque) 
 
 pub fn savePositionSoon(self: *Window) void {
     if (self.tab.session.path == null) return;
-    if (self.position_timer != 0) _ = c.g_source_remove(self.position_timer);
+    ui.removeSource(&self.position_timer);
     self.position_timer = c.g_timeout_add(1000, &onPositionTimer, self);
 }
 
@@ -1040,8 +1001,7 @@ fn onPositionTimer(userdata: ?*anyopaque) callconv(.c) c.gboolean {
 }
 
 fn cancelSavePosition(self: *Window) void {
-    if (self.position_timer != 0) _ = c.g_source_remove(self.position_timer);
-    self.position_timer = 0;
+    ui.removeSource(&self.position_timer);
 }
 
 pub fn savePosition(self: *Window) void {
@@ -1718,8 +1678,7 @@ fn onAnnotToggleChanged(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv
 }
 
 fn showFloating(self: *Window) void {
-    if (self.floating_hide_timer != 0) _ = c.g_source_remove(self.floating_hide_timer);
-    self.floating_hide_timer = 0;
+    ui.removeSource(&self.floating_hide_timer);
     if (self.floating_shown) return;
     self.floating_shown = true;
     c.gtk_widget_remove_css_class(self.floating, "tpz-hidden");
@@ -1727,7 +1686,7 @@ fn showFloating(self: *Window) void {
 }
 
 fn hideFloatingLater(self: *Window, delay_ms: c.guint) void {
-    if (self.floating_hide_timer != 0) _ = c.g_source_remove(self.floating_hide_timer);
+    ui.removeSource(&self.floating_hide_timer);
     self.floating_hide_timer = c.g_timeout_add(delay_ms, &onFloatingHideTimeout, self);
 }
 
@@ -2027,12 +1986,8 @@ fn onWindowDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     c.g_object_set_data(cast(*c.GObject, self.window), WINDOW_KEY, null);
     self.comparing.stop();
     self.page_zoom.deinit();
-    if (self.zoom_label_idle != 0) _ = c.g_source_remove(self.zoom_label_idle);
-    self.zoom_label_idle = 0;
-    if (self.page_info_idle != 0) _ = c.g_source_remove(self.page_info_idle);
-    self.page_info_idle = 0;
-    if (self.floating_hide_timer != 0) _ = c.g_source_remove(self.floating_hide_timer);
-    self.floating_hide_timer = 0;
+    self.viewport.deinit();
+    ui.removeSource(&self.floating_hide_timer);
     self.progress.deinit();
     self.tools.deinit();
     self.closeDocument(false);

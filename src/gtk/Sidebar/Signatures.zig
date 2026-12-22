@@ -3,6 +3,7 @@ const Signatures = @This();
 
 const std = @import("std");
 const c = @import("c");
+const secret = @import("core").secret;
 const settings = @import("../settings.zig");
 const Document = @import("core").Document;
 const Sidebar = @import("../Sidebar.zig");
@@ -48,10 +49,7 @@ const CheckData = struct {
     fn deinit(_: std.mem.Allocator, job: *CheckData) void {
         Document.freeSignatures(gpa, job.result);
         gpa.free(job.path);
-        if (job.password) |p| {
-            std.crypto.secureZero(u8, p);
-            gpa.free(p);
-        }
+        secret.free(gpa, job.password);
     }
 };
 

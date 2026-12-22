@@ -40,7 +40,7 @@ pub export fn tpz_add_field(doc: *Document, page: i32, kind: i32, x0: f32, y0: f
     id.* = 0;
     const i = common.pageIndex(doc, page) orelse return .out_of_range;
     const k = std.enums.fromInt(Document.FieldKind, kind) orelse return .invalid_argument;
-    const r: Rect = .{ .x0 = @min(x0, x1), .y0 = @min(y0, y1), .x1 = @max(x0, x1), .y1 = @max(y0, y1) };
+    const r: Rect = .spanning(.{ .x = x0, .y = y0 }, .{ .x = x1, .y = y1 });
     if (!(r.x1 > r.x0 and r.y1 > r.y0)) return .invalid_argument;
     id.* = doc.addField(i, k, r, if (join > 0) join else null) catch |e| return common.editFailed(e);
     return .ok;

@@ -276,9 +276,7 @@ pub export fn tpz_font_families(out: *?[*]FontFamily, n_out: *i32) Status {
         .name = block.string(f.name),
         .path = block.string(f.face(false, false).face.path),
     };
-    out.* = block.items.ptr;
-    n_out.* = @intCast(families.len);
-    return .ok;
+    return block.finish(out, n_out);
 }
 
 pub export fn tpz_document_families(doc: *Document, out: *?[*]DocumentFamily, n_out: *i32) Status {
@@ -309,9 +307,7 @@ pub export fn tpz_document_families(doc: *Document, out: *?[*]DocumentFamily, n_
         o.* = .{ .name = faces[at].family_name, .family = @backingInt(f.family), .faces = faces[at..].ptr, .n_faces = @intCast(f.faces.len) };
         at += f.faces.len;
     }
-    out.* = block.items.ptr;
-    n_out.* = @intCast(families.list.len);
-    return .ok;
+    return block.finish(out, n_out);
 }
 
 pub export fn tpz_document_font_file(doc: *Document, id: i32, out: *?[*]u8, len: *usize) Status {

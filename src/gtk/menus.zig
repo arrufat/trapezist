@@ -94,6 +94,19 @@ fn newItem(e: Entry) *c.GMenuItem {
     return item;
 }
 
+/// Add an action named `name` to `map`, calling `handler` with `target`.
+pub fn addAction(map: *c.GActionMap, name: [*:0]const u8, comptime T: type, target: *T, comptime handler: *const fn (*T) void) void {
+    const Handler = struct {
+        fn activate(_: *c.GSimpleAction, _: ?*c.GVariant, data: ?*anyopaque) callconv(.c) void {
+            handler(ui.cast(*T, data.?));
+        }
+    };
+    const act = c.g_simple_action_new(name, null);
+    defer c.g_object_unref(act);
+    ui.connect(act, "activate", &Handler.activate, target);
+    c.g_action_map_add_action(map, ui.cast(*c.GAction, act));
+}
+
 /// Build the primary menu button and register all available `win.*` actions on `window`.
 pub fn primaryMenuButton(
     window: *c.AdwApplicationWindow,

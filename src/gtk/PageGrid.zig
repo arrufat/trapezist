@@ -176,17 +176,7 @@ pub fn create(allocator: Allocator, window: *Window) !*PageGrid {
     c.adw_toolbar_view_set_bottom_bar_style(toolbar_view, c.ADW_TOOLBAR_RAISED);
 
     const group = c.g_simple_action_group_new().?;
-    inline for (grid_actions) |a| {
-        const Handler = struct {
-            fn activate(_: *c.GSimpleAction, _: ?*c.GVariant, data: ?*anyopaque) callconv(.c) void {
-                a[1](cast(*PageGrid, data.?));
-            }
-        };
-        const act = c.g_simple_action_new(a[0], null);
-        defer c.g_object_unref(act);
-        connect(act, "activate", &Handler.activate, self);
-        c.g_action_map_add_action(cast(*c.GActionMap, group), cast(*c.GAction, act));
-    }
+    inline for (grid_actions) |a| menus.addAction(cast(*c.GActionMap, group), a[0], PageGrid, self, a[1]);
     c.gtk_widget_insert_action_group(cast(*c.GtkWidget, toolbar_view), "grid", cast(*c.GActionGroup, group));
     c.g_object_unref(group);
 

@@ -160,7 +160,7 @@ fn removeTextLayers(ed: Edit, pages: []const usize) Error!usize {
 
 fn hasTextLayer(ed: Edit, index: usize) mupdf.Error!bool {
     const xo = try pageXObjects(ed, index) orelse return false;
-    const n: usize = @intCast(try ed.call(.pdf_dict_len, .{xo}));
+    const n = try mupdf.dictLen(ed.fz, xo);
     for (0..n) |i| if (try isTextLayer(ed, try ed.call(.pdf_dict_get_val, .{ xo, @as(c_int, @intCast(i)) }))) return true;
     return false;
 }
@@ -206,7 +206,7 @@ fn lineOf(words: []const ocr.Word) ocr.Line {
 fn readTextLayer(ed: Edit, arena: Allocator, index: usize) Error![]const ocr.Line {
     const fz = ed.fz;
     const xo = try pageXObjects(ed, index) orelse return &.{};
-    const n: usize = @intCast(try ed.call(.pdf_dict_len, .{xo}));
+    const n = try mupdf.dictLen(ed.fz, xo);
     const form = for (0..n) |i| {
         const f = try ed.call(.pdf_dict_get_val, .{ xo, @as(c_int, @intCast(i)) });
         if (try isTextLayer(ed, f)) break f;

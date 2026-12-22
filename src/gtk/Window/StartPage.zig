@@ -849,17 +849,7 @@ fn addCardActions(self: *StartPage) void {
         .{ "edit-details", editSelectedDetails },
         .{ "rename", renameSelected },
         .{ "show-folder", showSelectedFolder },
-    }) |a| {
-        const Handler = struct {
-            fn activate(_: *c.GSimpleAction, _: ?*c.GVariant, data: ?*anyopaque) callconv(.c) void {
-                a[1](cast(*StartPage, data.?));
-            }
-        };
-        const act = c.g_simple_action_new(a[0], null).?;
-        defer c.g_object_unref(act);
-        ui.connect(act, "activate", &Handler.activate, self);
-        c.g_action_map_add_action(cast(*c.GActionMap, group), cast(*c.GAction, act));
-    }
+    }) |a| menus.addAction(cast(*c.GActionMap, group), a[0], StartPage, self, a[1]);
     c.gtk_widget_insert_action_group(self.collection.root, "card", cast(*c.GActionGroup, group));
     c.gtk_widget_insert_action_group(self.recents_list.root, "card", cast(*c.GActionGroup, group));
 }

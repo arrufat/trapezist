@@ -11,6 +11,7 @@ const Dest = common.Dest;
 const Task = common.Task;
 const BlockBuilder = common.BlockBuilder;
 const allocator = common.allocator;
+const secret = core.secret;
 const ocr = core.ocr;
 const signing = core.signing;
 
@@ -34,9 +35,7 @@ pub export fn tpz_ocr_languages(out: *?[*][*:0]const u8, count: *i32) Status {
     for (langs) |l| builder.addStr(l);
     var block = builder.build(langs.len) orelse return .out_of_memory;
     for (langs, block.items) |l, *dst| dst.* = block.string(l);
-    out.* = block.items.ptr;
-    count.* = @intCast(langs.len);
-    return .ok;
+    return block.finish(out, count);
 }
 
 pub export fn tpz_has_recognized_text(doc: *Document) bool {
@@ -571,10 +570,7 @@ const Held = struct {
 
     fn deinit(self: Held) void {
         allocator.free(self.data);
-        if (self.password) |p| {
-            std.crypto.secureZero(u8, p);
-            allocator.free(p);
-        }
+        secret.free(allocator, self.password);
     }
 };
 

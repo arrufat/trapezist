@@ -91,8 +91,7 @@ pub fn clear(self: *FullText) void {
 }
 
 fn stop(self: *FullText) void {
-    if (self.idle != 0) _ = c.g_source_remove(self.idle);
-    self.idle = 0;
+    ui.removeSource(&self.idle);
     self.waiting = false;
 }
 

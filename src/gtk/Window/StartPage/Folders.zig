@@ -41,10 +41,6 @@ fn listing(self: *Folders) *Listing {
     return @fieldParentPtr("folders", self);
 }
 
-fn listingConst(self: *const Folders) *const Listing {
-    return @fieldParentPtr("folders", self);
-}
-
 pub fn create(store: *c.GtkStringList) Folders {
     const path_bar = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
     c.gtk_widget_add_css_class(path_bar, "tpz-path-bar");
@@ -63,8 +59,7 @@ pub fn connect(self: *Folders, root: *c.GtkWidget) void {
 }
 
 pub fn deinit(self: *Folders, a: std.mem.Allocator) void {
-    if (self.go_idle != 0) _ = c.g_source_remove(self.go_idle);
-    self.go_idle = 0;
+    ui.removeSource(&self.go_idle);
     self.freeItems(a);
     self.items.deinit(a);
     if (self.current) |f| a.free(f);
@@ -208,7 +203,7 @@ fn setCurrent(self: *Folders, path: ?[]const u8) void {
 pub fn syncPathBar(self: *Folders) void {
     const l = self.listing();
     const bar = self.path_bar;
-    while (c.gtk_widget_get_first_child(cast(*c.GtkWidget, bar))) |child| c.gtk_box_remove(bar, child);
+    ui.clearBox(bar);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, bar), @intFromBool(l.browsing()));
     if (!l.browsing()) return;
     const roots = collection.libraryRoots();
@@ -252,7 +247,7 @@ fn onCrumb(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     if (self.going_to) |p| a.free(p);
     self.going_to = a.dupeSentinel(u8, path, 0) catch return;
     // Defer navigation until after the button's click handler so rebuilding path_bar doesn't destroy it mid-signal.
-    if (self.go_idle != 0) _ = c.g_source_remove(self.go_idle);
+    ui.removeSource(&self.go_idle);
     self.go_idle = c.g_idle_add(&onGoTo, self);
 }
 

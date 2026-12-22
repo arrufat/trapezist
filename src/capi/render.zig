@@ -93,7 +93,7 @@ pub export fn tpz_render_area_png(
     len.* = 0;
     const i = common.pageIndex(doc, page) orelse return .out_of_range;
     if (!(scale > 0)) return .invalid_argument;
-    const area: Rect = .{ .x0 = @min(x0, x1), .y0 = @min(y0, y1), .x1 = @max(x0, x1), .y1 = @max(y0, y1) };
+    const area: Rect = .spanning(.{ .x = x0, .y = y0 }, .{ .x = x1, .y = y1 });
     if (!(area.x1 > area.x0 and area.y1 > area.y0)) return .invalid_argument;
     const png = doc.renderAreaPng(i, area, scale) catch |e| return common.failed(e, .render_failed);
     common.setBytesOut(png, out, len);

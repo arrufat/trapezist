@@ -3,6 +3,7 @@ const Session = @This();
 
 const std = @import("std");
 const c = @import("c");
+const secret = @import("core").secret;
 
 const Document = @import("core").Document;
 const Window = @import("../Window.zig");
@@ -63,10 +64,9 @@ pub fn deinit(self: *Session) void {
 pub fn forget(self: *Session) void {
     const allocator = self.window().allocator;
     self.watch(null);
-    if (self.card_idle != 0) _ = c.g_source_remove(self.card_idle);
-    self.card_idle = 0;
+    ui.removeSource(&self.card_idle);
     if (self.path) |p| allocator.free(p);
-    if (self.password) |pw| allocator.free(pw);
+    secret.free(allocator, self.password);
     self.path = null;
     self.password = null;
     self.dirty = false;
@@ -104,7 +104,7 @@ pub fn reload(self: *Session) void {
     const copy = allocator.dupeSentinel(u8, path, 0) catch return;
     defer allocator.free(copy);
     const pw_copy: ?[:0]u8 = if (self.password) |pw| allocator.dupeSentinel(u8, pw, 0) catch null else null;
-    defer if (pw_copy) |buf| allocator.free(buf);
+    defer secret.free(allocator, pw_copy);
     self.load(copy, pw_copy, true);
 }
 

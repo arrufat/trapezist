@@ -87,7 +87,9 @@ class AndroidPlatform private constructor(private val context: Context) : Platfo
     override val recovery: JsonStore<Recovery?> =
         DataStoreJson(context, "recovery", Recovery.serializer().nullable, null, listOf(LegacyRecoveryMigration(context)))
 
-    override fun displayName(place: Place): String = queryDisplayName(context, place.key.toUri()).ifBlank { place.key }
+    override suspend fun displayName(place: Place): String = withContext(Dispatchers.IO) {
+        queryDisplayName(context, place.key.toUri()).ifBlank { place.key }
+    }
 
     override fun keepGrant(place: Place) {
         val uri = place.key.toUri()
