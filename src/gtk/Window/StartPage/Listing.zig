@@ -83,7 +83,7 @@ visible: *c.GListModel,
 selection: *c.GtkMultiSelection,
 grid: *c.GtkGridView,
 columns: *c.GtkColumnView,
-column_list: [std.enums.values(Column).len]*c.GtkColumnViewColumn = undefined,
+column_list: [std.enums.values(Column).len]?*c.GtkColumnViewColumn = @splat(null),
 bound: std.ArrayList(*c.GtkListItem) = .empty,
 stamps: std.StringHashMapUnmanaged(ui.FileStamp) = .empty,
 recount_source: c_uint = 0,
@@ -218,6 +218,14 @@ pub fn connect(self: *Listing, owner: *StartPage) void {
         ui.connect(click, "pressed", &onOpenInTabClick, self);
         c.gtk_widget_add_controller(view, cast(*c.GtkEventController, click));
     }
+    // Capture phase + discrete so each Ctrl+wheel notch steps one cover/list zoom level.
+    for ([_]?*c.GtkWidget{ c.gtk_widget_get_parent(cast(*c.GtkWidget, self.grid)), c.gtk_widget_get_parent(cast(*c.GtkWidget, self.columns)) }) |scrolled| {
+        const sw = scrolled orelse continue;
+        const scroll = c.gtk_event_controller_scroll_new(c.GTK_EVENT_CONTROLLER_SCROLL_VERTICAL | c.GTK_EVENT_CONTROLLER_SCROLL_DISCRETE).?;
+        c.gtk_event_controller_set_propagation_phase(scroll, c.GTK_PHASE_CAPTURE);
+        ui.connect(scroll, "scroll", &onCtrlScroll, self);
+        c.gtk_widget_add_controller(sw, scroll);
+    }
     self.folders.connect(self.root);
 
     if (self.source == .collection) collection.subscribe(.{ .on_event = &onEvent, .data = self });
@@ -230,22 +238,23 @@ fn ensureColumns(self: *Listing) void {
     if (self.columns_built) return;
     self.columns_built = true;
     inline for (comptime std.enums.values(Column), 0..) |col, i| {
-        const factory = c.gtk_signal_list_item_factory_new().?;
-        ui.connect(factory, "setup", if (col == .title) &onTitleCellSetup else &onCellSetup, self);
-        ui.connect(factory, "bind", &Cell(col).bind, self);
-        ui.connect(factory, "unbind", &onUnbind, self);
-        const column = c.gtk_column_view_column_new(tr(col.heading()), factory).?;
-        c.gtk_column_view_column_set_resizable(column, 1);
-        c.gtk_column_view_column_set_expand(column, @intFromBool(col == .title or col == .author or col == .folder));
-        if (col.sort(.ascending) != null) {
-            const sorter = c.gtk_custom_sorter_new(null, null, null);
-            c.gtk_column_view_column_set_sorter(column, cast(*c.GtkSorter, sorter));
-            c.g_object_unref(sorter);
+        if (col != .opened or self.source == .recents) {
+            const factory = c.gtk_signal_list_item_factory_new().?;
+            ui.connect(factory, "setup", if (col == .title) &onTitleCellSetup else &onCellSetup, self);
+            ui.connect(factory, "bind", &Cell(col).bind, self);
+            ui.connect(factory, "unbind", &onUnbind, self);
+            const column = c.gtk_column_view_column_new(tr(col.heading()), factory).?;
+            c.gtk_column_view_column_set_resizable(column, 1);
+            c.gtk_column_view_column_set_expand(column, @intFromBool(col == .title or col == .author or col == .folder));
+            if (col.sort(.ascending) != null) {
+                const sorter = c.gtk_custom_sorter_new(null, null, null);
+                c.gtk_column_view_column_set_sorter(column, cast(*c.GtkSorter, sorter));
+                c.g_object_unref(sorter);
+            }
+            c.gtk_column_view_append_column(self.columns, column);
+            self.column_list[i] = column;
+            c.g_object_unref(column);
         }
-        c.gtk_column_view_column_set_visible(column, @intFromBool(col != .opened or self.source == .recents));
-        c.gtk_column_view_append_column(self.columns, column);
-        self.column_list[i] = column;
-        c.g_object_unref(column);
     }
     ui.connect(c.gtk_column_view_get_sorter(self.columns), "changed", &onColumnSort, self);
 }
@@ -540,15 +549,37 @@ pub fn applyLayout(self: *Listing) void {
     self.syncColumnSort();
 }
 
-/// Resize all bound cover cards to match the current cover-size preference.
+/// Resize all realized cover cards and list title thumbnails to the current size preference.
 pub fn applyCoverSize(self: *Listing) void {
     const size = settings.coverSize();
     for (self.bound.items) |list_item| {
-        if (!isCard(list_item)) continue;
+        if (columnOf(list_item)) |col| {
+            if (col != .title) continue;
+            const child = cast(*c.GObject, c.gtk_list_item_get_child(list_item) orelse continue);
+            const is_folder = self.folderOfItem(list_item) != null;
+            const path = if (is_folder) null else pathOf(c.gtk_list_item_get_item(list_item));
+            self.bindTitleVisual(child, is_folder, path, false);
+            continue;
+        }
         const card = c.gtk_list_item_get_child(list_item) orelse continue;
-        sizeCard(card, size);
-        self.bindCard(list_item, true);
+        resizeCard(card, size);
     }
+}
+
+fn resizeCard(card: *c.GtkWidget, size: @TypeOf(settings.cover_sizes[0])) void {
+    sizeCard(card, size);
+    const card_obj = cast(*c.GObject, card);
+    const bar = cast(*c.GtkWidget, c.g_object_get_data(card_obj, PROGRESS_KEY) orelse return);
+    if (coverOfCard(card)) |cover| {
+        c.gtk_widget_set_size_request(bar, cover.resize(size.w, size.h), -1);
+        return;
+    }
+    const cover_box = cast(*c.GtkOverlay, c.g_object_get_data(card_obj, COVER_BOX_KEY) orelse return);
+    const child = c.gtk_overlay_get_child(cover_box) orelse return;
+    if (!Folders.resize(child, size.w, size.h)) {
+        c.gtk_widget_set_size_request(child, size.w, size.h);
+    }
+    c.gtk_widget_set_size_request(bar, size.w, -1);
 }
 
 /// Bound `Cover` controller for `path` in covers layout, if currently realized.
@@ -771,7 +802,7 @@ fn bindCard(self: *Listing, list_item: *c.GtkListItem, with_cover: bool) void {
     if (self.folderOfItem(list_item)) |f| return bindFolder(io, card, bar, f);
     const row = self.rowOf(c.gtk_list_item_get_item(list_item)) orelse return;
     const size = settings.coverSize();
-    const stamp = if (with_cover) coverStamp(io, row, size.w, size.h) else null;
+    const stamp = if (with_cover) coverStamp(io, row) else null;
     if (with_cover and c.g_object_get_data(card, COVER_STAMP_KEY) != stamp) {
         c.g_object_set_data(card, COVER_STAMP_KEY, stamp);
         const cover_box = cast(*c.GtkOverlay, c.g_object_get_data(card, COVER_BOX_KEY));
@@ -780,6 +811,8 @@ fn bindCard(self: *Listing, list_item: *c.GtkListItem, with_cover: bool) void {
         c.gtk_overlay_set_child(cover_box, made.widget);
         c.g_object_set_data(card, COVER_KEY, made.cover);
         c.gtk_widget_set_size_request(bar, made.width, -1);
+    } else if (with_cover) {
+        resizeCard(cast(*c.GtkWidget, card), size);
     }
     c.gtk_progress_bar_set_fraction(cast(*c.GtkProgressBar, bar), if (row.progress) |p| p.fraction else 0);
     c.gtk_widget_set_opacity(bar, if (row.progress != null) 1 else 0);
@@ -797,10 +830,9 @@ fn bindCard(self: *Listing, list_item: *c.GtkListItem, with_cover: bool) void {
     setCaption(cast(*c.GtkLabel, c.g_object_get_data(card, CAPTION_KEY)), caption);
 }
 
-fn coverStamp(io: std.Io, row: Row, w: c_int, h: c_int) ?*anyopaque {
+fn coverStamp(io: std.Io, row: Row) ?*anyopaque {
     var hash: std.hash.Wyhash = .init(0);
     hash.update(row.path);
-    hash.update(std.mem.asBytes(&[_]c_int{ w, h }));
     hash.update(std.mem.asBytes(&[_]bool{ row.reading_on, row.locked }));
     hash.update(std.mem.asBytes(&covers.version(io, row.path, .cover)));
     if (row.reading_on) hash.update(std.mem.asBytes(&covers.version(io, row.path, .page)));
@@ -809,11 +841,13 @@ fn coverStamp(io: std.Io, row: Row, w: c_int, h: c_int) ?*anyopaque {
 
 fn bindFolder(io: std.Io, card: *c.GObject, bar: *c.GtkWidget, f: *const Folder) void {
     const size = settings.coverSize();
-    const s = Folders.stamp(io, f, size.w, size.h);
+    const s = Folders.stamp(io, f);
     if (c.g_object_get_data(card, COVER_STAMP_KEY) != s) {
         c.g_object_set_data(card, COVER_STAMP_KEY, s);
         const cover_box = cast(*c.GtkOverlay, c.g_object_get_data(card, COVER_BOX_KEY));
         c.gtk_overlay_set_child(cover_box, Folders.picture(io, f, size.w, size.h));
+    } else {
+        resizeCard(cast(*c.GtkWidget, card), size);
     }
     c.g_object_set_data(card, COVER_KEY, null);
     c.gtk_widget_set_opacity(bar, 0);
@@ -838,6 +872,13 @@ fn setCaption(label: *c.GtkLabel, text: [:0]const u8) void {
 fn onUnbind(_: *c.GtkSignalListItemFactory, obj: *c.GObject, data: ?*anyopaque) callconv(.c) void {
     const self: *Listing = cast(*Listing, data orelse return);
     const list_item = cast(*c.GtkListItem, obj);
+    if (c.gtk_list_item_get_child(list_item)) |child| {
+        const obj_data = cast(*c.GObject, child);
+        if (c.g_object_get_data(obj_data, THUMB_KEY)) |t| {
+            c.gtk_picture_set_paintable(cast(*c.GtkPicture, t), null);
+        }
+        c.g_object_set_data(obj_data, THUMB_LOADED_KEY, null);
+    }
     for (self.bound.items, 0..) |b, i| if (b == list_item) {
         _ = self.bound.swapRemove(i);
         break;
@@ -864,9 +905,14 @@ pub fn recaption(self: *Listing) void {
     }
 }
 
+fn columnOf(list_item: *c.GtkListItem) ?Column {
+    const k = c.g_object_get_data(cast(*c.GObject, list_item), COLUMN_KEY) orelse return null;
+    return @fromBackingInt(@intCast(@intFromPtr(k) - 1));
+}
+
 fn bindAgain(self: *Listing, list_item: *c.GtkListItem) void {
-    if (c.g_object_get_data(cast(*c.GObject, list_item), COLUMN_KEY)) |k| {
-        self.bindCellAs(list_item, @fromBackingInt(@intCast(@intFromPtr(k) - 1)));
+    if (columnOf(list_item)) |col| {
+        self.bindCellAs(list_item, col);
     } else self.bindCard(list_item, true);
 }
 
@@ -911,7 +957,10 @@ const Column = enum {
 const Direction = enum { ascending, descending };
 const COLUMN_KEY = "tpz-column";
 const LABEL_KEY = "tpz-label";
+const SLOT_KEY = "tpz-slot";
 const ICON_KEY = "tpz-icon";
+const THUMB_KEY = "tpz-thumb";
+const THUMB_LOADED_KEY = "tpz-thumb-loaded";
 
 fn onCellSetup(_: *c.GtkSignalListItemFactory, obj: *c.GObject, _: ?*anyopaque) callconv(.c) void {
     c.gtk_list_item_set_child(cast(*c.GtkListItem, obj), cellLabel());
@@ -926,14 +975,96 @@ fn cellLabel() *c.GtkWidget {
 }
 
 fn onTitleCellSetup(_: *c.GtkSignalListItemFactory, obj: *c.GObject, _: ?*anyopaque) callconv(.c) void {
-    const box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
+    const box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 10);
+    c.gtk_widget_set_hexpand(box, 1);
+    // GtkStack keeps the slot strictly `size x size` without propagating hexpand from children.
+    const slot = c.gtk_stack_new().?;
+    const slot_stack = cast(*c.GtkStack, slot);
+    c.gtk_stack_set_hhomogeneous(slot_stack, 0);
+    c.gtk_stack_set_vhomogeneous(slot_stack, 0);
+    c.gtk_widget_set_halign(slot, c.GTK_ALIGN_START);
+    c.gtk_widget_set_valign(slot, c.GTK_ALIGN_CENTER);
+    c.gtk_widget_set_hexpand(slot, 0);
     const icon = c.gtk_image_new();
-    c.gtk_box_append(cast(*c.GtkBox, box), icon);
+    c.gtk_widget_set_halign(icon, c.GTK_ALIGN_CENTER);
+    c.gtk_widget_set_valign(icon, c.GTK_ALIGN_CENTER);
+    const thumb = c.gtk_picture_new();
+    c.gtk_picture_set_content_fit(cast(*c.GtkPicture, thumb), c.GTK_CONTENT_FIT_CONTAIN);
+    c.gtk_picture_set_can_shrink(cast(*c.GtkPicture, thumb), 1);
+    c.gtk_widget_add_css_class(thumb, "tpz-folder-cover");
+    c.gtk_widget_set_halign(thumb, c.GTK_ALIGN_CENTER);
+    c.gtk_widget_set_valign(thumb, c.GTK_ALIGN_CENTER);
+    _ = c.gtk_stack_add_named(slot_stack, icon, "icon");
+    _ = c.gtk_stack_add_named(slot_stack, thumb, "thumb");
+    c.gtk_box_append(cast(*c.GtkBox, box), slot);
     const label = cellLabel();
     c.gtk_box_append(cast(*c.GtkBox, box), label);
-    c.g_object_set_data(cast(*c.GObject, box), LABEL_KEY, label);
-    c.g_object_set_data(cast(*c.GObject, box), ICON_KEY, icon);
+    const box_obj = cast(*c.GObject, box);
+    c.g_object_set_data(box_obj, LABEL_KEY, label);
+    c.g_object_set_data(box_obj, SLOT_KEY, slot);
+    c.g_object_set_data(box_obj, ICON_KEY, icon);
+    c.g_object_set_data(box_obj, THUMB_KEY, thumb);
     c.gtk_list_item_set_child(cast(*c.GtkListItem, obj), box);
+}
+
+fn bindTitleVisual(self: *Listing, child: *c.GObject, is_folder: bool, path: ?[:0]const u8, reload_thumb: bool) void {
+    const slot = cast(*c.GtkWidget, c.g_object_get_data(child, SLOT_KEY) orelse return);
+    const slot_stack = cast(*c.GtkStack, slot);
+    const icon = cast(*c.GtkWidget, c.g_object_get_data(child, ICON_KEY) orelse return);
+    const thumb = cast(*c.GtkWidget, c.g_object_get_data(child, THUMB_KEY) orelse return);
+    const thumb_pic = cast(*c.GtkPicture, thumb);
+    const size = settings.listSize();
+    c.gtk_box_set_spacing(cast(*c.GtkBox, child), if (size == 16) 6 else 10);
+    c.gtk_widget_set_size_request(slot, size, size);
+
+    if (is_folder or size == 16) {
+        if (is_folder) {
+            c.gtk_picture_set_paintable(thumb_pic, null);
+            c.g_object_set_data(child, THUMB_LOADED_KEY, null);
+        } else if (reload_thumb) {
+            c.g_object_set_data(child, THUMB_LOADED_KEY, null);
+        }
+        c.gtk_image_set_from_icon_name(cast(*c.GtkImage, icon), if (is_folder) "folder-symbolic" else "x-office-document-symbolic");
+        c.gtk_image_set_pixel_size(cast(*c.GtkImage, icon), if (size == 16) 16 else @min(size, 48));
+        if (is_folder) c.gtk_widget_add_css_class(icon, "accent") else c.gtk_widget_remove_css_class(icon, "accent");
+        c.gtk_stack_set_visible_child_name(slot_stack, "icon");
+        return;
+    }
+
+    var tex: ?*c.GdkTexture = null;
+    if (reload_thumb or c.g_object_get_data(child, THUMB_LOADED_KEY) == null) {
+        c.g_object_set_data(child, THUMB_LOADED_KEY, @ptrFromInt(1));
+        if (path) |p| {
+            if (covers.load(self.owner.window().io, p, .cover)) |loaded| {
+                tex = loaded;
+                c.gtk_picture_set_paintable(thumb_pic, cast(*c.GdkPaintable, loaded));
+                c.g_object_unref(loaded);
+            } else c.gtk_picture_set_paintable(thumb_pic, null);
+        } else c.gtk_picture_set_paintable(thumb_pic, null);
+    } else if (c.gtk_picture_get_paintable(thumb_pic)) |paintable| {
+        tex = cast(*c.GdkTexture, paintable);
+    }
+
+    if (tex) |t| if (c.gdk_texture_get_width(t) > 0 and c.gdk_texture_get_height(t) > 0) {
+        const fitted = Cover.fit(t, @floatFromInt(size), @floatFromInt(size)).size;
+        const w: c_int = @max(1, @as(c_int, @intFromFloat(@round(fitted.width))));
+        const h: c_int = @max(1, @as(c_int, @intFromFloat(@round(fitted.height))));
+        c.gtk_widget_set_size_request(thumb, w, h);
+        c.gtk_stack_set_visible_child_name(slot_stack, "thumb");
+        return;
+    };
+    c.gtk_image_set_from_icon_name(cast(*c.GtkImage, icon), "x-office-document-symbolic");
+    c.gtk_image_set_pixel_size(cast(*c.GtkImage, icon), @min(size, 40));
+    c.gtk_widget_remove_css_class(icon, "accent");
+    c.gtk_stack_set_visible_child_name(slot_stack, "icon");
+}
+
+fn onCtrlScroll(ctrl: *c.GtkEventControllerScroll, _: f64, dy: f64, data: ?*anyopaque) callconv(.c) c.gboolean {
+    const self: *Listing = cast(*Listing, data orelse return 0);
+    const state = c.gtk_event_controller_get_current_event_state(cast(*c.GtkEventController, ctrl));
+    if ((state & c.GDK_CONTROL_MASK) == 0 or dy == 0.0) return 0;
+    self.owner.zoomCovers(if (dy < 0.0) .in else .out);
+    return 1;
 }
 
 fn Cell(comptime column: Column) type {
@@ -955,11 +1086,8 @@ fn bindCellAs(self: *Listing, list_item: *c.GtkListItem, column: Column) void {
     var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, label), null);
     const folder = self.folderOfItem(list_item);
-    if (c.g_object_get_data(child, ICON_KEY)) |icon| {
-        c.gtk_image_set_from_icon_name(cast(*c.GtkImage, icon), if (folder != null) "folder-symbolic" else "x-office-document-symbolic");
-        if (folder != null) c.gtk_widget_add_css_class(cast(*c.GtkWidget, icon), "accent") else c.gtk_widget_remove_css_class(cast(*c.GtkWidget, icon), "accent");
-    }
     if (folder) |f| {
+        if (column == .title) self.bindTitleVisual(child, true, null, false);
         const text: [:0]const u8 = switch (column) {
             .title => ui.copyZ(&buf, std.Io.Dir.path.basename(f.path)) orelse "",
             .format => std.mem.span(tr("Folder")),
@@ -970,6 +1098,7 @@ fn bindCellAs(self: *Listing, list_item: *c.GtkListItem, column: Column) void {
         return;
     }
     const row = self.rowOf(c.gtk_list_item_get_item(list_item)) orelse return;
+    if (column == .title) self.bindTitleVisual(child, false, row.path, true);
     const text: [:0]const u8 = switch (column) {
         .title => row.title,
         .author => row.author orelse "",
@@ -1029,10 +1158,11 @@ fn syncColumnSort(self: *Listing) void {
     defer self.syncing_sort = false;
     const sort = self.owner.sort;
     for (self.column_list, std.enums.values(Column)) |col, kind| {
+        const col_ptr = col orelse continue;
         for ([_]Direction{ .ascending, .descending }) |dir| {
             if (kind.sort(dir) != sort) continue;
             const shown_dir: Direction = if (kind.sort(.ascending) == kind.sort(.descending)) .ascending else dir;
-            c.gtk_column_view_sort_by_column(self.columns, col, if (shown_dir == .ascending) c.GTK_SORT_ASCENDING else c.GTK_SORT_DESCENDING);
+            c.gtk_column_view_sort_by_column(self.columns, col_ptr, if (shown_dir == .ascending) c.GTK_SORT_ASCENDING else c.GTK_SORT_DESCENDING);
             return;
         }
     }

@@ -275,11 +275,10 @@ fn onNavButton(gesture: *c.GtkGestureClick, _: c_int, _: f64, _: f64, data: ?*an
     _ = c.gtk_gesture_set_state(cast(*c.GtkGesture, gesture), c.GTK_EVENT_SEQUENCE_CLAIMED);
 }
 
-/// Hash identifying a folder card's rendered cover stack at `(w, h)` (never null).
-pub fn stamp(io: std.Io, f: *const Folder, w: c_int, h: c_int) ?*anyopaque {
+/// Hash identifying a folder card's rendered cover stack (never null).
+pub fn stamp(io: std.Io, f: *const Folder) ?*anyopaque {
     var hash: std.hash.Wyhash = .init(1);
     hash.update(f.path);
-    hash.update(std.mem.asBytes(&[_]c_int{ w, h }));
     for (f.samples) |sample| {
         const path = sample orelse break;
         hash.update(path);
@@ -288,20 +287,25 @@ pub fn stamp(io: std.Io, f: *const Folder, w: c_int, h: c_int) ?*anyopaque {
     return @ptrFromInt(@as(usize, @truncate(hash.final())) | 1);
 }
 
+/// Refit an existing folder card widget to `(w, h)` without re-reading cover PNGs.
+pub fn resize(shape: *c.GtkWidget, w: c_int, h: c_int) bool {
+    const fan: *Fan = @ptrCast(@alignCast(c.g_object_get_data(@ptrCast(shape), FAN_KEY) orelse return false));
+    if (fan.w == w and fan.h == h) return true;
+    fan.layout(w, h);
+    c.gtk_widget_queue_resize(shape);
+    c.gtk_widget_queue_draw(fan.front);
+    return true;
+}
+
 /// Folder icon widget showing stacked sample document covers that fan open on hover.
 pub fn picture(io: std.Io, f: *const Folder, w: c_int, h: c_int) *c.GtkWidget {
-    const tab_h = 12;
-    const pad = 8;
-    const body_h = h - tab_h;
     const shape = c.gtk_overlay_new();
-    c.gtk_widget_set_size_request(shape, w, h);
     c.gtk_widget_set_halign(shape, c.GTK_ALIGN_CENTER);
     c.gtk_widget_set_valign(shape, c.GTK_ALIGN_END);
     const back = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
     const tab = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
     c.gtk_widget_add_css_class(tab, "tpz-folder-tab");
     c.gtk_widget_set_halign(tab, c.GTK_ALIGN_START);
-    c.gtk_widget_set_size_request(tab, @divTrunc(w * 2, 5), tab_h);
     c.gtk_box_append(cast(*c.GtkBox, back), tab);
     const body = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
     c.gtk_widget_add_css_class(body, "tpz-folder");
@@ -310,7 +314,7 @@ pub fn picture(io: std.Io, f: *const Folder, w: c_int, h: c_int) *c.GtkWidget {
     c.gtk_overlay_set_child(cast(*c.GtkOverlay, shape), back);
 
     const fan: *Fan = @ptrCast(@alignCast(c.g_malloc0(@sizeOf(Fan)) orelse return shape));
-    fan.* = .{ .shape = shape, .w = w, .h = h, .front = c.gtk_drawing_area_new() };
+    fan.* = .{ .shape = shape, .tab = tab, .w = w, .h = h, .front = c.gtk_drawing_area_new() };
     c.g_object_set_data_full(@ptrCast(shape), FAN_KEY, fan, &Fan.free);
 
     var textures: [4]*c.GdkTexture = undefined;
@@ -321,29 +325,17 @@ pub fn picture(io: std.Io, f: *const Folder, w: c_int, h: c_int) *c.GtkWidget {
     }
     const n = fan.n;
     defer for (textures[0..n]) |t| c.g_object_unref(t);
-    const inner_w = w - 2 * pad;
-    const paper_w = @divTrunc(inner_w * @as(c_int, if (n < 2) 84 else 74), 100);
-    const step = if (n < 2) 0 else @divTrunc(inner_w - paper_w, @as(c_int, @intCast(n - 1)));
-    const offset = 4;
-    const stack_left = pad + @divTrunc(inner_w - paper_w - offset * @as(c_int, @intCast(@max(n, 1) - 1)), 2);
-    fan.front_stacked = if (n == 0) body_h - pad else @divTrunc(body_h * 3, 8);
     var i = n;
     while (i > 0) {
         i -= 1;
-        const t = textures[i];
-        const aspect = @as(f32, @floatFromInt(c.gdk_texture_get_height(t))) / @as(f32, @floatFromInt(c.gdk_texture_get_width(t)));
-        const k: c_int = @intCast(i);
-        const paper_h = @min(@as(c_int, @intFromFloat(@as(f32, @floatFromInt(paper_w)) * aspect)), body_h - 2 * pad);
-        const paper = c.gtk_picture_new_for_paintable(cast(*c.GdkPaintable, t));
+        const paper = c.gtk_picture_new_for_paintable(cast(*c.GdkPaintable, textures[i]));
         c.gtk_picture_set_content_fit(cast(*c.GtkPicture, paper), c.GTK_CONTENT_FIT_COVER);
         c.gtk_widget_set_overflow(paper, c.GTK_OVERFLOW_HIDDEN);
         c.gtk_widget_add_css_class(paper, "tpz-folder-cover");
-        const top = @max(tab_h + pad, h - fan.front_stacked + @divTrunc(paper_h, 4) - paper_h);
         fan.papers[i] = paper;
-        fan.stacked[i] = .{ stack_left + k * offset, top - k * offset, paper_w, paper_h };
-        fan.fanned[i] = .{ pad + k * step, top - pad, paper_w, paper_h };
         c.gtk_overlay_add_overlay(cast(*c.GtkOverlay, shape), paper);
     }
+    fan.layout(w, h);
     c.gtk_widget_set_can_target(fan.front, 0);
     c.gtk_drawing_area_set_draw_func(cast(*c.GtkDrawingArea, fan.front), &Fan.drawFront, fan, null);
     c.gtk_overlay_add_overlay(cast(*c.GtkOverlay, shape), fan.front);
@@ -361,6 +353,7 @@ const FAN_KEY = "tpz-fan";
 
 const Fan = struct {
     shape: *c.GtkWidget,
+    tab: *c.GtkWidget,
     w: c_int,
     h: c_int,
     front: *c.GtkWidget,
@@ -375,6 +368,35 @@ const Fan = struct {
     const fan_ms = 220.0;
     const open_degrees = 42.0;
     const distance = 2.2;
+
+    fn layout(self: *Fan, w: c_int, h: c_int) void {
+        const tab_h = 12;
+        const pad = 8;
+        const body_h = h - tab_h;
+        self.w = w;
+        self.h = h;
+        c.gtk_widget_set_size_request(self.shape, w, h);
+        c.gtk_widget_set_size_request(self.tab, @divTrunc(w * 2, 5), tab_h);
+        const n = self.n;
+        const inner_w = w - 2 * pad;
+        const paper_w = @divTrunc(inner_w * @as(c_int, if (n < 2) 84 else 74), 100);
+        const step = if (n < 2) 0 else @divTrunc(inner_w - paper_w, @as(c_int, @intCast(n - 1)));
+        const offset = 4;
+        const stack_left = pad + @divTrunc(inner_w - paper_w - offset * @as(c_int, @intCast(@max(n, 1) - 1)), 2);
+        self.front_stacked = if (n == 0) body_h - pad else @divTrunc(body_h * 3, 8);
+        for (0..n) |i| {
+            const paper = self.papers[i] orelse continue;
+            const paintable = c.gtk_picture_get_paintable(cast(*c.GtkPicture, paper)) orelse continue;
+            const pw: f32 = @floatFromInt(@max(1, c.gdk_paintable_get_intrinsic_width(paintable)));
+            const ph: f32 = @floatFromInt(@max(1, c.gdk_paintable_get_intrinsic_height(paintable)));
+            const aspect = ph / pw;
+            const k: c_int = @intCast(i);
+            const paper_h = @min(@as(c_int, @intFromFloat(@as(f32, @floatFromInt(paper_w)) * aspect)), body_h - 2 * pad);
+            const top = @max(tab_h + pad, h - self.front_stacked + @divTrunc(paper_h, 4) - paper_h);
+            self.stacked[i] = .{ stack_left + k * offset, top - k * offset, paper_w, paper_h };
+            self.fanned[i] = .{ pad + k * step, top - pad, paper_w, paper_h };
+        }
+    }
 
     fn free(data: ?*anyopaque) callconv(.c) void {
         const self: *Fan = @ptrCast(@alignCast(data orelse return));

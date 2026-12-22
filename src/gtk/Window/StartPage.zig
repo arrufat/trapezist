@@ -369,9 +369,8 @@ fn syncViewButton(self: *StartPage) void {
     c.adw_split_button_set_icon_name(self.view_btn, if (list) "view-grid-symbolic" else "view-list-symbolic");
     c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, self.view_btn), if (list) tr("Show Covers") else tr("Show List"));
     const level = settings.current.cover_size;
-    // Covers in either layout's view
-    c.gtk_widget_set_sensitive(self.size_down_btn, @intFromBool(!list and level > 0));
-    c.gtk_widget_set_sensitive(self.size_up_btn, @intFromBool(!list and level + 1 < settings.cover_sizes.len));
+    c.gtk_widget_set_sensitive(self.size_down_btn, @intFromBool(level > 0));
+    c.gtk_widget_set_sensitive(self.size_up_btn, @intFromBool(level + 1 < settings.cover_sizes.len));
     if (self.filter != .all) {
         c.gtk_widget_add_css_class(cast(*c.GtkWidget, self.view_btn), "accent");
     } else {
@@ -394,17 +393,26 @@ fn onLayoutClicked(_: *c.AdwSplitButton, userdata: ?*anyopaque) callconv(.c) voi
 }
 
 fn onCoverSmaller(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *StartPage = cast(*StartPage, userdata orelse return);
-    if (settings.current.cover_size > 0) self.setCoverSize(settings.current.cover_size - 1);
+    cast(*StartPage, userdata orelse return).zoomCovers(.out);
 }
 
 fn onCoverLarger(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *StartPage = cast(*StartPage, userdata orelse return);
-    self.setCoverSize(settings.current.cover_size + 1);
+    cast(*StartPage, userdata orelse return).zoomCovers(.in);
+}
+
+pub fn zoomCovers(self: *StartPage, dir: enum { in, out, reset }) void {
+    const level = settings.current.cover_size;
+    switch (dir) {
+        .in => self.setCoverSize(level + 1),
+        .out => if (level > 0) self.setCoverSize(level - 1),
+        .reset => self.setCoverSize(settings.default_cover_size),
+    }
 }
 
 fn setCoverSize(self: *StartPage, level: u8) void {
-    settings.setCoverSize(level);
+    const clamped = @min(level, settings.cover_sizes.len - 1);
+    if (clamped == settings.current.cover_size) return;
+    settings.setCoverSize(clamped);
     self.collection.applyCoverSize();
     self.recents_list.applyCoverSize();
     self.syncViewButton();

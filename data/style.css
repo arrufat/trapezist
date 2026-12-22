@@ -66,7 +66,7 @@ gridview.tpz-collection > child:hover { background-color: alpha(currentColor, 0.
 gridview.tpz-collection > child:selected { background-color: alpha(@accent_bg_color, 0.2); }
 gridview.tpz-collection > child:selected:hover { background-color: alpha(@accent_bg_color, 0.28); }
 columnview.data-table > listview > row { border-radius: 6px; }
-columnview.data-table > listview > row > cell { padding: 6px 12px; }
+columnview.data-table > listview > row > cell { padding-top: 4px; padding-bottom: 4px; }
 columnview.data-table > listview > row:hover { background-color: alpha(currentColor, 0.06); }
 columnview.data-table > listview > row:selected { background-color: alpha(@accent_bg_color, 0.2); }
 columnview.data-table > listview > row:selected:hover { background-color: alpha(@accent_bg_color, 0.28); }

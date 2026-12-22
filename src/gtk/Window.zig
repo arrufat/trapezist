@@ -1232,6 +1232,9 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
         .prev_change => return self.start_page.browse(.up),
         .show_list => return self.start_page.setLayout(.list),
         .show_grid => return self.start_page.setLayout(.covers),
+        .zoom_in => return self.start_page.zoomCovers(.in),
+        .zoom_out => return self.start_page.zoomCovers(.out),
+        .zoom_reset => return self.start_page.zoomCovers(.reset),
         else => {},
     };
     if (action.info().pdf and !self.hasPdf() and !(self.doc == null and (action.info().files or action.info().opens))) return;

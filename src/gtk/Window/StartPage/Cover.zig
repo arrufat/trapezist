@@ -70,6 +70,25 @@ pub fn create(allocator: std.mem.Allocator, io: std.Io, cover: *c.GdkTexture, pa
     return self;
 }
 
+/// Refit the already-loaded cover texture to `(w, h)` without re-reading from disk.
+pub fn resize(self: *Cover, w: c_int, h: c_int) c_int {
+    const fitted = fit(self.cover, @floatFromInt(w), @floatFromInt(h)).size;
+    const width: c_int = @max(1, @as(c_int, @intFromFloat(@round(fitted.width))));
+    const height: c_int = @max(1, @as(c_int, @intFromFloat(@round(fitted.height))));
+    var cur_w: c_int = 0;
+    var cur_h: c_int = 0;
+    c.gtk_widget_get_size_request(self.widget, &cur_w, &cur_h);
+    if (cur_w == width and cur_h == height) return width;
+    c.gtk_widget_set_size_request(self.widget, width, height);
+    if (self.turned) |t| {
+        c.g_object_unref(t);
+        self.turned = null;
+    }
+    self.turned_angle = -1.0;
+    c.gtk_widget_queue_draw(self.widget);
+    return width;
+}
+
 fn onDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Cover = cast(*Cover, userdata orelse return);
     self.stopSwing();

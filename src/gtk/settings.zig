@@ -60,11 +60,13 @@ pub const Settings = struct {
     start_view: StartView = .recents,
     start_layout: StartLayout = .covers,
     /// Index into `cover_sizes`
-    cover_size: u8 = 2,
+    cover_size: u8 = default_cover_size,
 };
 
 pub const StartView = enum { recents, collection };
 pub const StartLayout = enum { covers, list };
+
+pub const default_cover_size: u8 = 2;
 
 /// The start page's cover boxes, in CSS px, smallest first
 pub const cover_sizes = [_]struct { w: c_int, h: c_int }{
@@ -74,8 +76,15 @@ pub const cover_sizes = [_]struct { w: c_int, h: c_int }{
     .{ .w = 230, .h = 325 },
 };
 
+/// The start page list's row icon/thumbnail slot sizes, in CSS px, matching `cover_sizes`
+pub const list_sizes = [_]c_int{ 16, 32, 48, 64 };
+
 pub fn coverSize() @TypeOf(cover_sizes[0]) {
     return cover_sizes[@min(current.cover_size, cover_sizes.len - 1)];
+}
+
+pub fn listSize() c_int {
+    return list_sizes[@min(current.cover_size, list_sizes.len - 1)];
 }
 
 pub fn setCoverSize(level: u8) void {
