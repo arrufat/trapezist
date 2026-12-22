@@ -210,6 +210,19 @@ pub fn open(self: *Tabs, path: [:0]const u8, then: keymap.Action) void {
     tab.session.openThen(path, then);
 }
 
+/// Open `path` in a background tab without switching away from the current tab.
+pub fn openInBackground(self: *Tabs, path: [:0]const u8) void {
+    const w = self.window();
+    if (find(path)) |tab| {
+        if (tab.window == w) w.showToast(tr("Already open in a tab"));
+        return;
+    }
+    const tab = Tab.create(w) catch return;
+    tab.background = true;
+    self.pending.append(w.allocator, tab) catch return tab.destroy();
+    tab.session.openThen(path, .none);
+}
+
 fn openGFile(self: *Tabs, file: *c.GFile) bool {
     const path_ptr = c.g_file_get_path(file) orelse return false;
     defer c.g_free(path_ptr);
@@ -264,7 +277,11 @@ pub fn find(path: []const u8) ?*Tab {
 pub fn attach(self: *Tabs, tab: *Tab) bool {
     const w = self.window();
     if (std.mem.findScalar(*Tab, self.pending.items, tab)) |i| _ = self.pending.swapRemove(i);
-    const show = tab == w.tab or !self.busy();
+    const background = tab.background;
+    tab.background = false;
+    // Give the current tab a page first so the tab bar reveals with the new background tab.
+    if (background and w.tab.page == null) self.addPage(w.tab);
+    const show = !background and (tab == w.tab or !self.busy());
     if (show and tab != w.tab) self.switchTo(tab, false);
     if (tab.page == null) self.addPage(tab);
     if (show and tab.page != null) c.adw_tab_view_set_selected_page(self.view, tab.page);

@@ -212,6 +212,11 @@ pub fn connect(self: *Listing, owner: *StartPage) void {
     ui.connect(self.search_content_btn, "clicked", &onSearchContent, self);
     for ([_]*c.GtkWidget{ cast(*c.GtkWidget, self.grid), cast(*c.GtkWidget, self.columns) }) |view| {
         ui.onKey(view, false, &onKey, self);
+        const click = c.gtk_gesture_click_new().?;
+        c.gtk_gesture_single_set_button(cast(*c.GtkGestureSingle, click), c.GDK_BUTTON_MIDDLE);
+        c.gtk_event_controller_set_propagation_phase(cast(*c.GtkEventController, click), c.GTK_PHASE_CAPTURE);
+        ui.connect(click, "pressed", &onOpenInTabClick, self);
+        c.gtk_widget_add_controller(view, cast(*c.GtkEventController, click));
     }
     self.folders.connect(self.root);
 
@@ -1049,12 +1054,32 @@ fn menuInColumns(self: *Listing, x: f64, y: f64) void {
     self.menuAt(cast(*c.GtkWidget, self.columns), x, y);
 }
 
-fn menuAt(self: *Listing, view: *c.GtkWidget, x: f64, y: f64) void {
+fn itemAt(view: *c.GtkWidget, x: f64, y: f64) ?*c.GtkListItem {
     var hit = c.gtk_widget_pick(view, x, y, c.GTK_PICK_DEFAULT);
-    const list_item: *c.GtkListItem = while (hit) |w| : (hit = c.gtk_widget_get_parent(w)) {
-        if (w == view) return;
-        if (c.g_object_get_data(cast(*c.GObject, w), LIST_ITEM_KEY)) |li| break cast(*c.GtkListItem, li);
-    } else return;
+    while (hit) |w| : (hit = c.gtk_widget_get_parent(w)) {
+        if (w == view) return null;
+        if (c.g_object_get_data(cast(*c.GObject, w), LIST_ITEM_KEY)) |li| return cast(*c.GtkListItem, li);
+    }
+    return null;
+}
+
+fn onOpenInTabClick(gesture: *c.GtkGestureClick, n_press: c_int, x: f64, y: f64, data: ?*anyopaque) callconv(.c) void {
+    if (n_press != 1) return;
+    const self: *Listing = cast(*Listing, data orelse return);
+    const ctrl = cast(*c.GtkEventController, gesture);
+    const state = c.gtk_event_controller_get_current_event_state(ctrl);
+    if ((state & (c.GDK_SHIFT_MASK | c.GDK_ALT_MASK | c.GDK_CONTROL_MASK)) != 0) return;
+    const view = c.gtk_event_controller_get_widget(ctrl) orelse return;
+    const list_item = itemAt(view, x, y) orelse return;
+    const pos = c.gtk_list_item_get_position(list_item);
+    if (pos == c.GTK_INVALID_LIST_POSITION or self.folders.atPos(pos) != null) return;
+    const path = self.pathAt(pos) orelse return;
+    _ = c.gtk_gesture_set_state(cast(*c.GtkGesture, gesture), c.GTK_EVENT_SEQUENCE_CLAIMED);
+    self.owner.window().tabs.openInBackground(path);
+}
+
+fn menuAt(self: *Listing, view: *c.GtkWidget, x: f64, y: f64) void {
+    const list_item = itemAt(view, x, y) orelse return;
     const pos = c.gtk_list_item_get_position(list_item);
     if (pos == c.GTK_INVALID_LIST_POSITION) return;
     const model = cast(*c.GtkSelectionModel, self.selection);

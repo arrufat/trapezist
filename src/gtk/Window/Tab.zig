@@ -32,6 +32,8 @@ parked: ?Parked = null,
 reflow_pending: bool = false,
 /// Going, so its page leaving the tab view isn't a move to another window
 closing: bool = false,
+/// Opened in the background (middle-click): keep focus on the current tab
+background: bool = false,
 
 /// The view of a tab not shown
 pub const Parked = struct {
