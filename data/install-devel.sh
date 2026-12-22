@@ -17,4 +17,18 @@ NoDisplay=true
 StartupNotify=true
 StartupWMClass=io.arrufat.trapezist.Devel
 DESKTOP
+mkdir -p "$data/gnome-shell/search-providers" "$data/dbus-1/services"
+cat > "$data/gnome-shell/search-providers/io.arrufat.trapezist.Devel.search-provider.ini" <<PROVIDER
+[Shell Search Provider]
+DesktopId=io.arrufat.trapezist.Devel.desktop
+BusName=io.arrufat.trapezist.Devel.SearchProvider
+ObjectPath=/io/arrufat/trapezist/Devel/SearchProvider
+Version=2
+DefaultDisabled=true
+PROVIDER
+cat > "$data/dbus-1/services/io.arrufat.trapezist.Devel.SearchProvider.service" <<SERVICE
+[D-BUS Service]
+Name=io.arrufat.trapezist.Devel.SearchProvider
+Exec=$PWD/zig-out/bin/tpz --search-provider
+SERVICE
 echo "Installed io.arrufat.trapezist.Devel in $data"

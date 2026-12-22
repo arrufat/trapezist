@@ -149,6 +149,18 @@ pub fn build(b: *std.Build) void {
             "data/icons/hicolor/symbolic/apps/io.arrufat.trapezist-symbolic.svg",
             "share/icons/hicolor/symbolic/apps/io.arrufat.trapezist-symbolic.svg",
         );
+        const search_provider = b.option(bool, "search-provider", "Install GNOME Shell search provider files (default: true on Linux)") orelse
+            (target.result.os.tag == .linux);
+        if (search_provider) {
+            b.installFile(
+                "data/io.arrufat.trapezist.search-provider.ini",
+                "share/gnome-shell/search-providers/io.arrufat.trapezist.search-provider.ini",
+            );
+            b.installFile(
+                "data/io.arrufat.trapezist.SearchProvider.service",
+                "share/dbus-1/services/io.arrufat.trapezist.SearchProvider.service",
+            );
+        }
         installDevel(b);
     }
 
@@ -247,6 +259,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "signatures-tests", .path = "src/gtk/signatures.zig" },
         .{ .name = "page-picker-tests", .path = "src/gtk/PagePicker.zig" },
         .{ .name = "settings-tests", .path = "src/gtk/settings.zig" },
+        .{ .name = "search-provider-tests", .path = "src/gtk/search_provider.zig" },
     };
     for (unit_tests) |t| {
         const mod = b.createModule(.{

@@ -505,7 +505,7 @@ fn onScanBatch(_: *Scan, messages: []Message, finished: bool) void {
     }
 }
 
-const cache_version = 2;
+pub const cache_version = 2;
 
 fn loadCache() void {
     var buf: [Io.Dir.max_path_bytes]u8 = undefined;

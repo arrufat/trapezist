@@ -9,7 +9,7 @@ pub const cover_px = .{ .w = 368, .h = 520 };
 
 pub const Picture = enum { cover, page };
 
-fn filePath(buf: []u8, path: []const u8, picture: Picture) ?[:0]const u8 {
+pub fn filePath(buf: []u8, path: []const u8, picture: Picture) ?[:0]const u8 {
     var digest: [std.crypto.hash.sha2.Sha256.digest_length]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(path, &digest, .{});
     const hex = std.fmt.bytesToHex(digest[0..8], .lower);

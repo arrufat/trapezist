@@ -7,6 +7,7 @@ const ui = @import("ui.zig");
 const Window = @import("Window.zig");
 const settings = @import("settings.zig");
 const collection = @import("collection.zig");
+const search_provider = @import("search_provider.zig");
 const recognize = @import("recognize.zig");
 const i18n = @import("i18n.zig");
 const shortcuts = @import("shortcuts.zig");
@@ -21,8 +22,17 @@ pub const app_id = if (builtin.mode == .debug) "io.arrufat.trapezist.Devel" else
 
 allocator: Allocator,
 io: Io,
+/// Queued `--search` query when launched as the primary instance.
+pending_search: ?[:0]u8 = null,
 
 pub fn run(allocator: Allocator, io: Io, argv: [][*:0]u8) u8 {
+    if (builtin.os.tag == .linux) {
+        for (argv[1..]) |arg| {
+            if (std.mem.eql(u8, std.mem.span(arg), "--search-provider")) {
+                return search_provider.run(allocator, io);
+            }
+        }
+    }
     i18n.init(io);
     mupdf.findSystemFont = &fonts.find;
     if (builtin.os.tag != .windows and !builtin.os.tag.isDarwin()) core.installed_fonts.listFamilies = &fonts.listFamilies;
@@ -37,12 +47,24 @@ pub fn run(allocator: Allocator, io: Io, argv: [][*:0]u8) u8 {
         .allocator = allocator,
         .io = io,
     };
+    defer if (app_state.pending_search) |q| allocator.free(q);
 
     // Main loop can exit with windows still open.
     defer ui.waitBackground(io);
     defer Window.saveAllPositions();
     defer collection.deinit();
 
+    c.g_application_add_main_option(
+        ui.cast(*c.GApplication, adw_app),
+        "search",
+        0,
+        c.G_OPTION_FLAG_NONE,
+        c.G_OPTION_ARG_STRING,
+        "Search the library for QUERY",
+        "QUERY",
+    );
+
+    ui.connect(adw_app, "handle-local-options", &onHandleLocalOptions, &app_state);
     ui.connect(adw_app, "startup", &onStartup, &app_state);
     ui.connect(adw_app, "activate", &onActivate, &app_state);
     ui.connect(adw_app, "open", &onOpen, &app_state);
@@ -71,6 +93,44 @@ fn onStartup(gapp: *c.GApplication, userdata: ?*anyopaque) callconv(.c) void {
         signing.trusted_lists.setCacheDir(self.io, dir);
     }
     shortcuts.setAppAccels(ui.cast(*c.GtkApplication, gapp));
+    const search_action = c.g_simple_action_new("search", c.g_variant_type_checked_("s"));
+    defer c.g_object_unref(search_action);
+    ui.connect(search_action, "activate", &onSearchAction, self);
+    c.g_action_map_add_action(ui.cast(*c.GActionMap, gapp), ui.cast(*c.GAction, search_action));
+}
+
+fn onHandleLocalOptions(gapp: *c.GApplication, options: *c.GVariantDict, userdata: ?*anyopaque) callconv(.c) c_int {
+    const self: *App = ui.cast(*App, userdata orelse return -1);
+    const val = c.g_variant_dict_lookup_value(options, "search", c.g_variant_type_checked_("s")) orelse return -1;
+    defer c.g_variant_unref(val);
+    const query_ptr = c.g_variant_get_string(val, null) orelse return -1;
+    const query = std.mem.span(query_ptr);
+
+    _ = c.g_application_register(gapp, null, null);
+    if (c.g_application_get_is_remote(gapp) != 0) {
+        c.g_action_group_activate_action(ui.cast(*c.GActionGroup, gapp), "search", c.g_variant_new_string(query_ptr));
+        return 0;
+    }
+    if (self.pending_search) |old| self.allocator.free(old);
+    self.pending_search = self.allocator.dupeSentinel(u8, query, 0) catch null;
+    return -1;
+}
+
+fn onSearchAction(_: *c.GSimpleAction, parameter: ?*c.GVariant, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *App = ui.cast(*App, userdata orelse return);
+    const param = parameter orelse return;
+    const query_ptr = c.g_variant_get_string(param, null) orelse return;
+    const query = std.mem.span(query_ptr);
+    const gapp = c.g_application_get_default() orelse return;
+    const active = c.gtk_application_get_active_window(@ptrCast(gapp));
+    const existing = if (active) |a| Window.of(a) else null;
+    const win = existing orelse Window.create(self.allocator, self.io, @ptrCast(gapp)) catch |err| {
+        std.log.err("Failed to create viewer window: {}", .{err});
+        return;
+    };
+    if (existing == null) win.reveal();
+    win.searchLibrary(query);
+    if (active) |a| c.gtk_window_present(a);
 }
 
 fn onActivate(gapp: *c.GApplication, userdata: ?*anyopaque) callconv(.c) void {
@@ -79,6 +139,11 @@ fn onActivate(gapp: *c.GApplication, userdata: ?*anyopaque) callconv(.c) void {
         return std.log.err("Failed to create viewer window: {}", .{err});
     };
     win.reveal();
+    if (self.pending_search) |query| {
+        defer self.allocator.free(query);
+        self.pending_search = null;
+        win.searchLibrary(query);
+    }
 }
 
 fn onOpen(

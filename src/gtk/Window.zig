@@ -1186,6 +1186,12 @@ fn onHomeClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
     cast(*Window, userdata orelse return).tabs.showHome();
 }
 
+/// Show the start page with the library search entry pre-filled with `query`.
+pub fn searchLibrary(self: *Window, query: [:0]const u8) void {
+    if (self.doc != null) self.tabs.showHome();
+    self.start_page.searchFor(query);
+}
+
 fn onCompareDone(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
     cast(*Window, userdata.?).comparing.stop();
 }
