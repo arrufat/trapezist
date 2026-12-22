@@ -4,16 +4,11 @@ package io.arrufat.trapezist.web
 
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeImageBitmap
-import kotlin.js.Promise
 import kotlinx.coroutines.await
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.ImageInfo
-
-/** Skiko Emscripten module promise (`HEAPU8` exposes Skia linear memory for zero-intermediate pixel copies). */
-@JsModule("./skiko.mjs")
-private external val awaitSkiko: Promise<JsAny>
 
 private var skiko: JsAny? = null
 
