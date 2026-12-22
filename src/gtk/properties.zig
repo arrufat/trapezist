@@ -330,8 +330,8 @@ fn fillFonts(page: *c.AdwPreferencesPage, doc: *Document) void {
         const details = i18n.print(&buf, tr("%s\nEncoding: %s\n%s"), .{
             @as([*:0]const u8, @ptrCast(&f.type)), @as([*:0]const u8, @ptrCast(&f.encoding)), embedding,
         });
-        c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, row), details.ptr);
-        c.adw_action_row_set_subtitle_selectable(ui.cast(*c.AdwActionRow, row), 1);
+        c.adw_action_row_set_subtitle(row, details.ptr);
+        c.adw_action_row_set_subtitle_selectable(row, 1);
     }
 }
 
@@ -365,10 +365,10 @@ fn addSignatures(page: *c.AdwPreferencesPage, doc: *Document, checked: ?Signatur
         status.eachLine(sig, true, &lines, Lines.add);
         const text = &lines.text;
         if (text.items.len > 0) if (text.append(doc.allocator, 0)) {
-            c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, row), @ptrCast(text.items.ptr));
+            c.adw_action_row_set_subtitle(row, @ptrCast(text.items.ptr));
         } else |_| {};
-        c.adw_action_row_set_subtitle_selectable(ui.cast(*c.AdwActionRow, row), 1);
-        if (status.icon(sig)) |name| c.adw_action_row_add_prefix(ui.cast(*c.AdwActionRow, row), c.gtk_image_new_from_icon_name(name));
+        c.adw_action_row_set_subtitle_selectable(row, 1);
+        if (status.icon(sig)) |name| c.adw_action_row_add_prefix(row, c.gtk_image_new_from_icon_name(name));
     }
 }
 
@@ -408,10 +408,10 @@ fn fillAttachments(state: *State) void {
             else
                 i18n.print(&buf, tr("Page %s"), .{ui.pageLabel(state.doc, ref.page_index, &label_buf).ptr}).ptr,
         };
-        if (subtitle) |sub| c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, row), sub);
+        if (subtitle) |sub| c.adw_action_row_set_subtitle(row, sub);
         const save = rows.suffixButton(row, "document-save-as-symbolic", tr("Save As…"), true, "tpz-index", i + 1, &onSaveAttachment, state);
         _ = rows.suffixButton(row, "user-trash-symbolic", tr("Remove"), true, "tpz-index", i + 1, &onRemoveAttachment, state);
-        c.adw_action_row_set_activatable_widget(ui.cast(*c.AdwActionRow, row), save);
+        c.adw_action_row_set_activatable_widget(row, save);
     }
 }
 

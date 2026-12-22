@@ -129,7 +129,11 @@ pub fn alert(
     if (opts.default_response) |d| c.adw_alert_dialog_set_default_response(dialog, d);
     c.adw_alert_dialog_set_close_response(dialog, opts.close_response);
     if (opts.prefer_wide_layout) c.adw_alert_dialog_set_prefer_wide_layout(dialog, 1);
-    const ctx = gpa.create(Ctx) catch return dialog;
+    const ctx = gpa.create(Ctx) catch {
+        // Out of memory: still shown, but its response goes unheard
+        c.adw_alert_dialog_choose(dialog, parent, null, null, null);
+        return dialog;
+    };
     ctx.* = .{ .target = target, .parent = parent, .cancellable = c.g_cancellable_new().? };
     if (parent) |p| ctx.destroy_id = c.g_signal_connect_data(ui.cast(*c.GObject, p), "destroy", @ptrCast(&Ctx.onParentDestroy), ctx, null, 0);
     c.adw_alert_dialog_choose(dialog, parent, ctx.cancellable, &Ctx.onAlertChosen, ctx);

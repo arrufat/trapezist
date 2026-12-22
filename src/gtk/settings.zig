@@ -847,12 +847,10 @@ fn showFolders() void {
     const folders = libraryFolders(a) catch return;
     defer ui.freePaths(a, folders);
     for (folders) |folder| {
-        const row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
-        c.adw_preferences_row_set_use_markup(ui.cast(*c.AdwPreferencesRow, row), 0);
         const name = std.Io.Dir.path.basename(folder);
         var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
         const title = ui.copyZ(&buf, if (name.len > 0) name else folder) orelse continue;
-        c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), title.ptr);
+        const row = rows.plainRow(group, title.ptr);
         c.adw_action_row_set_subtitle(row, folder.ptr);
         c.adw_action_row_add_prefix(row, c.gtk_image_new_from_icon_name("folder-symbolic"));
         // The last one stays: without any, the Documents folder is listed
@@ -865,9 +863,7 @@ fn showFolders() void {
             c.g_object_set_data_full(ui.cast(*c.GObject, remove), "tpz-folder", path, &c.g_free);
             ui.connect(remove, "clicked", &onRemoveFolder, null);
         }
-        const widget = ui.cast(*c.GtkWidget, row);
-        c.adw_preferences_group_add(group, widget);
-        folder_rows.append(a, widget) catch {};
+        folder_rows.append(a, ui.cast(*c.GtkWidget, row)) catch {};
     }
 }
 

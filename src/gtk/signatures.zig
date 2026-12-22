@@ -24,7 +24,7 @@ pub fn newPath(io: std.Io, buf: []u8) ?[:0]const u8 {
     return std.fmt.bufPrintSentinel(buf, "{s}/{d}.png", .{ dir, std.Io.Clock.real.now(io).toMicroseconds() }, 0) catch null;
 }
 
-/// Saved signature paths in user-configured order (unlisted additions newest first). Free with `freeList`.
+/// Saved signature paths in user-configured order (unlisted additions newest first). Free with `ui.freePaths`.
 pub fn list(allocator: std.mem.Allocator, io: std.Io) [][:0]u8 {
     var dir_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const dir_path = dirPath(io, &dir_buf) orelse return &.{};
@@ -38,7 +38,8 @@ pub fn list(allocator: std.mem.Allocator, io: std.Io) [][:0]u8 {
         paths.append(allocator, path) catch allocator.free(path);
     }
     const items = paths.toOwnedSlice(allocator) catch {
-        ui.freePaths(allocator, paths.items);
+        for (paths.items) |p| allocator.free(p);
+        paths.deinit(allocator);
         return &.{};
     };
     const text = dir.readFileAlloc(io, "order", allocator, .limited(1 << 20)) catch null;

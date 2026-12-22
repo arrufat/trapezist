@@ -244,6 +244,7 @@ pub const FontInfo = struct {
 
 /// Copy `s` into `buf`, truncated at a UTF-8 boundary to fit a NUL terminator
 pub fn copyZ(buf: []u8, s: []const u8) [:0]const u8 {
+    std.debug.assert(buf.len > 0);
     const prefix = mupdf.utf8Prefix(s, buf.len - 1);
     @memcpy(buf[0..prefix.len], prefix);
     buf[prefix.len] = 0;
@@ -1106,9 +1107,6 @@ pub const TextLayer = OcrLayer.TextLayer;
 /// Adds invisible searchable text layers to the specified pages in one undo step.
 pub const addTextLayers = OcrLayer.addTextLayersDoc;
 
-/// Runs OCR on `page_index` using `worker_ctx`; thread-safe (serialized internally by Tesseract).
-pub const recognizePage = OcrLayer.recognizePage;
-
 /// Runs OCR over `pages` into `texts` (same length, initially null), incrementing `done` per page.
 /// Skips pages with existing text when `skip_text` is true; returns `error.Canceled` if `opts.cancel` is set.
 pub const recognizePages = OcrLayer.recognizePages;
@@ -1146,9 +1144,6 @@ pub const RecognizeFileOptions = OcrLayer.RecognizeFileOptions;
 
 /// Runs OCR on `src_path_z`, adds invisible text layers, and saves to `dest_path_z`; returns recognized page count.
 pub const recognizeFile = OcrLayer.recognizeFile;
-
-/// Returns whether `page_index` contains any searchable text; thread-safe using `worker_ctx`.
-pub const pageHasText = OcrLayer.pageHasText;
 
 fn markPages(self: *Document, step: [*:0]const u8, pages: []const usize, texts: []const [:0]const u8, mark: TextMark) !void {
     if (pages.len == 0) return error.InvalidArgument;
@@ -1634,9 +1629,6 @@ fn dropFonts(self: *Document) void {
 
 /// Returns document fonts grouped by family in first-use order; free with `DocumentFamilies.deinit`.
 pub const documentFamilies = TextEdit.documentFamilies;
-
-/// Returns embedded/referenced document fonts in first-use order; free with `DocumentFont.deinitAll`.
-pub const documentFonts = TextEdit.documentFonts;
 
 /// Returns the TrueType/OpenType font program bytes for document font `id`, or null; caller frees.
 pub const documentFontFile = TextEdit.documentFontFile;
@@ -2615,9 +2607,6 @@ pub const replaceText = TextEdit.replaceTextDoc;
 /// Returns the first installed family in `line.styles` that must be embedded whole (unsubsettable by MuPDF), or null.
 pub const retypeWholeFont = TextEdit.retypeWholeFont;
 
-/// Returns byte size of `face` if drawing `chars` requires embedding it whole and it is not already embedded whole, else null.
-pub const faceWholeSize = TextEdit.faceWholeSize;
-
 fn freeTextSpec(rect: SelectionRect, text: [:0]const u8, font: FreeTextFont, font_size: f32, rgb: [3]f32) Edit.AnnotSpec {
     return .{
         .type = mc.PDF_ANNOT_FREE_TEXT,
@@ -3002,17 +2991,8 @@ pub const SignError = Sign.SignError;
 pub const PendingSignature = Sign.PendingSignature;
 pub const SignatureSlot = Sign.SignatureSlot;
 
-/// Signs `target` on `page_index` with `cert` and writes the signed PDF atomically to `dest_path_z`.
-pub const signWithCertificate = Sign.signWithCertificate;
-
 /// Checks revocation status for `cert` and builds a placeholder signer; release with `signing.releaseSigner`.
 pub const prepareSigner = Sign.prepareSigner;
-
-/// Saves a placeholder signature for `target` on `page_index` using `signer` to `dest_path_z`.
-pub const signPrepared = Sign.signPrepared;
-
-/// Signs the placeholder at `slot` in `path_z` with `signer` and optional TSA `url`; returns true if timestamping failed.
-pub const completeSignatureFile = Sign.completeSignatureFile;
 
 pub fn save(
     self: *Document,

@@ -75,7 +75,7 @@ pub const TextLine = struct {
 pub const FontFamily = union(enum) {
     standard: FreeTextFont,
     named: []const u8,
-    /// PDF font object number from `Document.documentFonts`.
+    /// PDF font object number from `documentFonts`.
     document: i32,
 };
 

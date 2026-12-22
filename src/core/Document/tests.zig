@@ -7,6 +7,9 @@ const Document = @import("../Document.zig");
 const geometry = @import("../geometry.zig");
 const dark = @import("../dark.zig");
 const xmp = @import("xmp.zig");
+const OcrLayer = @import("OcrLayer.zig");
+const Sign = @import("Sign.zig");
+const TextEdit = @import("TextEdit.zig");
 const signing = @import("../signing.zig");
 const AnnotType = Document.AnnotType;
 const Change = Document.Change;
@@ -1542,7 +1545,7 @@ test "words are retyped in a font of another page, through its own object, missi
     defer doc.deinit();
     const fz = mupdf.context(doc.root_ctx);
 
-    const listed = try doc.documentFonts(alloc, false);
+    const listed = try TextEdit.documentFonts(doc, alloc, false);
     defer Document.DocumentFont.deinitAll(listed, alloc);
     try std.testing.expectEqual(@as(usize, 2), listed.len);
     try std.testing.expectEqual(@as(i32, 7), listed[0].id);
@@ -1616,7 +1619,7 @@ test "a document's CFF font is rebuilt as OpenType, its glyphs drawn by the char
     defer doc.deinit();
     const fz = mupdf.context(doc.root_ctx);
 
-    const listed = try doc.documentFonts(alloc, true);
+    const listed = try TextEdit.documentFonts(doc, alloc, true);
     defer Document.DocumentFont.deinitAll(listed, alloc);
     try std.testing.expectEqual(@as(usize, 1), listed.len);
     try std.testing.expect(listed[0].has_file);
@@ -1657,7 +1660,7 @@ test "a document's font it doesn't embed has no program to show" {
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
-    const listed = try doc.documentFonts(alloc, true);
+    const listed = try TextEdit.documentFonts(doc, alloc, true);
     defer Document.DocumentFont.deinitAll(listed, alloc);
     try std.testing.expect(listed.len > 0);
     for (listed) |f| try std.testing.expect(!f.has_file and f.file == null);
@@ -1708,7 +1711,7 @@ test "the document's fonts are listed again after text is set in a new one, and 
     defer doc.deinit();
     const listsHelvetica = struct {
         fn f(d: *Document) !bool {
-            const listed = try d.documentFonts(std.testing.allocator, false);
+            const listed = try TextEdit.documentFonts(d, std.testing.allocator, false);
             defer Document.DocumentFont.deinitAll(listed, std.testing.allocator);
             for (listed) |font| if (std.mem.eql(u8, font.family_name, "Helvetica")) return true;
             return false;
@@ -1916,9 +1919,9 @@ test "a font MuPDF can't reduce to the glyphs used is told apart, with its size"
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
-    try std.testing.expectEqual(@as(?usize, null), doc.faceWholeSize(face, &.{ 'n', ' ' }));
-    try std.testing.expectEqual(@as(?usize, cid_keyed.len), doc.faceWholeSize(face, &.{ 'A', 'h' }));
-    try std.testing.expectEqual(@as(?usize, null), doc.faceWholeSize(face, &.{ ' ', 0x65E5 }));
+    try std.testing.expectEqual(@as(?usize, null), TextEdit.faceWholeSize(doc, face, &.{ 'n', ' ' }));
+    try std.testing.expectEqual(@as(?usize, cid_keyed.len), TextEdit.faceWholeSize(doc, face, &.{ 'A', 'h' }));
+    try std.testing.expectEqual(@as(?usize, null), TextEdit.faceWholeSize(doc, face, &.{ ' ', 0x65E5 }));
 }
 
 test "of two objects of one font, the one giving its letters widths is retyped in" {
@@ -4878,7 +4881,7 @@ test "recognized text is laid over the page unseen, found, selected and copied w
     defer doc.deinit();
     const ctx = doc.cloneContext() orelse return error.OutOfMemory;
     defer Document.freeContext(ctx);
-    try std.testing.expect(!doc.pageHasText(ctx, 0));
+    try std.testing.expect(!OcrLayer.pageHasText(doc, ctx, 0));
 
     const hello = [_]u21{ 'H', 'e', 'l', 'l', 'o' };
     const there = [_]u21{ 't', 'h', 'e', 'r', 'e' };
@@ -4889,7 +4892,7 @@ test "recognized text is laid over the page unseen, found, selected and copied w
     const lines = [_]Document.ocr.Line{.{ .box = .{ .x0 = 72, .y0 = 100, .x1 = 200, .y1 = 120 }, .words = &words }};
     try doc.addTextLayers(&.{.{ .page_index = 0, .lines = &lines }});
 
-    try std.testing.expect(doc.pageHasText(ctx, 0));
+    try std.testing.expect(OcrLayer.pageHasText(doc, ctx, 0));
     try std.testing.expect(try pageIsBlank(doc, 0));
     const found = (try findFirst(doc, 0, "Hello there")) orelse return error.TestUnexpectedResult;
     try std.testing.expectApproxEqAbs(72, found.x0, 1);
@@ -4904,7 +4907,7 @@ test "recognized text is laid over the page unseen, found, selected and copied w
 
     _ = try doc.undo();
     try std.testing.expect(try findFirst(doc, 0, "Hello") == null);
-    try std.testing.expect(!doc.pageHasText(ctx, 0));
+    try std.testing.expect(!OcrLayer.pageHasText(doc, ctx, 0));
 }
 
 test "recognized text read again replaces the old, and can be taken off, saved too" {
@@ -5097,13 +5100,13 @@ test "a scanned page is read, and its words found where they show" {
     defer doc.deinit();
     const ctx = doc.cloneContext() orelse return error.OutOfMemory;
     defer Document.freeContext(ctx);
-    try std.testing.expect(!doc.pageHasText(ctx, 0));
+    try std.testing.expect(!OcrLayer.pageHasText(doc, ctx, 0));
 
     var cancel: std.atomic.Value(bool) = .init(true);
-    try std.testing.expectError(error.Canceled, doc.recognizePage(alloc, ctx, 0, .{ .language = "eng", .data_dir = data_dir, .cancel = &cancel }));
+    try std.testing.expectError(error.Canceled, OcrLayer.recognizePage(doc, alloc, ctx, 0, .{ .language = "eng", .data_dir = data_dir, .cancel = &cancel }));
 
     cancel.store(false, .monotonic);
-    var page = try doc.recognizePage(alloc, ctx, 0, .{ .language = "eng", .data_dir = data_dir, .cancel = &cancel });
+    var page = try OcrLayer.recognizePage(doc, alloc, ctx, 0, .{ .language = "eng", .data_dir = data_dir, .cancel = &cancel });
     defer page.deinit();
     try std.testing.expectEqual(1, page.lines.len);
     try std.testing.expectEqual(4, page.lines[0].words.len);
@@ -5406,8 +5409,8 @@ test "signing with a certificate saves a PAdES signature over the file, and a se
     {
         const doc = try Document.open(alloc, io, path, null, &err_buf);
         defer doc.deinit();
-        try std.testing.expectError(error.SignFailed, doc.signWithCertificate(0, .{ .rect = .{ .x0 = 72, .y0 = 72, .x1 = 72, .y1 = 122 } }, cert, .{}, once));
-        _ = try doc.signWithCertificate(1, .{ .rect = .{ .x0 = 72, .y0 = 72, .x1 = 272, .y1 = 122 } }, cert, .{
+        try std.testing.expectError(error.SignFailed, Sign.signWithCertificate(doc, 0, .{ .rect = .{ .x0 = 72, .y0 = 72, .x1 = 72, .y1 = 122 } }, cert, .{}, once));
+        _ = try Sign.signWithCertificate(doc, 1, .{ .rect = .{ .x0 = 72, .y0 = 72, .x1 = 272, .y1 = 122 } }, cert, .{
             .text = "Signed by Test Signer",
             .reason = "Approval",
             .location = "Barcelona",
@@ -5433,7 +5436,7 @@ test "signing with a certificate saves a PAdES signature over the file, and a se
         try std.testing.expectEqual(false, sigs[0].changed);
         try std.testing.expect(sigs[0].date != null);
 
-        _ = try doc.signWithCertificate(0, .{ .rect = .{ .x0 = 72, .y0 = 200, .x1 = 272, .y1 = 250 } }, cert, .{}, twice);
+        _ = try Sign.signWithCertificate(doc, 0, .{ .rect = .{ .x0 = 72, .y0 = 200, .x1 = 272, .y1 = 250 } }, cert, .{}, twice);
     }
     {
         const parts = try signedParts(alloc, io, twice);
@@ -5500,7 +5503,7 @@ test "a signature on a page stored turned is drawn upright where it was put" {
         {
             const doc = try Document.open(alloc, io, path, null, &err_buf);
             defer doc.deinit();
-            obj = (try doc.signWithCertificate(0, .{ .rect = rect }, cert, .{ .text = "Signed by Test Signer" }, signed)).obj;
+            obj = (try Sign.signWithCertificate(doc, 0, .{ .rect = rect }, cert, .{ .text = "Signed by Test Signer" }, signed)).obj;
         }
         const doc = try Document.open(alloc, io, signed, null, &err_buf);
         defer doc.deinit();
@@ -5534,7 +5537,7 @@ test "a signature is checked: intact until a byte it covers changes, and by whos
         defer doc.deinit();
         const cert = try testCertificate();
         defer cert.deinit();
-        _ = try doc.signWithCertificate(0, .{ .rect = .{ .x0 = 72, .y0 = 72, .x1 = 272, .y1 = 122 } }, cert, .{}, signed);
+        _ = try Sign.signWithCertificate(doc, 0, .{ .rect = .{ .x0 = 72, .y0 = 72, .x1 = 272, .y1 = 122 } }, cert, .{}, signed);
     }
     {
         const doc = try Document.open(alloc, io, signed, null, &err_buf);
@@ -5737,7 +5740,7 @@ test "an invisible signature shows on no page and checks as any other" {
         defer doc.deinit();
         const cert = try testCertificate();
         defer cert.deinit();
-        _ = try doc.signWithCertificate(0, .invisible, cert, .{ .reason = "Approval" }, signed);
+        _ = try Sign.signWithCertificate(doc, 0, .invisible, cert, .{ .reason = "Approval" }, signed);
     }
     const parts = try signedParts(alloc, io, signed);
     defer freeSignedParts(alloc, parts);
@@ -5940,7 +5943,7 @@ test "signing fills a signature field the document has, once" {
     {
         const doc = try Document.open(alloc, io, path, null, &err_buf);
         defer doc.deinit();
-        try std.testing.expectEqual(4, (try doc.signWithCertificate(0, .{ .field = 4 }, cert, .{ .text = "Test Signer" }, signed)).obj);
+        try std.testing.expectEqual(4, (try Sign.signWithCertificate(doc, 0, .{ .field = 4 }, cert, .{ .text = "Test Signer" }, signed)).obj);
     }
     const parts = try signedParts(alloc, io, signed);
     defer freeSignedParts(alloc, parts);
@@ -5954,7 +5957,7 @@ test "signing fills a signature field the document has, once" {
     try std.testing.expectEqualStrings("Employee", sigs[0].field.?);
     try std.testing.expectEqual(4, sigs[0].widget.?);
     try std.testing.expectEqual(0, sigs[0].page.?);
-    try std.testing.expectError(error.SignFailed, doc.signWithCertificate(0, .{ .field = 4 }, cert, .{}, again));
+    try std.testing.expectError(error.SignFailed, Sign.signWithCertificate(doc, 0, .{ .field = 4 }, cert, .{}, again));
 }
 
 test "a signature field added for someone to sign reads as one, and as signed once signed" {
@@ -5985,7 +5988,7 @@ test "a signature field added for someone to sign reads as one, and as signed on
         try std.testing.expectEqual(Document.WidgetType.signature, annots[0].widget_type);
         const cert = try testCertificate();
         defer cert.deinit();
-        break :blk (try doc.signWithCertificate(0, .{ .field = annots[0].obj_num }, cert, .{}, signed)).obj;
+        break :blk (try Sign.signWithCertificate(doc, 0, .{ .field = annots[0].obj_num }, cert, .{}, signed)).obj;
     };
     const doc = try Document.open(alloc, io, signed, null, &err_buf);
     defer doc.deinit();
@@ -6023,7 +6026,7 @@ test "signing a repaired document writes it whole, unless that would break its s
         const doc = try Document.open(alloc, io, path, null, &err_buf);
         defer doc.deinit();
         try std.testing.expect(!doc.canSaveIncrementally());
-        _ = try doc.signWithCertificate(0, .{ .rect = .{ .x0 = 72, .y0 = 72, .x1 = 272, .y1 = 122 } }, cert, .{}, signed);
+        _ = try Sign.signWithCertificate(doc, 0, .{ .rect = .{ .x0 = 72, .y0 = 72, .x1 = 272, .y1 = 122 } }, cert, .{}, signed);
     }
     {
         const parts = try signedParts(alloc, io, signed);
@@ -6044,7 +6047,7 @@ test "signing a repaired document writes it whole, unless that would break its s
     const doc = try Document.open(alloc, io, broken, null, &err_buf);
     defer doc.deinit();
     try std.testing.expect(!doc.canSaveIncrementally());
-    try std.testing.expectError(error.WouldBreakSignatures, doc.signWithCertificate(0, .{ .rect = .{ .x0 = 72, .y0 = 200, .x1 = 272, .y1 = 250 } }, cert, .{}, signed));
+    try std.testing.expectError(error.WouldBreakSignatures, Sign.signWithCertificate(doc, 0, .{ .rect = .{ .x0 = 72, .y0 = 200, .x1 = 272, .y1 = 250 } }, cert, .{}, signed));
 }
 
 test "a signature saved with a placeholder is made after, timestamped or not, and intact" {
@@ -6070,7 +6073,7 @@ test "a signature saved with a placeholder is made after, timestamped or not, an
         const slot = blk: {
             const doc = try Document.open(alloc, io, path, null, &err_buf);
             defer doc.deinit();
-            break :blk (try doc.signPrepared(0, .{ .rect = .{ .x0 = 72, .y0 = 72, .x1 = 272, .y1 = 122 } }, cert, signer, .{}, signed)).slot;
+            break :blk (try Sign.signPrepared(doc, 0, .{ .rect = .{ .x0 = 72, .y0 = 72, .x1 = 272, .y1 = 122 } }, cert, signer, .{}, signed)).slot;
         };
         {
             const doc = try Document.open(alloc, io, signed, null, &err_buf);
@@ -6079,7 +6082,7 @@ test "a signature saved with a placeholder is made after, timestamped or not, an
             defer Document.freeSignatures(alloc, sigs);
             try std.testing.expect(sigs[0].check == null or !sigs[0].check.?.intact);
         }
-        try std.testing.expect(!try Document.completeSignatureFile(alloc, signing.TestNet.online(), signed, slot, signer, url));
+        try std.testing.expect(!try Sign.completeSignatureFile(alloc, signing.TestNet.online(), signed, slot, signer, url));
 
         const doc = try Document.open(alloc, io, signed, null, &err_buf);
         defer doc.deinit();
@@ -6108,7 +6111,7 @@ test "a signature stopped leaves no file, though made" {
     _ = stop.set();
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
-    try std.testing.expectError(error.SignFailed, doc.signWithCertificate(0, .invisible, cert, .{ .stop = &stop }, signed));
+    try std.testing.expectError(error.SignFailed, Sign.signWithCertificate(doc, 0, .invisible, cert, .{ .stop = &stop }, signed));
     try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().statFile(io, signed, .{}));
     var dir = try std.Io.Dir.openDirAbsolute(io, std.Io.Dir.path.dirname(signed).?, .{ .iterate = true });
     defer dir.close(io);
