@@ -9,6 +9,9 @@ plugins {
 /** The repository, where build.zig is */
 val trapezistRoot: File = rootDir.parentFile
 
+@Suppress("UNCHECKED_CAST")
+val appVersion = rootProject.extra["appVersion"] as Provider<String>
+
 /**
  * trapezist.wasm and web/'s worker bridge, from `zig build web`, served beside the page
  * in web/ and loaded at run time rather than bundled: the bridge finds its worker and
@@ -21,11 +24,20 @@ val bridge = tasks.register<Exec>("zigWeb") {
     inputs.file(trapezistRoot.resolve("build.zig"))
     inputs.file(trapezistRoot.resolve("build.zig.zon"))
     inputs.dir(trapezistRoot.resolve("deps"))
+    inputs.property("version", appVersion)
     outputs.dir(out)
     workingDir = trapezistRoot
     executable = "zig"
     argumentProviders.add {
-        listOf("build", "web", "-Dtarget=wasm32-wasi", "-Doptimize=ReleaseSmall", "--prefix", out.get().asFile.path)
+        listOf(
+            "build",
+            "web",
+            "-Dtarget=wasm32-wasi",
+            "-Doptimize=ReleaseSmall",
+            "-Dversion-string=${appVersion.get()}",
+            "--prefix",
+            out.get().asFile.path,
+        )
     }
 }
 

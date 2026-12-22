@@ -7,6 +7,12 @@ plugins {
 
 val trapezistRoot: File = rootDir.parentFile
 
+@Suppress("UNCHECKED_CAST")
+val appVersion = rootProject.extra["appVersion"] as Provider<String>
+
+@Suppress("UNCHECKED_CAST")
+val appBaseVersion = rootProject.extra["appBaseVersion"] as Provider<String>
+
 val jdkHome = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
     .map { it.metadata.installationPath.asFile.absolutePath }
 
@@ -31,6 +37,7 @@ val zigLib = tasks.register<Exec>("zigLib") {
     inputs.dir(trapezistRoot.resolve("src"))
     inputs.file(trapezistRoot.resolve("build.zig"))
     inputs.file(trapezistRoot.resolve("build.zig.zon"))
+    inputs.property("version", appVersion)
     outputs.dir(out)
     workingDir = trapezistRoot
     executable = "zig"
@@ -42,6 +49,7 @@ val zigLib = tasks.register<Exec>("zigLib") {
             "build",
             "lib",
             "-Doptimize=ReleaseSafe",
+            "-Dversion-string=${appVersion.get()}",
             "-Djni-jdk=${jdkHome.get()}",
             "-Dsigning=$hasLibCrypto",
             "--prefix",
@@ -70,6 +78,7 @@ compose.desktop {
         jvmArgs("-Dtpz.jni=${nativeLibPath.get()}")
         nativeDistributions {
             packageName = "trapezist-desktop"
+            packageVersion = appBaseVersion.get().substringBefore('-')
             appResourcesRootDir = layout.buildDirectory.dir("native")
         }
     }

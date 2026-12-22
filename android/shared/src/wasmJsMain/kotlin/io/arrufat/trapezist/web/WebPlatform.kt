@@ -3,6 +3,7 @@
 package io.arrufat.trapezist.web
 
 import androidx.compose.ui.graphics.ImageBitmap
+import io.arrufat.trapezist.APP_VERSION
 import io.arrufat.trapezist.Documents
 import io.arrufat.trapezist.NoAccessException
 import io.arrufat.trapezist.Place
@@ -176,7 +177,7 @@ private object WebDocuments : Documents {
 
     override val maxStore: Long = 256L * 1024 * 1024
 
-    private var cachedVersion: String = "0.5.0"
+    private var cachedVersion: String = APP_VERSION
 
     override val appVersion: String get() = cachedVersion
 

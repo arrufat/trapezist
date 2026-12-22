@@ -6,14 +6,11 @@ plugins {
 /** The checkout this app lives in, whose Zig core it builds */
 val trapezistRoot: File = rootDir.parentFile
 
-/** build.zig.zon's version, so the app and the desktop share one */
-val zigVersion: String = Regex("""\.version = "([^"]+)"""")
-    .find(trapezistRoot.resolve("build.zig.zon").readText())!!.groupValues[1]
+@Suppress("UNCHECKED_CAST")
+val appVersion = rootProject.extra["appVersion"] as Provider<String>
 
-/** MAJOR.MINOR.PATCH as one number that grows with every release, 0.3.0 being 300 */
-val zigVersionCode: Int = zigVersion.substringBefore('-').split('.')
-    .map(String::toInt)
-    .let { (major, minor, patch) -> major * 10_000 + minor * 100 + patch }
+@Suppress("UNCHECKED_CAST")
+val appVersionCode = rootProject.extra["appVersionCode"] as Provider<Int>
 
 /** Android ABI to Zig target; Zig's default API level, 29, is below minSdk */
 val zigTargets = mapOf(
@@ -34,8 +31,6 @@ android {
         applicationId = "io.arrufat.trapezist"
         minSdk = 33
         targetSdk = 37
-        versionName = zigVersion
-        versionCode = zigVersionCode
         // The MuPDF AAR also carries 32-bit libraries, which libtrapezist isn't built for
         ndk {
             abiFilters += zigTargets.keys
@@ -54,6 +49,16 @@ android {
     sourceSets {
         getByName("main") {
             jniLibs.directories.add(layout.buildDirectory.dir("jniLibs").get().asFile.path)
+        }
+    }
+}
+
+// Set per variant rather than in defaultConfig, so git is asked only when a task needs the version.
+androidComponents {
+    onVariants { variant ->
+        variant.outputs.forEach { output ->
+            output.versionName.set(appVersion)
+            output.versionCode.set(appVersionCode)
         }
     }
 }
@@ -111,6 +116,7 @@ val zigLibs = zigTargets.map { (abi, target) ->
         inputs.dir(trapezistRoot.resolve("src"))
         inputs.file(trapezistRoot.resolve("build.zig"))
         inputs.file(trapezistRoot.resolve("build.zig.zon"))
+        inputs.property("version", appVersion)
         outputs.dir(out)
         workingDir = trapezistRoot
         executable = "zig"
@@ -120,6 +126,7 @@ val zigLibs = zigTargets.map { (abi, target) ->
                 "lib",
                 "-Dtarget=$target",
                 "-Doptimize=ReleaseSafe",
+                "-Dversion-string=${appVersion.get()}",
                 "-Dandroid-ndk=${ndkDirectory.get().asFile.path}",
                 "-Dmupdf-prefix=${prefix.get().asFile.path}",
                 "-Dmupdf-lib=mupdf_java",
