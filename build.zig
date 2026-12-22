@@ -190,7 +190,7 @@ pub fn build(b: *std.Build) void {
             .source_dir = b.path("web"),
             .install_dir = .prefix,
             .install_subdir = "web",
-            .exclude_extensions = &.{".test.mjs"},
+            .include_extensions = &.{".js"},
         }).step);
         web_step.dependOn(&b.addInstallArtifact(lib, .{ .dest_dir = .{ .override = .{ .custom = "web" } } }).step);
     }

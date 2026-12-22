@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
+import org.jetbrains.kotlin.gradle.tasks.IncrementalSyncTask
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
@@ -41,6 +42,12 @@ val bridge = tasks.register<Exec>("zigWeb") {
     }
 }
 
+/** The app icon, served beside the page. */
+val webIcon = tasks.register<Sync>("copyWebIcon") {
+    from(trapezistRoot.resolve("site")) { include("icon.svg") }
+    into(layout.buildDirectory.dir("generated/webIcon"))
+}
+
 // The browser app: the shared reader, Compose drawn on a canvas, over the bridge
 kotlin {
     @OptIn(ExperimentalWasmDsl::class)
@@ -52,6 +59,7 @@ kotlin {
     sourceSets {
         wasmJsMain {
             resources.srcDir(bridge.map { it.outputs.files.singleFile })
+            resources.srcDir(webIcon)
             dependencies {
                 implementation(project(":shared"))
                 implementation(libs.compose.runtime)
@@ -60,4 +68,12 @@ kotlin {
             }
         }
     }
+}
+
+// Both binaries sync into the one folder webpack bundles; empty it first so switching
+// between development and production doesn't leave stale files behind.
+listOf("Development", "Production").forEach { binary ->
+    val sync = tasks.named<IncrementalSyncTask>("wasmJs${binary}ExecutableCompileSync")
+    val empty = tasks.register<Delete>("emptyWasmJs${binary}Package") { delete(sync.flatMap { it.destinationDirectory }) }
+    sync.configure { dependsOn(empty) }
 }
