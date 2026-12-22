@@ -393,13 +393,7 @@ pub fn promptUnsavedChanges(
 /// Parent directory of `path` with home abbreviated to `~`, or null if it does not fit in `buf`.
 pub fn folderForDisplay(buf: []u8, path: []const u8) ?[:0]const u8 {
     const dir = std.Io.Dir.path.dirname(path) orelse return null;
-    const home = std.mem.span(c.g_get_home_dir());
-    const in_home = home.len > 0 and std.mem.startsWith(u8, dir, home) and
-        (dir.len == home.len or std.Io.Dir.path.isSep(dir[home.len]));
-    return if (in_home)
-        std.fmt.bufPrintSentinel(buf, "~{s}", .{dir[home.len..]}, 0) catch null
-    else
-        ui.copyZ(buf, dir);
+    return ui.abbreviateHome(buf, dir, std.mem.span(c.g_get_home_dir())) orelse ui.copyZ(buf, dir);
 }
 
 /// Confirm destructive redaction application.

@@ -605,6 +605,18 @@ pub fn basename(path: [:0]const u8) [:0]const u8 {
     return path[path.len - name.len ..];
 }
 
+/// Abbreviate `dir` with a leading `~` when it equals or sits under `home`, or null if it
+/// isn't under `home` or does not fit in `buf`.
+pub fn abbreviateHome(buf: []u8, dir: []const u8, home: ?[]const u8) ?[:0]const u8 {
+    const raw = home orelse return null;
+    const h = std.mem.trimEnd(u8, raw, "/\\");
+    if (h.len == 0 or !std.mem.startsWith(u8, dir, h)) return null;
+    const rest = dir[h.len..];
+    if (rest.len == 0) return copyZ(buf, "~");
+    if (!std.Io.Dir.path.isSep(rest[0])) return null;
+    return std.fmt.bufPrintSentinel(buf, "~{s}", .{rest}, 0) catch null;
+}
+
 /// Opaque `GdkRGBA` from RGB floats.
 pub fn rgba(rgb: [3]f32) c.GdkRGBA {
     return .{ .red = rgb[0], .green = rgb[1], .blue = rgb[2], .alpha = 1.0 };

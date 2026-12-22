@@ -460,27 +460,28 @@ pub fn openSearch(self: *StartPage, mode: SearchMode) void {
 /// Open the start page's name search pre-filled with `query` (e.g. from GNOME Shell's LaunchSearch).
 pub fn searchFor(self: *StartPage, query: [:0]const u8) void {
     const w = self.window();
-    self.refresh();
+    if (self.listed == null) self.refresh();
     if (self.view == .recents and !self.has_listable) {
         c.adw_toggle_group_set_active_name(w.view_switch, "collection");
     }
-    self.openSearch(.name);
+    self.applyNameSearch(query);
+
+    // GNOME Shell searches both Recents and Collection, whereas the start page shows one view
+    // at a time; fall back to Collection when Recents has no hits for `query`.
+    if (self.view != .recents or c.g_list_model_get_n_items(self.recents_list.visible) != 0) return;
+    if (library_index.cacheVersion(w.io) == 0) return;
+    c.adw_toggle_group_set_active_name(w.view_switch, "collection");
+    self.applyNameSearch(query);
+}
+
+fn applyNameSearch(self: *StartPage, query: [:0]const u8) void {
     const editable = cast(*c.GtkEditable, self.search_entry);
     c.gtk_editable_set_text(editable, query.ptr);
     c.gtk_editable_set_position(editable, -1);
-
-    // If Recents has no matches for this query and a Collection cache exists, switch to Collection.
-    if (self.view == .recents and c.g_list_model_get_n_items(self.recents_list.visible) == 0) {
-        var cache_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-        if (ui.paths.collectionCache(&cache_buf)) |cache_path| {
-            if (ui.exists(w.io, cache_path)) {
-                c.adw_toggle_group_set_active_name(w.view_switch, "collection");
-                self.openSearch(.name);
-                c.gtk_editable_set_text(editable, query.ptr);
-                c.gtk_editable_set_position(editable, -1);
-            }
-        }
-    }
+    self.openSearch(.name);
+    // GtkSearchEntry debounces "search-changed" by 150 ms; filter synchronously so callers
+    // inspecting `visible` immediately see the result count for `query`.
+    self.searchChanged();
 }
 
 /// Searching `mode`, the entry left as it is, focused or not

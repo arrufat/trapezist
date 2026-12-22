@@ -28,9 +28,9 @@ pending_search: ?[:0]u8 = null,
 pub fn run(allocator: Allocator, io: Io, argv: [][*:0]u8) u8 {
     if (builtin.os.tag == .linux) {
         for (argv[1..]) |arg| {
-            if (std.mem.eql(u8, std.mem.span(arg), "--search-provider")) {
-                return search_provider.run(allocator, io);
-            }
+            const s = std.mem.span(arg);
+            if (std.mem.eql(u8, s, "--")) break;
+            if (std.mem.eql(u8, s, "--search-provider")) return search_provider.run(allocator, io);
         }
     }
     i18n.init(io);
@@ -103,34 +103,38 @@ fn onHandleLocalOptions(gapp: *c.GApplication, options: *c.GVariantDict, userdat
     const self: *App = ui.cast(*App, userdata orelse return -1);
     const val = c.g_variant_dict_lookup_value(options, "search", c.g_variant_type_checked_("s")) orelse return -1;
     defer c.g_variant_unref(val);
-    const query_ptr = c.g_variant_get_string(val, null) orelse return -1;
-    const query = std.mem.span(query_ptr);
 
-    _ = c.g_application_register(gapp, null, null);
+    if (c.g_application_register(gapp, null, null) == 0) return -1;
     if (c.g_application_get_is_remote(gapp) != 0) {
-        c.g_action_group_activate_action(ui.cast(*c.GActionGroup, gapp), "search", c.g_variant_new_string(query_ptr));
+        c.g_action_group_activate_action(ui.cast(*c.GActionGroup, gapp), "search", val);
         return 0;
     }
+    const query_ptr = c.g_variant_get_string(val, null) orelse return -1;
     if (self.pending_search) |old| self.allocator.free(old);
-    self.pending_search = self.allocator.dupeSentinel(u8, query, 0) catch null;
+    self.pending_search = self.allocator.dupeSentinel(u8, std.mem.span(query_ptr), 0) catch null;
     return -1;
+}
+
+fn activeOrCreateWindow(self: *App, gapp: *c.GApplication) ?struct { win: *Window, created: bool } {
+    if (c.gtk_application_get_active_window(@ptrCast(gapp))) |active| {
+        if (Window.of(active)) |existing| return .{ .win = existing, .created = false };
+    }
+    const win = Window.create(self.allocator, self.io, @ptrCast(gapp)) catch |err| {
+        std.log.err("Failed to create viewer window: {}", .{err});
+        return null;
+    };
+    return .{ .win = win, .created = true };
 }
 
 fn onSearchAction(_: *c.GSimpleAction, parameter: ?*c.GVariant, userdata: ?*anyopaque) callconv(.c) void {
     const self: *App = ui.cast(*App, userdata orelse return);
     const param = parameter orelse return;
     const query_ptr = c.g_variant_get_string(param, null) orelse return;
-    const query = std.mem.span(query_ptr);
     const gapp = c.g_application_get_default() orelse return;
-    const active = c.gtk_application_get_active_window(@ptrCast(gapp));
-    const existing = if (active) |a| Window.of(a) else null;
-    const win = existing orelse Window.create(self.allocator, self.io, @ptrCast(gapp)) catch |err| {
-        std.log.err("Failed to create viewer window: {}", .{err});
-        return;
-    };
-    if (existing == null) win.reveal();
-    win.searchLibrary(query);
-    if (active) |a| c.gtk_window_present(a);
+    const target = self.activeOrCreateWindow(gapp) orelse return;
+    if (target.created) target.win.reveal();
+    target.win.searchLibrary(std.mem.span(query_ptr));
+    if (!target.created) c.gtk_window_present(ui.cast(*c.GtkWindow, target.win.window));
 }
 
 fn onActivate(gapp: *c.GApplication, userdata: ?*anyopaque) callconv(.c) void {
@@ -154,20 +158,23 @@ fn onOpen(
     userdata: ?*anyopaque,
 ) callconv(.c) void {
     const self: *App = ui.cast(*App, userdata orelse return);
+    if (self.pending_search) |query| {
+        self.allocator.free(query);
+        self.pending_search = null;
+    }
     const count: usize = if (n_files > 0) @intCast(n_files) else 0;
-    const active = c.gtk_application_get_active_window(@ptrCast(gapp));
-    const existing = if (active) |a| Window.of(a) else null;
-    const win = existing orelse Window.create(self.allocator, self.io, @ptrCast(gapp)) catch |err| {
-        std.log.err("Failed to create viewer window: {}", .{err});
-        return;
-    };
+    const target = self.activeOrCreateWindow(gapp) orelse return;
     var opened_here = count == 0;
     for (0..count) |i| {
         const path_ptr = c.g_file_get_path(files[i]) orelse continue;
         defer c.g_free(path_ptr);
         const path = std.mem.span(path_ptr);
-        if (win.tabs.findOpen(path) == null) opened_here = true;
-        win.tabs.open(path, .none);
+        if (target.win.tabs.findOpen(path) == null) opened_here = true;
+        target.win.tabs.open(path, .none);
     }
-    if (existing == null) win.reveal() else if (opened_here) c.gtk_window_present(active.?);
+    if (target.created) {
+        target.win.reveal();
+    } else if (opened_here) {
+        c.gtk_window_present(ui.cast(*c.GtkWindow, target.win.window));
+    }
 }

@@ -32,7 +32,7 @@ pub const Item = struct {
     /// `details` were read; else only its name is known yet
     probed: bool = false,
 
-    fn deinit(self: Item, allocator: Allocator) void {
+    pub fn deinit(self: Item, allocator: Allocator) void {
         allocator.free(self.path);
         self.details.deinit(allocator);
     }
@@ -505,23 +505,35 @@ fn onScanBatch(_: *Scan, messages: []Message, finished: bool) void {
     }
 }
 
-pub const cache_version = 2;
+const cache_version = 2;
 
-fn loadCache() void {
+/// Last-modified timestamp of `collection.ini` in microseconds, or 0 if absent.
+pub fn cacheVersion(app_io: Io) i64 {
     var buf: [Io.Dir.max_path_bytes]u8 = undefined;
-    const path = ui.paths.collectionCache(&buf) orelse return;
-    const kf = c.g_key_file_new().?;
+    return covers.modified(app_io, ui.paths.collectionCache(&buf) orelse return 0) orelse 0;
+}
+
+/// Read all cached collection items from `collection.ini`, or an empty list if absent/stale.
+pub fn readCache(allocator: Allocator, app_io: Io) std.ArrayList(Item) {
+    var out: std.ArrayList(Item) = .empty;
+    var buf: [Io.Dir.max_path_bytes]u8 = undefined;
+    const path = ui.paths.collectionCache(&buf) orelse return out;
+    const kf = c.g_key_file_new() orelse return out;
     defer c.g_key_file_free(kf);
-    if (!ui.loadKeyFile(io, kf, path, .limited(64 << 20))) return;
-    if (c.g_key_file_get_integer(kf, "Collection", "version", null) != cache_version) return;
+    if (!ui.loadKeyFile(app_io, kf, path, .limited(64 << 20))) return out;
+    if (c.g_key_file_get_integer(kf, "Collection", "version", null) != cache_version) return out;
     var n_groups: usize = 0;
-    const groups = c.g_key_file_get_groups(kf, &n_groups) orelse return;
+    const groups = c.g_key_file_get_groups(kf, &n_groups) orelse return out;
     defer c.g_strfreev(groups);
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    defer seen.deinit(allocator);
+    out.ensureTotalCapacity(allocator, n_groups) catch {};
+    seen.ensureTotalCapacity(allocator, @intCast(n_groups)) catch {};
     for (groups[0..n_groups]) |group_opt| {
         const group = group_opt orelse continue;
-        const doc_path = readString(kf, group, "path") orelse continue;
-        if (positions.contains(doc_path)) {
-            gpa.free(doc_path);
+        const doc_path = ui.keyFileString(allocator, kf, group, "path") orelse continue;
+        if (seen.contains(doc_path)) {
+            allocator.free(doc_path);
             continue;
         }
         var item: Item = .{
@@ -530,11 +542,11 @@ fn loadCache() void {
             .size = @intCast(@max(c.g_key_file_get_int64(kf, group, "size", null), 0)),
             .probed = true,
             .details = .{
-                .format = readString(kf, group, "format"),
-                .title = readString(kf, group, "title"),
-                .author = readString(kf, group, "author"),
-                .subject = readString(kf, group, "subject"),
-                .keywords = readString(kf, group, "keywords"),
+                .format = ui.keyFileString(allocator, kf, group, "format"),
+                .title = ui.keyFileString(allocator, kf, group, "title"),
+                .author = ui.keyFileString(allocator, kf, group, "author"),
+                .subject = ui.keyFileString(allocator, kf, group, "subject"),
+                .keywords = ui.keyFileString(allocator, kf, group, "keywords"),
                 .pages = @intCast(@max(c.g_key_file_get_integer(kf, group, "pages", null), 0)),
                 .locked = c.g_key_file_get_boolean(kf, group, "locked", null) != 0,
                 .writable = c.g_key_file_get_boolean(kf, group, "writable", null) != 0,
@@ -543,14 +555,36 @@ fn loadCache() void {
         };
         const year = c.g_key_file_get_integer(kf, group, "year", null);
         if (year > 0 and year < std.math.maxInt(u16)) item.details.year = @intCast(year);
-        items.append(gpa, item) catch {
-            item.deinit(gpa);
+        out.append(allocator, item) catch {
+            item.deinit(allocator);
             break;
         };
-        positions.put(gpa, item.path, @intCast(items.items.len - 1)) catch {
-            items.items.len -= 1;
-            item.deinit(gpa);
+        seen.put(allocator, item.path, {}) catch {
+            _ = out.pop();
+            item.deinit(allocator);
             break;
+        };
+    }
+    return out;
+}
+
+fn loadCache() void {
+    var cached = readCache(gpa, io);
+    defer cached.deinit(gpa);
+    items.ensureUnusedCapacity(gpa, cached.items.len) catch {};
+    positions.ensureUnusedCapacity(gpa, @intCast(cached.items.len)) catch {};
+    for (cached.items) |item| {
+        if (positions.contains(item.path)) {
+            item.deinit(gpa);
+            continue;
+        }
+        items.append(gpa, item) catch {
+            item.deinit(gpa);
+            continue;
+        };
+        positions.put(gpa, item.path, @intCast(items.items.len - 1)) catch {
+            _ = items.pop();
+            item.deinit(gpa);
         };
     }
 }
@@ -592,10 +626,6 @@ fn saveCache() void {
         if (d.signed) c.g_key_file_set_boolean(kf, group.ptr, "signed", 1);
     }
     _ = ui.saveKeyFile(io, kf, path);
-}
-
-fn readString(kf: *c.GKeyFile, group: [*:0]const u8, key: [*:0]const u8) ?[:0]u8 {
-    return ui.keyFileString(gpa, kf, group, key);
 }
 
 const Stamp = ui.FileStamp;

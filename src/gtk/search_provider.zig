@@ -20,8 +20,8 @@ const library = @import("core").library;
 
 const log = std.log.scoped(.search_provider);
 
-pub const bus_name: [:0]const u8 = App.app_id ++ ".SearchProvider";
-pub const object_path: [:0]const u8 = if (builtin.mode == .debug)
+const bus_name: [:0]const u8 = App.app_id ++ ".SearchProvider";
+const object_path: [:0]const u8 = if (builtin.mode == .debug)
     "/io/arrufat/trapezist/Devel/SearchProvider"
 else
     "/io/arrufat/trapezist/SearchProvider";
@@ -63,58 +63,40 @@ const introspection_xml: [:0]const u8 =
 ;
 
 /// One searchable document merged from `collection.ini` and `recents.ini`.
-pub const Entry = struct {
+const Entry = struct {
     path: [:0]u8,
-    title: ?[:0]u8 = null,
-    author: ?[:0]u8 = null,
-    subject: ?[:0]u8 = null,
-    keywords: ?[:0]u8 = null,
-    format: ?[:0]u8 = null,
-    year: ?u16 = null,
+    details: library.Details = .{},
     /// Unix seconds when last opened in Trapezist (0 if only in collection).
     opened: i64 = 0,
     /// File modification time in Unix seconds (0 if unknown).
     modified: i64 = 0,
-    locked: bool = false,
 
-    pub fn deinit(self: Entry, allocator: Allocator) void {
+    fn deinit(self: Entry, allocator: Allocator) void {
         allocator.free(self.path);
-        if (self.title) |v| allocator.free(v);
-        if (self.author) |v| allocator.free(v);
-        if (self.subject) |v| allocator.free(v);
-        if (self.keywords) |v| allocator.free(v);
-        if (self.format) |v| allocator.free(v);
+        self.details.deinit(allocator);
     }
 
-    pub fn displayName(self: *const Entry) [:0]const u8 {
-        if (self.title) |t| if (t.len > 0) return t;
-        return basenameZ(self.path);
-    }
-
-    pub fn isPdf(self: *const Entry) bool {
-        return library.isPdf(self.format, self.path);
+    fn displayName(self: *const Entry) [:0]const u8 {
+        if (self.details.title) |t| if (t.len > 0) return t;
+        return ui.basename(self.path);
     }
 };
 
-fn basenameZ(path: [:0]const u8) [:0]const u8 {
-    const name = Io.Dir.path.basename(path);
-    return path[path.len - name.len ..];
-}
-
 /// In-memory merged index of collection and recent documents.
-pub const Index = struct {
+const Index = struct {
     allocator: Allocator,
     entries: std.ArrayList(Entry) = .empty,
     /// Path -> position in `entries`, keys borrowed from `entries[i].path`.
     positions: std.StringHashMapUnmanaged(usize) = .empty,
     collection_mtime: i64 = -1,
     recents_mtime: i64 = -1,
+    loaded: bool = false,
 
-    pub fn init(allocator: Allocator) Index {
+    fn init(allocator: Allocator) Index {
         return .{ .allocator = allocator };
     }
 
-    pub fn deinit(self: *Index) void {
+    fn deinit(self: *Index) void {
         self.clear();
         self.entries.deinit(self.allocator);
         self.positions.deinit(self.allocator);
@@ -126,172 +108,187 @@ pub const Index = struct {
         self.positions.clearRetainingCapacity();
     }
 
-    pub fn get(self: *const Index, path: []const u8) ?*const Entry {
+    fn get(self: *const Index, path: []const u8) ?*const Entry {
         const pos = self.positions.get(path) orelse return null;
         return &self.entries.items[pos];
     }
 
-    /// Add or merge an entry into the index (takes ownership of `entry`).
-    pub fn put(self: *Index, entry: Entry) Allocator.Error!void {
-        if (self.positions.get(entry.path)) |pos| {
-            const existing = &self.entries.items[pos];
-            if (entry.opened > existing.opened) existing.opened = entry.opened;
-            if (entry.modified > existing.modified) existing.modified = entry.modified;
-            if (entry.locked) existing.locked = true;
-            if (existing.title == null and entry.title != null) {
-                existing.title = try self.allocator.dupeSentinel(u8, entry.title.?, 0);
+    /// Add or merge `entry` into the index, always taking ownership of its allocations.
+    fn put(self: *Index, entry: Entry) Allocator.Error!void {
+        var incoming = entry;
+        errdefer incoming.deinit(self.allocator);
+
+        try self.entries.ensureUnusedCapacity(self.allocator, 1);
+        const gop = try self.positions.getOrPut(self.allocator, incoming.path);
+        if (gop.found_existing) {
+            const existing = &self.entries.items[gop.value_ptr.*];
+            if (incoming.opened > existing.opened) existing.opened = incoming.opened;
+            if (incoming.modified > existing.modified) existing.modified = incoming.modified;
+            if (incoming.details.locked) existing.details.locked = true;
+            if (existing.details.year == null) existing.details.year = incoming.details.year;
+            inline for (.{ "title", "author", "subject", "keywords", "format" }) |field| {
+                if (@field(existing.details, field) == null and @field(incoming.details, field) != null) {
+                    @field(existing.details, field) = @field(incoming.details, field);
+                    @field(incoming.details, field) = null;
+                }
             }
-            if (existing.author == null and entry.author != null) {
-                existing.author = try self.allocator.dupeSentinel(u8, entry.author.?, 0);
-            }
-            if (existing.format == null and entry.format != null) {
-                existing.format = try self.allocator.dupeSentinel(u8, entry.format.?, 0);
-            }
-            entry.deinit(self.allocator);
+            incoming.deinit(self.allocator);
             return;
         }
-        try self.entries.append(self.allocator, entry);
-        errdefer _ = self.entries.pop();
-        try self.positions.put(self.allocator, entry.path, self.entries.items.len - 1);
+        gop.value_ptr.* = self.entries.items.len;
+        self.entries.appendAssumeCapacity(incoming);
     }
 
     /// Reload from disk if either `collection.ini` or `recents.ini` changed.
     fn reloadIfChanged(self: *Index, io: Io) void {
-        var col_buf: [Io.Dir.max_path_bytes]u8 = undefined;
-        const col_path = ui.paths.collectionCache(&col_buf);
-        const col_mtime = if (col_path) |p| covers.modified(io, p) orelse 0 else 0;
+        const col_mtime = collection.cacheVersion(io);
         const rec_mtime = recents.listVersion(io);
-        if (col_mtime == self.collection_mtime and rec_mtime == self.recents_mtime) return;
+        if (self.loaded and col_mtime == self.collection_mtime and rec_mtime == self.recents_mtime) return;
 
         self.clear();
+        self.loadCollection(io);
+        self.loadRecents(io);
         self.collection_mtime = col_mtime;
         self.recents_mtime = rec_mtime;
-        if (col_path) |p| self.loadCollection(io, p);
-        self.loadRecents(io);
+        self.loaded = true;
     }
 
-    fn loadCollection(self: *Index, io: Io, path: [:0]const u8) void {
-        const kf = c.g_key_file_new() orelse return;
-        defer c.g_key_file_free(kf);
-        if (!ui.loadKeyFile(io, kf, path, .limited(64 << 20))) return;
-        if (c.g_key_file_get_integer(kf, "Collection", "version", null) != collection.cache_version) return;
-
-        var n_groups: usize = 0;
-        const groups = c.g_key_file_get_groups(kf, &n_groups) orelse return;
-        defer c.g_strfreev(groups);
-        for (groups[0..n_groups]) |group_opt| {
-            const group = group_opt orelse continue;
-            const doc_path = ui.keyFileString(self.allocator, kf, group, "path") orelse continue;
-            var entry: Entry = .{
-                .path = doc_path,
-                .modified = c.g_key_file_get_int64(kf, group, "modified", null),
-                .title = ui.keyFileString(self.allocator, kf, group, "title"),
-                .author = ui.keyFileString(self.allocator, kf, group, "author"),
-                .subject = ui.keyFileString(self.allocator, kf, group, "subject"),
-                .keywords = ui.keyFileString(self.allocator, kf, group, "keywords"),
-                .format = ui.keyFileString(self.allocator, kf, group, "format"),
-                .locked = c.g_key_file_get_boolean(kf, group, "locked", null) != 0,
-            };
-            const year = c.g_key_file_get_integer(kf, group, "year", null);
-            if (year > 0 and year < std.math.maxInt(u16)) entry.year = @intCast(year);
-            self.put(entry) catch {
-                entry.deinit(self.allocator);
-                break;
-            };
+    fn loadCollection(self: *Index, io: Io) void {
+        var cached = collection.readCache(self.allocator, io);
+        defer {
+            for (cached.items) |item| item.deinit(self.allocator);
+            cached.deinit(self.allocator);
+        }
+        self.entries.ensureUnusedCapacity(self.allocator, cached.items.len) catch {};
+        self.positions.ensureUnusedCapacity(self.allocator, @intCast(cached.items.len)) catch {};
+        while (cached.pop()) |item| {
+            self.put(.{
+                .path = item.path,
+                .details = item.details,
+                .modified = item.modified,
+            }) catch break;
         }
     }
 
     fn loadRecents(self: *Index, io: Io) void {
         var list = recents.load(self.allocator, io);
         defer list.deinit();
-        for (list.items.items) |r| {
-            const doc_path = self.allocator.dupeSentinel(u8, r.path, 0) catch break;
-            var entry: Entry = .{
-                .path = doc_path,
-                .title = if (r.title) |t| self.allocator.dupeSentinel(u8, t, 0) catch null else null,
-                .author = if (r.author) |a| self.allocator.dupeSentinel(u8, a, 0) catch null else null,
-                .format = if (r.format) |f| self.allocator.dupeSentinel(u8, f, 0) catch null else null,
+        self.entries.ensureUnusedCapacity(self.allocator, list.items.items.len) catch {};
+        self.positions.ensureUnusedCapacity(self.allocator, @intCast(list.items.items.len)) catch {};
+        while (list.items.pop()) |r| {
+            self.put(.{
+                .path = r.path,
+                .details = .{
+                    .title = r.title,
+                    .author = r.author,
+                    .format = r.format,
+                    .locked = r.locked,
+                },
                 .opened = r.opened,
-                .locked = r.locked,
-            };
-            self.put(entry) catch {
-                entry.deinit(self.allocator);
-                break;
-            };
+            }) catch break;
         }
     }
 };
 
-pub const Scored = struct {
+const Scored = struct {
     entry: *const Entry,
     score: u32,
 };
 
-/// Relevance score for `entry` matching every non-empty term in `terms`, or null if any term misses.
-pub fn scoreEntry(entry: *const Entry, terms: []const []const u8) ?u32 {
-    var total: u32 = 0;
-    var had_term = false;
-    const name = entry.displayName();
-    const base = basenameZ(entry.path);
+fn containsOpt(field: ?[:0]const u8, term: []const u8) bool {
+    const text = field orelse return false;
+    return std.ascii.findIgnoreCase(text, term) != null;
+}
+
+fn isDigits(text: []const u8) bool {
+    if (text.len == 0 or text.len > 5) return false;
+    for (text) |ch| if (!std.ascii.isDigit(ch)) return false;
+    return true;
+}
+
+/// Relevance score for `entry` matching every non-empty term in `trimmed_terms`, or null if any misses.
+fn scoreEntry(entry: *const Entry, trimmed_terms: []const []const u8) ?u32 {
+    if (trimmed_terms.len == 0) return null;
+    const base = ui.basename(entry.path);
+    const title: ?[:0]const u8 = if (entry.details.title) |t| if (t.len > 0) t else null else null;
     var year_buf: [8]u8 = undefined;
-    const year_str: ?[]const u8 = if (entry.year) |y| std.fmt.bufPrint(&year_buf, "{d}", .{y}) catch null else null;
+    var year_str: ?[]const u8 = null;
+    var total: u32 = 0;
 
-    for (terms) |raw_term| {
-        const term = std.mem.trim(u8, raw_term, " \t\r\n");
-        if (term.len == 0) continue;
-        had_term = true;
-
-        var best: u32 = 0;
-        if (std.ascii.startsWithIgnoreCase(name, term) or std.ascii.startsWithIgnoreCase(base, term)) {
-            best = 40;
-        } else if (std.ascii.findIgnoreCase(name, term) != null or std.ascii.findIgnoreCase(base, term) != null) {
-            best = 25;
-        } else if (entry.author != null and std.ascii.findIgnoreCase(entry.author.?, term) != null) {
-            best = 15;
-        } else if ((entry.keywords != null and std.ascii.findIgnoreCase(entry.keywords.?, term) != null) or
-            (entry.subject != null and std.ascii.findIgnoreCase(entry.subject.?, term) != null) or
-            (year_str != null and std.mem.find(u8, year_str.?, term) != null))
-        {
-            best = 10;
-        } else if (std.ascii.findIgnoreCase(entry.path, term) != null) {
-            best = 5;
-        } else {
+    for (trimmed_terms) |term| {
+        const best: u32 = if ((title != null and std.ascii.startsWithIgnoreCase(title.?, term)) or
+            std.ascii.startsWithIgnoreCase(base, term))
+            40
+        else if ((title != null and std.ascii.findIgnoreCase(title.?, term) != null) or
+            std.ascii.findIgnoreCase(base, term) != null)
+            25
+        else if (containsOpt(entry.details.author, term))
+            15
+        else if (containsOpt(entry.details.keywords, term) or
+            containsOpt(entry.details.subject, term) or
+            yearMatches(entry.details.year, term, &year_buf, &year_str))
+            10
+        else if (std.ascii.findIgnoreCase(entry.path, term) != null)
+            5
+        else
             return null;
-        }
         total +|= best;
     }
-    if (!had_term) return null;
     if (entry.opened > 0) total +|= 8;
     return total;
 }
 
-/// Rank all entries in `index` matching `terms` (or only `subset` if provided and smaller than `limit`).
-pub fn searchEntries(
+fn yearMatches(year: ?u16, term: []const u8, buf: *[8]u8, cached: *?[]const u8) bool {
+    const y = year orelse return false;
+    if (!isDigits(term)) return false;
+    const str = cached.* orelse blk: {
+        const formatted = std.fmt.bufPrint(buf, "{d}", .{y}) catch return false;
+        cached.* = formatted;
+        break :blk formatted;
+    };
+    return std.mem.find(u8, str, term) != null;
+}
+
+/// Rank all entries in `index` matching `terms` (or only `subset` when shorter than `full_limit`).
+fn searchEntries(
     allocator: Allocator,
     index: *const Index,
     subset: ?[]const []const u8,
     terms: []const []const u8,
-    limit: usize,
+    full_limit: usize,
 ) Allocator.Error![]Scored {
+    var stack_terms: [16][]const u8 = undefined;
+    var heap_terms: std.ArrayList([]const u8) = .empty;
+    defer heap_terms.deinit(allocator);
+
+    var n_terms: usize = 0;
+    for (terms) |raw| {
+        const t = std.mem.trim(u8, raw, " \t\r\n");
+        if (t.len == 0) continue;
+        if (heap_terms.items.len == 0 and n_terms < stack_terms.len) {
+            stack_terms[n_terms] = t;
+            n_terms += 1;
+        } else {
+            if (heap_terms.items.len == 0) try heap_terms.appendSlice(allocator, stack_terms[0..n_terms]);
+            try heap_terms.append(allocator, t);
+        }
+    }
+    const trimmed = if (heap_terms.items.len > 0) heap_terms.items else stack_terms[0..n_terms];
+    if (trimmed.len == 0) return &.{};
+
     var out: std.ArrayList(Scored) = .empty;
     errdefer out.deinit(allocator);
 
-    if (subset) |prev| {
-        if (prev.len < limit) {
-            for (prev) |path| {
-                const entry = index.get(path) orelse continue;
-                const s = scoreEntry(entry, terms) orelse continue;
-                try out.append(allocator, .{ .entry = entry, .score = s });
-            }
-        } else {
-            for (index.entries.items) |*entry| {
-                const s = scoreEntry(entry, terms) orelse continue;
-                try out.append(allocator, .{ .entry = entry, .score = s });
-            }
+    const narrow = if (subset) |prev| if (prev.len < full_limit) prev else null else null;
+    if (narrow) |prev| {
+        for (prev) |path| {
+            const entry = index.get(path) orelse continue;
+            const s = scoreEntry(entry, trimmed) orelse continue;
+            try out.append(allocator, .{ .entry = entry, .score = s });
         }
     } else {
         for (index.entries.items) |*entry| {
-            const s = scoreEntry(entry, terms) orelse continue;
+            const s = scoreEntry(entry, trimmed) orelse continue;
             try out.append(allocator, .{ .entry = entry, .score = s });
         }
     }
@@ -307,53 +304,39 @@ pub fn searchEntries(
         }
     }.lessThan);
 
-    if (out.items.len > limit) out.shrinkRetainingCapacity(limit);
     return out.toOwnedSlice(allocator);
 }
 
-/// Concise subtitle for GNOME Shell's result row: author/year when available, else parent folder.
-pub fn formatDescription(entry: *const Entry, home_dir: ?[]const u8, buf: []u8) [:0]const u8 {
-    if (entry.author) |author| {
-        if (entry.year) |year| {
-            return std.fmt.bufPrintSentinel(buf, "{s} · {d}", .{ author, year }, 0) catch fallbackCopy(buf, author);
+/// Concise subtitle for GNOME Shell's result row: author/year, year/format, or parent folder.
+fn formatDescription(entry: *const Entry, home_dir: ?[]const u8, buf: []u8) [:0]const u8 {
+    if (entry.details.author) |author| {
+        if (author.len > 0) {
+            if (entry.details.year) |year| {
+                return std.fmt.bufPrintSentinel(buf, "{s} · {d}", .{ author, year }, 0) catch ui.copyZTrunc(buf, author);
+            }
+            return ui.copyZTrunc(buf, author);
         }
-        return fallbackCopy(buf, author);
     }
-    if (entry.year) |year| {
-        if (entry.format) |fmt| {
-            return std.fmt.bufPrintSentinel(buf, "{d} · {s}", .{ year, fmt }, 0) catch fallbackCopy(buf, fmt);
+    if (entry.details.year) |year| {
+        if (entry.details.format) |fmt| {
+            if (fmt.len > 0) {
+                return std.fmt.bufPrintSentinel(buf, "{d} · {s}", .{ year, fmt }, 0) catch ui.copyZTrunc(buf, fmt);
+            }
         }
         return std.fmt.bufPrintSentinel(buf, "{d}", .{year}, 0) catch "";
     }
     const dir = Io.Dir.path.dirname(entry.path) orelse return "";
-    if (home_dir) |home| {
-        if (home.len > 0 and std.mem.startsWith(u8, dir, home)) {
-            const rest = dir[home.len..];
-            if (rest.len == 0) return fallbackCopy(buf, "~");
-            if (rest[0] == '/') return std.fmt.bufPrintSentinel(buf, "~{s}", .{rest}, 0) catch fallbackCopy(buf, dir);
-        }
-    }
-    return fallbackCopy(buf, dir);
-}
-
-fn fallbackCopy(buf: []u8, text: []const u8) [:0]const u8 {
-    if (buf.len == 0) unreachable;
-    const len = @min(text.len, buf.len - 1);
-    @memcpy(buf[0..len], text[0..len]);
-    buf[len] = 0;
-    return buf[0..len :0];
+    return ui.abbreviateHome(buf, dir, home_dir) orelse ui.copyZTrunc(buf, dir);
 }
 
 /// Fallback themed icon name when no cached cover PNG is available.
-pub fn fallbackIconName(entry: *const Entry) [:0]const u8 {
-    if (entry.isPdf()) return "application-pdf";
+fn fallbackIconName(entry: *const Entry) [:0]const u8 {
+    if (library.isPdf(entry.details.format, entry.path)) return "application-pdf";
     if (std.ascii.endsWithIgnoreCase(entry.path, ".epub")) return "application-epub+zip";
     return "x-office-document";
 }
 
-// ---------------------------------------------------------------------------
-// Headless GDBus service
-// ---------------------------------------------------------------------------
+// ---- Headless GDBus service ----
 
 const Service = struct {
     allocator: Allocator,
@@ -368,6 +351,16 @@ const Service = struct {
     fn resetTimeout(self: *Service) void {
         ui.removeSource(&self.timeout_id);
         self.timeout_id = c.g_timeout_add_seconds(inactivity_timeout_s, &onInactivityTimeout, self);
+    }
+
+    fn unregister(self: *Service) void {
+        const conn = self.conn orelse return;
+        if (self.reg_id != 0) {
+            _ = c.g_dbus_connection_unregister_object(conn, self.reg_id);
+            self.reg_id = 0;
+        }
+        c.g_object_unref(conn);
+        self.conn = null;
     }
 };
 
@@ -395,9 +388,6 @@ pub fn run(allocator: Allocator, io: Io) u8 {
     };
     defer service.index.deinit();
     defer ui.removeSource(&service.timeout_id);
-    defer if (service.conn) |conn| if (service.reg_id != 0) {
-        _ = c.g_dbus_connection_unregister_object(conn, service.reg_id);
-    };
 
     const owner_id = c.g_bus_own_name(
         c.G_BUS_TYPE_SESSION,
@@ -410,6 +400,8 @@ pub fn run(allocator: Allocator, io: Io) u8 {
         null,
     );
     defer c.g_bus_unown_name(owner_id);
+    // Unregister the exported object before releasing the bus name ownership.
+    defer service.unregister();
 
     service.resetTimeout();
     c.g_main_loop_run(loop);
@@ -425,7 +417,8 @@ const vtable: c.GDBusInterfaceVTable = .{
 fn onBusAcquired(conn: ?*c.GDBusConnection, _: ?[*:0]const u8, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Service = ui.cast(*Service, userdata orelse return);
     const connection = conn orelse return;
-    self.conn = connection;
+    self.unregister();
+    self.conn = ui.cast(*c.GDBusConnection, c.g_object_ref(connection));
     var err: ?*c.GError = null;
     self.reg_id = c.g_dbus_connection_register_object(
         connection,
@@ -444,13 +437,11 @@ fn onBusAcquired(conn: ?*c.GDBusConnection, _: ?[*:0]const u8, userdata: ?*anyop
 }
 
 fn onNameAcquired(_: ?*c.GDBusConnection, _: ?[*:0]const u8, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *Service = ui.cast(*Service, userdata orelse return);
-    self.resetTimeout();
+    ui.cast(*Service, userdata orelse return).resetTimeout();
 }
 
 fn onNameLost(_: ?*c.GDBusConnection, _: ?[*:0]const u8, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *Service = ui.cast(*Service, userdata orelse return);
-    c.g_main_loop_quit(self.loop);
+    c.g_main_loop_quit(ui.cast(*Service, userdata orelse return).loop);
 }
 
 fn onInactivityTimeout(userdata: ?*anyopaque) callconv(.c) c.gboolean {
@@ -496,10 +487,20 @@ fn readStrv(allocator: Allocator, variant: *c.GVariant) Allocator.Error![][]cons
     const raw = c.g_variant_get_strv(variant, &len);
     defer c.g_free(@ptrCast(raw));
     const slices = try allocator.alloc([]const u8, len);
-    for (0..len) |i| {
-        slices[i] = std.mem.span(raw[i].?);
-    }
+    for (0..len) |i| slices[i] = std.mem.span(raw[i].?);
     return slices;
+}
+
+fn returnSingle(inv: *c.GDBusMethodInvocation, value: ?*c.GVariant) void {
+    var children = [1]?*c.GVariant{value};
+    c.g_dbus_method_invocation_return_value(inv, c.g_variant_new_tuple(&children, 1));
+}
+
+fn returnStrv(inv: *c.GDBusMethodInvocation, ptrs: []const [*:0]const u8) void {
+    returnSingle(inv, c.g_variant_new_strv(
+        if (ptrs.len == 0) null else @ptrCast(ptrs.ptr),
+        @intCast(ptrs.len),
+    ));
 }
 
 fn handleSearch(self: *Service, inv: *c.GDBusMethodInvocation, params: *c.GVariant, subsearch: bool) void {
@@ -507,55 +508,49 @@ fn handleSearch(self: *Service, inv: *c.GDBusMethodInvocation, params: *c.GVaria
 
     const prev_var = if (subsearch) c.g_variant_get_child_value(params, 0) else null;
     defer if (prev_var) |v| c.g_variant_unref(v);
-    const terms_var = c.g_variant_get_child_value(params, if (subsearch) 1 else 0) orelse return returnEmptyStrv(inv);
+    const terms_var = c.g_variant_get_child_value(params, if (subsearch) 1 else 0) orelse return returnStrv(inv, &.{});
     defer c.g_variant_unref(terms_var);
 
     const prev: ?[][]const u8 = if (prev_var) |v| (readStrv(self.allocator, v) catch null) else null;
     defer if (prev) |p| self.allocator.free(p);
 
-    const terms = readStrv(self.allocator, terms_var) catch return returnEmptyStrv(inv);
+    const terms = readStrv(self.allocator, terms_var) catch return returnStrv(inv, &.{});
     defer self.allocator.free(terms);
 
-    const matches = searchEntries(self.allocator, &self.index, prev, terms, max_results) catch return returnEmptyStrv(inv);
+    const matches = searchEntries(self.allocator, &self.index, prev, terms, max_results) catch return returnStrv(inv, &.{});
     defer self.allocator.free(matches);
 
-    var ptrs: std.ArrayList([*:0]const u8) = .empty;
-    defer ptrs.deinit(self.allocator);
+    // Filter deleted files before capping so missing entries don't push the count below
+    // `max_results` and cause a later `GetSubsearchResultSet` to miss truncated matches.
+    var ptrs: [max_results][*:0]const u8 = undefined;
+    var count: usize = 0;
     for (matches) |m| {
         if (!ui.exists(self.io, m.entry.path)) continue;
-        ptrs.append(self.allocator, m.entry.path.ptr) catch break;
+        ptrs[count] = m.entry.path.ptr;
+        count += 1;
+        if (count == max_results) break;
     }
-
-    const strv = c.g_variant_new_strv(
-        if (ptrs.items.len == 0) null else @ptrCast(ptrs.items.ptr),
-        @intCast(ptrs.items.len),
-    );
-    var children = [1]?*c.GVariant{strv};
-    c.g_dbus_method_invocation_return_value(inv, c.g_variant_new_tuple(&children, 1));
-}
-
-fn returnEmptyStrv(inv: *c.GDBusMethodInvocation) void {
-    const strv = c.g_variant_new_strv(null, 0);
-    var children = [1]?*c.GVariant{strv};
-    c.g_dbus_method_invocation_return_value(inv, c.g_variant_new_tuple(&children, 1));
+    returnStrv(inv, ptrs[0..count]);
 }
 
 fn handleGetResultMetas(self: *Service, inv: *c.GDBusMethodInvocation, params: *c.GVariant) void {
-    self.index.reloadIfChanged(self.io);
-
-    const ids_var = c.g_variant_get_child_value(params, 0) orelse return;
-    defer c.g_variant_unref(ids_var);
-    const ids = readStrv(self.allocator, ids_var) catch return;
-    defer self.allocator.free(ids);
-
-    const home_ptr = c.g_get_home_dir();
-    const home: ?[]const u8 = if (home_ptr) |h| std.mem.span(h) else null;
+    if (!self.index.loaded) self.index.reloadIfChanged(self.io);
 
     var metas_builder: c.GVariantBuilder = undefined;
     c.g_variant_builder_init(&metas_builder, c.g_variant_type_checked_("aa{sv}"));
 
-    for (ids) |id| {
-        const entry = self.index.get(id) orelse continue;
+    const ids_var = c.g_variant_get_child_value(params, 0) orelse return returnSingle(inv, c.g_variant_builder_end(&metas_builder));
+    defer c.g_variant_unref(ids_var);
+
+    const home_ptr = c.g_get_home_dir();
+    const home: ?[]const u8 = if (home_ptr) |h| std.mem.span(h) else null;
+    const count = @min(c.g_variant_n_children(ids_var), max_results);
+
+    for (0..count) |i| {
+        const id_var = c.g_variant_get_child_value(ids_var, i) orelse continue;
+        defer c.g_variant_unref(id_var);
+        const id_ptr = c.g_variant_get_string(id_var, null) orelse continue;
+        const entry = self.index.get(std.mem.span(id_ptr)) orelse continue;
 
         var dict: c.GVariantBuilder = undefined;
         c.g_variant_builder_init(&dict, c.g_variant_type_checked_("a{sv}"));
@@ -568,6 +563,8 @@ fn handleGetResultMetas(self: *Service, inv: *c.GDBusMethodInvocation, params: *
         if (desc.len > 0) addDictString(&dict, "description", desc);
 
         if (serializedCoverIcon(self, entry)) |icon_var| {
+            // `g_icon_serialize` returns a non-floating full ref, so unref after wrapping.
+            defer c.g_variant_unref(icon_var);
             addDictVariant(&dict, "icon", icon_var);
         } else {
             addDictString(&dict, "gicon", fallbackIconName(entry));
@@ -576,20 +573,35 @@ fn handleGetResultMetas(self: *Service, inv: *c.GDBusMethodInvocation, params: *
         c.g_variant_builder_add_value(&metas_builder, c.g_variant_builder_end(&dict));
     }
 
-    var children = [1]?*c.GVariant{c.g_variant_builder_end(&metas_builder)};
-    c.g_dbus_method_invocation_return_value(inv, c.g_variant_new_tuple(&children, 1));
+    returnSingle(inv, c.g_variant_builder_end(&metas_builder));
 }
 
 /// Serialize the cached cover PNG as a `GBytesIcon` so thumbnails work both natively and in Flatpak.
 fn serializedCoverIcon(self: *Service, entry: *const Entry) ?*c.GVariant {
-    if (entry.locked) return null;
+    if (entry.details.locked) return null;
     var path_buf: [Io.Dir.max_path_bytes]u8 = undefined;
     const cover_path = covers.filePath(&path_buf, entry.path, .cover) orelse return null;
-    const png_bytes = Io.Dir.cwd().readFileAlloc(self.io, cover_path, self.allocator, .limited(max_cover_bytes)) catch return null;
-    defer self.allocator.free(png_bytes);
-    if (png_bytes.len == 0) return null;
 
-    const gbytes = c.g_bytes_new(png_bytes.ptr, png_bytes.len) orelse return null;
+    const file = Io.Dir.cwd().openFile(self.io, cover_path, .{}) catch return null;
+    defer file.close(self.io);
+    const stat = file.stat(self.io) catch return null;
+    if (stat.size == 0 or stat.size > max_cover_bytes) return null;
+    const size: usize = @intCast(stat.size);
+
+    const buf: [*]u8 = @ptrCast(c.g_malloc(size) orelse return null);
+    const n = file.readPositionalAll(self.io, buf[0..size], 0) catch {
+        c.g_free(buf);
+        return null;
+    };
+    if (n == 0) {
+        c.g_free(buf);
+        return null;
+    }
+
+    const gbytes = c.g_bytes_new_take(buf, n) orelse {
+        c.g_free(buf);
+        return null;
+    };
     defer c.g_bytes_unref(gbytes);
     const icon = c.g_bytes_icon_new(gbytes) orelse return null;
     defer c.g_object_unref(icon);
@@ -597,7 +609,8 @@ fn serializedCoverIcon(self: *Service, entry: *const Entry) ?*c.GVariant {
 }
 
 fn addDictString(dict: *c.GVariantBuilder, key: [:0]const u8, value: [:0]const u8) void {
-    addDictVariant(dict, key, c.g_variant_new_string(value.ptr).?);
+    const str = c.g_variant_new_string(value.ptr) orelse return;
+    addDictVariant(dict, key, str);
 }
 
 fn addDictVariant(dict: *c.GVariantBuilder, key: [:0]const u8, value: *c.GVariant) void {
@@ -609,38 +622,27 @@ fn addDictVariant(dict: *c.GVariantBuilder, key: [:0]const u8, value: *c.GVarian
 }
 
 fn handleActivateResult(self: *Service, inv: *c.GDBusMethodInvocation, params: *c.GVariant) void {
-    const id_var = c.g_variant_get_child_value(params, 0) orelse {
-        c.g_dbus_method_invocation_return_value(inv, null);
-        return;
-    };
+    defer c.g_dbus_method_invocation_return_value(inv, null);
+    const id_var = c.g_variant_get_child_value(params, 0) orelse return;
     defer c.g_variant_unref(id_var);
-    const id_ptr = c.g_variant_get_string(id_var, null);
-    if (id_ptr) |p| {
-        const path = std.mem.span(p);
-        if (path.len > 0) spawnApp(self, &.{path});
-    }
-    c.g_dbus_method_invocation_return_value(inv, null);
+    const id_ptr = c.g_variant_get_string(id_var, null) orelse return;
+    const path = std.mem.span(id_ptr);
+    if (path.len > 0) spawnApp(self, &.{ "--", path });
 }
 
 fn handleLaunchSearch(self: *Service, inv: *c.GDBusMethodInvocation, params: *c.GVariant) void {
-    const terms_var = c.g_variant_get_child_value(params, 0) orelse {
-        c.g_dbus_method_invocation_return_value(inv, null);
-        return;
-    };
+    defer c.g_dbus_method_invocation_return_value(inv, null);
+    const terms_var = c.g_variant_get_child_value(params, 0) orelse return;
     defer c.g_variant_unref(terms_var);
-
-    if (readStrv(self.allocator, terms_var)) |terms| {
-        defer self.allocator.free(terms);
-        if (std.mem.joinZ(self.allocator, " ", terms)) |joined| {
-            defer self.allocator.free(joined);
-            if (joined.len > 0) {
-                spawnApp(self, &.{ "--search", joined });
-            } else {
-                spawnApp(self, &.{});
-            }
-        } else |_| {}
-    } else |_| {}
-    c.g_dbus_method_invocation_return_value(inv, null);
+    const terms = readStrv(self.allocator, terms_var) catch return;
+    defer self.allocator.free(terms);
+    const joined = std.mem.joinZ(self.allocator, " ", terms) catch return;
+    defer self.allocator.free(joined);
+    if (joined.len > 0) {
+        spawnApp(self, &.{ "--search", joined });
+    } else {
+        spawnApp(self, &.{});
+    }
 }
 
 fn spawnApp(self: *Service, extra_args: []const [:0]const u8) void {
@@ -668,37 +670,32 @@ fn spawnApp(self: *Service, extra_args: []const [:0]const u8) void {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Unit tests
-// ---------------------------------------------------------------------------
+// ---- Unit tests ----
 
-fn makeTestEntry(
-    allocator: Allocator,
-    path: []const u8,
-    opts: struct {
-        title: ?[]const u8 = null,
-        author: ?[]const u8 = null,
-        subject: ?[]const u8 = null,
-        keywords: ?[]const u8 = null,
-        format: ?[]const u8 = null,
-        year: ?u16 = null,
-        opened: i64 = 0,
-        modified: i64 = 0,
-        locked: bool = false,
-    },
-) !Entry {
-    return .{
+const TestEntryOpts = struct {
+    title: ?[]const u8 = null,
+    author: ?[]const u8 = null,
+    subject: ?[]const u8 = null,
+    keywords: ?[]const u8 = null,
+    format: ?[]const u8 = null,
+    year: ?u16 = null,
+    opened: i64 = 0,
+    modified: i64 = 0,
+    locked: bool = false,
+};
+
+fn makeTestEntry(allocator: Allocator, path: []const u8, opts: TestEntryOpts) !Entry {
+    var out: Entry = .{
         .path = try allocator.dupeSentinel(u8, path, 0),
-        .title = if (opts.title) |v| try allocator.dupeSentinel(u8, v, 0) else null,
-        .author = if (opts.author) |v| try allocator.dupeSentinel(u8, v, 0) else null,
-        .subject = if (opts.subject) |v| try allocator.dupeSentinel(u8, v, 0) else null,
-        .keywords = if (opts.keywords) |v| try allocator.dupeSentinel(u8, v, 0) else null,
-        .format = if (opts.format) |v| try allocator.dupeSentinel(u8, v, 0) else null,
-        .year = opts.year,
+        .details = .{ .year = opts.year, .locked = opts.locked },
         .opened = opts.opened,
         .modified = opts.modified,
-        .locked = opts.locked,
     };
+    errdefer out.deinit(allocator);
+    inline for (.{ "title", "author", "subject", "keywords", "format" }) |field| {
+        if (@field(opts, field)) |v| @field(out.details, field) = try allocator.dupeSentinel(u8, v, 0);
+    }
+    return out;
 }
 
 test "multi-term search ranks title prefix above author and folder matches" {
@@ -726,38 +723,40 @@ test "multi-term search ranks title prefix above author and folder matches" {
     defer alloc.free(results);
 
     try std.testing.expectEqual(@as(usize, 3), results.len);
-    // Title prefix ("Quantum Computation") beats mid-title + recents bonus (40 vs 25+8=33)
+    // Title prefix ("Quantum Computation") beats mid-title + recents bonus (40 vs 25+8=33).
     try std.testing.expectEqualStrings("/home/u/Documents/papers/nielsen.pdf", results[0].entry.path);
     try std.testing.expectEqualStrings("/home/u/Documents/books/intro.pdf", results[1].entry.path);
     try std.testing.expectEqualStrings("/home/u/Documents/quantum/notes.pdf", results[2].entry.path);
 
-    // Multi-term AND across title + year
+    // Multi-term AND across title + year.
     const narrow = try searchEntries(alloc, &index, &.{ results[0].entry.path, results[1].entry.path }, &.{ "quantum", "2010" }, max_results);
     defer alloc.free(narrow);
     try std.testing.expectEqual(@as(usize, 1), narrow.len);
     try std.testing.expectEqualStrings("/home/u/Documents/papers/nielsen.pdf", narrow[0].entry.path);
 }
 
-test "index merges recent opened timestamp into existing collection entry" {
+test "index merges recent opened timestamp and missing fields across duplicates" {
     const alloc = std.testing.allocator;
     var index = Index.init(alloc);
     defer index.deinit();
 
     try index.put(try makeTestEntry(alloc, "/docs/paper.pdf", .{
         .title = "Attention Is All You Need",
+        .opened = 1_700_000_000,
+    }));
+    try index.put(try makeTestEntry(alloc, "/docs/paper.pdf", .{
+        .title = "Ignored Duplicate Title",
         .author = "Vaswani et al.",
         .keywords = "transformers, nlp",
         .year = 2017,
     }));
-    try index.put(try makeTestEntry(alloc, "/docs/paper.pdf", .{
-        .title = "Ignored Duplicate Title",
-        .opened = 1_700_000_000,
-    }));
 
     try std.testing.expectEqual(@as(usize, 1), index.entries.items.len);
     const e = index.get("/docs/paper.pdf").?;
-    try std.testing.expectEqualStrings("Attention Is All You Need", e.title.?);
-    try std.testing.expectEqualStrings("transformers, nlp", e.keywords.?);
+    try std.testing.expectEqualStrings("Attention Is All You Need", e.details.title.?);
+    try std.testing.expectEqualStrings("Vaswani et al.", e.details.author.?);
+    try std.testing.expectEqualStrings("transformers, nlp", e.details.keywords.?);
+    try std.testing.expectEqual(@as(?u16, 2017), e.details.year);
     try std.testing.expectEqual(@as(i64, 1_700_000_000), e.opened);
 }
 
@@ -790,6 +789,10 @@ test "description formats author+year, year+format, or tilde-shortened folder" {
 
     const e3 = try makeTestEntry(alloc, "/home/adria/Documents/Papers/c.epub", .{});
     defer e3.deinit(alloc);
-    try std.testing.expectEqualStrings("~/Documents/Papers", formatDescription(&e3, "/home/adria", &buf));
+    try std.testing.expectEqualStrings("~/Documents/Papers", formatDescription(&e3, "/home/adria/", &buf));
     try std.testing.expectEqualStrings("application-epub+zip", fallbackIconName(&e3));
+
+    const e4 = try makeTestEntry(alloc, "/home/adria/book.pdf", .{ .author = "" });
+    defer e4.deinit(alloc);
+    try std.testing.expectEqualStrings("~", formatDescription(&e4, "/home/adria", &buf));
 }
