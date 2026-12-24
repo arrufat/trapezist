@@ -73,7 +73,7 @@ data class Settings(
     val textSize: Float = DefaultTextSize,
     val bookFont: BookFont = BookFont.Original,
     val publisherStyles: Boolean = true,
-    val spreads: Spreads = Spreads.Auto,
+    val spreads: Spreads = Spreads.Single,
     val coverAlone: Boolean = true,
     val rightToLeft: Boolean = false,
     val pdfFlow: Flow = Flow.Continuous,
@@ -81,7 +81,7 @@ data class Settings(
     val bookFlow: Flow? = null,
     val fit: Fit = Fit.Width,
     /** Dark-page rendering override; `null` follows the system theme. */
-    val dark: Boolean? = null,
+    val dark: Boolean? = false,
     /** Default author metadata written on new annotations; blank omits author. */
     val author: String = "",
     val keepScreenOn: Boolean = false,

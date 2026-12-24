@@ -425,7 +425,7 @@ internal fun rememberReaderSession(
     val tab = rememberSaveable { mutableStateOf(PanelTab.Contents) }
     val modal = rememberSaveable(stateSaver = ReaderModal.Saver) { mutableStateOf(null) }
     val annotating = rememberSaveable { mutableStateOf(resumed != null) }
-    val tool = rememberSaveable { mutableStateOf(resumed ?: Tool.Marker) }
+    val tool = rememberSaveable { mutableStateOf(resumed ?: Tool.Select) }
     val stylusSeen = rememberSaveable { mutableStateOf(false) }
 
     val clearBottomPx = if (tablet && !search.showsToolbar) clearBottomTabletPx else clearBottomToolbarPx
