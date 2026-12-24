@@ -170,6 +170,27 @@ pub fn build(b: *std.Build) void {
     run_cmd.addPassthruArgs();
     run_step.dependOn(&run_cmd.step);
 
+    const version_step = b.step("version", "Print the resolved version");
+    const version_exe = b.addExecutable(.{
+        .name = "print-version",
+        .root_module = b.createModule(.{
+            .root_source_file = b.addWriteFiles().add("print_version.zig",
+                \\const std = @import("std");
+                \\const version = @import("build_options").version;
+                \\
+                \\pub fn main(init: std.process.Init) !void {
+                \\    var buf: [128]u8 = undefined;
+                \\    var stdout = std.Io.File.stdout().writer(init.io, &buf);
+                \\    try stdout.interface.writeAll(version ++ "\n");
+                \\    try stdout.interface.flush();
+                \\}
+            ),
+            .target = b.graph.host,
+        }),
+    });
+    version_exe.root_module.addOptions("build_options", build_options);
+    version_step.dependOn(&b.addRunArtifact(version_exe).step);
+
     const check_step = b.step("check", "Check compilation without installing");
     check_step.dependOn(&exe.step);
 
