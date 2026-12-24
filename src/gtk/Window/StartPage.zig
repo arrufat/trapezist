@@ -75,15 +75,13 @@ last_mode: SearchMode = .name,
 syncing_search: bool = false,
 /// Set in `connect`
 full_text: FullText = undefined,
-/// Start page header controls (packed into the window's header bar)
-open_header_btn: *c.GtkWidget,
 /// Covers or list, and the menu of size, sort and filter
 view_btn: *c.AdwSplitButton,
 size_down_btn: *c.GtkWidget,
 size_up_btn: *c.GtkWidget,
 filter_action: *c.GSimpleAction,
 sort_action: *c.GSimpleAction,
-/// Runs Open Document, nothing listed; once some are, the header bar and main menu have it
+/// Runs Open Document, nothing listed; once some are, the main menu has it
 open_button: *c.GtkWidget,
 /// The selected card's, in the window's sidebar
 details: Details,
@@ -178,8 +176,6 @@ pub fn create() StartPage {
     c.gtk_box_append(cast(*c.GtkBox, scope_box), c.gtk_separator_new(c.GTK_ORIENTATION_HORIZONTAL));
     c.gtk_widget_set_visible(scope_box, 0);
 
-    const open_header_btn = ui.iconButton("document-open-symbolic", tr("Open Document…"), &.{});
-
     const view_menu = createViewMenu();
     defer c.g_object_unref(view_menu);
     const view_btn: *c.AdwSplitButton = cast(*c.AdwSplitButton, c.adw_split_button_new());
@@ -217,7 +213,6 @@ pub fn create() StartPage {
         .scope_box = scope_box,
         .scope_names = cast(*c.GtkCheckButton, scope_names),
         .scope_content = cast(*c.GtkCheckButton, scope_content),
-        .open_header_btn = open_header_btn,
         .view_btn = view_btn,
         .size_down_btn = size_down_btn,
         .size_up_btn = size_up_btn,
@@ -313,9 +308,7 @@ pub fn selectedPaths(self: *StartPage, allocator: std.mem.Allocator, pdf_only: b
 /// Its buttons in the window's header bar, while it shows and lists some
 pub fn showHeaderButtons(self: *StartPage, shown: bool) void {
     if (!shown) self.closeSearch();
-    const visible = @intFromBool(shown and self.listing());
-    c.gtk_widget_set_visible(self.open_header_btn, visible);
-    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.view_btn), visible);
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.view_btn), @intFromBool(shown and self.listing()));
 }
 
 /// Show recent documents or the collection, as the header's switch says
@@ -416,6 +409,14 @@ fn setCoverSize(self: *StartPage, level: u8) void {
     self.collection.applyCoverSize();
     self.recents_list.applyCoverSize();
     self.syncViewButton();
+}
+
+pub fn canBrowse(self: *const StartPage, to: enum { back, forward }) bool {
+    if (self.view != .collection) return false;
+    return switch (to) {
+        .back => self.collection.folders.back.items.len > 0,
+        .forward => self.collection.folders.forward.items.len > 0,
+    };
 }
 
 pub fn browse(self: *StartPage, to: enum { back, forward, up }) void {

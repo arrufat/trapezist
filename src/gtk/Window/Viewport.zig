@@ -344,7 +344,10 @@ pub fn jumpTo(w: *Window, page_index: usize, y_pt: f32) void {
 pub fn jumpToLocation(w: *Window, page_index: usize, y_pt: f32, record_history: bool) void {
     if (w.layout.pageCount() == 0) return;
     const scroll = scrollPos(w);
-    if (record_history) w.history.push(scroll);
+    if (record_history) {
+        w.history.push(scroll);
+        w.syncHistoryActions();
+    }
     const y = if (y_pt > 0.0)
         w.layout.pagePointScrollY(page_index, y_pt)
     else

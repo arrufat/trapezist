@@ -58,11 +58,6 @@ pub fn create() Tabs {
     const bar = cast(*c.AdwTabBar, c.adw_tab_bar_new());
     c.adw_tab_bar_set_view(bar, view);
     c.adw_tab_bar_set_autohide(bar, 1);
-    const new_tab = c.gtk_button_new_from_icon_name("tab-new-symbolic");
-    c.gtk_widget_set_tooltip_text(new_tab, tr("New Tab"));
-    c.gtk_actionable_set_action_name(cast(*c.GtkActionable, new_tab), "win.new-tab");
-    c.gtk_widget_add_css_class(new_tab, "flat");
-    c.adw_tab_bar_set_end_action_widget(bar, new_tab);
     const overview = cast(*c.AdwTabOverview, c.adw_tab_overview_new());
     c.adw_tab_overview_set_view(overview, view);
     c.adw_tab_overview_set_enable_new_tab(overview, 1);
@@ -187,7 +182,6 @@ fn onBusyChanged(_: *c.GtkWidget, _: ?*c.GParamSpec, userdata: ?*anyopaque) call
     const self: *Tabs = cast(*Tabs, userdata orelse return);
     const busy_now = self.busy();
     c.gtk_widget_set_sensitive(cast(*c.GtkWidget, self.bar), @intFromBool(!busy_now));
-    c.gtk_widget_set_sensitive(self.window().home_btn, @intFromBool(!busy_now));
 }
 
 /// Open `path` in a new tab, or show the one it's open in, in any window; then run `then`

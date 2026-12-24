@@ -196,6 +196,7 @@ fn setCurrent(self: *Folders, path: ?[]const u8) void {
     self.current = new;
     l.clearSelection();
     l.refilter();
+    l.owner.window().syncHistoryActions();
     if (left) |f| if (self.byPath(f) != null) return l.select(f);
     l.scrollToTop();
 }

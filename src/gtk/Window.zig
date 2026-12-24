@@ -108,7 +108,6 @@ floating_hide_timer: c.guint = 0,
 annot_bar: *Annotator.Bar,
 progress: Progress,
 doc_menu_btn: *c.GtkWidget,
-home_btn: *c.GtkWidget,
 page_slot: *c.GtkWidget,
 organize_done: *c.GtkWidget,
 start_page: StartPage,
@@ -227,9 +226,13 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     const sidebar_btn = ui.iconButton("sidebar-show-symbolic", tr("Toggle Sidebar"), &.{});
     c.adw_header_bar_pack_start(header_bar, sidebar_btn);
 
-    const home_btn = ui.iconButton("go-home-symbolic", tr("Library"), &.{});
-    c.gtk_widget_set_visible(home_btn, 0);
-    c.adw_header_bar_pack_start(header_bar, home_btn);
+    const back_btn = ui.iconButton("go-previous-symbolic", tr("Back"), &.{});
+    c.gtk_actionable_set_action_name(cast(*c.GtkActionable, back_btn), "win.history-back");
+    c.adw_header_bar_pack_start(header_bar, back_btn);
+
+    const forward_btn = ui.iconButton("go-next-symbolic", tr("Forward"), &.{});
+    c.gtk_actionable_set_action_name(cast(*c.GtkActionable, forward_btn), "win.history-forward");
+    c.adw_header_bar_pack_start(header_bar, forward_btn);
 
     const page_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 4));
     const page_entry: *c.GtkEntry = cast(*c.GtkEntry, c.gtk_entry_new());
@@ -244,7 +247,6 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.gtk_box_append(page_box, cast(*c.GtkWidget, page_total_label));
     const page_slot = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
     c.gtk_box_append(cast(*c.GtkBox, page_slot), cast(*c.GtkWidget, page_box));
-    c.adw_header_bar_pack_start(header_bar, page_slot);
 
     const doc_menu_btn = menus.documentMenuButton();
     c.adw_header_bar_pack_end(header_bar, doc_menu_btn);
@@ -315,7 +317,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     const preview_sidebar = try Sidebar.create(allocator, io, &self.preview.thumbs, start_page.details.root, &Preview.onSidebarEvent, &self.preview);
     _ = c.gtk_stack_add_named(sidebar_stack, preview_sidebar.root, "start");
     c.adw_header_bar_pack_end(preview_sidebar.header, cast(*c.GtkWidget, start_menu_btn));
-    c.adw_header_bar_pack_start(header_bar, start_page.open_header_btn);
+    c.adw_header_bar_pack_start(header_bar, page_slot);
     c.adw_header_bar_pack_end(header_bar, cast(*c.GtkWidget, start_page.view_btn));
 
     const canvas = Viewport.createCanvas(self);
@@ -383,7 +385,6 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .annot_bar = annot_bar,
         .progress = progress,
         .doc_menu_btn = doc_menu_btn,
-        .home_btn = home_btn,
         .page_slot = page_slot,
         .organize_done = organize_done,
         .start_page = start_page,
@@ -405,13 +406,11 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     self.layout.fit_width_padding = 0;
 
     connect(start_page.open_button, "clicked", actionSignal(.open_file), self);
-    connect(start_page.open_header_btn, "clicked", actionSignal(.open_file), self);
     self.start_page.connect();
     ui.connect(self.view_switch, "notify::active-name", &onViewSwitched, self);
     self.preview.connect();
     connect(win, "notify::is-active", &onActiveChanged, self);
     connect(sidebar_btn, "clicked", actionSignal(.toggle_sidebar), self);
-    connect(home_btn, "clicked", &onHomeClicked, self);
     connect(zoom_in_btn, "clicked", actionSignal(.zoom_in), self);
     connect(zoom_out_btn, "clicked", actionSignal(.zoom_out), self);
     connect(zoom_button, "clicked", &onZoomCycleClicked, self);
@@ -421,6 +420,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     connect(compare_done, "clicked", &onCompareDone, self);
     connect(compare_sync, "toggled", &onCompareSyncToggled, self);
     ui.setActionEnabled(cast(*c.GActionMap, win), "save-comparison-report", false);
+    self.syncHistoryActions();
     connect(page_entry, "activate", &onPageEntryActivate, self);
     connect(split_view, "notify::show-sidebar", &onSplitViewShowSidebarNotify, self);
     connect(split_view, "notify::collapsed", &onSplitViewCollapsedNotify, self);
@@ -545,6 +545,7 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
     if (update_ui) self.savePosition() else self.cancelSavePosition();
     self.tab.session.forget();
     self.history.clear();
+    self.syncHistoryActions();
     if (self.detachDocument(update_ui)) |d| {
         d.deinit();
         ui.trimHeap();
@@ -682,7 +683,6 @@ pub fn syncSave(self: *Window) void {
 
 fn showStartChrome(self: *Window, start: bool) void {
     c.gtk_stack_set_visible_child_name(self.sidebar_stack, if (start) "start" else "document");
-    c.gtk_widget_set_visible(self.home_btn, @intFromBool(!start));
     c.gtk_widget_set_visible(self.page_slot, @intFromBool(!start));
     c.gtk_widget_set_visible(self.doc_menu_btn, @intFromBool(!start));
     if (start) {
@@ -696,6 +696,16 @@ fn showStartChrome(self: *Window, start: bool) void {
     const shown = c.adw_overlay_split_view_get_show_sidebar(self.split_view) != 0;
     self.sidebar.setVisible(!start and shown);
     self.preview.setVisible(start and shown);
+    self.syncHistoryActions();
+}
+
+/// Enable Back/Forward header buttons and shortcuts from the active view's history.
+pub fn syncHistoryActions(self: *Window) void {
+    const can_back = if (self.doc != null) self.history.canGoBack() else self.start_page.canBrowse(.back);
+    const can_fwd = if (self.doc != null) self.history.canGoForward() else self.start_page.canBrowse(.forward);
+    const map = cast(*c.GActionMap, self.window);
+    ui.setActionEnabled(map, "history-back", can_back);
+    ui.setActionEnabled(map, "history-forward", can_fwd);
 }
 
 fn hasPdf(self: *const Window) bool {
@@ -967,9 +977,16 @@ pub fn showHeaderSearch(self: *Window, on: bool) void {
 
 fn syncStartTitle(self: *Window) void {
     const has_items = self.start_page.listing();
-    c.adw_window_title_set_title(self.window_title, if (has_items) tr("Recent Documents") else "");
+    const label = switch (self.start_page.view) {
+        .collection => tr("Collection"),
+        .recents => tr("Recent Documents"),
+    };
+    c.adw_window_title_set_title(self.window_title, if (has_items) label else "");
     self.start_page.showHeaderButtons(true);
     self.syncTitleStack();
+    for (self.tabs.list.items) |tab| {
+        if (tab.isRecents()) tab.updatePage();
+    }
 }
 
 fn syncTitleStack(self: *Window) void {
@@ -984,6 +1001,7 @@ fn onViewSwitched(group: *c.AdwToggleGroup, _: ?*c.GParamSpec, userdata: ?*anyop
     self.start_page.closeSearch();
     self.start_page.setView(view);
     self.syncStartTitle();
+    self.syncHistoryActions();
 }
 
 pub fn saveAllPositions() void {
@@ -1107,6 +1125,7 @@ fn pagesChanged(self: *Window) void {
     self.selection.clear(self.allocator);
     self.search.clear(true);
     self.history.clear();
+    self.syncHistoryActions();
     self.chapter = null;
 
     self.showPageTotal(doc.pageCount());
@@ -1180,10 +1199,6 @@ pub fn leaveOrganize(self: *Window, page: ?usize) void {
     if (page) |p| Viewport.jumpToPage(self, p) else Viewport.scheduleVisibleRenders(self);
     if (zoom_texture) |t| self.page_zoom.fromGrid(t, zoom_from.?, zoom_page);
     _ = c.gtk_widget_grab_focus(self.canvas);
-}
-
-fn onHomeClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Window, userdata orelse return).tabs.showHome();
 }
 
 /// Show the start page with the library search entry pre-filled with `query`.
@@ -1393,6 +1408,7 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
             const here = self.scrollPos();
             const dest = if (action == .history_back) self.history.goBack(here) else self.history.goForward(here);
             if (dest) |d| Viewport.scrollToView(self, d.x, d.y, null);
+            self.syncHistoryActions();
         },
         .close_document => self.tabs.closeShown(),
         .new_window => self.tabs.openWindow(),

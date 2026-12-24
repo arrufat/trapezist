@@ -290,6 +290,7 @@ pub fn select(self: *WindowSearch, idx: usize) void {
     const scroll_y = @max(0.0, y_top - w.layout.viewport_height * 0.35);
     const scroll = w.scrollPos();
     w.history.push(.{ .x = scroll.x, .y = scroll.y });
+    w.syncHistoryActions();
     w.scrollToView(scroll.x, scroll_y, m.page_index);
     w.sidebar.selectSearchResult(target);
     self.updateLabel();

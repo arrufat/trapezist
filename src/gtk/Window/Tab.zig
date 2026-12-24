@@ -123,7 +123,10 @@ pub fn displayName(self: *const Tab) []const u8 {
 
 /// Its title, else its file name; a leading dot marks unsaved changes
 pub fn title(self: *const Tab, buf: []u8) [:0]const u8 {
-    if (self.isRecents()) return std.mem.span(tr("Recent Documents"));
+    if (self.isRecents()) return std.mem.span(switch (self.window.start_page.view) {
+        .collection => tr("Collection"),
+        .recents => tr("Recent Documents"),
+    });
     var meta_buf: [256]u8 = undefined;
     const doc_title = if (self.document()) |d| d.title(&meta_buf) else null;
     const dot = if (self.session.dirty) "• " else "";
