@@ -7,6 +7,7 @@ const c = @import("c");
 
 const Window = @import("../Window.zig");
 const Tab = @import("Tab.zig");
+const Viewport = @import("Viewport.zig");
 const keymap = @import("../keymap.zig");
 const covers = @import("../covers.zig");
 const dialogs = @import("../dialogs.zig");
@@ -29,6 +30,8 @@ list: std.ArrayList(*Tab) = .empty,
 pending: std.ArrayList(*Tab) = .empty,
 /// The page closing once its unsaved changes are settled
 closing_page: ?*c.AdwTabPage = null,
+/// The closing request came from Back on a tab opened from the start page
+closing_to_start: bool = false,
 /// The window is closing, asking first about unsaved changes
 closing_window: bool = false,
 /// The tabs asked about as the window closes, in the prompt's order
@@ -186,6 +189,15 @@ fn onBusyChanged(_: *c.GtkWidget, _: ?*c.GParamSpec, userdata: ?*anyopaque) call
 
 /// Open `path` in a new tab, or show the one it's open in, in any window; then run `then`
 pub fn open(self: *Tabs, path: [:0]const u8, then: keymap.Action) void {
+    self.openWithOrigin(path, then, false);
+}
+
+/// Open `path` from the start page so Back returns to the collection or recents once jump history is empty.
+pub fn openFromStart(self: *Tabs, path: [:0]const u8, then: keymap.Action) void {
+    self.openWithOrigin(path, then, true);
+}
+
+fn openWithOrigin(self: *Tabs, path: [:0]const u8, then: keymap.Action, from_start: bool) void {
     if (find(path)) |tab| {
         const tw = tab.window;
         const w = self.window();
@@ -197,9 +209,12 @@ pub fn open(self: *Tabs, path: [:0]const u8, then: keymap.Action) void {
         return;
     }
     const w = self.window();
-    if (w.doc == null and w.tab.isRecents() and w.tab.session.pending_pw_path == null)
+    if (w.doc == null and w.tab.isRecents() and w.tab.session.pending_pw_path == null) {
+        w.tab.from_start = from_start;
         return w.tab.session.openThen(path, then);
+    }
     const tab = Tab.create(w) catch return;
+    tab.from_start = from_start;
     self.pending.append(w.allocator, tab) catch return tab.destroy();
     tab.session.openThen(path, then);
 }
@@ -304,14 +319,20 @@ fn pageCount(self: *Tabs) c_int {
     return c.adw_tab_view_get_n_pages(self.view);
 }
 
+fn findHomeTab(self: *const Tabs, exclude: ?*const Tab) ?*Tab {
+    for (self.list.items) |tab| {
+        if (tab == exclude) continue;
+        if (tab.isRecents() and tab.document() == null and tab.page != null) return tab;
+    }
+    return null;
+}
+
 /// Show an open start-page tab if there is one, otherwise open a new one.
 pub fn showHome(self: *Tabs) void {
     if (self.busy()) return;
-    for (self.list.items) |tab| {
-        if (tab.isRecents() and tab.document() == null and tab.page != null) {
-            self.select(tab);
-            return;
-        }
+    if (self.findHomeTab(null)) |tab| {
+        self.select(tab);
+        return;
     }
     self.newTab();
 }
@@ -593,10 +614,20 @@ pub fn closeShown(self: *Tabs) void {
     c.adw_tab_view_close_page(self.view, page);
 }
 
+/// Close the shown tab and return to the start page, asking first about unsaved changes.
+pub fn closeShownToStart(self: *Tabs) void {
+    const w = self.window();
+    if (self.busy() or self.closing_page != null or self.closing_window) return;
+    const page = w.tab.page orelse return w.backToStart();
+    self.closing_to_start = true;
+    c.adw_tab_view_close_page(self.view, page);
+}
+
 fn onClosePage(view: *c.AdwTabView, page: *c.AdwTabPage, userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *Tabs = cast(*Tabs, userdata orelse return 0);
     const w = self.window();
     if (self.closing_page != null or self.closing_window) {
+        self.closing_to_start = false;
         c.adw_tab_view_close_page_finish(view, page, 0);
         return 1;
     }
@@ -608,13 +639,17 @@ fn onClosePage(view: *c.AdwTabView, page: *c.AdwTabPage, userdata: ?*anyopaque) 
         dialogs.promptUnsavedChanges(cast(*c.GtkWidget, w.window), &.{doc}, Tabs, self, onCloseChoice);
         return 1;
     }
-    self.finishClose(page);
+    const to_start = self.closing_to_start;
+    self.closing_to_start = false;
+    if (to_start) self.finishCloseToStart(page) else self.finishClose(page);
     return 1;
 }
 
 fn onCloseChoice(self: *Tabs, choice: dialogs.UnsavedChoice, saving: []const bool) void {
     const page = self.closing_page orelse return;
+    const to_start = self.closing_to_start;
     self.closing_page = null;
+    self.closing_to_start = false;
     const tab = Tab.of(page);
     switch (choice) {
         .cancel => return c.adw_tab_view_close_page_finish(self.view, page, 0),
@@ -624,7 +659,43 @@ fn onCloseChoice(self: *Tabs, choice: dialogs.UnsavedChoice, saving: []const boo
             if (tab.session.dirty) return c.adw_tab_view_close_page_finish(self.view, page, 0);
         },
     }
-    self.finishClose(page);
+    if (to_start) self.finishCloseToStart(page) else self.finishClose(page);
+}
+
+/// Close `page` and return to the start page: reuse an open home tab, or turn this tab back into one.
+fn finishCloseToStart(self: *Tabs, page: *c.AdwTabPage) void {
+    if (c.adw_tab_view_get_n_pages(self.view) == 1) return self.finishClose(page);
+    const w = self.window();
+    const tab = Tab.of(page);
+    if (self.findHomeTab(tab)) |home| {
+        var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+        const path: ?[]const u8 = if (tab.session.path) |p| blk: {
+            @memcpy(path_buf[0..p.len], p);
+            break :blk path_buf[0..p.len];
+        } else null;
+        if (self.menu_page == page) self.menu_page = null;
+        tab.closing = true;
+        if (tab.isShown()) {
+            const zoom_from = w.page_zoom.pageInView();
+            const zoom_texture = if (zoom_from != null and path != null) Viewport.pageInViewTexture(w) else null;
+            w.closeDocument(true);
+            self.shown_frame = self.frame();
+            w.tab = home;
+            if (home.picture) |pic| c.gtk_picture_set_paintable(cast(*c.GtkPicture, pic), null);
+            self.select(home);
+            w.showStart(path, zoom_texture, zoom_from);
+        }
+        tab.page = null;
+        c.adw_tab_view_close_page_finish(self.view, page, 1);
+        tab.destroy();
+        return self.syncInhibit();
+    }
+    // No other home tab is open: turn this tab back into the start page in place.
+    w.backToStart();
+    if (tab.picture) |pic| c.gtk_picture_set_paintable(cast(*c.GtkPicture, pic), null);
+    tab.updatePage();
+    c.adw_tab_view_close_page_finish(self.view, page, 0);
+    self.syncInhibit();
 }
 
 /// `page` goes with its document; the last one's goes back to the start page

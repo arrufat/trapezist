@@ -314,25 +314,55 @@ pub fn promptUnsavedChanges(
     target: *T,
     comptime onChoice: fn (*T, UnsavedChoice, []const bool) void,
 ) void {
-    const Handler = struct {
+    const State = struct {
+        target: *T,
+        choice: UnsavedChoice = .cancel,
+        checked: ?[]bool = null,
+        responded: bool = false,
+        /// Without animations, "closed" comes before "response"
+        is_closed: bool = false,
+        settled: bool = false,
+
         fn response(dlg: *c.AdwAlertDialog, name: [*:0]const u8, data: ?*anyopaque) callconv(.c) void {
-            const choice = std.meta.stringToEnum(UnsavedChoice, std.mem.span(name)) orelse .cancel;
+            const self = ui.cast(*@This(), data.?);
+            if (self.responded) return;
+            self.responded = true;
+            self.choice = std.meta.stringToEnum(UnsavedChoice, std.mem.span(name)) orelse .cancel;
             const list = ui.cast(*c.GtkWidget, c.adw_alert_dialog_get_extra_child(dlg));
             var count: usize = 0;
             var row = c.gtk_widget_get_first_child(list);
             while (row) |r| : (row = c.gtk_widget_get_next_sibling(r)) count += 1;
-            const checked = std.heap.c_allocator.alloc(bool, count) catch {
-                onChoice(ui.cast(*T, data.?), .cancel, &.{});
-                return;
-            };
-            defer std.heap.c_allocator.free(checked);
-            var i: usize = 0;
-            row = c.gtk_widget_get_first_child(list);
-            while (row) |r| : (row = c.gtk_widget_get_next_sibling(r)) {
-                checked[i] = rowChecked(r);
-                i += 1;
+            if (std.heap.c_allocator.alloc(bool, count)) |checked| {
+                var i: usize = 0;
+                row = c.gtk_widget_get_first_child(list);
+                while (row) |r| : (row = c.gtk_widget_get_next_sibling(r)) {
+                    checked[i] = rowChecked(r);
+                    i += 1;
+                }
+                self.checked = checked;
+            } else |_| {
+                self.choice = .cancel;
             }
-            onChoice(ui.cast(*T, data.?), choice, checked);
+            if (self.is_closed) self.settle();
+        }
+
+        fn closed(_: *c.AdwDialog, data: ?*anyopaque) callconv(.c) void {
+            const self = ui.cast(*@This(), data.?);
+            self.is_closed = true;
+            if (self.responded) self.settle();
+        }
+
+        fn settle(self: *@This()) void {
+            if (self.settled) return;
+            self.settled = true;
+            onChoice(self.target, self.choice, self.checked orelse &.{});
+        }
+
+        /// With the dialog, as either signal may come last
+        fn free(data: ?*anyopaque) callconv(.c) void {
+            const self = ui.cast(*@This(), data.?);
+            if (self.checked) |c_slice| std.heap.c_allocator.free(c_slice);
+            std.heap.c_allocator.destroy(self);
         }
 
         fn rowChecked(row: *c.GtkWidget) bool {
@@ -349,6 +379,11 @@ pub fn promptUnsavedChanges(
             c.adw_alert_dialog_set_response_enabled(dlg, "save", @intFromBool(any));
         }
     };
+    const state = std.heap.c_allocator.create(State) catch {
+        onChoice(target, .cancel, &.{});
+        return;
+    };
+    state.* = .{ .target = target };
     const several = docs.len > 1;
     const dlg = alertDialog(tr("Save Changes?"), if (several)
         tr("Open documents contain unsaved changes. Changes which are not saved will be permanently lost.")
@@ -381,12 +416,14 @@ pub fn promptUnsavedChanges(
         c.adw_action_row_add_prefix(ui.cast(*c.AdwActionRow, row), check);
         c.adw_action_row_set_activatable_widget(ui.cast(*c.AdwActionRow, row), check);
         c.g_object_set_data(ui.cast(*c.GObject, row), "tpz-check", check);
-        ui.connect(check, "toggled", &Handler.toggled, dlg);
+        ui.connect(check, "toggled", &State.toggled, dlg);
         c.gtk_list_box_append(ui.cast(*c.GtkListBox, list), row);
     }
     c.adw_alert_dialog_set_extra_child(dlg, list);
     c.adw_alert_dialog_set_prefer_wide_layout(dlg, 1);
-    ui.connect(dlg, "response", &Handler.response, target);
+    c.g_object_set_data_full(ui.cast(*c.GObject, dlg), "tpz-unsaved", state, &State.free);
+    ui.connect(dlg, "response", &State.response, state);
+    ui.connect(dlg, "closed", &State.closed, state);
     present(dlg, parent);
 }
 

@@ -609,6 +609,7 @@ pub fn detachDocument(self: *Window, update_ui: bool) ?*Document {
 /// Close the current document and transition back to the start page.
 pub fn backToStart(self: *Window) void {
     if (self.doc == null) return;
+    self.tab.from_start = false;
     self.comparing.stop();
     var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const path: ?[]const u8 = if (self.tab.session.path) |p| blk: {
@@ -701,7 +702,7 @@ fn showStartChrome(self: *Window, start: bool) void {
 
 /// Enable Back/Forward header buttons and shortcuts from the active view's history.
 pub fn syncHistoryActions(self: *Window) void {
-    const can_back = if (self.doc != null) self.history.canGoBack() else self.start_page.canBrowse(.back);
+    const can_back = if (self.doc != null) self.history.canGoBack() or self.tab.from_start else self.start_page.canBrowse(.back);
     const can_fwd = if (self.doc != null) self.history.canGoForward() else self.start_page.canBrowse(.forward);
     const map = cast(*c.GActionMap, self.window);
     ui.setActionEnabled(map, "history-back", can_back);
@@ -1239,7 +1240,7 @@ fn runOnPicked(self: *Window, action: keymap.Action) void {
     if (paths.items.len != 1) return;
     const path = self.allocator.dupeSentinel(u8, paths.items[0], 0) catch return;
     defer self.allocator.free(path);
-    self.tabs.open(path, action);
+    self.tabs.openFromStart(path, action);
 }
 
 // ---- Action Dispatch ----
@@ -1407,8 +1408,14 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
         .history_back, .history_forward => {
             const here = self.scrollPos();
             const dest = if (action == .history_back) self.history.goBack(here) else self.history.goForward(here);
-            if (dest) |d| Viewport.scrollToView(self, d.x, d.y, null);
-            self.syncHistoryActions();
+            if (dest) |d| {
+                Viewport.scrollToView(self, d.x, d.y, null);
+                self.syncHistoryActions();
+            } else if (action == .history_back and self.tab.from_start) {
+                self.tabs.closeShownToStart();
+            } else {
+                self.syncHistoryActions();
+            }
         },
         .close_document => self.tabs.closeShown(),
         .new_window => self.tabs.openWindow(),
@@ -2016,7 +2023,7 @@ pub fn showContextMenu(self: *Window, x: f64, y: f64) void {
             .has_text = self.doc.?.hasTextLayerIn(area.page, area.box) catch true,
         } else null else null,
         .can_paste = pdf and self.annotator.canPaste(),
-        .can_go_back = self.history.canGoBack(),
+        .can_go_back = self.history.canGoBack() or self.tab.from_start,
         .can_go_forward = self.history.canGoForward(),
     });
 }

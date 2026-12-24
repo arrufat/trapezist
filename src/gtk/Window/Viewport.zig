@@ -200,13 +200,23 @@ pub fn pageDrawn(w: *Window, page_index: usize) bool {
     return PagePane.tilesDrawn(&w.cache, key, w.layout.visibleTiles(page_index, size, scroll.x, scroll.y));
 }
 
-/// Owned reference to the top visible page's whole texture (or nearest fallback), or null when rotated or uncached.
+/// Owned reference to the top visible page's whole texture (cached or rendered when tiled), or null when rotated.
 pub fn pageInViewTexture(w: *Window) ?*c.GdkTexture {
     if (w.layout.rotation_deg != 0) return null;
     const pos = readingPosition(w) orelse return null;
     const key = viewKey(w, pos.page, w.layout.scaleKey(w.surface_scale));
-    const texture = w.cache.get(key) orelse (w.cache.getBestFallback(key) orelse return null).handle;
-    return cast(*c.GdkTexture, c.g_object_ref(texture));
+    if (w.cache.get(key)) |texture| return cast(*c.GdkTexture, c.g_object_ref(texture));
+    if (w.cache.getBestFallback(key)) |fb| return cast(*c.GdkTexture, c.g_object_ref(fb.handle));
+    const doc = w.doc orelse return null;
+    // Pages rendered only as tiles (> TILE_THRESHOLD_PX) have no whole-page entry in `w.cache`.
+    const r = w.layout.page_rects[pos.page];
+    const scale = w.surface_scale;
+    const max_side: f64 = 1024.0;
+    const fit = @min(1.0, max_side / @max(1.0, @max(r.width * scale, r.height * scale)));
+    const pw: u31 = @intFromFloat(@max(1.0, @round(r.width * scale * fit)));
+    const ph: u31 = @intFromFloat(@max(1.0, @round(r.height * scale * fit)));
+    const pix = doc.renderPageTransient(doc.root_ctx, pos.page, pw, ph, w.dark_mode) orelse return null;
+    return draw.textureFromRgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, true, &Document.freeSamples);
 }
 
 pub fn scheduleVisibleRenders(w: *Window) void {

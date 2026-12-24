@@ -447,7 +447,7 @@ fn openPath(self: *StartPage, path: []const u8) void {
     const copy = w.allocator.dupeSentinel(u8, path, 0) catch return;
     defer w.allocator.free(copy);
     if (self.coverOf(copy)) |cover| if (cover.shown(w.page_zoom.widget)) |picture| w.page_zoom.open(picture.texture, picture.rect);
-    w.tabs.open(copy, .none);
+    w.tabs.openFromStart(copy, .none);
     if (w.doc == null) w.page_zoom.stop();
 }
 

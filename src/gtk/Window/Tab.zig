@@ -34,6 +34,8 @@ reflow_pending: bool = false,
 closing: bool = false,
 /// Opened in the background (middle-click): keep focus on the current tab
 background: bool = false,
+/// Opened from the start page's collection or recents
+from_start: bool = false,
 
 /// The view of a tab not shown
 pub const Parked = struct {

@@ -134,6 +134,7 @@ fn load(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8, reloadi
         std.log.warn("couldn't open {s}: {s}", .{ path_z, if (reason.len > 0) reason else @errorName(err) });
         if (!reloading) {
             self.then = .none;
+            if (t.isRecents()) t.from_start = false;
             w.showToast(tr("Couldn't open the document"));
             w.tabs.dropPending(t);
         }
@@ -318,7 +319,9 @@ fn onPasswordCancelled(self: *Session) void {
         self.pending_pw_path = null;
     }
     self.then = .none;
-    w.tabs.dropPending(self.tab());
+    const t = self.tab();
+    t.from_start = false;
+    w.tabs.dropPending(t);
 }
 
 /// Watch `path` for external changes to auto-reload, replacing any previous watch
