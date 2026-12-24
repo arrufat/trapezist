@@ -202,6 +202,7 @@ pub fn setTool(self: *Annotator, tool: Tool) void {
     if (tool == .edit_text) fonts.readInstalledFamilies(w.io, Overlays.onInstalledFamilies);
     if (tool != .select) self.selected = null;
     w.annot_bar.setTool(tool);
+    if (!w.selection.isEmpty() and (tool == .highlight or tool == .redact)) self.markSelection();
     self.syncBar();
     Canvas.queueDraw(w.canvas);
     w.hover = .none;
