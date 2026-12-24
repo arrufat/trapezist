@@ -26,7 +26,7 @@ apt-get install -y -q --no-install-recommends \
 # System font and image libraries, shared with GTK
 if [[ ! -f /usr/local/lib/pkgconfig/mupdf.pc ]]; then
     cd "$work"
-    curl -fsSLo mupdf.tar.gz "https://mupdf.com/downloads/archive/mupdf-$MUPDF_VERSION-source.tar.gz"
+    curl -fsSL --retry 5 -o mupdf.tar.gz "https://mupdf.com/downloads/archive/mupdf-$MUPDF_VERSION-source.tar.gz"
     echo "$MUPDF_SHA256  mupdf.tar.gz" | sha256sum -c -
     rm -rf mupdf && mkdir mupdf && tar -xf mupdf.tar.gz -C mupdf --strip-components=1
     make -C mupdf -j"$(nproc)" shared=yes build=release prefix=/usr/local \
@@ -52,7 +52,7 @@ fi
 
 cd "$work"
 if [[ ! -x zig/zig ]]; then
-    curl -fsSLo zig.tar.xz "https://ziglang.org/download/$ZIG_VERSION/zig-x86_64-linux-$ZIG_VERSION.tar.xz"
+    curl -fsSL --retry 5 -o zig.tar.xz "https://ziglang.org/download/$ZIG_VERSION/zig-x86_64-linux-$ZIG_VERSION.tar.xz"
     echo "$ZIG_SHA256  zig.tar.xz" | sha256sum -c -
     rm -rf zig && mkdir zig && tar -xf zig.tar.xz -C zig --strip-components=1
 fi
@@ -72,7 +72,7 @@ for tool in linuxdeploy-x86_64.AppImage linuxdeploy-plugin-gtk.sh; do
         linuxdeploy-*.AppImage) url=https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/$tool ;;
         *) url=https://raw.githubusercontent.com/linuxdeploy/linuxdeploy-plugin-gtk/master/$tool ;;
     esac
-    curl -fsSLo "$tool" "$url"
+    curl -fsSL --retry 5 -o "$tool" "$url"
     chmod +x "$tool"
 done
 

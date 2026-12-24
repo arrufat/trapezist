@@ -47,7 +47,7 @@ if [[ -n "$DEV_DIR" ]]; then
   cp -a "$DEV_DIR/." "$OUT_DIR/dev/"
   (cd "$OUT_DIR/dev" && find . -type f ! -name manifest.txt | sed 's|^\./||' | sort) > "$OUT_DIR/dev/manifest.txt"
 else
-  code=$(curl -sS -L -w '%{http_code}' -o "$tmp/manifest.txt" "$SITE_URL/dev/manifest.txt")
+  code=$(curl -sS -L --retry 5 -w '%{http_code}' -o "$tmp/manifest.txt" "$SITE_URL/dev/manifest.txt")
   if [[ "$code" == "200" ]]; then
     mkdir -p "$OUT_DIR/dev"
     cfg="$tmp/curl.cfg"
@@ -61,7 +61,7 @@ else
       printf 'url = "%s/dev/%s"\noutput = "%s/dev/%s"\n' "$SITE_URL" "$rel" "$OUT_DIR" "$rel" >> "$cfg"
     done < "$tmp/manifest.txt"
     if [[ -s "$cfg" ]]; then
-      curl -fsSL --parallel --parallel-max 16 --retry 3 --create-dirs --config "$cfg"
+      curl -fsSL --parallel --parallel-max 16 --retry 5 --create-dirs --config "$cfg"
     fi
     cp "$tmp/manifest.txt" "$OUT_DIR/dev/manifest.txt"
   elif [[ "$code" == "404" ]]; then

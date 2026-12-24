@@ -61,7 +61,7 @@ jobs:
           MUPDF_SHA256: 4052527c5064dc15033f8c2d842665afd409be520c9f52945ef703e5dec9d3ea
         run: |
           set -euo pipefail
-          curl -fsSL -o "mupdf-${MUPDF_VERSION}-source.tar.gz" "https://mupdf.com/downloads/archive/mupdf-${MUPDF_VERSION}-source.tar.gz"
+          curl -fsSL --retry 5 -o "mupdf-${MUPDF_VERSION}-source.tar.gz" "https://mupdf.com/downloads/archive/mupdf-${MUPDF_VERSION}-source.tar.gz"
           echo "${MUPDF_SHA256}  mupdf-${MUPDF_VERSION}-source.tar.gz" | sha256sum -c -
           tar xf "mupdf-${MUPDF_VERSION}-source.tar.gz"
           cd "mupdf-${MUPDF_VERSION}-source"
