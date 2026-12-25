@@ -13,6 +13,7 @@ pub const Color = enum(u8) {
     green,
     amber,
 
+    /// The swatches in style.css, .tpz-pen-*, show the same colors
     pub fn rgba(self: Color) draw.Color {
         return switch (self) {
             .red => .{ 0.90, 0.12, 0.16, 0.92 },

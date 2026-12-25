@@ -165,10 +165,10 @@ fn onPointerShow(pop: *c.GtkPopover, userdata: ?*anyopaque) callconv(.c) void {
     const swatch_row = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 8));
     c.gtk_widget_set_halign(cast(*c.GtkWidget, swatch_row), c.GTK_ALIGN_CENTER);
     const swatches = [_]struct { color: Drawing.Color, css: [*:0]const u8, tip: [*:0]const u8 }{
-        .{ .color = .red, .css = "tpz-ink-red", .tip = tr("Red") },
-        .{ .color = .blue, .css = "tpz-ink-blue", .tip = tr("Blue") },
-        .{ .color = .green, .css = "tpz-ink-green", .tip = tr("Green") },
-        .{ .color = .amber, .css = "tpz-ink-amber", .tip = tr("Amber") },
+        .{ .color = .red, .css = "tpz-pen-red", .tip = tr("Red") },
+        .{ .color = .blue, .css = "tpz-pen-blue", .tip = tr("Blue") },
+        .{ .color = .green, .css = "tpz-pen-green", .tip = tr("Green") },
+        .{ .color = .amber, .css = "tpz-pen-amber", .tip = tr("Amber") },
     };
     var first_btn: ?*c.GtkToggleButton = null;
     for (swatches) |sw| {

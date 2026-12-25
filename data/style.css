@@ -39,7 +39,6 @@ window.tpz-ssd { border-radius: 0; box-shadow: none; outline: none; }
 .tpz-ink-blue, .tpz-ink-blue:checked { background: #1a3c8c; }
 .tpz-ink-red, .tpz-ink-red:checked { background: #a51d2d; }
 .tpz-ink-green, .tpz-ink-green:checked { background: #1d5e36; }
-.tpz-ink-amber, .tpz-ink-amber:checked { background: #e58e0c; }
 .tpz-cover { border-radius: 6px; box-shadow: 0 1px 3px alpha(black, 0.3); }
 image.tpz-cover { background-color: alpha(currentColor, 0.08); box-shadow: none; }
 textview.tpz-inline-text, textview.tpz-inline-text > text { background: none; }
@@ -73,6 +72,11 @@ columnview.data-table > listview > row:selected { background-color: alpha(@accen
 columnview.data-table > listview > row:selected:hover { background-color: alpha(@accent_bg_color, 0.28); }
 /* Presentation mode */
 window.tpz-present-audience { background-color: black; }
+/* As Drawing.Color */
+.tpz-pen-red, .tpz-pen-red:checked { background: #e61f29; }
+.tpz-pen-blue, .tpz-pen-blue:checked { background: #2473f0; }
+.tpz-pen-green, .tpz-pen-green:checked { background: #1fad52; }
+.tpz-pen-amber, .tpz-pen-amber:checked { background: #f29e14; }
 .tpz-present-hud { border-radius: 9999px; padding: 6px 10px; }
 .tpz-present-timer { font-weight: bold; font-size: 1.05em; }
 .tpz-present-blank-badge { border-radius: 9999px; padding: 5px 14px; font-weight: bold; font-size: smaller; }
