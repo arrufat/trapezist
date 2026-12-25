@@ -6238,3 +6238,53 @@ test "hasAnyTextLayer cache tracks add, undo, redo, and remove" {
     try std.testing.expectEqual(@as(?bool, null), doc.has_text_layer);
     try std.testing.expect(!try doc.hasAnyTextLayer());
 }
+
+test "pageTransition parses ISO 32000-1 /Trans dictionaries and returns null when absent" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    var err_buf: [256]u8 = @splat(0);
+    const path = tmpPath("trapezist_page_trans_test.pdf");
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R 6 0 R 7 0 R 8 0 R] /Count 6 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 640 360] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 640 360] /Trans << /Type /Trans /S /Fade /D 0.5 >> >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 640 360] /Trans << /S /Wipe /Di 90 /D 0.75 >> >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 640 360] /Trans << /S /Split /Dm /V /M /O /D 12.0 >> >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 640 360] /Trans << /S /Fly /M /O /Di /None >> >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 640 360] /Trans << /S /Push /Di 270 /D 0.01 >> >>",
+    });
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    try std.testing.expectEqual(@as(?Document.PageTransition, null), doc.pageTransition(0));
+
+    const fade = doc.pageTransition(1).?;
+    try std.testing.expectEqual(Document.TransitionStyle.fade, fade.style);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.5), fade.duration_s, 1e-4);
+
+    const wipe = doc.pageTransition(2).?;
+    try std.testing.expectEqual(Document.TransitionStyle.wipe, wipe.style);
+    try std.testing.expectEqual(@as(u16, 90), wipe.direction_deg);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.75), wipe.duration_s, 1e-4);
+
+    const split = doc.pageTransition(3).?;
+    try std.testing.expectEqual(Document.TransitionStyle.split, split.style);
+    try std.testing.expectEqual(Document.TransitionDimension.vertical, split.dimension);
+    try std.testing.expectEqual(Document.TransitionMotion.outward, split.motion);
+    try std.testing.expectApproxEqAbs(@as(f32, 5.0), split.duration_s, 1e-4);
+
+    const fly = doc.pageTransition(4).?;
+    try std.testing.expectEqual(Document.TransitionStyle.uncover, fly.style);
+    try std.testing.expectEqual(@as(u16, 0), fly.direction_deg);
+    try std.testing.expectApproxEqAbs(@as(f32, 1.0), fly.duration_s, 1e-4);
+
+    const push = doc.pageTransition(5).?;
+    try std.testing.expectEqual(Document.TransitionStyle.push, push.style);
+    try std.testing.expectEqual(@as(u16, 270), push.direction_deg);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.05), push.duration_s, 1e-4);
+
+    try std.testing.expectEqual(@as(?Document.PageTransition, null), doc.pageTransition(99));
+}

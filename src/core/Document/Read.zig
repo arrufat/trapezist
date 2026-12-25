@@ -1096,3 +1096,59 @@ fn fontFacts(fz: *mc.fz_context, font: ?*mupdf.Obj) mupdf.Error!FontFacts {
     }
     return ff;
 }
+
+/// ISO 32000-1 §12.4.4 page transition dictionary (`/Trans`), or null when absent or not a PDF.
+pub fn pageTransition(self: Read, index: usize) mupdf.Error!?Document.PageTransition {
+    const pdf = self.pdf orelse return null;
+    const fz = self.fz;
+    const page_obj = try self.call(.pdf_lookup_page_obj, .{ pdf, @as(c_int, @intCast(index)) });
+    const trans = try mupdf.get(fz, page_obj, "Trans") orelse return null;
+    if (try self.call(.pdf_is_dict, .{trans}) == 0) return null;
+
+    var out: Document.PageTransition = .{};
+
+    if (try mupdf.get(fz, trans, "Dm")) |dm| {
+        if (std.mem.eql(u8, try mupdf.toName(fz, dm), "V")) out.dimension = .vertical;
+    }
+    if (try self.call(.pdf_dict_gets, .{ trans, "M" })) |m| {
+        if (std.mem.eql(u8, try mupdf.toName(fz, m), "O")) out.motion = .outward;
+    }
+    if (try mupdf.get(fz, trans, "Di")) |di| {
+        if (try self.call(.pdf_is_name, .{di}) == 0) {
+            const raw = try self.call(.pdf_to_int, .{di});
+            out.direction_deg = @intCast(@mod(raw, 360));
+        }
+    }
+    if (try self.call(.pdf_dict_gets, .{ trans, "D" })) |d_obj| {
+        const d = try self.call(.pdf_to_real, .{d_obj});
+        if (std.math.isFinite(d) and d > 0.0) {
+            out.duration_s = std.math.clamp(d, 0.05, 5.0);
+        }
+    }
+    if (try self.call(.pdf_dict_gets, .{ trans, "S" })) |s_obj| {
+        const s = try mupdf.toName(fz, s_obj);
+        out.style = if (std.mem.eql(u8, s, "Fade"))
+            .fade
+        else if (std.mem.eql(u8, s, "Dissolve") or std.mem.eql(u8, s, "Glitter"))
+            .dissolve
+        else if (std.mem.eql(u8, s, "Wipe"))
+            .wipe
+        else if (std.mem.eql(u8, s, "Push"))
+            .push
+        else if (std.mem.eql(u8, s, "Cover"))
+            .cover
+        else if (std.mem.eql(u8, s, "Uncover"))
+            .uncover
+        else if (std.mem.eql(u8, s, "Split"))
+            .split
+        else if (std.mem.eql(u8, s, "Blinds"))
+            .blinds
+        else if (std.mem.eql(u8, s, "Box"))
+            .box
+        else if (std.mem.eql(u8, s, "Fly"))
+            (if (out.motion == .inward) .cover else .uncover)
+        else
+            .replace;
+    }
+    return out;
+}

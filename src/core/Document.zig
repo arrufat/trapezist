@@ -166,6 +166,33 @@ pub const OutlineItem = struct {
     open: bool = false,
 };
 
+/// ISO 32000-1 §12.4.4 page transition style (`/Trans /S`).
+pub const TransitionStyle = enum {
+    replace,
+    fade,
+    dissolve,
+    wipe,
+    push,
+    cover,
+    uncover,
+    split,
+    blinds,
+    box,
+};
+
+pub const TransitionDimension = enum { horizontal, vertical };
+pub const TransitionMotion = enum { inward, outward };
+
+/// Parsed PDF `/Trans` dictionary for a single page.
+pub const PageTransition = struct {
+    style: TransitionStyle = .replace,
+    duration_s: f32 = 1.0,
+    dimension: TransitionDimension = .horizontal,
+    motion: TransitionMotion = .inward,
+    /// ISO 32000-1 `/Di` angle in degrees: 0 = L→R, 90 = B→T, 180 = R→L, 270 = T→B.
+    direction_deg: u16 = 0,
+};
+
 pub const LinkTarget = union(enum) {
     internal: struct {
         page: usize,
@@ -908,6 +935,12 @@ pub fn pageLabel(self: *Document, index: usize) ?[:0]const u8 {
     self.loadPageLabels();
     const labels = self.page_labels orelse return null;
     return if (index < labels.len) labels[index] else null;
+}
+
+/// PDF `/Trans` transition dictionary for `page_index`, or null when absent or not a PDF.
+pub fn pageTransition(self: *Document, page_index: usize) ?PageTransition {
+    if (page_index >= self.pageCount() or !self.isPdf()) return null;
+    return self.read(self.root_ctx, Read.pageTransition, .{page_index}) catch null;
 }
 
 pub fn hasPageLabels(self: *Document) bool {
