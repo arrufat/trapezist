@@ -34,9 +34,17 @@ clear_btn: *c.GtkWidget,
 blank_btn: *c.GtkWidget,
 jump_badge: *c.GtkLabel,
 surface_scale: f64 = 1.0,
-/// Last rendered slide texture & box, held so uncached slides never flash white.
-last_tex: ?*c.GdkTexture = null,
-last_box: SlideBox = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
+/// What the canvas shows, or is moving to: the current slide, or the one before while it renders
+shown: ?Shown = null,
+
+const Shown = struct {
+    /// Null once its page is deleted
+    slide: ?usize,
+    tex: *c.GdkTexture,
+    box: SlideBox,
+    /// Rendered at another size
+    scaled: bool,
+};
 
 pub fn create(p: *Presentation, app: *c.GtkApplication) Audience {
     const win = cast(*c.GtkWindow, c.gtk_application_window_new(app));
@@ -155,19 +163,17 @@ pub fn create(p: *Presentation, app: *c.GtkApplication) Audience {
 }
 
 pub fn deinit(self: *Audience) void {
-    if (self.last_tex) |t| c.g_object_unref(t);
-    self.last_tex = null;
+    if (self.shown) |s| c.g_object_unref(s.tex);
+    self.shown = null;
     c.gtk_window_destroy(self.window);
     // Last, as signals fired while destroying may start it
     self.hud.deinit();
 }
 
-pub fn rememberTexture(self: *Audience, tex: *c.GdkTexture, box: SlideBox) void {
-    if (self.last_tex != tex) {
-        if (self.last_tex) |old| c.g_object_unref(old);
-        self.last_tex = cast(*c.GdkTexture, c.g_object_ref(tex));
-    }
-    self.last_box = box;
+pub fn show(self: *Audience, slide: usize, tex: *c.GdkTexture, box: SlideBox, scaled: bool) void {
+    _ = c.g_object_ref(tex);
+    if (self.shown) |old| c.g_object_unref(old.tex);
+    self.shown = .{ .slide = slide, .tex = tex, .box = box, .scaled = scaled };
 }
 
 pub fn hasAllocation(self: *const Audience) bool {
@@ -270,28 +276,16 @@ fn onSnapshot(userdata: ?*anyopaque, snap: draw.Snapshot, width: c_int, height: 
         return;
     }
 
-    const box: SlideBox = p.slideRect(p.current_slide, w, h);
     if (p.transitions.active()) {
         p.transitions.render(snap, w, h);
     } else {
-        const eff = p.effectiveScale(p.current_slide, w, h, p.audience.surface_scale);
-        const key = p.cacheKey(p.current_slide, eff);
-        if (p.cache.get(key)) |tex| {
-            p.audience.rememberTexture(tex, box);
-            draw.texture(snap, tex, box.x, box.y, box.w, box.h, false);
-        } else if (p.cache.getBestFallback(key)) |fb| {
-            p.audience.rememberTexture(fb.handle, box);
-            draw.texture(snap, fb.handle, box.x, box.y, box.w, box.h, true);
-        } else if (p.audience.last_tex) |prev_tex| {
-            // Keep showing the previous slide while the target rasterizes — no white flash
-            const pb = p.audience.last_box;
-            draw.texture(snap, prev_tex, pb.x, pb.y, pb.w, pb.h, true);
-        }
+        // Its transition starts out of here
+        if (p.pending_transition == null) p.showCurrentSlide();
+        if (p.audience.shown) |s| draw.texture(snap, s.tex, s.box.x, s.box.y, s.box.w, s.box.h, s.scaled);
     }
+    if (p.audience.shown) |s| if (s.slide) |slide| p.drawing.render(snap, slide, s.box);
 
-    p.drawing.render(snap, p.current_slide, box);
-
-    const needs_trail = p.laser.render(snap, box, c.g_get_monotonic_time());
+    const needs_trail = p.laser.render(snap, p.slideRect(p.current_slide, w, h), c.g_get_monotonic_time());
     if (needs_trail) p.ensureLaserTick();
 }
 

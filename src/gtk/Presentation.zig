@@ -35,16 +35,6 @@ pub const SlideBox = Transitions.SlideBox;
 
 pub const Blank = enum(u8) { none, black, white };
 
-const PendingTransition = struct {
-    spec: Document.PageTransition,
-    from_tex: *c.GdkTexture,
-    from_box: SlideBox,
-
-    fn deinit(self: PendingTransition) void {
-        c.g_object_unref(self.from_tex);
-    }
-};
-
 const MIN_CACHE_BYTES: usize = 128 * 1024 * 1024;
 const MAX_CACHE_BYTES: usize = 512 * 1024 * 1024;
 const IDLE_HIDE_MS: c.guint = 2500;
@@ -67,7 +57,8 @@ dark_mode: bool,
 blank: Blank = .none,
 
 transitions: Transitions = .{},
-pending_transition: ?PendingTransition = null,
+/// Transition to the current slide once it's rendered
+pending_transition: ?Document.PageTransition = null,
 laser: Laser = .{},
 drawing: Drawing,
 timer: Timer = .{},
@@ -191,7 +182,6 @@ pub fn destroy(self: *Presentation) void {
     }
 
     self.overview.stop();
-    self.clearPendingTransition();
     self.transitions.stop();
     self.closeConsole();
     self.audience.deinit();
@@ -234,7 +224,7 @@ fn followPages(self: *Presentation) bool {
     self.page_count = self.doc.pageCount();
     if (self.page_count == 0) return false;
     self.overview.stop();
-    self.clearPendingTransition();
+    self.pending_transition = null;
     self.transitions.stop();
     self.drawing.endStroke();
     self.drag_drawing = false;
@@ -244,6 +234,7 @@ fn followPages(self: *Presentation) bool {
     if (self.doc.page_map) |map| {
         self.drawing.remapPages(map);
         if (slide < map.len) slide = map[slide] orelse slide;
+        if (self.audience.shown) |*s| s.slide = if (s.slide) |old| (if (old < map.len) map[old] else null) else null;
     }
     self.current_slide = @min(slide, self.page_count - 1);
     self.syncUi();
@@ -267,30 +258,18 @@ pub fn goTo(self: *Presentation, target: usize, animate: bool) void {
 
     self.drawing.endStroke();
     self.drag_drawing = false;
-    self.clearPendingTransition();
-
-    if (animate and self.blank == .none) {
+    self.pending_transition = null;
+    if (animate and self.blank == .none and self.audience.shown != null) {
         const pdf_trans = if (settings.current.presentation_use_pdf_transitions)
             self.doc.pageTransition(if (going_back) prev else target)
         else
             null;
-        if (Transitions.resolve(pdf_trans, settings.current.presentation_transition, going_back)) |spec| {
-            const vp = self.audience.viewport();
-            const from_eff = self.effectiveScale(prev, vp.w, vp.h, self.audience.surface_scale);
-            if (self.bestTexture(prev, from_eff) orelse self.audience.last_tex) |from_tex| {
-                self.pending_transition = .{
-                    .spec = spec,
-                    .from_tex = cast(*c.GdkTexture, c.g_object_ref(from_tex)),
-                    .from_box = self.fitSlide(prev, vp),
-                };
-            }
-        }
+        self.pending_transition = Transitions.resolve(pdf_trans, settings.current.presentation_transition, going_back);
     }
 
     self.transitions.stop();
     self.current_slide = target;
-    // Now if the target is rendered, or once it is, holding the previous slide until then
-    self.maybeStartPendingTransition();
+    self.showCurrentSlide();
 
     self.timer.onSlideAdvanced(c.g_get_monotonic_time());
     self.syncUi();
@@ -302,39 +281,31 @@ pub fn goTo(self: *Presentation, target: usize, animate: bool) void {
     self.queueDrawAll();
 }
 
-fn clearPendingTransition(self: *Presentation) void {
-    if (self.pending_transition) |pt| {
-        pt.deinit();
-        self.pending_transition = null;
-    }
-}
-
-fn maybeStartPendingTransition(self: *Presentation) void {
-    const pt = self.pending_transition orelse return;
+/// Show the current slide, through its transition if one is pending, once it's rendered. Until
+/// then the slide before stays; without a transition, any rendering will do.
+pub fn showCurrentSlide(self: *Presentation) void {
     const vp = self.audience.viewport();
-    const to_eff = self.effectiveScale(self.current_slide, vp.w, vp.h, self.audience.surface_scale);
-    const to_tex = self.bestTexture(self.current_slide, to_eff) orelse return;
-    const to_box = self.fitSlide(self.current_slide, vp);
-
-    self.pending_transition = null;
-    defer pt.deinit();
-
-    self.audience.rememberTexture(to_tex, to_box);
-    self.transitions.start(
-        self.audience.canvas,
-        pt.spec,
-        pt.from_tex,
-        pt.from_box,
-        to_tex,
-        to_box,
-    );
+    const key = self.cacheKey(self.current_slide, self.effectiveScale(self.current_slide, vp.w, vp.h, self.audience.surface_scale));
+    const exact = self.cache.get(key);
+    const tex = exact orelse blk: {
+        const fb = self.cache.getBestFallback(key) orelse return;
+        // Not a thumbnail blown up to the whole screen, moving
+        if (self.pending_transition != null and fb.scale_key * 2 < key.scale_key) return;
+        break :blk fb.handle;
+    };
+    const box = self.fitSlide(self.current_slide, vp);
+    if (self.pending_transition) |spec| {
+        self.pending_transition = null;
+        if (self.audience.shown) |from| self.transitions.start(self.audience.canvas, spec, from.tex, from.box, tex, box);
+    }
+    self.audience.show(self.current_slide, tex, box, exact == null);
 }
 
 // ---- Controls & Settings ----
 
 pub fn toggleBlank(self: *Presentation, target: Blank) void {
     self.blank = if (self.blank == target) .none else target;
-    self.clearPendingTransition();
+    self.pending_transition = null;
     self.transitions.stop();
     self.syncUi();
     self.queueDrawAll();
@@ -431,7 +402,7 @@ pub fn openOverview(self: *Presentation) void {
     self.hidePointer();
     self.audience.hud.hide();
     self.transitions.stop();
-    self.clearPendingTransition();
+    self.pending_transition = null;
     // Dual-monitor (Console open): keep Audience untouched and open overview in Console
     if (self.console) |con| {
         const hero = con.heroBoxInOverview(self);
@@ -547,16 +518,6 @@ pub fn cacheKey(self: *const Presentation, page: usize, eff_scale: f32) CacheKey
     };
 }
 
-fn bestTexture(self: *Presentation, page: usize, eff_scale: f32) ?*c.GdkTexture {
-    const key = self.cacheKey(page, eff_scale);
-    if (self.cache.get(key)) |t| return t;
-    if (self.cache.getBestFallback(key)) |fb| {
-        // Avoid using tiny filmstrip thumbnails as full-screen transition frames
-        if (fb.scale_key * 2 >= key.scale_key) return fb.handle;
-    }
-    return null;
-}
-
 pub fn queueRenders(self: *Presentation) void {
     var q = self.renderer.queue(.view, &self.cache, self.current_slide, 0);
     defer q.end();
@@ -605,7 +566,7 @@ fn onRenderedIdle(userdata: ?*anyopaque) callconv(.c) void {
     if (self.closing) return;
     const res = PagePane.drainCompleted(self.renderer, &self.completed, &self.cache, &self.cache, {}, null);
     if (res.dropped_stale) self.queueRenders();
-    if (res.view) self.maybeStartPendingTransition();
+    if (res.view and self.pending_transition != null) self.showCurrentSlide();
     if (res.view or res.thumbs) {
         self.queueDrawAll();
         self.overview.queueDraw();
