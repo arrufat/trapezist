@@ -1,0 +1,6055 @@
+# Japanese translation for Trapezist.
+# Copyright (C) 2026 Trapezist contributors
+# This file is distributed under the same license as the trapezist package.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: trapezist\n"
+"Report-Msgid-Bugs-To: https://github.com/arrufat/trapezist/issues\n"
+"POT-Creation-Date: 2026-12-25 23:33+0100\n"
+"PO-Revision-Date: 2026-12-26 00:40+0100\n"
+"Last-Translator: Trapezist contributors\n"
+"Language-Team: Japanese\n"
+"Language: ja\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+#: src/gtk/Annotator/Bar.zig:27 src/gtk/menus.zig:239
+msgid "Sans"
+msgstr "サンセリフ"
+
+#: src/gtk/Annotator/Bar.zig:27 src/gtk/menus.zig:239
+msgid "Serif"
+msgstr "セリフ"
+
+#: src/gtk/Annotator/Bar.zig:27 src/gtk/menus.zig:239
+msgid "Mono"
+msgstr "等幅"
+
+#: src/gtk/Annotator/Bar.zig:114
+msgid "Select"
+msgstr "選択"
+
+#: src/gtk/Annotator/Bar.zig:115
+msgid "Select Area"
+msgstr "範囲を選択"
+
+#: src/gtk/Annotator/Bar.zig:116 src/gtk/Annotator/Bar.zig:257
+#: src/gtk/Annotator/MarkupPicker.zig:21 src/gtk/Sidebar.zig:412
+msgid "Highlight"
+msgstr "ハイライト"
+
+#: src/gtk/Annotator/Bar.zig:117
+msgid "Add Note"
+msgstr "メモを追加"
+
+#: src/gtk/Annotator/Bar.zig:118 src/gtk/Sidebar.zig:418
+msgid "Insertion Mark"
+msgstr "挿入記号"
+
+#: src/gtk/Annotator/Bar.zig:119
+msgid "Add Text"
+msgstr "テキストを追加"
+
+#: src/gtk/Annotator/Bar.zig:120
+msgid "Draw"
+msgstr "描画"
+
+#: src/gtk/Annotator/Bar.zig:121
+msgid "Draw Shapes"
+msgstr "図形を描画"
+
+#: src/gtk/Annotator/Bar.zig:122 src/gtk/Annotator.zig:1215
+msgid "Add Image"
+msgstr "画像を追加"
+
+#: src/gtk/Annotator/Bar.zig:123
+msgid "Add Form Fields"
+msgstr "フォームフィールドを追加"
+
+#: src/gtk/Annotator/Bar.zig:124
+msgid "Edit Text"
+msgstr "テキストを編集"
+
+#: src/gtk/Annotator/Bar.zig:125
+msgid "Redact"
+msgstr "墨消し"
+
+#: src/gtk/Annotator/Bar.zig:129
+msgid "Arrow"
+msgstr "矢印"
+
+#: src/gtk/Annotator/Bar.zig:130 src/gtk/Sidebar.zig:421
+msgid "Rectangle"
+msgstr "長方形"
+
+#: src/gtk/Annotator/Bar.zig:131 src/gtk/Sidebar.zig:422
+msgid "Ellipse"
+msgstr "楕円"
+
+#: src/gtk/Annotator/Bar.zig:132 src/gtk/Sidebar.zig:424
+msgid "Polygon"
+msgstr "多角形"
+
+#: src/gtk/Annotator/Bar.zig:136
+msgid "Text Field"
+msgstr "テキストフィールド"
+
+#: src/gtk/Annotator/Bar.zig:137
+msgid "Checkbox"
+msgstr "チェックボックス"
+
+#: src/gtk/Annotator/Bar.zig:138
+msgid "Radio Button"
+msgstr "ラジオボタン"
+
+#: src/gtk/Annotator/Bar.zig:139
+msgid "Drop-Down List"
+msgstr "ドロップダウンリスト"
+
+#: src/gtk/Annotator/Bar.zig:140
+msgid "Signature Field"
+msgstr "署名フィールド"
+
+#: src/gtk/Annotator/Bar.zig:144 src/gtk/keymap.zig:451
+msgid "Bold"
+msgstr "太字"
+
+#: src/gtk/Annotator/Bar.zig:145 src/gtk/keymap.zig:452
+msgid "Italic"
+msgstr "斜体"
+
+#: src/gtk/Annotator/Bar.zig:146 src/gtk/Annotator/MarkupPicker.zig:23
+#: src/gtk/keymap.zig:453 src/gtk/Sidebar.zig:413
+msgid "Underline"
+msgstr "下線"
+
+#: src/gtk/Annotator/Bar.zig:147 src/gtk/keymap.zig:454
+msgid "Strikethrough"
+msgstr "取り消し線"
+
+#: src/gtk/Annotator/Bar.zig:151
+msgid "Align Left"
+msgstr "左揃え"
+
+#: src/gtk/Annotator/Bar.zig:152 src/gtk/watermarks.zig:52
+msgid "Center"
+msgstr "中央"
+
+#: src/gtk/Annotator/Bar.zig:153
+msgid "Align Right"
+msgstr "右揃え"
+
+#: src/gtk/Annotator/Bar.zig:154
+msgid "Justify"
+msgstr "両端揃え"
+
+#: src/gtk/Annotator/Bar.zig:158
+msgid "Bulleted List"
+msgstr "箇条書き"
+
+#: src/gtk/Annotator/Bar.zig:159
+msgid "Numbered List"
+msgstr "番号付きリスト"
+
+#: src/gtk/Annotator/Bar.zig:213 src/gtk/Annotator/Bar.zig:497
+msgid "Annotation Color"
+msgstr "注釈の色"
+
+#: src/gtk/Annotator/Bar.zig:241 src/gtk/Annotator/Bar.zig:864
+msgid "Font"
+msgstr "フォント"
+
+#: src/gtk/Annotator/Bar.zig:247 src/gtk/settings.zig:580
+msgid "Font Size"
+msgstr "フォントサイズ"
+
+#: src/gtk/Annotator/Bar.zig:259 src/gtk/Presentation/Transitions.zig:27
+msgid "None"
+msgstr "なし"
+
+#: src/gtk/Annotator/Bar.zig:277
+msgid "Line Spacing"
+msgstr "行間"
+
+#: src/gtk/Annotator/Bar.zig:287
+msgid "Line Width"
+msgstr "線の幅"
+
+#: src/gtk/Annotator/Bar.zig:291
+msgid "Overlay Text"
+msgstr "オーバーレイテキスト"
+
+#: src/gtk/Annotator/Bar.zig:292
+msgid "Text Shown on Redacted Areas"
+msgstr "墨消し箇所に表示するテキスト"
+
+#: src/gtk/Annotator/Bar.zig:296
+msgid "Repeat Text to Fill the Area"
+msgstr "領域を埋めるようにテキストを繰り返す"
+
+#: src/gtk/Annotator/Bar.zig:299
+msgid "Apply"
+msgstr "適用"
+
+#: src/gtk/Annotator/Bar.zig:303
+msgid "Change Image…"
+msgstr "画像を変更…"
+
+#: src/gtk/Annotator/Bar.zig:308 src/gtk/keymap.zig:438
+#: src/gtk/PageGrid.zig:158 src/gtk/Presentation/Popovers.zig:190
+msgid "Undo"
+msgstr "元に戻す"
+
+#: src/gtk/Annotator/Bar.zig:309 src/gtk/keymap.zig:439
+#: src/gtk/PageGrid.zig:159
+msgid "Redo"
+msgstr "やり直す"
+
+#: src/gtk/Annotator/Bar.zig:313
+msgid "Save PDF"
+msgstr "PDF を保存"
+
+#: src/gtk/Annotator/Bar.zig:326
+msgid "Annotate"
+msgstr "注釈"
+
+#: src/gtk/Annotator/Bar.zig:497
+msgid "Redaction Color"
+msgstr "墨消しの色"
+
+#: src/gtk/Annotator/Bar.zig:904
+msgid "In this document"
+msgstr "このドキュメント内"
+
+#: src/gtk/Annotator/Bar.zig:905
+msgid "Installed"
+msgstr "インストール済み"
+
+#: src/gtk/Annotator/Comments.zig:106
+msgid "Reply…"
+msgstr "返信…"
+
+#: src/gtk/Annotator/Comments.zig:176
+msgid "Unknown Author"
+msgstr "不明な作成者"
+
+#: src/gtk/Annotator/Comments.zig:191
+msgid "Delete Reply"
+msgstr "返信を削除"
+
+#: src/gtk/Annotator/FieldEditor.zig:90 src/gtk/Annotator/FieldEditor.zig:128
+#: src/gtk/Window/StartPage/Details.zig:220
+msgid "_Clear"
+msgstr "クリア(_C)"
+
+#: src/gtk/Annotator/FieldEditor.zig:94
+msgid "Field Options"
+msgstr "フィールドのオプション"
+
+#: src/gtk/Annotator/FieldProperties.zig:41
+#: src/gtk/Annotator/FieldProperties.zig:46 src/gtk/Annotator/Overlays.zig:347
+msgid "Couldn't read the field"
+msgstr "フィールドを読み込めませんでした"
+
+#: src/gtk/Annotator/FieldProperties.zig:58
+msgid "Group Name"
+msgstr "グループ名"
+
+#: src/gtk/Annotator/FieldProperties.zig:58 src/gtk/properties.zig:90
+#: src/gtk/properties.zig:185
+msgid "Name"
+msgstr "名前"
+
+#. Translators: text that readers show on pointing at the field
+#: src/gtk/Annotator/FieldProperties.zig:60
+msgid "Tooltip"
+msgstr "ツールチップ"
+
+#: src/gtk/Annotator/FieldProperties.zig:61
+msgid "Required"
+msgstr "必須"
+
+#: src/gtk/Annotator/FieldProperties.zig:61
+msgid "Must be filled in before the form is sent"
+msgstr "フォームを送信する前に入力する必要があります"
+
+#: src/gtk/Annotator/FieldProperties.zig:62
+msgid "Read Only"
+msgstr "読み取り専用"
+
+#: src/gtk/Annotator/FieldProperties.zig:62
+msgid "Can't be changed when filling in the form"
+msgstr "フォームの入力時に変更できません"
+
+#: src/gtk/Annotator/FieldProperties.zig:63
+msgid "Multiline"
+msgstr "複数行"
+
+#: src/gtk/Annotator/FieldProperties.zig:63
+msgid "Text wraps onto several lines"
+msgstr "テキストを複数行に折り返します"
+
+#: src/gtk/Annotator/FieldProperties.zig:67
+msgid "This Button"
+msgstr "このボタン"
+
+#. Translators: what the form stores when this radio button is chosen
+#: src/gtk/Annotator/FieldProperties.zig:69
+msgid "Value"
+msgstr "値"
+
+#: src/gtk/Annotator/FieldProperties.zig:75
+msgid "Entries"
+msgstr "項目"
+
+#: src/gtk/Annotator/FieldProperties.zig:76
+msgid "Add Entry"
+msgstr "項目を追加"
+
+#: src/gtk/Annotator/FieldProperties.zig:93
+msgid "Field Properties"
+msgstr "フィールドのプロパティ"
+
+#: src/gtk/Annotator/FieldProperties.zig:96 src/gtk/batch_edit.zig:91
+#: src/gtk/dialogs.zig:276 src/gtk/dialogs.zig:392 src/gtk/dialogs.zig:504
+#: src/gtk/lookup.zig:93 src/gtk/lookup.zig:166 src/gtk/numbering.zig:62
+#: src/gtk/numbering.zig:67 src/gtk/rename.zig:149
+#: src/gtk/signatures/SignWithCertificate.zig:250 src/gtk/ui.zig:437
+#: src/gtk/Window/StartPage/Details.zig:411
+msgid "_Cancel"
+msgstr "キャンセル(_C)"
+
+#: src/gtk/Annotator/FieldProperties.zig:97 src/gtk/dialogs.zig:447
+msgid "_Apply"
+msgstr "適用(_A)"
+
+#: src/gtk/Annotator/FieldProperties.zig:118
+msgid "Entry"
+msgstr "項目"
+
+#: src/gtk/Annotator/FieldProperties.zig:119
+msgid "Remove Entry"
+msgstr "項目を削除"
+
+#: src/gtk/Annotator/FieldProperties.zig:161
+#: src/gtk/Annotator/FieldProperties.zig:170 src/gtk/Annotator/Overlays.zig:327
+#: src/gtk/Annotator/Overlays.zig:397 src/gtk/Annotator/Overlays.zig:461
+msgid "Couldn't change the field"
+msgstr "フィールドを変更できませんでした"
+
+#: src/gtk/Annotator/MarkupPicker.zig:22 src/gtk/Sidebar.zig:414
+msgid "Strikeout"
+msgstr "取り消し線"
+
+#: src/gtk/Annotator/MarkupPicker.zig:24 src/gtk/Sidebar.zig:415
+msgid "Squiggly Underline"
+msgstr "波線"
+
+#: src/gtk/Annotator/Overlays.zig:231
+msgid "Couldn't delete the text"
+msgstr "テキストを削除できませんでした"
+
+#: src/gtk/Annotator/Overlays.zig:245
+msgid "Couldn't save the text"
+msgstr "テキストを保存できませんでした"
+
+#: src/gtk/Annotator/Overlays.zig:258
+msgid "Couldn't edit the text"
+msgstr "テキストを編集できませんでした"
+
+#: src/gtk/Annotator/Overlays.zig:261
+msgid "The text no longer fits on the page"
+msgstr "テキストがページに収まりません"
+
+#. Translators: %.*s is a font's family, %s a size such as "15.2 MB"
+#: src/gtk/Annotator/Overlays.zig:278
+#, c-format
+msgid ""
+"“%.*s” can't be reduced to the letters used, so the whole font is added to "
+"the document, about %s."
+msgstr ""
+"「%.*s」は使用文字のみに縮小できないため、フォント全体（約 %s）がドキュメント"
+"に追加されます。"
+
+#: src/gtk/Annotator/Overlays.zig:280
+msgid "Add Whole Font?"
+msgstr "フォント全体を追加しますか？"
+
+#: src/gtk/Annotator/Overlays.zig:280
+msgid "_Add Font"
+msgstr "フォントを追加(_A)"
+
+#: src/gtk/Annotator/SignaturePlacement.zig:60
+msgid "Move the signature into place, then confirm it"
+msgstr "署名を配置する位置に移動してから確定してください"
+
+#: src/gtk/Annotator/Transform.zig:228 src/gtk/Annotator/Transform.zig:474
+msgid "Couldn't move the annotation"
+msgstr "注釈を移動できませんでした"
+
+#: src/gtk/Annotator/Transform.zig:463
+msgid "Couldn't change the annotation"
+msgstr "注釈を変更できませんでした"
+
+#: src/gtk/Annotator/Transform.zig:509
+msgid "Field copied"
+msgstr "フィールドをコピーしました"
+
+#: src/gtk/Annotator/Transform.zig:509
+msgid "Annotation copied"
+msgstr "注釈をコピーしました"
+
+#: src/gtk/Annotator/Transform.zig:517
+msgid "Couldn't copy the annotation"
+msgstr "注釈をコピーできませんでした"
+
+#: src/gtk/Annotator/Transform.zig:550
+msgid "No annotation to paste"
+msgstr "貼り付ける注釈がありません"
+
+#: src/gtk/Annotator/Transform.zig:583 src/gtk/Annotator/Transform.zig:607
+msgid "Couldn't read the clipboard"
+msgstr "クリップボードを読み込めませんでした"
+
+#: src/gtk/Annotator/Transform.zig:621
+msgid "Couldn't paste the annotation"
+msgstr "注釈を貼り付けられませんでした"
+
+#: src/gtk/Annotator.zig:251
+msgid "Couldn't undo"
+msgstr "元に戻せませんでした"
+
+#: src/gtk/Annotator.zig:266
+msgid "Couldn't redo"
+msgstr "やり直せませんでした"
+
+#: src/gtk/Annotator.zig:399 src/gtk/Annotator.zig:666
+msgid "Couldn't change the markup"
+msgstr "マークアップを変更できませんでした"
+
+#: src/gtk/Annotator.zig:425 src/gtk/Annotator.zig:434
+msgid "Couldn't change the overlay text"
+msgstr "オーバーレイテキストを変更できませんでした"
+
+#: src/gtk/Annotator.zig:570
+msgid "Couldn't restyle the text"
+msgstr "テキストのスタイルを変更できませんでした"
+
+#: src/gtk/Annotator.zig:577
+msgid "Couldn't restyle the annotation"
+msgstr "注釈のスタイルを変更できませんでした"
+
+#: src/gtk/Annotator.zig:589
+msgid "Couldn't delete the annotation"
+msgstr "注釈を削除できませんでした"
+
+#: src/gtk/Annotator.zig:595
+msgid "A signed field can't be deleted: remove its signature instead"
+msgstr "署名済みのフィールドは削除できません。代わりに署名を削除してください"
+
+#: src/gtk/Annotator.zig:684
+msgid "Couldn't mark the text"
+msgstr "テキストをマークできませんでした"
+
+#: src/gtk/Annotator.zig:712
+msgid "Couldn't add the image"
+msgstr "画像を追加できませんでした"
+
+#: src/gtk/Annotator.zig:724
+msgid "Couldn't add the signature"
+msgstr "署名を追加できませんでした"
+
+#: src/gtk/Annotator.zig:733
+msgid "Change Image"
+msgstr "画像を変更"
+
+#: src/gtk/Annotator.zig:740
+msgid "Couldn't change the image"
+msgstr "画像を変更できませんでした"
+
+#: src/gtk/Annotator.zig:755
+msgid "Couldn't add the note"
+msgstr "メモを追加できませんでした"
+
+#: src/gtk/Annotator.zig:768 src/gtk/properties.zig:447
+#: src/gtk/Window/ContextActions.zig:305
+msgid "Couldn't read the file"
+msgstr "ファイルを読み込めませんでした"
+
+#: src/gtk/Annotator.zig:771 src/gtk/properties.zig:449
+msgid "Couldn't attach the file"
+msgstr "ファイルを添付できませんでした"
+
+#: src/gtk/Annotator.zig:789
+msgid "Couldn't add the insertion mark"
+msgstr "挿入記号を追加できませんでした"
+
+#: src/gtk/Annotator.zig:814
+msgid "Couldn't save the comments"
+msgstr "コメントを保存できませんでした"
+
+#: src/gtk/Annotator.zig:844
+msgid "Couldn't mark the text for redaction"
+msgstr "テキストを墨消し対象に設定できませんでした"
+
+#: src/gtk/Annotator.zig:856
+msgid "Couldn't redact the text"
+msgstr "テキストを墨消しできませんでした"
+
+#: src/gtk/Annotator.zig:869
+msgid "Add Link"
+msgstr "リンクを追加"
+
+#: src/gtk/Annotator.zig:869
+msgid "Enter a web address, or a page number"
+msgstr "Web アドレスまたはページ番号を入力してください"
+
+#: src/gtk/Annotator.zig:869 src/gtk/watermarks.zig:222
+#: src/gtk/Window/ContextActions.zig:332
+msgid "_Add"
+msgstr "追加(_A)"
+
+#: src/gtk/Annotator.zig:878
+msgid "No such page"
+msgstr "該当するページがありません"
+
+#: src/gtk/Annotator.zig:879
+msgid "Couldn't add the link"
+msgstr "リンクを追加できませんでした"
+
+#: src/gtk/Annotator.zig:917
+msgid "Couldn't mark the area for redaction"
+msgstr "範囲を墨消し対象に設定できませんでした"
+
+#: src/gtk/Annotator.zig:929
+msgid "Nothing is marked for redaction"
+msgstr "墨消し対象が設定されていません"
+
+#: src/gtk/Annotator.zig:939
+msgid "Couldn't apply the redactions"
+msgstr "墨消しを適用できませんでした"
+
+#: src/gtk/Annotator.zig:945
+#, c-format
+msgid "Redacted %d page"
+msgid_plural "Redacted %d pages"
+msgstr[0] "%d ページを墨消ししました"
+
+#: src/gtk/Annotator.zig:1006
+msgid "Couldn't add the field"
+msgstr "フィールドを追加できませんでした"
+
+#: src/gtk/Annotator.zig:1049 src/gtk/Annotator.zig:1083
+msgid "Couldn't add the shape"
+msgstr "図形を追加できませんでした"
+
+#: src/gtk/Annotator.zig:1288 src/gtk/attachments.zig:22
+msgid "Couldn't read the attachment"
+msgstr "添付ファイルを読み込めませんでした"
+
+#: src/gtk/Annotator.zig:1293
+msgid "This attachment has no file"
+msgstr "この添付ファイルにはファイルが含まれていません"
+
+#: src/gtk/Annotator.zig:1473
+msgid "Couldn't add the drawing"
+msgstr "描画を追加できませんでした"
+
+#: src/gtk/App.zig:63
+msgid "Search the library for QUERY"
+msgstr "ライブラリからクエリを検索する"
+
+#: src/gtk/App.zig:64
+msgid "QUERY"
+msgstr "クエリ"
+
+#: src/gtk/attachments.zig:35
+msgid "Save Attachment"
+msgstr "添付ファイルを保存"
+
+#: src/gtk/attachments.zig:47
+msgid "Couldn't save the attachment"
+msgstr "添付ファイルを保存できませんでした"
+
+#: src/gtk/attachments.zig:49
+msgid "Attachment saved"
+msgstr "添付ファイルを保存しました"
+
+#: src/gtk/attachments.zig:81 src/gtk/properties.zig:393
+msgid "Attach File"
+msgstr "ファイルを添付"
+
+#: src/gtk/attachments.zig:82
+msgid "_Attach"
+msgstr "添付(_A)"
+
+#: src/gtk/batch_edit.zig:48
+msgid "The details of these documents can't be changed"
+msgstr "これらのドキュメントの詳細は変更できません"
+
+#: src/gtk/batch_edit.zig:64
+#, c-format
+msgid "Change %d Document"
+msgid_plural "Change %d Documents"
+msgstr[0] "%d 件のドキュメントを変更"
+
+#: src/gtk/batch_edit.zig:67
+msgid ""
+"Fields left blank keep what each document says. Changes are written into the "
+"files."
+msgstr ""
+"空欄のままにした項目は、各ドキュメントの元の値が保持されます。変更はファイル"
+"に書き込まれます。"
+
+#: src/gtk/batch_edit.zig:72
+#, c-format
+msgid "%d document whose details can't be changed is left as it is."
+msgid_plural ""
+"%d documents whose details can't be changed are left as they are."
+msgstr[0] "詳細を変更できない %d 件のドキュメントはそのまま残されます。"
+
+#: src/gtk/batch_edit.zig:77
+#, c-format
+msgid "%d is signed: its signatures will show the change."
+msgid_plural "%d are signed: their signatures will show the change."
+msgstr[0] "%d 件は署名済みです。変更されたことが署名に表示されます。"
+
+#: src/gtk/batch_edit.zig:85
+msgid "Add to Keywords"
+msgstr "キーワードに追加"
+
+#: src/gtk/batch_edit.zig:85
+msgid "Keep each document's own keywords too"
+msgstr "各ドキュメントの既存のキーワードも保持します"
+
+#: src/gtk/batch_edit.zig:92 src/gtk/Window/StartPage/Details.zig:412
+msgid "C_hange"
+msgstr "変更(_H)"
+
+#: src/gtk/crop.zig:55
+msgid "Crop Margins"
+msgstr "余白をトリミング"
+
+#: src/gtk/crop.zig:55 src/gtk/crop.zig:103
+msgid "_Crop"
+msgstr "トリミング(_C)"
+
+#: src/gtk/crop.zig:58
+msgid "Crop to Content"
+msgstr "コンテンツに合わせてトリミング"
+
+#: src/gtk/crop.zig:59
+msgid "Margin"
+msgstr "余白"
+
+#: src/gtk/crop.zig:64
+msgid "Same Size"
+msgstr "同じサイズ"
+
+#: src/gtk/crop.zig:64
+msgid "One crop for all pages"
+msgstr "すべてのページに同じトリミングを適用"
+
+#: src/gtk/crop.zig:103
+msgid "_Restore"
+msgstr "復元(_R)"
+
+#: src/gtk/crop.zig:105
+msgid "Trim to the visible content"
+msgstr "表示されているコンテンツに合わせて切り抜きます"
+
+#: src/gtk/crop.zig:107
+msgid "This PDF has no crops"
+msgstr "この PDF にはトリミングが適用されていません"
+
+#: src/gtk/crop.zig:109
+msgid "These pages aren't cropped"
+msgstr "これらのページはトリミングされていません"
+
+#: src/gtk/crop.zig:109
+msgid "This page isn't cropped"
+msgstr "このページはトリミングされていません"
+
+#: src/gtk/crop.zig:111
+msgid "Show the full pages again"
+msgstr "ページ全体を再表示します"
+
+#: src/gtk/crop.zig:113
+msgid "Trim from the edges of each page"
+msgstr "各ページの端から切り抜きます"
+
+#: src/gtk/crop.zig:115
+msgid "Around the content"
+msgstr "コンテンツの周囲"
+
+#: src/gtk/crop.zig:117
+msgid "Off each edge"
+msgstr "各辺から"
+
+#: src/gtk/dialogs.zig:146 src/gtk/menus.zig:199 src/gtk/Window/Tabs.zig:109
+msgid "_Close"
+msgstr "閉じる(_C)"
+
+#: src/gtk/dialogs.zig:158 src/gtk/dialogs.zig:170
+msgid "Password Required"
+msgstr "パスワードが必要です"
+
+#: src/gtk/dialogs.zig:158 src/gtk/dialogs.zig:170
+msgid "_Unlock"
+msgstr "ロック解除(_U)"
+
+#: src/gtk/dialogs.zig:388
+msgid "Save Changes?"
+msgstr "変更を保存しますか？"
+
+#: src/gtk/dialogs.zig:389
+msgid ""
+"Open documents contain unsaved changes. Changes which are not saved will be "
+"permanently lost."
+msgstr ""
+"開いているドキュメントに未保存の変更があります。保存しない変更は完全に失われ"
+"ます。"
+
+#: src/gtk/dialogs.zig:391
+msgid ""
+"The document has unsaved changes. Changes which are not saved will be "
+"permanently lost."
+msgstr ""
+"ドキュメントに未保存の変更があります。保存しない変更は完全に失われます。"
+
+#: src/gtk/dialogs.zig:393
+msgid "_Discard All"
+msgstr "すべて破棄(_D)"
+
+#: src/gtk/dialogs.zig:393
+msgid "_Discard"
+msgstr "破棄(_D)"
+
+#: src/gtk/dialogs.zig:394 src/gtk/menus.zig:158 src/gtk/signatures/Pad.zig:66
+msgid "_Save"
+msgstr "保存(_S)"
+
+#: src/gtk/dialogs.zig:445
+msgid "Apply Redactions?"
+msgstr "墨消しを適用しますか？"
+
+#: src/gtk/dialogs.zig:446
+msgid ""
+"Everything under the marks is removed. Once saved, it can't be recovered."
+msgstr ""
+"マークされた箇所の内容はすべて削除されます。保存すると元に戻せません。"
+
+#: src/gtk/dialogs.zig:535 data/io.arrufat.trapezist.desktop:4
+#: data/io.arrufat.trapezist.metainfo.xml:8
+msgid "Read and edit PDFs and ebooks"
+msgstr "PDF や電子書籍を閲覧・編集"
+
+#. Translators: your names, one per line, with an optional email or website, as
+#. "Name <email>" or "Name https://example.org"
+#: src/gtk/dialogs.zig:538
+msgid "translator-credits"
+msgstr "Trapezist contributors"
+
+#: src/gtk/dialogs.zig:551
+msgid "Built With"
+msgstr "使用技術"
+
+#: src/gtk/dialogs.zig:622
+msgid "PDF Documents"
+msgstr "PDF ドキュメント"
+
+#: src/gtk/dialogs.zig:623 src/gtk/tools/compare.zig:53
+#: src/gtk/tools/merge.zig:45 src/gtk/watermarks.zig:294
+#: src/gtk/Window/StartPage/Details.zig:71
+msgid "Documents"
+msgstr "ドキュメント"
+
+#: src/gtk/dialogs.zig:624 src/gtk/settings.zig:589
+#: src/gtk/tools/compress.zig:136
+msgid "Images"
+msgstr "画像"
+
+#: src/gtk/dialogs.zig:625
+msgid "PNG Images"
+msgstr "PNG 画像"
+
+#: src/gtk/dialogs.zig:626
+msgid "JPEG Images"
+msgstr "JPEG 画像"
+
+#: src/gtk/dialogs.zig:627
+msgid "Text Files"
+msgstr "テキストファイル"
+
+#: src/gtk/dialogs.zig:628
+msgid "Word Documents"
+msgstr "Word ドキュメント"
+
+#: src/gtk/dialogs.zig:629
+msgid "OpenDocument Text"
+msgstr "OpenDocument テキスト"
+
+#: src/gtk/dialogs.zig:630
+msgid "Web Pages"
+msgstr "Web ページ"
+
+#: src/gtk/dialogs.zig:631
+msgid "Comic Books"
+msgstr "コミックブック"
+
+#: src/gtk/dialogs.zig:632
+msgid "SVG Images"
+msgstr "SVG 画像"
+
+#: src/gtk/dialogs.zig:633
+msgid "CSV Files"
+msgstr "CSV ファイル"
+
+#: src/gtk/dialogs.zig:634
+msgid "Form Data (FDF, XFDF)"
+msgstr "フォームデータ (FDF、XFDF)"
+
+#: src/gtk/dialogs.zig:635
+msgid "Certificates (.p12, .pfx)"
+msgstr "証明書 (.p12、.pfx)"
+
+#: src/gtk/dialogs.zig:636
+msgid "PKCS#11 Modules"
+msgstr "PKCS#11 モジュール"
+
+#: src/gtk/keymap.zig:373 src/gtk/properties.zig:234
+msgid "Document"
+msgstr "ドキュメント"
+
+#: src/gtk/keymap.zig:374
+msgid "Open"
+msgstr "開く"
+
+#: src/gtk/keymap.zig:375
+msgid "Save"
+msgstr "保存"
+
+#: src/gtk/keymap.zig:376
+msgid "Save As"
+msgstr "名前を付けて保存"
+
+#: src/gtk/keymap.zig:377
+msgid "Print"
+msgstr "印刷"
+
+#: src/gtk/keymap.zig:378 src/gtk/properties.zig:262
+msgid "Properties"
+msgstr "プロパティ"
+
+#: src/gtk/keymap.zig:379
+msgid "New Window"
+msgstr "新しいウィンドウ"
+
+#: src/gtk/keymap.zig:380
+msgid "New Tab"
+msgstr "新しいタブ"
+
+#: src/gtk/keymap.zig:380
+msgid "With the recent documents"
+msgstr "最近のドキュメントを表示"
+
+#: src/gtk/keymap.zig:381 src/gtk/Window/Tabs.zig:70
+msgid "Show All Tabs"
+msgstr "すべてのタブを表示"
+
+#: src/gtk/keymap.zig:382
+msgid "Close Document"
+msgstr "ドキュメントを閉じる"
+
+#: src/gtk/keymap.zig:382
+msgid "The last one goes back to the recent documents"
+msgstr "最後のタブを閉じると最近のドキュメントに戻ります"
+
+#: src/gtk/keymap.zig:383
+msgid "Next Document"
+msgstr "次のドキュメント"
+
+#: src/gtk/keymap.zig:384
+msgid "Previous Document"
+msgstr "前のドキュメント"
+
+#: src/gtk/keymap.zig:385
+msgid "Move Document Left"
+msgstr "ドキュメントを左へ移動"
+
+#: src/gtk/keymap.zig:386
+msgid "Move Document Right"
+msgstr "ドキュメントを右へ移動"
+
+#: src/gtk/keymap.zig:387
+msgid "Quit"
+msgstr "終了"
+
+#: src/gtk/keymap.zig:388 src/gtk/menus.zig:147 src/gtk/Window.zig:296
+msgid "Main Menu"
+msgstr "メインメニュー"
+
+#: src/gtk/keymap.zig:389 src/gtk/settings.zig:568
+msgid "Preferences"
+msgstr "設定"
+
+#: src/gtk/keymap.zig:390
+msgid "Keyboard Shortcuts"
+msgstr "キーボードショートカット"
+
+#: src/gtk/keymap.zig:392
+msgid "Navigation"
+msgstr "ナビゲーション"
+
+#: src/gtk/keymap.zig:393
+msgid "Scroll"
+msgstr "スクロール"
+
+#: src/gtk/keymap.zig:393
+msgid "Or h, j, k and l"
+msgstr "または h、j、k、l"
+
+#: src/gtk/keymap.zig:394
+msgid "Half a Page Down"
+msgstr "半ページ下へ"
+
+#: src/gtk/keymap.zig:395
+msgid "Half a Page Up"
+msgstr "半ページ上へ"
+
+#: src/gtk/keymap.zig:396
+msgid "Screen Down"
+msgstr "1 画面下へ"
+
+#: src/gtk/keymap.zig:397
+msgid "Screen Up"
+msgstr "1 画面上へ"
+
+#: src/gtk/keymap.zig:398 src/gtk/tools/preview.zig:206
+msgid "Next Page"
+msgstr "次のページ"
+
+#: src/gtk/keymap.zig:399 src/gtk/tools/preview.zig:202
+msgid "Previous Page"
+msgstr "前のページ"
+
+#: src/gtk/keymap.zig:400
+msgid "First Page"
+msgstr "最初のページ"
+
+#: src/gtk/keymap.zig:401
+msgid "Last Page"
+msgstr "最後のページ"
+
+#: src/gtk/keymap.zig:402 src/gtk/Window.zig:245
+msgid "Go to Page"
+msgstr "指定ページへ移動"
+
+#: src/gtk/keymap.zig:403 src/gtk/Window.zig:232
+msgid "Back"
+msgstr "戻る"
+
+#: src/gtk/keymap.zig:404 src/gtk/Window.zig:236
+msgid "Forward"
+msgstr "進む"
+
+#: src/gtk/keymap.zig:406
+msgid "Search"
+msgstr "検索"
+
+#: src/gtk/keymap.zig:407
+msgid "Find"
+msgstr "検索"
+
+#: src/gtk/keymap.zig:408
+msgid "Search Text in Recent Documents"
+msgstr "最近のドキュメント内のテキストを検索"
+
+#: src/gtk/keymap.zig:409
+msgid "Next Match"
+msgstr "次の一致"
+
+#: src/gtk/keymap.zig:410
+msgid "Previous Match"
+msgstr "前の一致"
+
+#: src/gtk/keymap.zig:412
+msgid "Comparing Versions"
+msgstr "バージョンの比較"
+
+#: src/gtk/keymap.zig:413 src/gtk/Window/Comparing.zig:478
+msgid "Next Change"
+msgstr "次の変更"
+
+#: src/gtk/keymap.zig:414 src/gtk/Window/Comparing.zig:475
+msgid "Previous Change"
+msgstr "前の変更"
+
+#: src/gtk/keymap.zig:415
+msgid "Mark Change Reviewed"
+msgstr "変更を確認済みにする"
+
+#: src/gtk/keymap.zig:415
+msgid "And go to the next"
+msgstr "その後、次の変更へ移動"
+
+#: src/gtk/keymap.zig:417
+msgid "View"
+msgstr "表示"
+
+#: src/gtk/keymap.zig:418 src/gtk/menus.zig:175 src/gtk/Window.zig:303
+msgid "Zoom In"
+msgstr "拡大"
+
+#: src/gtk/keymap.zig:419 src/gtk/menus.zig:173 src/gtk/Window.zig:304
+msgid "Zoom Out"
+msgstr "縮小"
+
+#: src/gtk/keymap.zig:420 src/gtk/menus.zig:174
+msgid "Actual Size"
+msgstr "実際のサイズ"
+
+#: src/gtk/keymap.zig:421 src/gtk/Window/Viewport.zig:384
+#: src/gtk/Window/Viewport.zig:386
+msgid "Fit Width"
+msgstr "幅に合わせる"
+
+#: src/gtk/keymap.zig:422 src/gtk/Window/Viewport.zig:384
+#: src/gtk/Window/Viewport.zig:385 src/gtk/Window.zig:301
+msgid "Fit Page"
+msgstr "ページに合わせる"
+
+#: src/gtk/keymap.zig:423
+msgid "Continuous Scrolling"
+msgstr "連続スクロール"
+
+#: src/gtk/keymap.zig:424
+msgid "Dual Page"
+msgstr "見開き表示"
+
+#: src/gtk/keymap.zig:425 src/gtk/keymap.zig:477
+msgid "Dark Reading Mode"
+msgstr "ダーク閲覧モード"
+
+#: src/gtk/keymap.zig:426
+msgid "Highlight Links"
+msgstr "リンクをハイライト"
+
+#: src/gtk/keymap.zig:427 src/gtk/menus.zig:183 src/gtk/menus.zig:612
+#: src/gtk/PageGrid.zig:170
+msgid "Rotate Right"
+msgstr "右へ回転"
+
+#: src/gtk/keymap.zig:428 src/gtk/menus.zig:182 src/gtk/menus.zig:611
+#: src/gtk/PageGrid.zig:171
+msgid "Rotate Left"
+msgstr "左へ回転"
+
+#: src/gtk/keymap.zig:429 src/gtk/Window.zig:229
+msgid "Toggle Sidebar"
+msgstr "サイドバーの切り替え"
+
+#: src/gtk/keymap.zig:430
+msgid "Toggle Header Bar"
+msgstr "ヘッダーバーの切り替え"
+
+#: src/gtk/keymap.zig:431
+msgid "Fullscreen"
+msgstr "フルスクリーン"
+
+#: src/gtk/keymap.zig:432
+msgid "Present"
+msgstr "プレゼンテーション"
+
+#: src/gtk/keymap.zig:433 src/gtk/Window/StartPage.zig:363
+msgid "Show List"
+msgstr "リスト表示"
+
+#: src/gtk/keymap.zig:433 src/gtk/keymap.zig:434
+msgid "In the library and recent documents"
+msgstr "ライブラリおよび最近のドキュメント"
+
+#: src/gtk/keymap.zig:434 src/gtk/Window/StartPage.zig:363
+msgid "Show Covers"
+msgstr "表紙表示"
+
+#: src/gtk/keymap.zig:436 src/gtk/properties.zig:97 src/gtk/settings.zig:584
+#: src/gtk/Sidebar.zig:135 src/gtk/tools/flatten.zig:42
+msgid "Annotations"
+msgstr "注釈"
+
+#: src/gtk/keymap.zig:437
+msgid "Annotation Toolbar"
+msgstr "注釈ツールバー"
+
+#: src/gtk/keymap.zig:440
+msgid "Copy Selected Text or Annotation"
+msgstr "選択したテキストまたは注釈をコピー"
+
+#: src/gtk/keymap.zig:441
+msgid "Select Text in a Box"
+msgstr "矩形範囲でテキストを選択"
+
+#: src/gtk/keymap.zig:441
+msgid "Drag with Alt held, for a column or part of a table"
+msgstr "Alt キーを押しながらドラッグして、列や表の一部を選択"
+
+#: src/gtk/keymap.zig:442
+msgid "Cut Selected Annotation"
+msgstr "選択した注釈を切り取り"
+
+#: src/gtk/keymap.zig:443
+msgid "Paste Annotation"
+msgstr "注釈を貼り付け"
+
+#: src/gtk/keymap.zig:443
+msgid "At the pointer"
+msgstr "ポインターの位置に貼り付け"
+
+#: src/gtk/keymap.zig:444
+msgid "Paste Annotation in Place"
+msgstr "同じ位置に注釈を貼り付け"
+
+#: src/gtk/keymap.zig:444
+msgid "On the current page"
+msgstr "現在のページに貼り付け"
+
+#: src/gtk/keymap.zig:445
+msgid "Move Selected Annotation"
+msgstr "選択した注釈を移動"
+
+#: src/gtk/keymap.zig:445
+msgid "Shift moves faster, Ctrl or Alt by a pixel"
+msgstr "Shift で大きく移動、Ctrl または Alt で 1 ピクセル単位で移動"
+
+#: src/gtk/keymap.zig:446
+msgid "Move or Resize Without Snapping"
+msgstr "スナップせずに移動またはサイズ変更"
+
+#: src/gtk/keymap.zig:446
+msgid "Hold Ctrl while dragging"
+msgstr "Ctrl キーを押しながらドラッグ"
+
+#: src/gtk/keymap.zig:447
+msgid "Draw a Polygon"
+msgstr "多角形を描画"
+
+#: src/gtk/keymap.zig:447
+msgid "Click each corner, double-click to close"
+msgstr "各頂点をクリックし、ダブルクリックで閉じる"
+
+#: src/gtk/keymap.zig:448
+msgid "Edit Selected Text"
+msgstr "選択したテキストを編集"
+
+#: src/gtk/keymap.zig:449
+msgid "Delete Selected Annotation"
+msgstr "選択した注釈を削除"
+
+#: src/gtk/keymap.zig:450
+msgid "Finish Typing or Drawing"
+msgstr "入力または描画を終了"
+
+#: src/gtk/keymap.zig:451 src/gtk/keymap.zig:452 src/gtk/keymap.zig:453
+#: src/gtk/keymap.zig:454
+msgid "While editing page text"
+msgstr "ページテキストの編集中"
+
+#: src/gtk/keymap.zig:456 src/gtk/keymap.zig:457 src/gtk/PageGrid.zig:152
+msgid "Organize Pages"
+msgstr "ページの整理"
+
+#: src/gtk/keymap.zig:458
+msgid "Select Pages"
+msgstr "ページを選択"
+
+#: src/gtk/keymap.zig:458
+msgid "Shift extends the selection, Ctrl or Shift click adds to it"
+msgstr "Shift で選択範囲を拡張、Ctrl または Shift クリックで追加"
+
+#: src/gtk/keymap.zig:459
+msgid "Select All Pages"
+msgstr "すべてのページを選択"
+
+#: src/gtk/keymap.zig:460
+msgid "Move Pages"
+msgstr "ページを移動"
+
+#: src/gtk/keymap.zig:460
+msgid "Drag them, or drop PDFs between pages to insert them"
+msgstr "ドラッグで移動、またはページの間に PDF をドロップして挿入"
+
+#: src/gtk/keymap.zig:461
+msgid "Rotate Selected Pages"
+msgstr "選択したページを回転"
+
+#: src/gtk/keymap.zig:462
+msgid "Delete Selected Pages"
+msgstr "選択したページを削除"
+
+#: src/gtk/keymap.zig:463
+msgid "Thumbnail Size"
+msgstr "サムネイルのサイズ"
+
+#: src/gtk/keymap.zig:464
+msgid "Open Page"
+msgstr "ページを開く"
+
+#: src/gtk/keymap.zig:464
+msgid "Or double-click it"
+msgstr "またはダブルクリック"
+
+#: src/gtk/keymap.zig:465
+msgid "Back to the Document"
+msgstr "ドキュメントに戻る"
+
+#: src/gtk/keymap.zig:467 src/gtk/Presentation/Audience.zig:51
+msgid "Presentation"
+msgstr "プレゼンテーション"
+
+#: src/gtk/keymap.zig:468 src/gtk/Presentation/Audience.zig:97
+#: src/gtk/Presentation/Console.zig:77 src/gtk/Presentation/Console.zig:190
+#: src/gtk/Presentation/Console.zig:199 src/gtk/Presentation/Console.zig:305
+msgid "Next Slide"
+msgstr "次のスライド"
+
+#: src/gtk/keymap.zig:469 src/gtk/Presentation/Audience.zig:92
+#: src/gtk/Presentation/Console.zig:68
+msgid "Previous Slide"
+msgstr "前のスライド"
+
+#: src/gtk/keymap.zig:470
+msgid "First / Last Slide"
+msgstr "最初 / 最後のスライド"
+
+#: src/gtk/keymap.zig:471
+msgid "Go to Slide"
+msgstr "スライドへ移動"
+
+#: src/gtk/keymap.zig:471
+msgid "Type a slide number and press Enter"
+msgstr "スライド番号を入力して Enter キーを押す"
+
+#: src/gtk/keymap.zig:472
+msgid "Toggle Laser Pointer"
+msgstr "レーザーポインターを切り替え"
+
+#: src/gtk/keymap.zig:472 src/gtk/Presentation/Popovers.zig:163
+msgid "Drag left button to draw, right-click to erase"
+msgstr "左ボタンドラッグで描画、右クリックで消去"
+
+#: src/gtk/keymap.zig:473
+msgid "Undo Stroke"
+msgstr "描画を元に戻す"
+
+#: src/gtk/keymap.zig:474
+msgid "Clear Slide Drawings"
+msgstr "スライドの描画を消去"
+
+#: src/gtk/keymap.zig:475
+msgid "Black Screen"
+msgstr "黒画面"
+
+#: src/gtk/keymap.zig:476
+msgid "White Screen"
+msgstr "白画面"
+
+#: src/gtk/keymap.zig:478
+msgid "Slide Overview"
+msgstr "スライド一覧"
+
+#: src/gtk/keymap.zig:479
+msgid "Speaker Notes View"
+msgstr "発表者ノート表示"
+
+#: src/gtk/keymap.zig:480
+msgid "Swap Screens"
+msgstr "画面を入れ替え"
+
+#: src/gtk/keymap.zig:481
+msgid "Pause / Reset Timer"
+msgstr "タイマーを一時停止 / リセット"
+
+#: src/gtk/keymap.zig:482
+msgid "Exit Presentation"
+msgstr "プレゼンテーションを終了"
+
+#: src/gtk/lookup.zig:80
+msgid ""
+"Found in the document. Only it is sent, to Crossref for a DOI or to arXiv."
+msgstr ""
+"ドキュメント内で見つかりました。この識別子のみが送信されます（DOI は Crossref、arXiv ID は arXiv へ）。"
+
+#: src/gtk/lookup.zig:82
+msgid ""
+"None was found in the document: type or paste one. Only it is sent, to "
+"Crossref for a DOI or to arXiv."
+msgstr ""
+"ドキュメント内では見つかりませんでした。入力または貼り付けてください。この識別子のみが送信されます（DOI は Crossref、arXiv ID は arXiv へ）。"
+
+#: src/gtk/lookup.zig:86
+msgid "DOI or arXiv Identifier"
+msgstr "DOI または arXiv 識別子"
+
+#: src/gtk/lookup.zig:89
+msgid "Look Up Details"
+msgstr "詳細を検索"
+
+#: src/gtk/lookup.zig:94
+msgid "_Look Up"
+msgstr "検索(_L)"
+
+#: src/gtk/lookup.zig:129
+msgid "No Details Found"
+msgstr "詳細が見つかりませんでした"
+
+#: src/gtk/lookup.zig:129
+msgid ""
+"Crossref and arXiv know nothing of this identifier. Check that it is the "
+"document's."
+msgstr ""
+"Crossref および arXiv にこの識別子の情報がありません。ドキュメントの識別子であることを確認してください。"
+
+#: src/gtk/lookup.zig:130 src/gtk/lookup.zig:131
+msgid "Couldn't Look Up Details"
+msgstr "詳細を検索できませんでした"
+
+#: src/gtk/lookup.zig:130
+msgid "The server couldn't be reached. Check the connection and try again."
+msgstr "サーバーに接続できませんでした。接続を確認してやり直してください。"
+
+#: src/gtk/lookup.zig:131
+msgid "Not enough memory"
+msgstr "メモリが不足しています"
+
+#: src/gtk/lookup.zig:146
+msgid ""
+"These are written into the file. Its signatures stay valid, but they will "
+"show that it was changed after it was signed."
+msgstr ""
+"これらの情報はファイルに書き込まれます。署名は有効なままですが、署名後に変更されたことが示されます。"
+
+#: src/gtk/lookup.zig:148
+msgid "These are written into the file, in place of what it says."
+msgstr "これらの情報がファイルに書き込まれ、既存の情報を置き換えます。"
+
+#: src/gtk/lookup.zig:158 src/gtk/Window/StartPage/Listing.zig:934
+#: src/gtk/Window/StartPage.zig:246
+msgid "Year"
+msgstr "年"
+
+#: src/gtk/lookup.zig:159
+msgid "Not written: documents have no field for it"
+msgstr "書き込まれません（ドキュメントに該当する項目がないため）"
+
+#: src/gtk/lookup.zig:162
+msgid "Use These Details?"
+msgstr "この詳細を使用しますか？"
+
+#: src/gtk/lookup.zig:167
+msgid "_Write Details"
+msgstr "詳細を書き込む(_W)"
+
+#: src/gtk/menus.zig:137
+msgid "New _Window"
+msgstr "新しいウィンドウ(_W)"
+
+#: src/gtk/menus.zig:138
+msgid "New _Tab"
+msgstr "新しいタブ(_T)"
+
+#: src/gtk/menus.zig:139
+msgid "Show _All Tabs"
+msgstr "すべてのタブを表示(_A)"
+
+#: src/gtk/menus.zig:141
+msgid "_Open…"
+msgstr "開く(_O)…"
+
+#: src/gtk/menus.zig:143
+msgid "_Preferences"
+msgstr "設定(_P)"
+
+#: src/gtk/menus.zig:144
+msgid "_Keyboard Shortcuts"
+msgstr "キーボードショートカット(_K)"
+
+#: src/gtk/menus.zig:145
+msgid "_About Trapezist"
+msgstr "Trapezist について(_A)"
+
+#: src/gtk/menus.zig:159
+msgid "Save _As…"
+msgstr "名前を付けて保存(_A)…"
+
+#: src/gtk/menus.zig:160
+msgid "_Print…"
+msgstr "印刷(_P)…"
+
+#: src/gtk/menus.zig:161
+msgid "P_roperties"
+msgstr "プロパティ(_R)"
+
+#: src/gtk/menus.zig:169
+msgid "_Export Form Data…"
+msgstr "フォームデータをエクスポート(_E)…"
+
+#: src/gtk/menus.zig:170
+msgid "_Import Form Data…"
+msgstr "フォームデータをインポート(_I)…"
+
+#: src/gtk/menus.zig:178
+msgid "Fit _Width"
+msgstr "幅に合わせる(_W)"
+
+#: src/gtk/menus.zig:179
+msgid "Fit _Page"
+msgstr "ページに合わせる(_P)"
+
+#: src/gtk/menus.zig:186
+msgid "_Continuous"
+msgstr "連続表示(_C)"
+
+#: src/gtk/menus.zig:187
+msgid "_Dual Page"
+msgstr "見開き表示(_D)"
+
+#: src/gtk/menus.zig:188
+msgid "_Odd Pages Left"
+msgstr "奇数ページを左に配置(_O)"
+
+#: src/gtk/menus.zig:189
+msgid "Right _to Left"
+msgstr "右から左へ(_T)"
+
+#: src/gtk/menus.zig:190
+msgid "Dark _Reading Mode"
+msgstr "ダーク閲覧モード(_R)"
+
+#: src/gtk/menus.zig:191
+msgid "Highlight _Links"
+msgstr "リンクをハイライト(_L)"
+
+#: src/gtk/menus.zig:194
+msgid "Hide _Header Bar"
+msgstr "ヘッダーバーを隠す(_H)"
+
+#: src/gtk/menus.zig:195
+msgid "_Fullscreen"
+msgstr "フルスクリーン(_F)"
+
+#: src/gtk/menus.zig:196 src/gtk/Window/StartPage.zig:928
+msgid "_Present"
+msgstr "プレゼンテーション(_P)"
+
+#: src/gtk/menus.zig:201
+msgid "Document Menu"
+msgstr "ドキュメントメニュー"
+
+#: src/gtk/menus.zig:214 src/gtk/menus.zig:622
+msgid "Or_ganize Pages"
+msgstr "ページを整理(_G)"
+
+#: src/gtk/menus.zig:239
+msgid "Original"
+msgstr "オリジナル"
+
+#: src/gtk/menus.zig:249 src/gtk/properties.zig:108 src/gtk/tools/poster.zig:69
+#: src/gtk/watermarks.zig:248 src/gtk/Window/StartPage/Details.zig:75
+#: src/gtk/Window/StartPage/Listing.zig:937 src/gtk/Window/StartPage.zig:244
+msgid "Size"
+msgstr "サイズ"
+
+#: src/gtk/menus.zig:255
+msgid "Smaller Text"
+msgstr "文字を小さく"
+
+#: src/gtk/menus.zig:261
+msgid "Reset Text Size"
+msgstr "文字サイズをリセット"
+
+#: src/gtk/menus.zig:262
+msgid "Larger Text"
+msgstr "文字を大きく"
+
+#: src/gtk/menus.zig:278
+msgid "_Publisher Styles"
+msgstr "出版元のスタイル(_P)"
+
+#: src/gtk/menus.zig:284
+msgid "Use the Book's Own Styles"
+msgstr "電子書籍独自のスタイルを使用"
+
+#. Translators: the books' text size in points
+#: src/gtk/menus.zig:309 src/gtk/Presentation/Console.zig:321
+#, c-format
+msgid "%d pt"
+msgstr "%d pt"
+
+#: src/gtk/menus.zig:384 src/gtk/tools/convert.zig:105
+msgid "_Export…"
+msgstr "エクスポート(_E)…"
+
+#: src/gtk/menus.zig:386
+msgid "_Merge PDFs…"
+msgstr "PDF を結合(_M)…"
+
+#: src/gtk/menus.zig:387
+msgid "_Split PDF…"
+msgstr "PDF を分割(_S)…"
+
+#: src/gtk/menus.zig:388
+msgid "Compare F_iles…"
+msgstr "ファイルを比較(_I)…"
+
+#: src/gtk/menus.zig:391
+msgid "_Crop Margins…"
+msgstr "余白をトリミング(_C)…"
+
+#: src/gtk/menus.zig:392
+msgid "Pages per S_heet…"
+msgstr "ページの割り付け(_H)…"
+
+#: src/gtk/menus.zig:393
+msgid "Cu_t Pages…"
+msgstr "ページ裁断(_T)…"
+
+#: src/gtk/menus.zig:394
+msgid "P_oster…"
+msgstr "ポスター(_O)…"
+
+#: src/gtk/menus.zig:397 src/gtk/PageGrid.zig:684
+msgid "_Number Pages…"
+msgstr "ページ番号を振る(_N)…"
+
+#: src/gtk/menus.zig:398
+msgid "Add _Watermark…"
+msgstr "透かしを追加(_W)…"
+
+#: src/gtk/menus.zig:399
+msgid "Add _Bates Numbers…"
+msgstr "ベイツ番号を追加(_B)…"
+
+#: src/gtk/menus.zig:402
+msgid "Recognize Te_xt…"
+msgstr "テキストを認識(_X)…"
+
+#: src/gtk/menus.zig:403
+msgid "Remove Reco_gnized Text"
+msgstr "認識済みテキストを削除(_G)"
+
+#: src/gtk/menus.zig:406
+msgid "Comp_ress…"
+msgstr "圧縮(_R)…"
+
+#: src/gtk/menus.zig:407 src/gtk/tools/flatten.zig:36
+msgid "_Flatten…"
+msgstr "フラット化(_F)…"
+
+#: src/gtk/menus.zig:408
+msgid "Rep_air…"
+msgstr "修復(_A)…"
+
+#: src/gtk/menus.zig:411
+msgid "_Protect with Password…"
+msgstr "パスワードで保護(_P)…"
+
+#: src/gtk/menus.zig:412
+msgid "Remove Passwor_d…"
+msgstr "パスワードを削除(_D)…"
+
+#: src/gtk/menus.zig:413
+msgid "Sign with Certificate…"
+msgstr "証明書で署名…"
+
+#: src/gtk/menus.zig:448
+msgid "_Tools"
+msgstr "ツール(_T)"
+
+#: src/gtk/menus.zig:511 src/gtk/menus.zig:648
+msgid "_Copy"
+msgstr "コピー(_C)"
+
+#: src/gtk/menus.zig:515
+msgid "Add _Link…"
+msgstr "リンクを追加(_L)…"
+
+#: src/gtk/menus.zig:516
+msgid "_Redact Selection"
+msgstr "選択範囲を墨消し(_R)"
+
+#: src/gtk/menus.zig:521
+msgid "Copy _Area as Image"
+msgstr "範囲を画像としてコピー(_A)"
+
+#: src/gtk/menus.zig:522
+msgid "Sav_e Area as Image…"
+msgstr "範囲を画像として保存(_E)…"
+
+#: src/gtk/menus.zig:527
+msgid "Rec_ognize Text in Area"
+msgstr "範囲内のテキストを認識(_O)"
+
+#: src/gtk/menus.zig:529
+msgid "Remove Recognized Te_xt in Area"
+msgstr "範囲内の認識済みテキストを削除(_X)"
+
+#: src/gtk/menus.zig:533
+msgid "Copy _Table"
+msgstr "表をコピー(_T)"
+
+#: src/gtk/menus.zig:534
+msgid "Save Table as CS_V…"
+msgstr "表を CSV として保存(_V)…"
+
+#: src/gtk/menus.zig:537
+msgid "Copy _Image"
+msgstr "画像をコピー(_I)"
+
+#: src/gtk/menus.zig:538
+msgid "_Save Image As…"
+msgstr "名前を付けて画像を保存(_S)…"
+
+#: src/gtk/menus.zig:544
+msgid "_Paste"
+msgstr "貼り付け(_P)"
+
+#: src/gtk/menus.zig:546 src/gtk/Window/Comparing.zig:491
+msgid "Add _Note"
+msgstr "メモを追加(_N)"
+
+#: src/gtk/menus.zig:547
+msgid "_Attach File…"
+msgstr "ファイルを添付(_A)…"
+
+#: src/gtk/menus.zig:551 src/gtk/signatures/SignWithCertificate.zig:807
+msgid "_Manage Signatures…"
+msgstr "署名を管理(_M)…"
+
+#: src/gtk/menus.zig:552
+msgid "Sign with _Certificate…"
+msgstr "証明書で署名(_C)…"
+
+#: src/gtk/menus.zig:553
+msgid "Add _Signature"
+msgstr "署名を追加(_S)"
+
+#: src/gtk/menus.zig:558
+msgid "Open _Link"
+msgstr "リンクを開く(_L)"
+
+#: src/gtk/menus.zig:559
+msgid "Copy Link _Address"
+msgstr "リンクのアドレスをコピー(_A)"
+
+#: src/gtk/menus.zig:561
+msgid "Add _Bookmark…"
+msgstr "ブックマークを追加(_B)…"
+
+#: src/gtk/menus.zig:565
+msgid "_Back"
+msgstr "戻る(_B)"
+
+#: src/gtk/menus.zig:566
+msgid "_Forward"
+msgstr "進む(_F)"
+
+#: src/gtk/menus.zig:616
+msgid "_Delete Page"
+msgstr "ページを削除(_D)"
+
+#: src/gtk/menus.zig:619
+msgid "_Extract Page…"
+msgstr "ページを抽出(_E)…"
+
+#: src/gtk/menus.zig:620 src/gtk/PageGrid.zig:683
+msgid "_Insert Pages From File…"
+msgstr "ファイルからページを挿入(_I)…"
+
+#: src/gtk/menus.zig:647
+msgid "Cu_t"
+msgstr "切り取り(_T)"
+
+#: src/gtk/menus.zig:651 src/gtk/menus.zig:695
+msgid "Field _Properties…"
+msgstr "フィールドのプロパティ(_P)…"
+
+#: src/gtk/menus.zig:652 src/gtk/menus.zig:655 src/gtk/menus.zig:689
+msgid "_Delete"
+msgstr "削除(_D)"
+
+#: src/gtk/menus.zig:654
+msgid "_Reply…"
+msgstr "返信(_R)…"
+
+#: src/gtk/menus.zig:657
+msgid "_Edit Text…"
+msgstr "テキストを編集(_E)…"
+
+#: src/gtk/menus.zig:658
+msgid "Change _Image…"
+msgstr "画像を変更(_I)…"
+
+#: src/gtk/menus.zig:659
+msgid "_Edit Note…"
+msgstr "メモを編集(_E)…"
+
+#: src/gtk/menus.zig:660
+msgid "_Edit Insertion Mark…"
+msgstr "挿入記号を編集(_E)…"
+
+#: src/gtk/menus.zig:663
+msgid "_Save Attachment…"
+msgstr "添付ファイルを保存(_S)…"
+
+#: src/gtk/menus.zig:677
+msgid "_Rename…"
+msgstr "名前の変更(_R)…"
+
+#: src/gtk/menus.zig:683
+msgid "Move _Up"
+msgstr "上へ移動(_U)"
+
+#: src/gtk/menus.zig:684
+msgid "Move _Down"
+msgstr "下へ移動(_D)"
+
+#: src/gtk/menus.zig:685
+msgid "_Indent"
+msgstr "インデント(_I)"
+
+#: src/gtk/menus.zig:686
+msgid "_Outdent"
+msgstr "インデント解除(_O)"
+
+#: src/gtk/menus.zig:688 src/gtk/Sidebar/Outline.zig:50
+msgid "_Add Bookmark…"
+msgstr "ブックマークを追加(_A)…"
+
+#: src/gtk/menus.zig:696 src/gtk/menus.zig:702
+msgid "_Remove Signature…"
+msgstr "署名を削除(_R)…"
+
+#: src/gtk/numbering.zig:18
+msgid "1, 2, 3"
+msgstr "1, 2, 3"
+
+#: src/gtk/numbering.zig:19
+msgid "i, ii, iii"
+msgstr "i, ii, iii"
+
+#: src/gtk/numbering.zig:20
+msgid "I, II, III"
+msgstr "I, II, III"
+
+#: src/gtk/numbering.zig:21
+msgid "a, b, c"
+msgstr "a, b, c"
+
+#: src/gtk/numbering.zig:22
+msgid "A, B, C"
+msgstr "A, B, C"
+
+#: src/gtk/numbering.zig:23
+msgid "Prefix Only"
+msgstr "接頭辞のみ"
+
+#. Translators: the page Number Pages starts at, by its number or printed label
+#: src/gtk/numbering.zig:49
+#, c-format
+msgid "Page %s and the pages after it, up to the next change in numbering"
+msgstr "ページ %s とそれ以降のページ（次に番号付けが変更されるまで）"
+
+#: src/gtk/numbering.zig:57
+msgid "Style"
+msgstr "スタイル"
+
+#: src/gtk/numbering.zig:58 src/gtk/watermarks.zig:237
+msgid "Prefix"
+msgstr "接頭辞"
+
+#: src/gtk/numbering.zig:59 src/gtk/watermarks.zig:241
+msgid "Start At"
+msgstr "開始番号"
+
+#: src/gtk/numbering.zig:63 src/gtk/signatures/remove.zig:45
+msgid "_Remove"
+msgstr "削除(_R)"
+
+#: src/gtk/numbering.zig:64 src/gtk/numbering.zig:68 src/gtk/watermarks.zig:223
+msgid "_Number"
+msgstr "番号を振る(_N)"
+
+#: src/gtk/numbering.zig:71
+msgid "Number Pages"
+msgstr "ページ番号を振る"
+
+#: src/gtk/numbering.zig:84 src/gtk/numbering.zig:90 src/gtk/Window.zig:1690
+msgid "Couldn't number the pages"
+msgstr "ページ番号を振れませんでした"
+
+#: src/gtk/PageGrid.zig:161
+msgid "Insert Blank Page"
+msgstr "空白ページを挿入"
+
+#: src/gtk/PageGrid.zig:162
+msgid "Insert Pages From File…"
+msgstr "ファイルからページを挿入…"
+
+#: src/gtk/PageGrid.zig:167
+msgid "Delete Pages"
+msgstr "ページを削除"
+
+#: src/gtk/PageGrid.zig:169
+msgid "Extract Pages…"
+msgstr "ページを抽出…"
+
+#: src/gtk/PageGrid.zig:452 src/gtk/tools/split.zig:63
+#, c-format
+msgid "%d page"
+msgid_plural "%d pages"
+msgstr[0] "%d ページ"
+
+#: src/gtk/PageGrid.zig:454
+#, c-format
+msgid "%d of %d selected"
+msgid_plural "%d of %d selected"
+msgstr[0] "%d / %d を選択中"
+
+#: src/gtk/PageGrid.zig:504
+msgid "Couldn't move the pages"
+msgstr "ページを移動できませんでした"
+
+#: src/gtk/PageGrid.zig:536
+msgid "Couldn't insert a page"
+msgstr "ページを挿入できませんでした"
+
+#: src/gtk/PageGrid.zig:659 src/gtk/Window/StartPage/Listing.zig:827
+#, c-format
+msgid "Page %d of %d"
+msgstr "ページ %d / %d"
+
+#: src/gtk/PageGrid.zig:681
+msgid "Rotate _Left"
+msgstr "左に回転(_L)"
+
+#: src/gtk/PageGrid.zig:681
+msgid "Rotate _Right"
+msgstr "右に回転(_R)"
+
+#: src/gtk/PageGrid.zig:682
+msgid "_Extract Pages…"
+msgstr "ページを抽出(_E)…"
+
+#: src/gtk/PageGrid.zig:682
+msgid "_Delete Pages"
+msgstr "ページを削除(_D)"
+
+#: src/gtk/PageGrid.zig:683
+msgid "Insert _Blank Page"
+msgstr "空白ページを挿入(_B)"
+
+#: src/gtk/PageGrid.zig:685 src/gtk/Window/StartPage/Details.zig:218
+msgid "Select _All"
+msgstr "すべて選択(_A)"
+
+#: src/gtk/PagePicker.zig:61
+msgid "All"
+msgstr "すべて"
+
+#: src/gtk/PagePicker.zig:61
+msgid "Current Page"
+msgstr "現在のページ"
+
+#: src/gtk/PagePicker.zig:61
+msgid "Range"
+msgstr "範囲"
+
+#: src/gtk/PagePicker.zig:62 src/gtk/properties.zig:210
+#: src/gtk/Sidebar/Thumbnails.zig:51 src/gtk/Window/StartPage/Listing.zig:936
+#: src/gtk/Window/Viewport.zig:62
+msgid "Pages"
+msgstr "ページ"
+
+#: src/gtk/PagePicker.zig:65 src/gtk/tools/split.zig:78
+msgid "Pages, like 1-3, 7"
+msgstr "ページ（例: 1-3, 7）"
+
+#: src/gtk/Presentation/Audience.zig:62
+msgid "Slide"
+msgstr "スライド"
+
+#: src/gtk/Presentation/Audience.zig:99 src/gtk/Presentation/Console.zig:136
+#: src/gtk/Presentation/Popovers.zig:157
+msgid "Laser Pointer (L)"
+msgstr "レーザーポインター (L)"
+
+#: src/gtk/Presentation/Audience.zig:105 src/gtk/Presentation/Console.zig:129
+msgid "Clear Slide Drawings (C)"
+msgstr "スライドの描画を消去 (C)"
+
+#: src/gtk/Presentation/Audience.zig:109 src/gtk/Presentation/Console.zig:83
+msgid "Slide Overview (Tab)"
+msgstr "スライド一覧 (Tab)"
+
+#: src/gtk/Presentation/Audience.zig:110
+msgid "Speaker Notes View (S)"
+msgstr "発表者ノート表示 (S)"
+
+#: src/gtk/Presentation/Audience.zig:111
+msgid "Exit Presentation (Esc)"
+msgstr "プレゼンテーションを終了 (Esc)"
+
+#: src/gtk/Presentation/Audience.zig:206
+#, c-format
+msgid "Slide %s"
+msgstr "スライド %s"
+
+#: src/gtk/Presentation/Console.zig:59 src/gtk/Presentation/Console.zig:209
+msgid "Speaker Notes"
+msgstr "発表者ノート"
+
+#: src/gtk/Presentation/Console.zig:73
+msgid "Jump to Slide"
+msgstr "スライドへ移動"
+
+#: src/gtk/Presentation/Console.zig:94
+msgid "Set Countdown Timer"
+msgstr "カウントダウンタイマーを設定"
+
+#: src/gtk/Presentation/Console.zig:103
+msgid "Start / Pause Timer (T)"
+msgstr "タイマーを開始 / 一時停止 (T)"
+
+#: src/gtk/Presentation/Console.zig:104
+msgid "Reset Timer (R)"
+msgstr "タイマーをリセット (R)"
+
+#: src/gtk/Presentation/Console.zig:114
+msgid "End"
+msgstr "終了"
+
+#: src/gtk/Presentation/Console.zig:116
+msgid "End Presentation (Esc)"
+msgstr "プレゼンテーションを終了 (Esc)"
+
+#: src/gtk/Presentation/Console.zig:119
+msgid "Swap Screens (X)"
+msgstr "画面を入れ替え (X)"
+
+#: src/gtk/Presentation/Console.zig:162
+msgid "Current Slide"
+msgstr "現在のスライド"
+
+#: src/gtk/Presentation/Console.zig:216
+msgid "Smaller Notes Text"
+msgstr "ノートの文字を小さく"
+
+#: src/gtk/Presentation/Console.zig:222
+msgid "Larger Notes Text"
+msgstr "ノートの文字を大きく"
+
+#: src/gtk/Presentation/Console.zig:305
+msgid "End of Presentation"
+msgstr "プレゼンテーションの終了"
+
+#: src/gtk/Presentation/Console.zig:311
+msgid "Audience screen blanked (Black)"
+msgstr "聴衆の画面を非表示中（黒）"
+
+#: src/gtk/Presentation/Console.zig:315
+msgid "Audience screen blanked (White)"
+msgstr "聴衆の画面を非表示中（白）"
+
+#: src/gtk/Presentation/Console.zig:365
+msgid "No speaker notes for this slide"
+msgstr "このスライドには発表者ノートがありません"
+
+#: src/gtk/Presentation/Console.zig:530
+msgid "Go"
+msgstr "移動"
+
+#: src/gtk/Presentation/Console.zig:564
+msgid "Count Up (No Limit)"
+msgstr "カウントアップ（制限なし）"
+
+#: src/gtk/Presentation/Console.zig:565
+msgid "5 Minutes"
+msgstr "5 分"
+
+#: src/gtk/Presentation/Console.zig:566
+msgid "10 Minutes"
+msgstr "10 分"
+
+#: src/gtk/Presentation/Console.zig:567
+msgid "15 Minutes"
+msgstr "15 分"
+
+#: src/gtk/Presentation/Console.zig:568
+msgid "20 Minutes"
+msgstr "20 分"
+
+#: src/gtk/Presentation/Console.zig:569
+msgid "30 Minutes"
+msgstr "30 分"
+
+#: src/gtk/Presentation/Console.zig:570
+msgid "45 Minutes"
+msgstr "45 分"
+
+#: src/gtk/Presentation/Console.zig:571
+msgid "60 Minutes"
+msgstr "60 分"
+
+#: src/gtk/Presentation/Popovers.zig:110
+msgid "Slide Transitions"
+msgstr "スライドの切り替え効果"
+
+#: src/gtk/Presentation/Popovers.zig:118
+msgid "Use PDF Transitions"
+msgstr "PDF の切り替え効果を使用"
+
+#: src/gtk/Presentation/Popovers.zig:121
+msgid "Default Transition"
+msgstr "既定の切り替え効果"
+
+#: src/gtk/Presentation/Popovers.zig:149
+msgid "Pointer & Drawing"
+msgstr "ポインターと描画"
+
+#: src/gtk/Presentation/Popovers.zig:158
+msgid "Fading Trail"
+msgstr "消える軌跡"
+
+#: src/gtk/Presentation/Popovers.zig:168 src/gtk/signatures.zig:292
+msgid "Red"
+msgstr "赤"
+
+#: src/gtk/Presentation/Popovers.zig:169 src/gtk/signatures.zig:291
+msgid "Blue"
+msgstr "青"
+
+#: src/gtk/Presentation/Popovers.zig:170
+msgid "Green"
+msgstr "緑"
+
+#: src/gtk/Presentation/Popovers.zig:171
+msgid "Amber"
+msgstr "アンバー"
+
+#: src/gtk/Presentation/Popovers.zig:195
+msgid "Clear Slide"
+msgstr "スライドを消去"
+
+#: src/gtk/Presentation/Popovers.zig:231
+msgid "Blank Screen"
+msgstr "画面を隠す"
+
+#: src/gtk/Presentation/Popovers.zig:240
+msgid "Black Screen (B)"
+msgstr "黒画面 (B)"
+
+#: src/gtk/Presentation/Popovers.zig:241
+msgid "White Screen (W)"
+msgstr "白画面 (W)"
+
+#: src/gtk/Presentation/Popovers.zig:242
+msgid "Show Slide"
+msgstr "スライドを表示"
+
+#: src/gtk/Presentation/Transitions.zig:28
+msgid "Fade"
+msgstr "フェード"
+
+#: src/gtk/Presentation/Transitions.zig:29
+msgid "Dissolve"
+msgstr "ディゾルブ"
+
+#: src/gtk/Presentation/Transitions.zig:30
+msgid "Push"
+msgstr "プッシュ"
+
+#: src/gtk/Presentation/Transitions.zig:31
+msgid "Wipe"
+msgstr "ワイプ"
+
+#: src/gtk/Presentation/Transitions.zig:32
+msgid "Cover"
+msgstr "カバー"
+
+#: src/gtk/Presentation/Transitions.zig:33
+msgid "Uncover"
+msgstr "アンカバー"
+
+#: src/gtk/Presentation/Transitions.zig:34
+msgid "Split"
+msgstr "スプリット"
+
+#: src/gtk/Presentation/Transitions.zig:35
+msgid "Box"
+msgstr "ボックス"
+
+#: src/gtk/Presentation.zig:159
+msgid "Presenting slides"
+msgstr "スライドをプレゼンテーション中"
+
+#: src/gtk/print.zig:136
+msgid "Couldn't create a temporary file"
+msgstr "一時ファイルを作成できませんでした"
+
+#: src/gtk/properties.zig:20 src/gtk/Window/StartPage/Listing.zig:932
+#: src/gtk/writeback.zig:24
+msgid "Title"
+msgstr "タイトル"
+
+#: src/gtk/properties.zig:21 src/gtk/writeback.zig:26
+msgid "Subject"
+msgstr "件名"
+
+#: src/gtk/properties.zig:22 src/gtk/settings.zig:585
+#: src/gtk/Window/StartPage/Listing.zig:933 src/gtk/Window/StartPage.zig:245
+#: src/gtk/writeback.zig:25
+msgid "Author"
+msgstr "作成者"
+
+#: src/gtk/properties.zig:23 src/gtk/writeback.zig:27
+msgid "Keywords"
+msgstr "キーワード"
+
+#: src/gtk/properties.zig:24
+msgid "Producer"
+msgstr "生成元"
+
+#: src/gtk/properties.zig:25
+msgid "Creator"
+msgstr "作成アプリケーション"
+
+#: src/gtk/properties.zig:28
+msgid "Created"
+msgstr "作成日時"
+
+#: src/gtk/properties.zig:29 src/gtk/Window/StartPage/Listing.zig:938
+msgid "Modified"
+msgstr "更新日時"
+
+#: src/gtk/properties.zig:88 src/gtk/properties.zig:171
+msgid "File"
+msgstr "ファイル"
+
+#: src/gtk/properties.zig:90 src/gtk/properties.zig:174
+msgid "Open With…"
+msgstr "別のアプリで開く…"
+
+#: src/gtk/properties.zig:91 src/gtk/properties.zig:186
+#: src/gtk/Window/StartPage/Listing.zig:940
+#: src/gtk/Window/StartPage/Listing.zig:1093
+msgid "Folder"
+msgstr "フォルダー"
+
+#: src/gtk/properties.zig:91 src/gtk/properties.zig:175
+msgid "Open File Location"
+msgstr "ファイルの場所を開く"
+
+#: src/gtk/properties.zig:93
+msgid "Last Read"
+msgstr "最終閲覧"
+
+#: src/gtk/properties.zig:104
+msgid "Path"
+msgstr "パス"
+
+#: src/gtk/properties.zig:104
+msgid "Copy Path"
+msgstr "パスをコピー"
+
+#: src/gtk/properties.zig:104
+msgid "Path copied"
+msgstr "パスをコピーしました"
+
+#: src/gtk/properties.zig:185
+msgid "Copy Name"
+msgstr "名前をコピー"
+
+#: src/gtk/properties.zig:185
+msgid "Name copied"
+msgstr "名前をコピーしました"
+
+#: src/gtk/properties.zig:186
+msgid "Copy Folder Path"
+msgstr "フォルダーのパスをコピー"
+
+#: src/gtk/properties.zig:186
+msgid "Folder path copied"
+msgstr "フォルダーのパスをコピーしました"
+
+#: src/gtk/properties.zig:189 src/gtk/tools/compress.zig:131
+msgid "Content"
+msgstr "内容"
+
+#: src/gtk/properties.zig:195
+msgid "Date &amp; Time"
+msgstr "日時"
+
+#: src/gtk/properties.zig:205
+msgid "Yes"
+msgstr "はい"
+
+#: src/gtk/properties.zig:206
+msgid "No"
+msgstr "いいえ"
+
+#: src/gtk/properties.zig:207 src/gtk/properties.zig:208
+#: src/gtk/tools/convert.zig:112 src/gtk/Window/StartPage/Listing.zig:935
+msgid "Format"
+msgstr "形式"
+
+#: src/gtk/properties.zig:211
+msgid "Optimized"
+msgstr "最適化済み"
+
+#: src/gtk/properties.zig:212
+msgid "Security"
+msgstr "セキュリティ"
+
+#: src/gtk/properties.zig:216
+msgid "Paper Size"
+msgstr "用紙サイズ"
+
+#: src/gtk/properties.zig:218
+msgid "Contains JavaScript"
+msgstr "JavaScript を含む"
+
+#: src/gtk/properties.zig:223
+msgid "Edit Metadata"
+msgstr "メタデータを編集"
+
+#: src/gtk/properties.zig:239
+msgid "Fonts"
+msgstr "フォント"
+
+#: src/gtk/properties.zig:242
+msgid "Files carried in this document"
+msgstr "このドキュメントに含まれるファイル"
+
+#: src/gtk/properties.zig:247
+msgid "Attachments"
+msgstr "添付ファイル"
+
+#: src/gtk/properties.zig:300
+msgid "Couldn't read the fonts"
+msgstr "フォントを読み取れませんでした"
+
+#: src/gtk/properties.zig:310
+msgid "This document uses no fonts"
+msgstr "このドキュメントではフォントが使用されていません"
+
+#: src/gtk/properties.zig:312
+msgid "All fonts are standard or embedded"
+msgstr "すべてのフォントが標準フォントまたは埋め込み済みです"
+
+#: src/gtk/properties.zig:314
+msgid "Some fonts aren't embedded and may look different elsewhere"
+msgstr "一部のフォントは埋め込まれていないため、他の環境では表示が異なる場合があります"
+
+#: src/gtk/properties.zig:321
+msgid "Embedded subset"
+msgstr "埋め込みサブセット"
+
+#: src/gtk/properties.zig:323
+msgid "Embedded"
+msgstr "埋め込み済み"
+
+#: src/gtk/properties.zig:325
+msgid "Not embedded, standard"
+msgstr "埋め込みなし（標準）"
+
+#: src/gtk/properties.zig:327
+msgid "Not embedded"
+msgstr "埋め込みなし"
+
+#. Translators: the font type, as "TrueType", its encoding, and how it is embedded
+#: src/gtk/properties.zig:330
+#, c-format
+msgid ""
+"%s\n"
+"Encoding: %s\n"
+"%s"
+msgstr ""
+"%s\n"
+"エンコーディング: %s\n"
+"%s"
+
+#: src/gtk/properties.zig:350 src/gtk/settings.zig:608 src/gtk/settings.zig:609
+#: src/gtk/Sidebar/Signatures.zig:60 src/gtk/signatures.zig:234
+msgid "Signatures"
+msgstr "署名"
+
+#: src/gtk/properties.zig:351
+msgid ""
+"Names are as each signature gives them; the certificates are still being "
+"checked"
+msgstr ""
+"名前は各署名に記載されたものです。証明書は現在検証中です。"
+
+#: src/gtk/properties.zig:353
+msgid "Names are as each signature gives them; certificates aren't checked"
+msgstr "名前は各署名に記載されたものです。証明書は検証されていません。"
+
+#: src/gtk/properties.zig:355
+msgid ""
+"Checked against the system's trusted authorities, asking issuers online when "
+"the file doesn't say"
+msgstr ""
+"システムの信頼された認証局と照合して検証済みです（ファイルに記載がない場合は発行元へオンラインで問い合わせています）。"
+
+#: src/gtk/properties.zig:357
+msgid ""
+"Checked against the system's trusted authorities; revocation only as the "
+"file says"
+msgstr ""
+"システムの信頼された認証局と照合して検証済みです（失効確認はファイル内の情報のみを使用しています）。"
+
+#: src/gtk/properties.zig:391
+msgid "No files are attached"
+msgstr "添付されているファイルはありません"
+
+#. Translators: an attached file's size, then the page it is on
+#: src/gtk/properties.zig:407
+#, c-format
+msgid "%s, page %s"
+msgstr "%s、ページ %s"
+
+#. Translators: a new bookmark's name, with the page's number or printed label
+#: src/gtk/properties.zig:409 src/gtk/Sidebar/Signatures.zig:184
+#: src/gtk/Sidebar.zig:444 src/gtk/Window/ContextActions.zig:331
+#, c-format
+msgid "Page %s"
+msgstr "ページ %s"
+
+#: src/gtk/properties.zig:412
+msgid "Save As…"
+msgstr "名前を付けて保存…"
+
+#: src/gtk/properties.zig:413 src/gtk/rows.zig:303
+msgid "Remove"
+msgstr "削除"
+
+#: src/gtk/properties.zig:433
+msgid "Couldn't remove the attachment"
+msgstr "添付ファイルを削除できませんでした"
+
+#: src/gtk/properties.zig:544 src/gtk/settings.zig:687
+msgid "Clear"
+msgstr "消去"
+
+#: src/gtk/properties.zig:646
+msgid "Hours"
+msgstr "時"
+
+#: src/gtk/properties.zig:646
+msgid "Minutes"
+msgstr "分"
+
+#: src/gtk/properties.zig:646
+msgid "Seconds"
+msgstr "秒"
+
+#: src/gtk/properties.zig:654
+msgid "Now"
+msgstr "現在日時"
+
+#: src/gtk/properties.zig:692
+msgid "Not Set"
+msgstr "未設定"
+
+#: src/gtk/properties.zig:774
+msgid "Landscape"
+msgstr "横向き"
+
+#: src/gtk/properties.zig:774
+msgid "Portrait"
+msgstr "縦向き"
+
+#. Translators: width × height, the paper's name, as "A4", and its orientation
+#: src/gtk/properties.zig:781
+#, c-format
+msgid "%d × %d mm (%s, %s)"
+msgstr "%d × %d mm (%s、%s)"
+
+#: src/gtk/properties.zig:783
+#, c-format
+msgid "%d × %d mm"
+msgstr "%d × %d mm"
+
+#: src/gtk/recognize.zig:60
+msgid "Arabic"
+msgstr "アラビア語"
+
+#: src/gtk/recognize.zig:61
+msgid "Bengali"
+msgstr "ベンガル語"
+
+#: src/gtk/recognize.zig:62
+msgid "Bulgarian"
+msgstr "ブルガリア語"
+
+#: src/gtk/recognize.zig:63
+msgid "Catalan"
+msgstr "カタロニア語"
+
+#: src/gtk/recognize.zig:64
+msgid "Czech"
+msgstr "チェコ語"
+
+#: src/gtk/recognize.zig:65
+msgid "Chinese (Simplified)"
+msgstr "中国語 (簡体字)"
+
+#: src/gtk/recognize.zig:66
+msgid "Chinese (Traditional)"
+msgstr "中国語 (繁体字)"
+
+#: src/gtk/recognize.zig:67
+msgid "Danish"
+msgstr "デンマーク語"
+
+#: src/gtk/recognize.zig:68
+msgid "German"
+msgstr "ドイツ語"
+
+#: src/gtk/recognize.zig:69
+msgid "Greek"
+msgstr "ギリシャ語"
+
+#: src/gtk/recognize.zig:70
+msgid "English"
+msgstr "英語"
+
+#: src/gtk/recognize.zig:71
+msgid "Estonian"
+msgstr "エストニア語"
+
+#: src/gtk/recognize.zig:72
+msgid "Basque"
+msgstr "バスク語"
+
+#: src/gtk/recognize.zig:73
+msgid "Persian"
+msgstr "ペルシア語"
+
+#: src/gtk/recognize.zig:74
+msgid "Finnish"
+msgstr "フィンランド語"
+
+#: src/gtk/recognize.zig:75
+msgid "French"
+msgstr "フランス語"
+
+#: src/gtk/recognize.zig:76
+msgid "Galician"
+msgstr "ガリシア語"
+
+#: src/gtk/recognize.zig:77
+msgid "Hebrew"
+msgstr "ヘブライ語"
+
+#: src/gtk/recognize.zig:78
+msgid "Hindi"
+msgstr "ヒンディー語"
+
+#: src/gtk/recognize.zig:79
+msgid "Croatian"
+msgstr "クロアチア語"
+
+#: src/gtk/recognize.zig:80
+msgid "Hungarian"
+msgstr "ハンガリー語"
+
+#: src/gtk/recognize.zig:81
+msgid "Indonesian"
+msgstr "インドネシア語"
+
+#: src/gtk/recognize.zig:82
+msgid "Icelandic"
+msgstr "アイスランド語"
+
+#: src/gtk/recognize.zig:83
+msgid "Italian"
+msgstr "イタリア語"
+
+#: src/gtk/recognize.zig:84
+msgid "Japanese"
+msgstr "日本語"
+
+#: src/gtk/recognize.zig:85
+msgid "Korean"
+msgstr "韓国語"
+
+#: src/gtk/recognize.zig:86
+msgid "Latin"
+msgstr "ラテン語"
+
+#: src/gtk/recognize.zig:87
+msgid "Latvian"
+msgstr "ラトビア語"
+
+#: src/gtk/recognize.zig:88
+msgid "Lithuanian"
+msgstr "リトアニア語"
+
+#: src/gtk/recognize.zig:89
+msgid "Dutch"
+msgstr "オランダ語"
+
+#: src/gtk/recognize.zig:90
+msgid "Norwegian"
+msgstr "ノルウェー語"
+
+#: src/gtk/recognize.zig:91
+msgid "Polish"
+msgstr "ポーランド語"
+
+#: src/gtk/recognize.zig:92
+msgid "Portuguese"
+msgstr "ポルトガル語"
+
+#: src/gtk/recognize.zig:93
+msgid "Romanian"
+msgstr "ルーマニア語"
+
+#: src/gtk/recognize.zig:94
+msgid "Russian"
+msgstr "ロシア語"
+
+#: src/gtk/recognize.zig:95
+msgid "Slovak"
+msgstr "スロバキア語"
+
+#: src/gtk/recognize.zig:96
+msgid "Slovenian"
+msgstr "スロベニア語"
+
+#: src/gtk/recognize.zig:97
+msgid "Spanish"
+msgstr "スペイン語"
+
+#: src/gtk/recognize.zig:98
+msgid "Serbian"
+msgstr "セルビア語"
+
+#: src/gtk/recognize.zig:99
+msgid "Swedish"
+msgstr "スウェーデン語"
+
+#: src/gtk/recognize.zig:100
+msgid "Thai"
+msgstr "タイ語"
+
+#: src/gtk/recognize.zig:101
+msgid "Turkish"
+msgstr "トルコ語"
+
+#: src/gtk/recognize.zig:102
+msgid "Ukrainian"
+msgstr "ウクライナ語"
+
+#: src/gtk/recognize.zig:103
+msgid "Vietnamese"
+msgstr "ベトナム語"
+
+#: src/gtk/recognize.zig:165
+#, c-format
+msgid "Downloading %s… (%s / %s)"
+msgstr "%s をダウンロード中… (%s / %s)"
+
+#: src/gtk/recognize.zig:179
+msgid "Could not download language data. Check your connection and try again."
+msgstr ""
+"言語データをダウンロードできませんでした。接続を確認してもう一度お試しくださ"
+"い。"
+
+#: src/gtk/recognize.zig:230
+msgid "download"
+msgstr "ダウンロード"
+
+#: src/gtk/recognize.zig:236
+msgid "Recognize Text"
+msgstr "テキスト認識"
+
+#: src/gtk/recognize.zig:236 src/gtk/recognize.zig:281
+msgid "_Recognize"
+msgstr "認識(_R)"
+
+#: src/gtk/recognize.zig:238
+msgid ""
+"Scanned pages get text to search, select and copy, laid over them unseen"
+msgstr ""
+"スキャンしたページに見えないテキストを重ねて、検索・選択・コピーできるように"
+"します"
+
+#: src/gtk/recognize.zig:239
+msgid "Language"
+msgstr "言語"
+
+#: src/gtk/recognize.zig:245
+msgid "Skip Pages with Text"
+msgstr "テキストがあるページをスキップ"
+
+#: src/gtk/recognize.zig:245
+msgid "Leave pages that can be searched already"
+msgstr "すでに検索可能なページはそのままにします"
+
+#: src/gtk/recognize.zig:281
+msgid "_Download & Recognize"
+msgstr "ダウンロードして認識(_D)"
+
+#: src/gtk/recognize.zig:326
+#, c-format
+msgid "Downloading %s…"
+msgstr "%s をダウンロード中…"
+
+#: src/gtk/rename.zig:43
+msgid "Kept: it doesn't give a title"
+msgstr "維持: タイトルがありません"
+
+#: src/gtk/rename.zig:44
+msgid "Reading its details…"
+msgstr "詳細を読み込み中…"
+
+#: src/gtk/rename.zig:45
+msgid "Kept: already named so"
+msgstr "維持: すでにこの名前です"
+
+#: src/gtk/rename.zig:46
+msgid "Kept: another file has this name"
+msgstr "維持: 同じ名前のファイルがすでにあります"
+
+#: src/gtk/rename.zig:47
+msgid "Kept: open in a tab"
+msgstr "維持: タブで開かれています"
+
+#: src/gtk/rename.zig:105
+#, c-format
+msgid "Rename %d Document"
+msgid_plural "Rename %d Documents"
+msgstr[0] "%d 件のドキュメントの名前を変更"
+
+#: src/gtk/rename.zig:111
+msgid "Pattern"
+msgstr "パターン"
+
+#: src/gtk/rename.zig:146
+msgid ""
+"Names are made from each document's details: {title}, {author}, {year} and "
+"{subject} stand for them."
+msgstr ""
+"各ドキュメントの詳細から名前を作成します。{title}、{author}、{year}、"
+"{subject} がそれぞれの項目に置き換わります。"
+
+#: src/gtk/rename.zig:150 src/gtk/Window/ContextActions.zig:355
+msgid "_Rename"
+msgstr "名前を変更(_R)"
+
+#. Translators: a file's name before renaming
+#: src/gtk/rename.zig:256
+#, c-format
+msgid "Was %s"
+msgstr "変更前: %s"
+
+#: src/gtk/rename.zig:294
+#, c-format
+msgid "%d document couldn't be renamed: it may be read-only, or its folder."
+msgid_plural ""
+"%d documents couldn't be renamed: they may be read-only, or their folders."
+msgstr[0] ""
+"%d 件のドキュメントの名前を変更できませんでした。ドキュメントまたはそのフォル"
+"ダーが読み取り専用になっている可能性があります。"
+
+#: src/gtk/rename.zig:295
+msgid "A Document Couldn't Be Renamed"
+msgid_plural "Some Documents Couldn't Be Renamed"
+msgstr[0] "ドキュメントの名前を変更できませんでした"
+
+#: src/gtk/rows.zig:213 src/gtk/tools/compare.zig:57
+#: src/gtk/tools/compare.zig:58
+msgid "Choose…"
+msgstr "選択…"
+
+#: src/gtk/rows.zig:300
+msgid "Move Up"
+msgstr "上へ移動"
+
+#: src/gtk/rows.zig:301
+msgid "Move Down"
+msgstr "下へ移動"
+
+#: src/gtk/settings.zig:571
+msgid "General"
+msgstr "一般"
+
+#: src/gtk/settings.zig:574
+msgid "Window"
+msgstr "ウィンドウ"
+
+#: src/gtk/settings.zig:575
+msgid "System Title Bar"
+msgstr "システムのタイトルバー"
+
+#: src/gtk/settings.zig:575
+msgid "Let the system draw the window frame"
+msgstr "ウィンドウ枠の描画をシステムに任せます"
+
+#: src/gtk/settings.zig:579
+msgid "Books"
+msgstr "ブック"
+
+#: src/gtk/settings.zig:580
+msgid "For EPUB, MOBI and FB2 books"
+msgstr "EPUB、MOBI、FB2 ブック用"
+
+#: src/gtk/settings.zig:590
+msgid "Drag Image Data"
+msgstr "画像データをドラッグ"
+
+#: src/gtk/settings.zig:590
+msgid "For apps that don't accept files"
+msgstr "ファイルを受け付けないアプリ向け"
+
+#: src/gtk/settings.zig:594 src/gtk/Window/Tab.zig:129 src/gtk/Window.zig:214
+#: src/gtk/Window.zig:1050
+msgid "Collection"
+msgstr "コレクション"
+
+#: src/gtk/settings.zig:595
+msgid "Folders"
+msgstr "フォルダー"
+
+#: src/gtk/settings.zig:595
+msgid ""
+"The documents in these folders and in their folders are listed in the "
+"collection"
+msgstr ""
+"これらのフォルダーとそのサブフォルダーにあるドキュメントがコレクションに表示"
+"されます"
+
+#: src/gtk/settings.zig:596
+msgid "Add Folder…"
+msgstr "フォルダーを追加…"
+
+#: src/gtk/settings.zig:603 src/gtk/Sidebar.zig:127
+#: src/gtk/Window/StartPage/Details.zig:122
+msgid "Details"
+msgstr "詳細"
+
+#: src/gtk/settings.zig:604
+msgid "Look Up Details Online"
+msgstr "詳細をオンラインで検索"
+
+#: src/gtk/settings.zig:604
+msgid ""
+"Offer to fill a paper's details from Crossref or arXiv, sending only its DOI "
+"or arXiv identifier"
+msgstr ""
+"DOI または arXiv 識別子のみを送信し、Crossref や arXiv から論文の詳細を入力で"
+"きるようにします"
+
+#: src/gtk/settings.zig:610
+msgid "Handwritten Signatures"
+msgstr "手書き署名"
+
+#: src/gtk/settings.zig:610
+msgid "Draw, import and put them in order"
+msgstr "描画、インポート、並べ替えを行います"
+
+#: src/gtk/settings.zig:613
+msgid "Certificate Signatures"
+msgstr "証明書による署名"
+
+#: src/gtk/settings.zig:613
+msgid ""
+"Signing asks the certificate's issuer whether it was revoked, and a "
+"timestamp server when the signature was made, so it can be checked after the "
+"certificate expires. The server gets only a fingerprint of the signature. "
+"Leave the server empty for the default. The smart card module is the library "
+"that reaches the cards, such as OpenSC's or a token maker's."
+msgstr ""
+"署名時に証明書の発行元へ失効状態を確認し、タイムスタンプサーバーから署名時刻"
+"を取得することで、証明書の有効期限切れ後も検証できるようにします。サーバーに"
+"は署名のフィンガープリントのみが送信されます。サーバーを空欄にすると既定値が"
+"使われます。スマートカードモジュールは、OpenSC やトークン提供元のものなど、"
+"カードにアクセスするためのライブラリーです。"
+
+#: src/gtk/settings.zig:614
+msgid "Timestamp Signatures"
+msgstr "署名にタイムスタンプを付与"
+
+#: src/gtk/settings.zig:614
+msgid "Proves when each signature was made"
+msgstr "各署名がいつ作成されたかを証明します"
+
+#: src/gtk/settings.zig:615
+msgid "Timestamp Server"
+msgstr "タイムスタンプサーバー"
+
+#: src/gtk/settings.zig:620
+msgid "Smart Card Module"
+msgstr "スマートカードモジュール"
+
+#: src/gtk/settings.zig:620
+msgid "Use the System's"
+msgstr "システムのものを使用"
+
+#: src/gtk/settings.zig:624
+msgid "Check Signatures Online"
+msgstr "署名をオンラインで確認"
+
+#: src/gtk/settings.zig:624
+msgid ""
+"Asks the issuer whether the certificate was revoked, when the signature "
+"doesn't say, and fetches the EU's trusted authorities for its country"
+msgstr ""
+"署名に失効情報が含まれない場合に発行元へ確認し、その国の EU 信頼済み認証局リ"
+"ストを取得します"
+
+#: src/gtk/settings.zig:628 src/gtk/settings.zig:629
+msgid "Cache"
+msgstr "キャッシュ"
+
+#: src/gtk/settings.zig:629
+msgid ""
+"Cached files are recreated as needed. Password-protected documents are never "
+"cached."
+msgstr ""
+"キャッシュファイルは必要に応じて再作成されます。パスワードで保護されたドキュ"
+"メントはキャッシュされません。"
+
+#: src/gtk/settings.zig:630 src/gtk/Sidebar/Thumbnails.zig:48
+msgid "Thumbnails"
+msgstr "サムネイル"
+
+#: src/gtk/settings.zig:631
+msgid "Temporary Images"
+msgstr "一時画像"
+
+#: src/gtk/settings.zig:633
+msgid "Downloaded Languages"
+msgstr "ダウンロード済みの言語"
+
+#: src/gtk/settings.zig:633
+msgid ""
+"Text recognition language models downloaded on demand. System-installed "
+"languages are not listed here."
+msgstr ""
+"必要に応じてダウンロードされたテキスト認識の言語モデルです。システムにインス"
+"トール済みの言語はここには表示されません。"
+
+#: src/gtk/settings.zig:634
+msgid "Clear All"
+msgstr "すべて消去"
+
+#: src/gtk/settings.zig:676
+msgid "Empty"
+msgstr "空"
+
+#: src/gtk/settings.zig:736
+msgid "No languages downloaded"
+msgstr "ダウンロード済みの言語はありません"
+
+#: src/gtk/settings.zig:755
+msgid "Update Language"
+msgstr "言語を更新"
+
+#: src/gtk/settings.zig:763
+msgid "Remove Language"
+msgstr "言語を削除"
+
+#: src/gtk/settings.zig:806
+#, c-format
+msgid "Updating… %s / %s"
+msgstr "更新中… %s / %s"
+
+#: src/gtk/settings.zig:819
+msgid "Update failed"
+msgstr "更新に失敗しました"
+
+#: src/gtk/settings.zig:875
+msgid "Updating…"
+msgstr "更新中…"
+
+#: src/gtk/settings.zig:913
+msgid "Remove Folder"
+msgstr "フォルダーを削除"
+
+#: src/gtk/settings.zig:933
+msgid "Add a Folder of Documents"
+msgstr "ドキュメントのフォルダーを追加"
+
+#. Translators: the smart card module when none was chosen
+#: src/gtk/settings.zig:978
+msgid "The system's"
+msgstr "システムのもの"
+
+#: src/gtk/settings.zig:983
+msgid "Choose Smart Card Module"
+msgstr "スマートカードモジュールを選択"
+
+#: src/gtk/Sidebar/Layers.zig:30
+msgid "Layers"
+msgstr "レイヤー"
+
+#: src/gtk/Sidebar/Outline.zig:45
+msgid "Outline"
+msgstr "目次"
+
+#: src/gtk/Sidebar/Outline.zig:47
+msgid "No Outline"
+msgstr "目次なし"
+
+#: src/gtk/Sidebar/Outline.zig:48
+msgid "This document has no table of contents"
+msgstr "このドキュメントには目次がありません"
+
+#: src/gtk/Sidebar/Outline.zig:225 src/gtk/Sidebar/Outline.zig:281
+msgid "Fold"
+msgstr "折りたたむ"
+
+#: src/gtk/Sidebar/Outline.zig:225 src/gtk/Sidebar/Outline.zig:281
+msgid "Unfold"
+msgstr "展開"
+
+#: src/gtk/Sidebar.zig:107
+msgid "Search Document"
+msgstr "ドキュメント内を検索"
+
+#: src/gtk/Sidebar.zig:107
+msgid "Search Text in Documents"
+msgstr "ドキュメント内のテキストを検索"
+
+#: src/gtk/Sidebar.zig:137
+msgid "No Annotations"
+msgstr "注釈なし"
+
+#: src/gtk/Sidebar.zig:138
+msgid "Highlights, notes and drawings appear here"
+msgstr "ハイライト、メモ、描画がここに表示されます"
+
+#: src/gtk/Sidebar.zig:416 src/gtk/watermarks.zig:237
+msgid "Text"
+msgstr "テキスト"
+
+#: src/gtk/Sidebar.zig:417
+msgid "Note"
+msgstr "メモ"
+
+#: src/gtk/Sidebar.zig:419
+msgid "Drawing"
+msgstr "描画"
+
+#: src/gtk/Sidebar.zig:420
+msgid "Stamp"
+msgstr "スタンプ"
+
+#: src/gtk/Sidebar.zig:423
+msgid "Line"
+msgstr "直線"
+
+#: src/gtk/Sidebar.zig:425
+msgid "Polyline"
+msgstr "折れ線"
+
+#: src/gtk/Sidebar.zig:426
+msgid "Attachment"
+msgstr "添付ファイル"
+
+#: src/gtk/Sidebar.zig:427
+msgid "Redaction"
+msgstr "墨消し"
+
+#: src/gtk/Sidebar.zig:428
+msgid "Annotation"
+msgstr "注釈"
+
+#: src/gtk/Sidebar.zig:495
+#, c-format
+msgid "%d reply"
+msgid_plural "%d replies"
+msgstr[0] "%d 件の返信"
+
+#: src/gtk/signatures/CardSession.zig:145
+msgid "Wrong PIN"
+msgstr "PIN が正しくありません"
+
+#: src/gtk/signatures/CardSession.zig:146
+msgid "The card's PIN is locked"
+msgstr "カードの PIN がロックされています"
+
+#: src/gtk/signatures/CardSession.zig:147
+msgid "The card has no key for this certificate"
+msgstr "この証明書に対応する鍵がカードにありません"
+
+#: src/gtk/signatures/CardSession.zig:148
+msgid "The card can't be read"
+msgstr "カードを読み取れません"
+
+#: src/gtk/signatures/CardSession.zig:180
+#: src/gtk/signatures/SignWithCertificate.zig:264
+msgid "Certificate File"
+msgstr "証明書ファイル"
+
+#. Translators: a card certificate for signing documents, then its holder
+#: src/gtk/signatures/CardSession.zig:203
+#, c-format
+msgid "Sign: %s"
+msgstr "署名: %s"
+
+#. Translators: a card certificate for logging in, as a DNIe's, then its holder
+#: src/gtk/signatures/CardSession.zig:206
+#, c-format
+msgid "Auth: %s"
+msgstr "認証: %s"
+
+#: src/gtk/signatures/Pad.zig:52
+msgid "Sign above"
+msgstr "上に署名してください"
+
+#: src/gtk/signatures/Pad.zig:54
+msgid "C_lear"
+msgstr "消去(_L)"
+
+#: src/gtk/signatures/Pad.zig:73
+msgid "Draw Signature"
+msgstr "署名を描く"
+
+#: src/gtk/signatures/remove.zig:31
+msgid "Can't Remove Signature"
+msgstr "署名を削除できません"
+
+#: src/gtk/signatures/remove.zig:32
+msgid ""
+"Only the latest signature can be removed. The signatures made after this one "
+"cover it, and removing it would break them."
+msgstr ""
+"削除できるのは最新の署名のみです。これより後の署名はこの署名を包含しているた"
+"め、削除するとそれらの署名が破損します。"
+
+#: src/gtk/signatures/remove.zig:34
+msgid ""
+"The document was first saved with this signature, so there's no version "
+"without it to go back to."
+msgstr ""
+"このドキュメントは最初からこの署名付きで保存されているため、署名のないバー"
+"ジョンに戻すことができません。"
+
+#. Translators: who made the signature
+#: src/gtk/signatures/remove.zig:40
+#, c-format
+msgid "The document goes back to how it was before %s signed it."
+msgstr "ドキュメントは %s による署名前の状態に戻ります。"
+
+#: src/gtk/signatures/remove.zig:41
+msgid "What was added to it after the signature goes too."
+msgstr "署名後に追加された内容も失われます。"
+
+#: src/gtk/signatures/remove.zig:42
+msgid "Unsaved changes are lost."
+msgstr "未保存の変更は失われます。"
+
+#: src/gtk/signatures/remove.zig:43
+msgid "This can't be undone."
+msgstr "この操作は元に戻せません。"
+
+#: src/gtk/signatures/remove.zig:45
+msgid "Remove Signature?"
+msgstr "署名を削除しますか？"
+
+#: src/gtk/signatures/remove.zig:85 src/gtk/signatures/remove.zig:127
+msgid "Couldn't save the document"
+msgstr "ドキュメントを保存できませんでした"
+
+#: src/gtk/signatures/remove.zig:89
+msgid "Removing Signature"
+msgstr "署名を削除中"
+
+#: src/gtk/signatures/remove.zig:125
+msgid "The version before the signature can't be found in the file"
+msgstr "署名前のバージョンがファイル内に見つかりません"
+
+#: src/gtk/signatures/remove.zig:126
+msgid "The file can't be read"
+msgstr "ファイルを読み取れません"
+
+#: src/gtk/signatures/remove.zig:131
+msgid "Signature removed"
+msgstr "署名を削除しました"
+
+#: src/gtk/signatures/Signing.zig:55 src/gtk/signatures/status.zig:93
+msgid "Couldn't sign the document"
+msgstr "ドキュメントに署名できませんでした"
+
+#: src/gtk/signatures/Signing.zig:83
+msgid "Signing"
+msgstr "署名中"
+
+#: src/gtk/signatures/Signing.zig:157 src/gtk/Window/Tools/Job.zig:41
+msgid "Signing stopped"
+msgstr "署名を中止しました"
+
+#: src/gtk/signatures/Signing.zig:177 src/gtk/Window/Tools/Runner.zig:316
+msgid "Document signed"
+msgstr "ドキュメントに署名しました"
+
+#: src/gtk/signatures/SignWithCertificate.zig:74
+msgid "Signature and Details"
+msgstr "署名と詳細"
+
+#: src/gtk/signatures/SignWithCertificate.zig:75
+msgid "Signature Only"
+msgstr "署名のみ"
+
+#: src/gtk/signatures/SignWithCertificate.zig:76
+msgid "Details Only"
+msgstr "詳細のみ"
+
+#: src/gtk/signatures/SignWithCertificate.zig:77
+msgid "Invisible"
+msgstr "非表示"
+
+#: src/gtk/signatures/SignWithCertificate.zig:238
+msgid ""
+"The signed copy is saved as a new file, with the changes not yet saved here."
+msgstr ""
+"署名済みのコピーは、未保存の変更も含めて新しいファイルとして保存されます。"
+
+#: src/gtk/signatures/SignWithCertificate.zig:240
+#: src/gtk/signatures/SignWithCertificate.zig:241
+msgid "The signed copy is saved as a new file."
+msgstr "署名済みのコピーは新しいファイルとして保存されます。"
+
+#: src/gtk/signatures/SignWithCertificate.zig:241
+msgid "The signed copies are saved as new files."
+msgstr "署名済みのコピーは新しいファイルとして保存されます。"
+
+#. Translators: two sentences, the second of which says how the signed copy is saved
+#: src/gtk/signatures/SignWithCertificate.zig:246
+#, c-format
+msgid ""
+"The signature shows on no page; apps list it with the document's signatures. "
+"%s"
+msgstr ""
+"署名はどのページにも表示されませんが、アプリの署名一覧には表示されます。%s"
+
+#: src/gtk/signatures/SignWithCertificate.zig:249
+msgid "Sign with Certificate"
+msgstr "証明書で署名"
+
+#: src/gtk/signatures/SignWithCertificate.zig:251
+msgid "_Sign…"
+msgstr "署名(_S)…"
+
+#: src/gtk/signatures/SignWithCertificate.zig:261
+msgid "Sign With"
+msgstr "署名に使用"
+
+#: src/gtk/signatures/SignWithCertificate.zig:264
+msgid "_Choose…"
+msgstr "選択(_C)…"
+
+#: src/gtk/signatures/SignWithCertificate.zig:267
+#: src/gtk/signatures/SignWithCertificate.zig:566 src/gtk/tools/password.zig:86
+msgid "Password"
+msgstr "パスワード"
+
+#: src/gtk/signatures/SignWithCertificate.zig:268
+msgid "Unlock"
+msgstr "ロック解除"
+
+#: src/gtk/signatures/SignWithCertificate.zig:275
+msgid "Lock"
+msgstr "ロック"
+
+#: src/gtk/signatures/SignWithCertificate.zig:308
+msgid "Signature"
+msgstr "署名"
+
+#. Translators: why the document is signed, as "Approval"
+#: src/gtk/signatures/SignWithCertificate.zig:315
+msgid "Reason"
+msgstr "理由"
+
+#. Translators: where the document is signed, as a city
+#: src/gtk/signatures/SignWithCertificate.zig:317
+msgid "Location"
+msgstr "場所"
+
+#: src/gtk/signatures/SignWithCertificate.zig:319
+msgid "Lock Form Fields"
+msgstr "フォームフィールドをロック"
+
+#: src/gtk/signatures/SignWithCertificate.zig:319
+msgid "The fields can't be changed after signing"
+msgstr "署名後はフィールドを変更できなくなります"
+
+#: src/gtk/signatures/SignWithCertificate.zig:350
+msgid "Appearance"
+msgstr "外観"
+
+#: src/gtk/signatures/SignWithCertificate.zig:404
+msgid "Your Name"
+msgstr "あなたの名前"
+
+#: src/gtk/signatures/SignWithCertificate.zig:433
+#: src/gtk/signatures/SignWithCertificate.zig:442
+msgid "The certificate file can't be read"
+msgstr "証明書ファイルを読み取れません"
+
+#: src/gtk/signatures/SignWithCertificate.zig:438
+msgid "Wrong password"
+msgstr "パスワードが正しくありません"
+
+#: src/gtk/signatures/SignWithCertificate.zig:439
+msgid "Not a certificate file"
+msgstr "証明書ファイルではありません"
+
+#: src/gtk/signatures/SignWithCertificate.zig:440
+msgid "The file has no private key to sign with"
+msgstr "署名用の秘密鍵がこのファイルに含まれていません"
+
+#: src/gtk/signatures/SignWithCertificate.zig:441
+msgid "The file has no certificate"
+msgstr "このファイルに証明書が含まれていません"
+
+#: src/gtk/signatures/SignWithCertificate.zig:451
+msgid "The certificate can't be read"
+msgstr "証明書を読み取れません"
+
+#: src/gtk/signatures/SignWithCertificate.zig:469
+msgid "This certificate isn't for signing"
+msgstr "この証明書は署名用ではありません"
+
+#: src/gtk/signatures/SignWithCertificate.zig:471
+#, c-format
+msgid "This certificate expired on %s"
+msgstr "この証明書は %s に有効期限が切れています"
+
+#: src/gtk/signatures/SignWithCertificate.zig:473
+msgid "This certificate isn't valid yet"
+msgstr "この証明書はまだ有効ではありません"
+
+#: src/gtk/signatures/SignWithCertificate.zig:481
+msgid "This certificate is for logging in"
+msgstr "この証明書はログイン用です"
+
+#: src/gtk/signatures/SignWithCertificate.zig:481
+msgid ""
+"Signatures made with it aren't qualified: choose the signing certificate for "
+"documents"
+msgstr ""
+"この証明書による署名は適格署名になりません。ドキュメントには署名用の証明書を"
+"選択してください"
+
+#. Translators: the certificate's issuer, then the date it expires
+#: src/gtk/signatures/SignWithCertificate.zig:486
+#, c-format
+msgid "Issued by %s, valid until %s"
+msgstr "発行元: %s、有効期限: %s"
+
+#: src/gtk/signatures/SignWithCertificate.zig:549
+#, c-format
+msgid "Signed %d of the %d PDFs already: it's skipped"
+msgid_plural "Signed %d of the %d PDFs already: they're skipped"
+msgstr[0] "%d / %d 件の PDF にすでに署名済みのためスキップされます"
+
+#. Translators: the date it signed the document
+#: src/gtk/signatures/SignWithCertificate.zig:552
+#, c-format
+msgid "Signed this document already, on %s"
+msgstr "%s にこのドキュメントへ署名済みです"
+
+#: src/gtk/signatures/SignWithCertificate.zig:554
+msgid "Signed this document already"
+msgstr "このドキュメントにはすでに署名済みです"
+
+#: src/gtk/signatures/SignWithCertificate.zig:566
+msgid "PIN"
+msgstr "PIN"
+
+#: src/gtk/signatures/SignWithCertificate.zig:612
+msgid "Choose Certificate"
+msgstr "証明書を選択"
+
+#. Translators: the signed copy's file name, from the document's
+#: src/gtk/signatures/SignWithCertificate.zig:728
+#, c-format
+msgid "%s-signed.pdf"
+msgstr "%s-署名済み.pdf"
+
+#: src/gtk/signatures/SignWithCertificate.zig:732 src/gtk/Window/Tools.zig:452
+msgid "Save Signed Copy"
+msgstr "署名済みコピーを保存"
+
+#: src/gtk/signatures/SignWithCertificate.zig:748
+#, c-format
+msgid "Digitally signed by %s"
+msgstr "%s による電子署名"
+
+#. Translators: when the document was signed
+#: src/gtk/signatures/SignWithCertificate.zig:752
+#, c-format
+msgid "Date: %s"
+msgstr "日時: %s"
+
+#: src/gtk/signatures/SignWithCertificate.zig:757
+#: src/gtk/signatures/status.zig:47
+#, c-format
+msgid "Reason: %s"
+msgstr "理由: %s"
+
+#: src/gtk/signatures/SignWithCertificate.zig:761
+#: src/gtk/signatures/status.zig:48
+#, c-format
+msgid "Location: %s"
+msgstr "場所: %s"
+
+#: src/gtk/signatures/SignWithCertificate.zig:773
+msgid "Handwritten Signature"
+msgstr "手書き署名"
+
+#. Translators: shown for the handwritten signature while none is saved, as the
+#. holder's name is then written in its place
+#: src/gtk/signatures/SignWithCertificate.zig:797
+msgid "Typed Name"
+msgstr "氏名テキスト"
+
+#: src/gtk/signatures/status.zig:11
+msgid "Unknown Signer"
+msgstr "不明な署名者"
+
+#: src/gtk/signatures/status.zig:20
+msgid "Broken: the signed content was altered"
+msgstr "破損: 署名された内容が改ざんされています"
+
+#. Translators: %s is when, as "20 May 2025, 13:02"
+#: src/gtk/signatures/status.zig:25
+#, c-format
+msgid "Not valid: the certificate was revoked %s"
+msgstr "無効: 証明書は %s に失効済みです"
+
+#: src/gtk/signatures/status.zig:26
+msgid "Not valid: the certificate was revoked"
+msgstr "無効: 証明書は失効済みです"
+
+#. Translators: %s is who issued the signer's certificate, as "AC FNMT Usuarios"
+#: src/gtk/signatures/status.zig:29
+#, c-format
+msgid "Valid, certified by %s"
+msgstr "有効 (%s による認証)"
+
+#. Translators: %s is who issued the signer's certificate, as "AC FNMT Usuarios"
+#: src/gtk/signatures/status.zig:31
+#, c-format
+msgid "Valid, but %s isn't a trusted authority"
+msgstr "有効ですが、%s は信頼された認証局ではありません"
+
+#: src/gtk/signatures/status.zig:32
+msgid "Valid, but the certificate is self-signed"
+msgstr "有効ですが、証明書は自己署名です"
+
+#: src/gtk/signatures/status.zig:33
+msgid "Valid, but the certificate has expired"
+msgstr "有効ですが、証明書の有効期限が切れています"
+
+#: src/gtk/signatures/status.zig:34
+msgid "Valid, but the certificate isn't valid yet"
+msgstr "有効ですが、証明書はまだ有効ではありません"
+
+#: src/gtk/signatures/status.zig:35
+msgid "Valid, but the certificate can't be checked"
+msgstr "有効ですが、証明書を確認できません"
+
+#: src/gtk/signatures/status.zig:44 src/gtk/Window/Tools/Runner.zig:314
+#, c-format
+msgid "Signed %s"
+msgstr "署名済み: %s"
+
+#: src/gtk/signatures/status.zig:53
+msgid "Its timestamp can't be trusted"
+msgstr "タイムスタンプを信頼できません"
+
+#: src/gtk/signatures/status.zig:55
+msgid "Timestamped"
+msgstr "タイムスタンプあり"
+
+#. Translators: %s is when, then the timestamp server's name, as "DigiCert Timestamp 2025"
+#: src/gtk/signatures/status.zig:57
+#, c-format
+msgid "Timestamped %s by %s"
+msgstr "%s に %s がタイムスタンプを付与"
+
+#: src/gtk/signatures/status.zig:58
+#, c-format
+msgid "Timestamped %s"
+msgstr "タイムスタンプ: %s"
+
+#: src/gtk/signatures/status.zig:66
+msgid "The certificate was revoked after this signature"
+msgstr "この署名の後に証明書が失効しました"
+
+#. Translators: %s is when, as "20 May 2025, 13:02"
+#: src/gtk/signatures/status.zig:68
+#, c-format
+msgid "The certificate was revoked %s, after this signature"
+msgstr "この署名の後、%s に証明書が失効しました"
+
+#: src/gtk/signatures/status.zig:70
+msgid ""
+"Not revoked when signed; the file keeps its issuer's word, so it can be "
+"checked later"
+msgstr ""
+"署名時は未失効でした。発行元の証明情報がファイルに保存されているため、後から"
+"確認できます"
+
+#: src/gtk/signatures/status.zig:71
+msgid "Not revoked, as its issuer says"
+msgstr "発行元の確認により未失効です"
+
+#: src/gtk/signatures/status.zig:72
+msgid "Whether the certificate was revoked couldn't be checked"
+msgstr "証明書が失効済みかどうかを確認できませんでした"
+
+#: src/gtk/signatures/status.zig:73
+msgid "Whether the certificate was revoked wasn't checked"
+msgstr "証明書が失効済みかどうかは確認されていません"
+
+#: src/gtk/signatures/status.zig:79
+msgid ""
+"Signed without the certificate's revocation status, as its issuer couldn't "
+"be reached"
+msgstr ""
+"発行元に接続できなかったため、証明書の失効状態を確認せずに署名しました"
+
+#: src/gtk/signatures/status.zig:84
+msgid "Signed without a timestamp, as the timestamp server couldn't be reached"
+msgstr ""
+"タイムスタンプサーバーに接続できなかったため、タイムスタンプなしで署名しまし"
+"た"
+
+#: src/gtk/signatures/status.zig:90
+msgid "This document can only be saved whole, which would break its signatures"
+msgstr ""
+"このドキュメントは全体を上書き保存することしかできず、保存すると署名が破損し"
+"ます"
+
+#: src/gtk/signatures/status.zig:91
+msgid "Couldn't save the signed copy"
+msgstr "署名済みコピーを保存できませんでした"
+
+#: src/gtk/signatures/status.zig:92
+msgid "The certificate was revoked by its issuer, so it can't sign"
+msgstr "証明書は発行元によって失効済みのため、署名できません"
+
+#: src/gtk/signatures/status.zig:99
+msgid "The document was changed after this signature"
+msgstr "この署名の後にドキュメントが変更されています"
+
+#: src/gtk/signatures/status.zig:101
+msgid "The document is unchanged since this signature"
+msgstr "この署名の後、ドキュメントは変更されていません"
+
+#: src/gtk/signatures/status.zig:153
+msgid ""
+"Signed, but the signature is broken: the document was altered after signing"
+msgstr ""
+"署名済みですが、署名が破損しています。署名後にドキュメントが改ざんされました"
+
+#: src/gtk/signatures/status.zig:155
+#, c-format
+msgid ""
+"Signed, but %d signature is broken: the document was altered after signing"
+msgid_plural ""
+"Signed, but %d signatures are broken: the document was altered after signing"
+msgstr[0] ""
+"署名済みですが、%d 件の署名が破損しています。署名後にドキュメントが改ざんされ"
+"ました"
+
+#: src/gtk/signatures/status.zig:157
+msgid "Signed, but the signer's certificate was revoked"
+msgstr "署名済みですが、署名者の証明書は失効済みです"
+
+#: src/gtk/signatures/status.zig:159
+#, c-format
+msgid "Signed, but %d signer's certificate was revoked"
+msgid_plural "Signed, but %d signers' certificates were revoked"
+msgstr[0] "署名済みですが、%d 件の署名者の証明書が失効済みです"
+
+#: src/gtk/signatures/status.zig:161
+msgid "Signed, but the signature can't be checked"
+msgstr "署名済みですが、署名を確認できません"
+
+#: src/gtk/signatures/status.zig:163
+#, c-format
+msgid "Signed, but %d signature can't be checked"
+msgid_plural "Signed, but %d signatures can't be checked"
+msgstr[0] "署名済みですが、%d 件の署名を確認できません"
+
+#: src/gtk/signatures/status.zig:165
+msgid "Signed, but the signer isn't certified by a trusted authority"
+msgstr ""
+"署名済みですが、署名者は信頼された認証局によって認証されていません"
+
+#: src/gtk/signatures/status.zig:167
+#, c-format
+msgid "Signed, but %d signer isn't certified by a trusted authority"
+msgid_plural "Signed, but %d signers aren't certified by a trusted authority"
+msgstr[0] ""
+"署名済みですが、%d 件の署名者が信頼された認証局によって認証されていません"
+
+#: src/gtk/signatures/status.zig:168
+msgid "Signed and valid, but the document was changed after signing"
+msgstr "署名は有効ですが、署名後にドキュメントが変更されています"
+
+#: src/gtk/signatures/status.zig:170
+msgid "Signed, and the signature is valid"
+msgstr "署名済みで、署名は有効です"
+
+#: src/gtk/signatures/status.zig:172
+msgid "Signed, and all signatures are valid"
+msgstr "署名済みで、すべての署名が有効です"
+
+#: src/gtk/signatures.zig:237
+msgid "Draw a Signature"
+msgstr "署名を描く"
+
+#: src/gtk/signatures.zig:238
+msgid "Import a Picture"
+msgstr "画像をインポート"
+
+#: src/gtk/signatures.zig:243
+msgid "Manage Signatures"
+msgstr "署名を管理"
+
+#: src/gtk/signatures.zig:255
+msgid "Delete Signature"
+msgstr "署名を削除"
+
+#: src/gtk/signatures.zig:273
+msgid "Draw a signature or import a picture of one"
+msgstr "署名を描くか、署名の画像をインポートしてください"
+
+#: src/gtk/signatures.zig:290
+msgid "Black"
+msgstr "黒"
+
+#: src/gtk/signatures.zig:293
+msgid "Dark Green"
+msgstr "深緑"
+
+#: src/gtk/signatures.zig:329
+msgid "As Drawn"
+msgstr "描画のまま"
+
+#: src/gtk/signatures.zig:408
+msgid "Import Signature"
+msgstr "署名をインポート"
+
+#: src/gtk/signatures.zig:412
+msgid "Couldn't Import the Picture"
+msgstr "画像をインポートできませんでした"
+
+#: src/gtk/signatures.zig:412
+msgid "The picture is unreadable or blank."
+msgstr "画像が読み取れないか、空白です。"
+
+#: src/gtk/tools/compare.zig:51
+msgid "Compare Files"
+msgstr "ファイルを比較"
+
+#: src/gtk/tools/compare.zig:51
+msgid "_Compare"
+msgstr "比較(_C)"
+
+#: src/gtk/tools/compare.zig:53
+msgid "Deletions appear on the left, insertions on the right"
+msgstr "削除箇所は左側に、追加箇所は右側に表示されます"
+
+#: src/gtk/tools/compare.zig:54
+msgid "Swap Old and New"
+msgstr "新旧を入れ替え"
+
+#: src/gtk/tools/compare.zig:57
+msgid "Old Version"
+msgstr "古いバージョン"
+
+#: src/gtk/tools/compare.zig:58
+msgid "New Version"
+msgstr "新しいバージョン"
+
+#: src/gtk/tools/compare.zig:67
+msgid "Choose Old Version"
+msgstr "古いバージョンを選択"
+
+#: src/gtk/tools/compare.zig:68
+msgid "Choose New Version"
+msgstr "新しいバージョンを選択"
+
+#: src/gtk/tools/compare.zig:84
+msgid "No file chosen"
+msgstr "ファイルが選択されていません"
+
+#: src/gtk/tools/compress.zig:16
+msgid "Keep every object"
+msgstr "すべてのオブジェクトを保持"
+
+#: src/gtk/tools/compress.zig:17
+msgid "Remove unused objects"
+msgstr "未使用のオブジェクトを削除"
+
+#: src/gtk/tools/compress.zig:18
+msgid "Remove unused objects and renumber the rest"
+msgstr "未使用のオブジェクトを削除し、残りを再採番"
+
+#: src/gtk/tools/compress.zig:19
+msgid "Also merge duplicate objects"
+msgstr "重複オブジェクトも統合"
+
+#: src/gtk/tools/compress.zig:20
+msgid "Also merge duplicate streams, slowest"
+msgstr "重複ストリームも統合（最も低速）"
+
+#: src/gtk/tools/compress.zig:32
+msgid "Lossless"
+msgstr "可逆"
+
+#: src/gtk/tools/compress.zig:32
+msgid "Balanced"
+msgstr "バランス"
+
+#: src/gtk/tools/compress.zig:32
+msgid "Smallest"
+msgstr "最小"
+
+#. Translators: a position chosen by dragging the mark in the preview
+#: src/gtk/tools/compress.zig:32 src/gtk/watermarks.zig:60
+msgid "Custom"
+msgstr "カスタム"
+
+#: src/gtk/tools/compress.zig:36
+msgid "Pages look the same"
+msgstr "ページの見た目を維持"
+
+#: src/gtk/tools/compress.zig:37
+msgid "Images at 150 dpi"
+msgstr "画像は 150 dpi"
+
+#: src/gtk/tools/compress.zig:38
+msgid "Images at 100 dpi, in lower quality"
+msgstr "画像は 100 dpi、低画質"
+
+#: src/gtk/tools/compress.zig:39
+msgid "Choose each step"
+msgstr "各処理を個別に選択"
+
+#: src/gtk/tools/compress.zig:108
+msgid "Compress PDF"
+msgstr "PDF を圧縮"
+
+#: src/gtk/tools/compress.zig:108
+msgid "C_ompress…"
+msgstr "圧縮(_O)…"
+
+#: src/gtk/tools/compress.zig:111
+msgid "Compression"
+msgstr "圧縮"
+
+#: src/gtk/tools/compress.zig:112
+msgid "Grayscale"
+msgstr "グレースケール"
+
+#: src/gtk/tools/compress.zig:112
+msgid "Turn colors gray, for black and white printing"
+msgstr "モノクロ印刷向けに色をグレーに変換"
+
+#: src/gtk/tools/compress.zig:114
+msgid "Objects"
+msgstr "オブジェクト"
+
+#: src/gtk/tools/compress.zig:115
+msgid "Garbage Collection"
+msgstr "ガベージコレクション"
+
+#: src/gtk/tools/compress.zig:128
+msgid "Object Streams"
+msgstr "オブジェクトストリーム"
+
+#: src/gtk/tools/compress.zig:128
+msgid "Pack objects into compressed streams"
+msgstr "オブジェクトを圧縮ストリームに格納"
+
+#: src/gtk/tools/compress.zig:129
+msgid "Maximum Effort"
+msgstr "最大圧縮"
+
+#: src/gtk/tools/compress.zig:129
+msgid "Slower, slightly smaller"
+msgstr "処理は低速、わずかにサイズを縮小"
+
+#: src/gtk/tools/compress.zig:132
+msgid "Clean Content Streams"
+msgstr "コンテンツストリームを整理"
+
+#: src/gtk/tools/compress.zig:132
+msgid "Rewrite page drawing more compactly"
+msgstr "ページの描画データをより簡潔に書き換え"
+
+#: src/gtk/tools/compress.zig:133
+msgid "Remove Invisible Content"
+msgstr "不可視コンテンツを削除"
+
+#: src/gtk/tools/compress.zig:133
+msgid "Drop drawing that isn't seen"
+msgstr "表示されない描画データを除外"
+
+#: src/gtk/tools/compress.zig:134
+msgid "Subset Fonts"
+msgstr "フォントのサブセット化"
+
+#: src/gtk/tools/compress.zig:134
+msgid "Keep only the characters used, experimental"
+msgstr "使用されている文字のみ保持（実験的）"
+
+#: src/gtk/tools/compress.zig:136
+msgid "An image is replaced only if the new one is smaller"
+msgstr "新しく生成した画像が小さい場合のみ置き換えます"
+
+#: src/gtk/tools/compress.zig:137
+msgid "Downsample"
+msgstr "ダウンサンプリング"
+
+#: src/gtk/tools/compress.zig:137
+msgid "Reduce images to a resolution"
+msgstr "画像を指定の解像度に縮小"
+
+#: src/gtk/tools/compress.zig:138 src/gtk/tools/convert.zig:113
+msgid "Resolution"
+msgstr "解像度"
+
+#: src/gtk/tools/compress.zig:138
+msgid "Dots per inch, for images above 1.5× this"
+msgstr "インチあたりのドット数（この 1.5 倍を超える画像が対象）"
+
+#: src/gtk/tools/compress.zig:139
+msgid "Recompress as JPEG"
+msgstr "JPEG として再圧縮"
+
+#: src/gtk/tools/compress.zig:139
+msgid "Lossy, for color and gray images"
+msgstr "非可逆、カラーおよびグレースケール画像向け"
+
+#: src/gtk/tools/compress.zig:140
+msgid "Quality"
+msgstr "画質"
+
+#: src/gtk/tools/compress.zig:140
+msgid "1 is the smallest, 100 the best"
+msgstr "1 が最小サイズ、100 が最高画質"
+
+#: src/gtk/tools/convert.zig:21
+msgid "Images (PNG)"
+msgstr "画像 (PNG)"
+
+#: src/gtk/tools/convert.zig:22
+msgid "Vector Images (SVG)"
+msgstr "ベクター画像 (SVG)"
+
+#: src/gtk/tools/convert.zig:23
+msgid "Comic Book (CBZ)"
+msgstr "コミックブック (CBZ)"
+
+#: src/gtk/tools/convert.zig:24
+msgid "Plain Text"
+msgstr "プレーンテキスト"
+
+#: src/gtk/tools/convert.zig:25
+msgid "Web Page (HTML)"
+msgstr "ウェブページ (HTML)"
+
+#: src/gtk/tools/convert.zig:26
+msgid "Word (DOCX)"
+msgstr "Word (DOCX)"
+
+#: src/gtk/tools/convert.zig:27
+msgid "OpenDocument (ODT)"
+msgstr "OpenDocument (ODT)"
+
+#: src/gtk/tools/convert.zig:32
+msgid "Pages as they are, with links, forms and annotations"
+msgstr "リンク、フォーム、注釈を含めてページをそのまま保持"
+
+#: src/gtk/tools/convert.zig:34
+msgid "Pages as laid out now"
+msgstr "現在のレイアウトのままのページ"
+
+#: src/gtk/tools/convert.zig:35
+msgid "One image per page, in a folder"
+msgstr "フォルダー内に 1 ページ 1 画像で保存"
+
+#: src/gtk/tools/convert.zig:36
+msgid "One scalable image per page, in a folder"
+msgstr "フォルダー内に 1 ページ 1 スケーラブル画像で保存"
+
+#: src/gtk/tools/convert.zig:37
+msgid "Page images in one file, for comic readers"
+msgstr "コミックリーダー向けにページ画像を 1 ファイルに格納"
+
+#: src/gtk/tools/convert.zig:38
+msgid "Text without the layout"
+msgstr "レイアウトなしのテキスト"
+
+#: src/gtk/tools/convert.zig:39
+msgid "Text and layout, for browsers"
+msgstr "ブラウザー向けのテキストとレイアウト"
+
+#: src/gtk/tools/convert.zig:40
+msgid "Editable, with an approximate layout"
+msgstr "おおよそのレイアウトで編集可能"
+
+#: src/gtk/tools/convert.zig:105 src/gtk/Window/Tools.zig:635
+#: src/gtk/Window/Tools.zig:668 src/gtk/Window/Tools.zig:671
+msgid "Export"
+msgstr "エクスポート"
+
+#: src/gtk/tools/convert.zig:113
+msgid "Dots per inch"
+msgstr "インチあたりのドット数"
+
+#. Translators: how pages are cut: each in two, across its longer side
+#: src/gtk/tools/cut.zig:18
+msgid "In Half"
+msgstr "半分"
+
+#. Translators: how pages are cut: into the columns and rows chosen
+#: src/gtk/tools/cut.zig:20
+msgid "Into a Grid"
+msgstr "グリッド"
+
+#: src/gtk/tools/cut.zig:58
+msgid "Cut Pages"
+msgstr "ページを裁断"
+
+#: src/gtk/tools/cut.zig:58
+msgid "_Cut…"
+msgstr "裁断(_C)…"
+
+#: src/gtk/tools/cut.zig:61
+msgid ""
+"Each piece becomes a page of its own. In half cuts wide pages down the "
+"middle and tall ones across."
+msgstr ""
+"各断片が独立したページになります。「半分」では横長のページを縦に、縦長のペー"
+"ジを横に中央で裁断します。"
+
+#: src/gtk/tools/cut.zig:62
+msgid "Cut"
+msgstr "裁断"
+
+#: src/gtk/tools/cut.zig:63
+msgid "Columns"
+msgstr "列数"
+
+#: src/gtk/tools/cut.zig:64
+msgid "Rows"
+msgstr "行数"
+
+#: src/gtk/tools/cut.zig:65 src/gtk/tools/poster.zig:75
+msgid "Overlap"
+msgstr "重なり"
+
+#: src/gtk/tools/cut.zig:65
+msgid "Kept on both sides of each cut"
+msgstr "各裁断線の両側に残す幅"
+
+#: src/gtk/tools/cut.zig:67
+msgid "Right to Left"
+msgstr "右から左"
+
+#: src/gtk/tools/cut.zig:67
+msgid "The right piece first, as for books read right to left"
+msgstr "右綴じの本のように右側のページを先に配置"
+
+#: src/gtk/tools/flatten.zig:36
+msgid "Flatten PDF"
+msgstr "PDF をフラット化"
+
+#: src/gtk/tools/flatten.zig:37
+msgid "Flattened items look the same but can't be edited"
+msgstr "フラット化した項目は見た目は変わりませんが、編集できなくなります"
+
+#: src/gtk/tools/flatten.zig:42
+msgid "Highlights, notes, drawings, pictures and signatures"
+msgstr "ハイライト、メモ、描画、画像、署名"
+
+#: src/gtk/tools/flatten.zig:43
+msgid "Form Fields"
+msgstr "フォームフィールド"
+
+#: src/gtk/tools/flatten.zig:43
+msgid "With their values"
+msgstr "入力値を含める"
+
+#: src/gtk/tools/merge.zig:37
+msgid "Merge PDFs"
+msgstr "PDF を結合"
+
+#: src/gtk/tools/merge.zig:37
+msgid "_Merge…"
+msgstr "結合(_M)…"
+
+#: src/gtk/tools/merge.zig:45
+msgid "Merged in the order shown below"
+msgstr "下に表示されている順に結合します"
+
+#: src/gtk/tools/merge.zig:46
+msgid "Add PDFs to Merge"
+msgstr "結合する PDF を追加"
+
+#: src/gtk/tools/merge.zig:46
+msgid "Add at least two PDFs to merge"
+msgstr "結合するには PDF を 2 つ以上追加してください"
+
+#. Translators: the sheets are as large as the pages put on them
+#: src/gtk/tools/n_up.zig:21
+msgid "Same as the Pages"
+msgstr "ページと同じサイズ"
+
+#: src/gtk/tools/n_up.zig:58 src/gtk/tools/n_up.zig:62
+msgid "Pages per Sheet"
+msgstr "シートあたりのページ数"
+
+#: src/gtk/tools/n_up.zig:58
+msgid "_Arrange…"
+msgstr "割り付け(_A)…"
+
+#: src/gtk/tools/n_up.zig:61
+msgid "Each page is scaled to fit, in rows from the top left"
+msgstr "各ページは収まるように拡大縮小され、左上から横方向に配置されます"
+
+#: src/gtk/tools/n_up.zig:63 src/gtk/tools/poster.zig:68
+msgid "Sheet Size"
+msgstr "用紙サイズ"
+
+#: src/gtk/tools/n_up.zig:64 src/gtk/tools/poster.zig:73
+msgid "Margins"
+msgstr "余白"
+
+#: src/gtk/tools/n_up.zig:64
+msgid "Around and between the pages"
+msgstr "ページの周囲とページ間"
+
+#: src/gtk/tools/n_up.zig:66
+msgid "Borders"
+msgstr "枠線"
+
+#: src/gtk/tools/n_up.zig:66
+msgid "A thin line around each page"
+msgstr "各ページの周囲に細い線を描画"
+
+#: src/gtk/tools/n_up.zig:115
+#, c-format
+msgid "Sheet %d"
+msgstr "シート %d"
+
+#: src/gtk/tools/password.zig:81
+msgid "Protect PDF"
+msgstr "PDF を保護"
+
+#: src/gtk/tools/password.zig:81
+msgid "_Protect…"
+msgstr "保護(_P)…"
+
+#: src/gtk/tools/password.zig:83
+msgid "Opening"
+msgstr "開くとき"
+
+#: src/gtk/tools/password.zig:84
+msgid "Require a Password"
+msgstr "パスワードを要求"
+
+#: src/gtk/tools/password.zig:84
+msgid "Needed to open the PDF"
+msgstr "PDF を開くために必要"
+
+#: src/gtk/tools/password.zig:87
+msgid "Confirm Password"
+msgstr "パスワードの確認"
+
+#: src/gtk/tools/password.zig:89
+msgid "Restrictions"
+msgstr "制限"
+
+#: src/gtk/tools/password.zig:89
+msgid "Some apps ignore them"
+msgstr "一部のアプリでは無視されます"
+
+#: src/gtk/tools/password.zig:90
+msgid "Restrict Permissions"
+msgstr "権限を制限"
+
+#: src/gtk/tools/password.zig:90
+msgid "A password lifts them"
+msgstr "パスワードで制限を解除"
+
+#: src/gtk/tools/password.zig:92
+msgid "Allow Printing"
+msgstr "印刷を許可"
+
+#: src/gtk/tools/password.zig:93
+msgid "Allow Copying"
+msgstr "コピーを許可"
+
+#: src/gtk/tools/password.zig:93
+msgid "Text and images"
+msgstr "テキストと画像"
+
+#: src/gtk/tools/password.zig:94
+msgid "Allow Editing"
+msgstr "編集を許可"
+
+#: src/gtk/tools/password.zig:94
+msgid "Annotations, forms and pages"
+msgstr "注釈、フォーム、ページ"
+
+#: src/gtk/tools/password.zig:95
+msgid "Permissions Password"
+msgstr "権限パスワード"
+
+#. Translators: how large a poster is: by a percentage of the page
+#: src/gtk/tools/poster.zig:19
+msgid "By Scale"
+msgstr "拡大率で指定"
+
+#. Translators: how large a poster is: as many sheets across as chosen
+#: src/gtk/tools/poster.zig:21
+msgid "By Sheets Across"
+msgstr "横の枚数で指定"
+
+#. Translators: how large a poster is: as many sheets down as chosen
+#: src/gtk/tools/poster.zig:23
+msgid "By Sheets Down"
+msgstr "縦の枚数で指定"
+
+#: src/gtk/tools/poster.zig:64
+msgid "Poster"
+msgstr "ポスター"
+
+#: src/gtk/tools/poster.zig:64
+msgid "_Make…"
+msgstr "作成(_M)…"
+
+#: src/gtk/tools/poster.zig:67
+msgid ""
+"Each page is printed larger, over as few sheets as fit, to trim and glue "
+"together"
+msgstr ""
+"各ページを拡大して収まる最小限の用紙に分割印刷し、切り取って貼り合わせられま"
+"す"
+
+#: src/gtk/tools/poster.zig:70
+msgid "Scale"
+msgstr "拡大率"
+
+#: src/gtk/tools/poster.zig:72 src/gtk/tools/poster.zig:157
+msgid "Sheets Across"
+msgstr "横の枚数"
+
+#: src/gtk/tools/poster.zig:73
+msgid "Left blank, where most printers can't print"
+msgstr "多くのプリンターで印刷できない余白部分"
+
+#: src/gtk/tools/poster.zig:75
+msgid "Printed on both neighboring sheets, to glue one over the other"
+msgstr "隣り合う両方の用紙に印刷される貼り合わせ用の重なり"
+
+#: src/gtk/tools/poster.zig:77
+msgid "Cut Marks and Labels"
+msgstr "切り取り線とラベル"
+
+#: src/gtk/tools/poster.zig:77
+msgid "Where to trim, and each sheet's place, in the margins"
+msgstr "余白に切り取り位置と各用紙の配置を印刷"
+
+#. Translators: the poster's scale, its size, and how many sheets it takes
+#: src/gtk/tools/poster.zig:147
+#, c-format
+msgid "%d%%, %d × %d mm, on %d sheet"
+msgid_plural "%d%%, %d × %d mm, on %d sheets"
+msgstr[0] "%d%%、%d × %d mm、%d 枚"
+
+#: src/gtk/tools/poster.zig:149
+#, c-format
+msgid "%d × %d mm, on %d sheet"
+msgid_plural "%d × %d mm, on %d sheets"
+msgstr[0] "%d × %d mm、%d 枚"
+
+#: src/gtk/tools/poster.zig:157
+msgid "Sheets Down"
+msgstr "縦の枚数"
+
+#: src/gtk/tools/preview.zig:95 src/gtk/watermarks.zig:485
+#, c-format
+msgid "Page %d"
+msgstr "ページ %d"
+
+#: src/gtk/tools/preview.zig:193
+msgid "Previewed Page"
+msgstr "プレビュー中のページ"
+
+#: src/gtk/tools/repair.zig:38
+msgid "Repair PDF"
+msgstr "PDF を修復"
+
+#: src/gtk/tools/repair.zig:38
+msgid "_Repair…"
+msgstr "修復(_R)…"
+
+#: src/gtk/tools/repair.zig:42
+msgid "File Is Damaged"
+msgstr "ファイルが破損しています"
+
+#: src/gtk/tools/repair.zig:42
+msgid "No Damage Found"
+msgstr "破損は見つかりませんでした"
+
+#: src/gtk/tools/repair.zig:42
+msgid "The repaired copy opens in other apps too"
+msgstr "修復されたコピーは他のアプリでも開けます"
+
+#: src/gtk/tools/repair.zig:42
+msgid "The file is intact"
+msgstr "ファイルは正常です"
+
+#: src/gtk/tools/repair.zig:48
+msgid "Forms"
+msgstr "フォーム"
+
+#: src/gtk/tools/repair.zig:49
+msgid "Redraw Form Fields"
+msgstr "フォームフィールドを再描画"
+
+#: src/gtk/tools/repair.zig:49
+msgid "For apps that show fields blank"
+msgstr "フィールドが空白で表示されるアプリ向け"
+
+#: src/gtk/tools/split.zig:59
+msgid "Split PDF"
+msgstr "PDF を分割"
+
+#: src/gtk/tools/split.zig:59
+msgid "_Split…"
+msgstr "分割(_S)…"
+
+#: src/gtk/tools/split.zig:67
+msgid "Extract Page Range"
+msgstr "ページ範囲を抽出"
+
+#: src/gtk/tools/split.zig:68
+msgid "Split Every Few Pages"
+msgstr "指定ページ数ごとに分割"
+
+#: src/gtk/tools/split.zig:69
+msgid "One PDF per Page"
+msgstr "1 ページごとに 1 PDF"
+
+#: src/gtk/tools/split.zig:71
+msgid "Method"
+msgstr "方法"
+
+#: src/gtk/tools/split.zig:82
+msgid "Pages per File"
+msgstr "ファイルあたりのページ数"
+
+#: src/gtk/tools/split.zig:82
+msgid "Written into a chosen folder"
+msgstr "選択したフォルダーに保存されます"
+
+#. Translators: US Letter paper
+#: src/gtk/tools.zig:26
+msgid "Letter"
+msgstr "レター"
+
+#. Translators: US Legal paper
+#: src/gtk/tools.zig:28
+msgid "Legal"
+msgstr "リーガル"
+
+#: src/gtk/tools.zig:63
+msgid "Unsaved changes will be saved first"
+msgstr "未保存の変更は先に保存されます"
+
+#. Translators: a date and time as g_date_time_format() takes it, here "20 May 2025, 13:02"
+#: src/gtk/ui.zig:680
+msgid "%-e %B %Y, %H:%M"
+msgstr "%Y年%-m月%-e日 %H:%M"
+
+#: src/gtk/watermarks.zig:51
+msgid "Across the Page"
+msgstr "ページを斜めに"
+
+#: src/gtk/watermarks.zig:53
+msgid "Top Left"
+msgstr "左上"
+
+#: src/gtk/watermarks.zig:54
+msgid "Top Center"
+msgstr "上中央"
+
+#: src/gtk/watermarks.zig:55
+msgid "Top Right"
+msgstr "右上"
+
+#: src/gtk/watermarks.zig:56
+msgid "Bottom Left"
+msgstr "左下"
+
+#: src/gtk/watermarks.zig:57
+msgid "Bottom Center"
+msgstr "下中央"
+
+#: src/gtk/watermarks.zig:58
+msgid "Bottom Right"
+msgstr "右下"
+
+#: src/gtk/watermarks.zig:222
+msgid "Add Watermark"
+msgstr "透かしを追加"
+
+#: src/gtk/watermarks.zig:223
+msgid "Add Bates Numbers"
+msgstr "ベイツ番号を追加"
+
+#: src/gtk/watermarks.zig:236
+msgid "DRAFT"
+msgstr "下書き"
+
+#: src/gtk/watermarks.zig:242
+msgid "Digits"
+msgstr "桁数"
+
+#: src/gtk/watermarks.zig:242
+msgid "Zeros fill in before the number"
+msgstr "番号の前に 0 を埋めます"
+
+#: src/gtk/watermarks.zig:247
+msgid "Position"
+msgstr "位置"
+
+#: src/gtk/watermarks.zig:250
+msgid "Color"
+msgstr "色"
+
+#: src/gtk/watermarks.zig:251
+msgid "Opacity"
+msgstr "不透明度"
+
+#: src/gtk/watermarks.zig:279
+msgid "Drag to Place the Mark"
+msgstr "ドラッグして位置を調整"
+
+#: src/gtk/watermarks.zig:294
+msgid "Numbered in the order shown below, running on from one to the next"
+msgstr "下に表示されている順に、ファイル間で通し番号を振ります"
+
+#: src/gtk/watermarks.zig:295
+msgid "Add PDFs"
+msgstr "PDF を追加"
+
+#: src/gtk/watermarks.zig:295
+msgid "Add PDFs to mark"
+msgstr "対象の PDF を追加"
+
+#. Translators: the first Bates number, e.g. "ABC000001", numbering files one after another
+#: src/gtk/watermarks.zig:331
+#, c-format
+msgid "%s on, through the files in turn"
+msgstr "%s から各ファイルへ順に連番"
+
+#. Translators: the first and last Bates numbers, e.g. "ABC000001 to ABC000012"
+#: src/gtk/watermarks.zig:340
+#, c-format
+msgid "%s to %s"
+msgstr "%s ～ %s"
+
+#: src/gtk/Window/Comparing.zig:220
+msgid "Comparing…"
+msgstr "比較中…"
+
+#: src/gtk/Window/Comparing.zig:235 src/gtk/Window/Comparing.zig:262
+msgid "Couldn't compare the PDFs"
+msgstr "PDF を比較できませんでした"
+
+#. Translators: the old file's name, then the new one's
+#: src/gtk/Window/Comparing.zig:247
+#, c-format
+msgid "The text of “%s” and “%s” is the same."
+msgstr "「%s」と「%s」のテキストは同じです。"
+
+#: src/gtk/Window/Comparing.zig:249 src/gtk/Window/Tools/Runner.zig:280
+msgid "No Differences"
+msgstr "差分はありません"
+
+#. Translators: over the old version's pages while comparing; %s is its file name
+#: src/gtk/Window/Comparing.zig:346
+#, c-format
+msgid "Old · %s"
+msgstr "旧 · %s"
+
+#. Translators: over the new version's pages while comparing; %s is its file name
+#: src/gtk/Window/Comparing.zig:350
+#, c-format
+msgid "New · %s"
+msgstr "新 · %s"
+
+#: src/gtk/Window/Comparing.zig:486
+msgid "All Changes"
+msgstr "すべての変更"
+
+#: src/gtk/Window/Comparing.zig:486
+msgid "Insertions"
+msgstr "挿入"
+
+#: src/gtk/Window/Comparing.zig:486
+msgid "Deletions"
+msgstr "削除"
+
+#: src/gtk/Window/Comparing.zig:486
+msgid "Replacements"
+msgstr "置換"
+
+#: src/gtk/Window/Comparing.zig:486
+msgid "Not Reviewed"
+msgstr "未確認"
+
+#: src/gtk/Window/Comparing.zig:492
+msgid "Comment on the selected change in this document"
+msgstr "このドキュメントで選択した変更にコメント"
+
+#: src/gtk/Window/Comparing.zig:495
+msgid "Save Comparison Report"
+msgstr "比較レポートを保存"
+
+#: src/gtk/Window/Comparing.zig:512
+msgid "Changes"
+msgstr "変更"
+
+#: src/gtk/Window/Comparing.zig:535
+msgid "Reviewed"
+msgstr "確認済み"
+
+#: src/gtk/Window/Comparing.zig:557
+#, c-format
+msgid "%d change, %d reviewed"
+msgid_plural "%d changes, %d reviewed"
+msgstr[0] "%d 件の変更、%d 件確認済み"
+
+#: src/gtk/Window/Comparing.zig:658
+msgid "Select a change first"
+msgstr "先に変更を選択してください"
+
+#: src/gtk/Window/ContextActions.zig:73
+msgid "Couldn't copy the area"
+msgstr "領域をコピーできませんでした"
+
+#: src/gtk/Window/ContextActions.zig:76 src/gtk/Window/ContextActions.zig:114
+msgid "Image copied"
+msgstr "画像をコピーしました"
+
+#: src/gtk/Window/ContextActions.zig:84
+msgid "Save Area as Image"
+msgstr "領域を画像として保存"
+
+#: src/gtk/Window/ContextActions.zig:88 src/gtk/Window/ContextActions.zig:90
+msgid "Couldn't save the area"
+msgstr "領域を保存できませんでした"
+
+#: src/gtk/Window/ContextActions.zig:91 src/gtk/Window/ContextActions.zig:139
+msgid "Image saved"
+msgstr "画像を保存しました"
+
+#: src/gtk/Window/ContextActions.zig:98
+msgid "Couldn't extract the image"
+msgstr "画像を抽出できませんでした"
+
+#: src/gtk/Window/ContextActions.zig:109
+msgid "Couldn't read the image"
+msgstr "画像を読み込めませんでした"
+
+#: src/gtk/Window/ContextActions.zig:124
+msgid "Save Image As"
+msgstr "名前を付けて画像を保存"
+
+#: src/gtk/Window/ContextActions.zig:139
+msgid "Couldn't save the image"
+msgstr "画像を保存できませんでした"
+
+#: src/gtk/Window/ContextActions.zig:246 src/gtk/Window/ContextActions.zig:248
+msgid "Couldn't copy the table"
+msgstr "表をコピーできませんでした"
+
+#: src/gtk/Window/ContextActions.zig:259
+msgid "Table copied"
+msgstr "表をコピーしました"
+
+#: src/gtk/Window/ContextActions.zig:267
+msgid "Save Table as CSV"
+msgstr "表を CSV として保存"
+
+#: src/gtk/Window/ContextActions.zig:273 src/gtk/Window/ContextActions.zig:275
+msgid "Couldn't save the table"
+msgstr "表を保存できませんでした"
+
+#: src/gtk/Window/ContextActions.zig:275
+msgid "Table saved"
+msgstr "表を保存しました"
+
+#: src/gtk/Window/ContextActions.zig:285
+msgid "Export Form Data"
+msgstr "フォームデータをエクスポート"
+
+#: src/gtk/Window/ContextActions.zig:293 src/gtk/Window/ContextActions.zig:295
+msgid "Couldn't export the form data"
+msgstr "フォームデータをエクスポートできませんでした"
+
+#: src/gtk/Window/ContextActions.zig:295
+msgid "Form data exported"
+msgstr "フォームデータをエクスポートしました"
+
+#: src/gtk/Window/ContextActions.zig:300
+msgid "Import Form Data"
+msgstr "フォームデータをインポート"
+
+#: src/gtk/Window/ContextActions.zig:307
+msgid "Couldn't import the form data"
+msgstr "フォームデータをインポートできませんでした"
+
+#: src/gtk/Window/ContextActions.zig:308
+msgid "No values in the file match this form's fields"
+msgstr "ファイル内にこのフォームのフィールドと一致する値がありません"
+
+#: src/gtk/Window/ContextActions.zig:312
+#, c-format
+msgid "Filled %d field"
+msgid_plural "Filled %d fields"
+msgstr[0] "%d 個のフィールドに入力しました"
+
+#: src/gtk/Window/ContextActions.zig:314
+#, c-format
+msgid "Filled %d field; some values match no field in this form"
+msgid_plural "Filled %d fields; some values match no field in this form"
+msgstr[0] "%d 個のフィールドに入力しました（一致するフィールドがない値もありました）"
+
+#: src/gtk/Window/ContextActions.zig:332
+msgid "Add Bookmark"
+msgstr "ブックマークを追加"
+
+#: src/gtk/Window/ContextActions.zig:346 src/gtk/Window/ContextActions.zig:364
+msgid "Couldn't edit the bookmarks"
+msgstr "ブックマークを編集できませんでした"
+
+#: src/gtk/Window/ContextActions.zig:355
+msgid "Rename Bookmark"
+msgstr "ブックマークの名前を変更"
+
+#: src/gtk/Window/Cropping.zig:33 src/gtk/Window/Cropping.zig:37
+#: src/gtk/Window/Cropping.zig:84 src/gtk/Window/Cropping.zig:101
+msgid "Couldn't crop the pages"
+msgstr "ページをトリミングできませんでした"
+
+#: src/gtk/Window/Cropping.zig:47
+msgid "Cropping…"
+msgstr "トリミング中…"
+
+#: src/gtk/Window/Cropping.zig:55
+msgid "Stopped cropping"
+msgstr "トリミングを中止しました"
+
+#: src/gtk/Window/Cropping.zig:77 src/gtk/Window/Cropping.zig:99
+msgid "Pages changed. Crop again."
+msgstr "ページが変更されました。もう一度トリミングしてください。"
+
+#: src/gtk/Window/Cropping.zig:92
+#, c-format
+msgid "Cropping page %d of %d…"
+msgstr "ページ %d / %d をトリミング中…"
+
+#: src/gtk/Window/Progress.zig:51
+msgid "Work in Progress"
+msgstr "処理中"
+
+#: src/gtk/Window/Progress.zig:112
+msgid "Stop"
+msgstr "停止"
+
+#: src/gtk/Window/Recognizing.zig:102 src/gtk/Window/Recognizing.zig:109
+#: src/gtk/Window/Recognizing.zig:146 src/gtk/Window/Recognizing.zig:150
+msgid "Couldn't recognize the text"
+msgstr "テキストを認識できませんでした"
+
+#: src/gtk/Window/Recognizing.zig:104 src/gtk/Window/Tools/Runner.zig:147
+msgid "Recognizing text…"
+msgstr "テキストを認識中…"
+
+#: src/gtk/Window/Recognizing.zig:120 src/gtk/Window/Tools/Job.zig:39
+msgid "Stopped recognizing text"
+msgstr "テキスト認識を中止しました"
+
+#: src/gtk/Window/Recognizing.zig:127 src/gtk/Window/Recognizing.zig:148
+msgid "Pages changed. Recognize the text again."
+msgstr "ページが変更されました。もう一度テキストを認識してください。"
+
+#: src/gtk/Window/Recognizing.zig:136
+#, c-format
+msgid "Recognizing page %d of %d…"
+msgstr "ページ %d / %d を認識中…"
+
+#: src/gtk/Window/Recognizing.zig:155
+msgid "No text found"
+msgstr "テキストが見つかりませんでした"
+
+#: src/gtk/Window/Recognizing.zig:155
+msgid "This page has text already"
+msgstr "このページにはすでにテキストがあります"
+
+#: src/gtk/Window/Recognizing.zig:155
+msgid "These pages have text already"
+msgstr "これらのページにはすでにテキストがあります"
+
+#: src/gtk/Window/Recognizing.zig:156
+msgid "Couldn't add the text"
+msgstr "テキストを追加できませんでした"
+
+#: src/gtk/Window/Recognizing.zig:157
+msgid "Text recognized in the area"
+msgstr "領域内のテキストを認識しました"
+
+#: src/gtk/Window/Recognizing.zig:160
+#, c-format
+msgid "Text recognized on %d page"
+msgid_plural "Text recognized on %d pages"
+msgstr[0] "%d ページのテキストを認識しました"
+
+#: src/gtk/Window/Search.zig:17
+msgid "_Case Sensitive"
+msgstr "大文字と小文字を区別(_C)"
+
+#: src/gtk/Window/Search.zig:18
+msgid "_Whole Words Only"
+msgstr "単語単位(_W)"
+
+#: src/gtk/Window/Search.zig:19
+msgid "Ignore _Accents"
+msgstr "アクセント記号を無視(_A)"
+
+#: src/gtk/Window/Search.zig:20
+msgid "_Regular Expression"
+msgstr "正規表現(_R)"
+
+#: src/gtk/Window/Search.zig:77
+msgid "Search Options"
+msgstr "検索オプション"
+
+#: src/gtk/Window/Search.zig:163
+msgid "Search document…"
+msgstr "ドキュメントを検索…"
+
+#: src/gtk/Window/Search.zig:199
+msgid "Searching…"
+msgstr "検索中…"
+
+#: src/gtk/Window/Search.zig:199
+msgid "No matches"
+msgstr "一致なし"
+
+#. Translators: the match shown and how many; "+" while more are being searched for
+#: src/gtk/Window/Search.zig:205
+#, c-format
+msgid "%d of %d+"
+msgstr "%d / %d+"
+
+#: src/gtk/Window/Search.zig:205
+#, c-format
+msgid "%d of %d"
+msgstr "%d / %d"
+
+#: src/gtk/Window/Search.zig:225 src/gtk/Window/StartPage.zig:635
+msgid "Invalid pattern"
+msgstr "無効なパターンです"
+
+#: src/gtk/Window/Session.zig:125
+msgid "Incorrect password. Try again."
+msgstr "パスワードが正しくありません。もう一度お試しください。"
+
+#: src/gtk/Window/Session.zig:127
+msgid "Enter the password to open this document."
+msgstr "このドキュメントを開くにはパスワードを入力してください。"
+
+#: src/gtk/Window/Session.zig:138 src/gtk/Window.zig:485 src/gtk/Window.zig:498
+msgid "Couldn't open the document"
+msgstr "ドキュメントを開けませんでした"
+
+#: src/gtk/Window/Session.zig:336
+msgid "File changed on disk. Your edits are kept."
+msgstr "ディスク上のファイルが変更されました。編集内容は保持されます。"
+
+#: src/gtk/Window/Session.zig:390
+msgid "Only PDFs can be saved"
+msgstr "保存できるのは PDF のみです"
+
+#: src/gtk/Window/Session.zig:413 src/gtk/Window/Session.zig:426
+#: src/gtk/Window/Session.zig:456
+msgid "Couldn't save the PDF"
+msgstr "PDF を保存できませんでした"
+
+#: src/gtk/Window/Session.zig:445
+msgid "Save PDF As"
+msgstr "名前を付けて PDF を保存"
+
+#: src/gtk/Window/StartPage/Details.zig:72 src/gtk/Window/StartPage.zig:254
+msgid "PDFs"
+msgstr "PDF"
+
+#: src/gtk/Window/StartPage/Details.zig:73 src/gtk/Window/StartPage.zig:255
+msgid "Books & Comics"
+msgstr "書籍とコミック"
+
+#: src/gtk/Window/StartPage/Details.zig:74 src/gtk/Window/StartPage.zig:257
+msgid "In Progress"
+msgstr "読みかけ"
+
+#: src/gtk/Window/StartPage/Details.zig:115
+#: src/gtk/Window/StartPage/Details.zig:159 src/gtk/Window/StartPage.zig:927
+#: src/gtk/Window/StartPage.zig:931 src/gtk/Window.zig:841
+msgid "_Open"
+msgstr "開く(_O)"
+
+#: src/gtk/Window/StartPage/Details.zig:123
+msgid "Written into the file"
+msgstr "ファイルに書き込まれます"
+
+#: src/gtk/Window/StartPage/Details.zig:132
+msgid "_Look Up Details…"
+msgstr "詳細を検索(_L)…"
+
+#: src/gtk/Window/StartPage/Details.zig:132
+msgid "From its DOI or arXiv identifier"
+msgstr "DOI または arXiv 識別子から取得"
+
+#: src/gtk/Window/StartPage/Details.zig:165
+msgid "Contents"
+msgstr "内容"
+
+#: src/gtk/Window/StartPage/Details.zig:181 src/gtk/Window/StartPage.zig:933
+msgid "Open in File _Manager"
+msgstr "ファイルマネージャーで開く(_M)"
+
+#: src/gtk/Window/StartPage/Details.zig:231 src/gtk/Window/StartPage.zig:939
+msgid "_Edit Details…"
+msgstr "詳細を編集(_E)…"
+
+#: src/gtk/Window/StartPage/Details.zig:261
+msgid "No Recent Documents"
+msgstr "最近開いたドキュメントはありません"
+
+#: src/gtk/Window/StartPage/Details.zig:262
+msgid "Documents you open show here"
+msgstr "開いたドキュメントがここに表示されます"
+
+#: src/gtk/Window/StartPage/Details.zig:266
+msgid "No Document Selected"
+msgstr "ドキュメントが選択されていません"
+
+#: src/gtk/Window/StartPage/Details.zig:267
+msgid "Select one to preview it, or several to work on them all"
+msgstr "1 つ選択するとプレビューでき、複数選択するとまとめて処理できます"
+
+#: src/gtk/Window/StartPage/Details.zig:408
+msgid "Change a Signed Document?"
+msgstr "署名済みドキュメントを変更しますか？"
+
+#: src/gtk/Window/StartPage/Details.zig:409
+msgid ""
+"Its signatures stay valid, but they will show that the file was changed "
+"after it was signed."
+msgstr ""
+"署名は有効なままですが、署名後にファイルが変更されたことが表示されます。"
+
+#. Translators: the reading position, then how far through in percent
+#: src/gtk/Window/StartPage/Details.zig:480
+#, c-format
+msgid "Page %d of %d · %d%%"
+msgstr "%d / %d ページ · %d%%"
+
+#: src/gtk/Window/StartPage/Details.zig:526
+#, c-format
+msgid "For Its %d Document"
+msgid_plural "For Its %d Documents"
+msgstr[0] "%d 件のドキュメントへの操作"
+
+#: src/gtk/Window/StartPage/Details.zig:563
+#, c-format
+msgid "%d Document Selected"
+msgid_plural "%d Documents Selected"
+msgstr[0] "%d 件のドキュメントを選択中"
+
+#: src/gtk/Window/StartPage/Details.zig:569
+#, c-format
+msgid "%d PDF"
+msgid_plural "%d PDFs"
+msgstr[0] "PDF %d 件"
+
+#: src/gtk/Window/StartPage/Details.zig:571
+msgid "PDF tools need a PDF"
+msgstr "PDF ツールには PDF が必要です"
+
+#. Translators: how many of the documents selected are PDFs, then how many aren't
+#: src/gtk/Window/StartPage/Details.zig:574
+#, c-format
+msgid "%d PDF · %d other"
+msgid_plural "%d PDFs · %d other"
+msgstr[0] "PDF %d 件 · その他 %d 件"
+
+#. Translators: a time today, as strftime's %R
+#: src/gtk/Window/StartPage/Details.zig:611
+msgid "Today, %R"
+msgstr "今日 %R"
+
+#. Translators: a time yesterday, as strftime's %R
+#: src/gtk/Window/StartPage/Details.zig:613
+msgid "Yesterday, %R"
+msgstr "昨日 %R"
+
+#. Translators: a date this year and its time, in g_date_time_format's codes
+#: src/gtk/Window/StartPage/Details.zig:616
+msgid "%-e %B, %R"
+msgstr "%-m月%-e日 %R"
+
+#. Translators: a date in another year, in g_date_time_format's codes
+#: src/gtk/Window/StartPage/Details.zig:619
+msgid "%-e %B %Y"
+msgstr "%Y年%-m月%-e日"
+
+#: src/gtk/Window/StartPage/Folders.zig:211
+msgid "Library"
+msgstr "ライブラリー"
+
+#: src/gtk/Window/StartPage/Listing.zig:128
+msgid "No Matching Documents"
+msgstr "一致するドキュメントがありません"
+
+#: src/gtk/Window/StartPage/Listing.zig:129
+msgid "Try a different search or filter"
+msgstr "別の検索語句やフィルターをお試しください"
+
+#: src/gtk/Window/StartPage/Listing.zig:130
+msgid "_Reset Filters"
+msgstr "フィルターをリセット(_R)"
+
+#: src/gtk/Window/StartPage/Listing.zig:132
+msgid "Search _Content"
+msgstr "本文を検索(_C)"
+
+#: src/gtk/Window/StartPage/Listing.zig:157
+msgid "No Documents"
+msgstr "ドキュメントがありません"
+
+#: src/gtk/Window/StartPage/Listing.zig:158
+msgid "_Choose Folder…"
+msgstr "フォルダーを選択(_C)…"
+
+#: src/gtk/Window/StartPage/Listing.zig:506
+#, c-format
+msgid "Documents in %s show here, with those in its folders"
+msgstr "「%s」およびそのサブフォルダー内のドキュメントがここに表示されます"
+
+#: src/gtk/Window/StartPage/Listing.zig:514
+#, c-format
+msgid "Changing details: %d of %d"
+msgstr "詳細情報を変更中: %d / %d"
+
+#: src/gtk/Window/StartPage/Listing.zig:518
+#, c-format
+msgid "Reading documents: %d of %d"
+msgstr "ドキュメントを読み込み中: %d / %d"
+
+#: src/gtk/Window/StartPage/Listing.zig:522
+msgid "Looking for documents…"
+msgstr "ドキュメントを探しています…"
+
+#: src/gtk/Window/StartPage/Listing.zig:825
+#, c-format
+msgid "%d match"
+msgid_plural "%d matches"
+msgstr[0] "%d 件一致"
+
+#: src/gtk/Window/StartPage/Listing.zig:858
+#: src/gtk/Window/StartPage/Listing.zig:1094
+#, c-format
+msgid "%d document"
+msgid_plural "%d documents"
+msgstr[0] "%d 件のドキュメント"
+
+#: src/gtk/Window/StartPage/Listing.zig:939 src/gtk/Window/StartPage.zig:241
+msgid "Last Opened"
+msgstr "最後に開いた日時"
+
+#. Translators: a file's date in the start page's list, as strftime writes it
+#: src/gtk/Window/StartPage/Listing.zig:1128
+msgid "%-d %b %Y"
+msgstr "%Y/%m/%d"
+
+#: src/gtk/Window/StartPage/Listing.zig:1374
+msgid "Choose a Folder of Documents"
+msgstr "ドキュメントのフォルダーを選択"
+
+#: src/gtk/Window/StartPage.zig:145
+msgid "Open a Document"
+msgstr "ドキュメントを開く"
+
+#: src/gtk/Window/StartPage.zig:146
+msgid "Drop a PDF, ebook or comic here"
+msgstr "PDF、電子書籍、またはコミックをここにドロップしてください"
+
+#: src/gtk/Window/StartPage.zig:165
+msgid "Search In"
+msgstr "検索対象"
+
+#: src/gtk/Window/StartPage.zig:171
+msgid "_Names"
+msgstr "名前(_N)"
+
+#: src/gtk/Window/StartPage.zig:172
+msgid "C_ontent"
+msgstr "本文(_O)"
+
+#: src/gtk/Window/StartPage.zig:182
+msgid "View Options"
+msgstr "表示オプション"
+
+#: src/gtk/Window/StartPage.zig:188
+msgid "Smaller Covers"
+msgstr "表紙を小さく"
+
+#: src/gtk/Window/StartPage.zig:189
+msgid "Larger Covers"
+msgstr "表紙を大きく"
+
+#: src/gtk/Window/StartPage.zig:234
+msgid "Cover Size"
+msgstr "表紙のサイズ"
+
+#: src/gtk/Window/StartPage.zig:239
+msgid "A–Z"
+msgstr "A–Z"
+
+#: src/gtk/Window/StartPage.zig:240
+msgid "Z–A"
+msgstr "Z–A"
+
+#: src/gtk/Window/StartPage.zig:242
+msgid "Last Modified"
+msgstr "更新日時 (新しい順)"
+
+#: src/gtk/Window/StartPage.zig:243
+msgid "First Modified"
+msgstr "更新日時 (古い順)"
+
+#: src/gtk/Window/StartPage.zig:248
+msgid "Sort"
+msgstr "並び替え"
+
+#: src/gtk/Window/StartPage.zig:253
+msgid "All Documents"
+msgstr "すべてのドキュメント"
+
+#: src/gtk/Window/StartPage.zig:256
+msgid "Annotated"
+msgstr "注釈付き"
+
+#: src/gtk/Window/StartPage.zig:259
+msgid "Show"
+msgstr "表示"
+
+#: src/gtk/Window/StartPage.zig:264
+msgid "_Open Document…"
+msgstr "ドキュメントを開く(_O)…"
+
+#: src/gtk/Window/StartPage.zig:496
+msgid "Search document content…"
+msgstr "ドキュメントの本文を検索…"
+
+#: src/gtk/Window/StartPage.zig:496
+msgid "Search document names…"
+msgstr "ドキュメント名を検索…"
+
+#: src/gtk/Window/StartPage.zig:638
+#, c-format
+msgid "Searching %d of %d…"
+msgstr "検索中 (%d / %d)…"
+
+#: src/gtk/Window/StartPage.zig:641
+#, c-format
+msgid "%d document couldn't be searched"
+msgid_plural "%d documents couldn't be searched"
+msgstr[0] "%d 件のドキュメントを検索できませんでした"
+
+#: src/gtk/Window/StartPage.zig:939 src/gtk/Window/StartPage.zig:940
+msgid "Re_name From Details…"
+msgstr "詳細情報から名前を変更(_N)…"
+
+#: src/gtk/Window/StartPage.zig:941
+msgid "Open File _Location"
+msgstr "ファイルの場所を開く(_L)"
+
+#: src/gtk/Window/StartPage.zig:942
+msgid "_Remove From Recent"
+msgstr "最近使った項目から削除(_R)"
+
+#: src/gtk/Window/Tabs.zig:103
+msgid "Move _Left"
+msgstr "左へ移動(_L)"
+
+#: src/gtk/Window/Tabs.zig:104
+msgid "Move _Right"
+msgstr "右へ移動(_R)"
+
+#: src/gtk/Window/Tabs.zig:105
+msgid "Move to New _Window"
+msgstr "新しいウィンドウへ移動(_W)"
+
+#: src/gtk/Window/Tabs.zig:226
+msgid "Already open in a tab"
+msgstr "すでにタブで開いています"
+
+#: src/gtk/Window/Tabs.zig:248
+msgid "Open Document"
+msgstr "ドキュメントを開く"
+
+#: src/gtk/Window/Tabs.zig:785
+msgid "There are unsaved changes"
+msgstr "未保存の変更があります"
+
+#: src/gtk/Window/Tab.zig:123
+msgid "The document"
+msgstr "ドキュメント"
+
+#: src/gtk/Window/Tab.zig:130 src/gtk/Window.zig:1051
+msgid "Recent Documents"
+msgstr "最近使ったドキュメント"
+
+#: src/gtk/Window/Tools/Export.zig:47 src/gtk/Window/Tools/Export.zig:121
+#: src/gtk/Window/Tools.zig:714
+msgid "Couldn't export"
+msgstr "エクスポートできませんでした"
+
+#: src/gtk/Window/Tools/Export.zig:57 src/gtk/Window/Tools/Runner.zig:159
+msgid "Exporting…"
+msgstr "エクスポートしています…"
+
+#: src/gtk/Window/Tools/Export.zig:66
+msgid "Stopped exporting"
+msgstr "エクスポートを中止しました"
+
+#: src/gtk/Window/Tools/Export.zig:102
+#, c-format
+msgid "Exporting page %d of %d…"
+msgstr "ページをエクスポートしています (%d / %d)…"
+
+#: src/gtk/Window/Tools/Job.zig:40
+msgid "Stopped comparing"
+msgstr "比較を中止しました"
+
+#: src/gtk/Window/Tools/Runner.zig:60
+#, c-format
+msgid "Enter the password to open %s."
+msgstr "「%s」を開くためのパスワードを入力してください。"
+
+#: src/gtk/Window/Tools/Runner.zig:80
+msgid "Incorrect password"
+msgstr "パスワードが正しくありません"
+
+#: src/gtk/Window/Tools/Runner.zig:89
+msgid "Choose Output Folder"
+msgstr "出力先フォルダーを選択"
+
+#: src/gtk/Window/Tools/Runner.zig:117
+msgid "Couldn't run the tool"
+msgstr "ツールを実行できませんでした"
+
+#: src/gtk/Window/Tools/Runner.zig:143
+msgid "Merging PDFs…"
+msgstr "PDF を結合しています…"
+
+#: src/gtk/Window/Tools/Runner.zig:144
+msgid "Splitting PDF…"
+msgstr "PDF を分割しています…"
+
+#: src/gtk/Window/Tools/Runner.zig:145
+msgid "Comparing PDFs…"
+msgstr "PDF を比較しています…"
+
+#: src/gtk/Window/Tools/Runner.zig:149
+#, c-format
+msgid "Recognizing text in %d PDF…"
+msgid_plural "Recognizing text in %d PDFs…"
+msgstr[0] "%d 件の PDF のテキストを認識しています…"
+
+#: src/gtk/Window/Tools/Runner.zig:151
+msgid "Removing recognized text…"
+msgstr "認識テキストを削除しています…"
+
+#: src/gtk/Window/Tools/Runner.zig:153
+#, c-format
+msgid "Removing recognized text from %d PDF…"
+msgid_plural "Removing recognized text from %d PDFs…"
+msgstr[0] "%d 件の PDF から認識テキストを削除しています…"
+
+#: src/gtk/Window/Tools/Runner.zig:155
+msgid "Signing…"
+msgstr "署名しています…"
+
+#: src/gtk/Window/Tools/Runner.zig:157
+#, c-format
+msgid "Signing %d PDF…"
+msgid_plural "Signing %d PDFs…"
+msgstr[0] "%d 件の PDF に署名しています…"
+
+#: src/gtk/Window/Tools/Runner.zig:161
+#, c-format
+msgid "Exporting %d document…"
+msgid_plural "Exporting %d documents…"
+msgstr[0] "%d 件のドキュメントをエクスポートしています…"
+
+#: src/gtk/Window/Tools/Runner.zig:213
+#, c-format
+msgid "Recognizing text in PDF %d of %d…"
+msgstr "PDF のテキストを認識しています (%d / %d)…"
+
+#: src/gtk/Window/Tools/Runner.zig:242
+msgid "Couldn't write the file"
+msgstr "ファイルを書き込めませんでした"
+
+#: src/gtk/Window/Tools/Runner.zig:269
+#, c-format
+msgid "Merged %d PDF into %s"
+msgid_plural "Merged %d PDFs into %s"
+msgstr[0] "%d 件の PDF を「%s」に結合しました"
+
+#: src/gtk/Window/Tools/Runner.zig:271 src/gtk/Window/Tools/Runner.zig:275
+#: src/gtk/Window/Tools/Runner.zig:296 src/gtk/Window/Tools/Runner.zig:302
+#, c-format
+msgid "Saved %s"
+msgstr "「%s」を保存しました"
+
+#: src/gtk/Window/Tools/Runner.zig:273
+#, c-format
+msgid "Created %d PDF in %s"
+msgid_plural "Created %d PDFs in %s"
+msgstr[0] "%d 件の PDF を「%s」に作成しました"
+
+#. Translators: the old file's name, then the new one's
+#: src/gtk/Window/Tools/Runner.zig:279
+#, c-format
+msgid "The text of “%s” and “%s” is the same. No report was saved."
+msgstr "「%s」と「%s」のテキストは同じです。レポートは保存されませんでした。"
+
+#: src/gtk/Window/Tools/Runner.zig:288
+msgid "No differences in the text"
+msgstr "テキストに相違はありません"
+
+#: src/gtk/Window/Tools/Runner.zig:290
+#, c-format
+msgid "Found %d change"
+msgid_plural "Found %d changes"
+msgstr[0] "%d 件の変更が見つかりました"
+
+#: src/gtk/Window/Tools/Runner.zig:294
+#, c-format
+msgid "Recognized text in %d of %d PDF"
+msgid_plural "Recognized text in %d of %d PDFs"
+msgstr[0] "PDF のテキストを認識しました (%d / %d)"
+
+#: src/gtk/Window/Tools/Runner.zig:298
+#, c-format
+msgid "Recognized text in %d PDF in %s"
+msgid_plural "Recognized text in %d PDFs in %s"
+msgstr[0] "%d 件の PDF のテキストを認識し「%s」に保存しました"
+
+#: src/gtk/Window/Tools/Runner.zig:300
+#, c-format
+msgid "Removed recognized text from %d of %d PDF"
+msgid_plural "Removed recognized text from %d of %d PDFs"
+msgstr[0] "PDF から認識テキストを削除しました (%d / %d)"
+
+#: src/gtk/Window/Tools/Runner.zig:304
+#, c-format
+msgid "Removed recognized text from %d PDF in %s"
+msgid_plural "Removed recognized text from %d PDFs in %s"
+msgstr[0] "%d 件の PDF から認識テキストを削除し「%s」に保存しました"
+
+#: src/gtk/Window/Tools/Runner.zig:310
+#, c-format
+msgid "Skipped %d PDF signed with this certificate already"
+msgid_plural "Skipped %d PDFs signed with this certificate already"
+msgstr[0] "この証明書で署名済みの %d 件の PDF をスキップしました"
+
+#: src/gtk/Window/Tools/Runner.zig:312
+#, c-format
+msgid "Signed %d of %d PDF"
+msgid_plural "Signed %d of %d PDFs"
+msgstr[0] "PDF に署名しました (%d / %d)"
+
+#: src/gtk/Window/Tools/Runner.zig:313
+#, c-format
+msgid "Signed %d PDF in %s"
+msgid_plural "Signed %d PDFs in %s"
+msgstr[0] "%d 件の PDF に署名し「%s」に保存しました"
+
+#: src/gtk/Window/Tools/Runner.zig:319 src/gtk/Window/Tools.zig:682
+#: src/gtk/Window/Tools.zig:703
+#, c-format
+msgid "Exported %s"
+msgstr "「%s」をエクスポートしました"
+
+#: src/gtk/Window/Tools/Runner.zig:322
+#, c-format
+msgid "Exported %d of %d document"
+msgid_plural "Exported %d of %d documents"
+msgstr[0] "ドキュメントをエクスポートしました (%d / %d)"
+
+#: src/gtk/Window/Tools/Runner.zig:324
+#, c-format
+msgid "Exported images to %s"
+msgstr "画像を「%s」にエクスポートしました"
+
+#: src/gtk/Window/Tools/Runner.zig:326
+#, c-format
+msgid "Exported %d document to %s"
+msgid_plural "Exported %d documents to %s"
+msgstr[0] "%d 件のドキュメントを「%s」にエクスポートしました"
+
+#: src/gtk/Window/Tools/Runner.zig:341 src/gtk/Window/Tools.zig:52
+msgid "Compressed PDF"
+msgstr "PDF を圧縮しました"
+
+#. Translators: the sizes before and after, then how much smaller in percent
+#: src/gtk/Window/Tools/Runner.zig:350
+#, c-format
+msgid "Compressed from %s to %s, %d%% smaller"
+msgstr "%s から %s に圧縮しました (%d%% 削減)"
+
+#: src/gtk/Window/Tools/Runner.zig:352
+msgid "Couldn't make it smaller"
+msgstr "これ以上サイズを小さくできませんでした"
+
+#: src/gtk/Window/Tools/Runner.zig:354
+#, c-format
+msgid "Compressed to %s"
+msgstr "%s に圧縮しました"
+
+#: src/gtk/Window/Tools.zig:51
+msgid "Compressing…"
+msgstr "圧縮しています…"
+
+#: src/gtk/Window/Tools.zig:53
+#, c-format
+msgid "Compressing %d PDF…"
+msgid_plural "Compressing %d PDFs…"
+msgstr[0] "%d 件の PDF を圧縮しています…"
+
+#: src/gtk/Window/Tools.zig:54
+#, c-format
+msgid "Compressed %d of %d PDF"
+msgid_plural "Compressed %d of %d PDFs"
+msgstr[0] "PDF を圧縮しました (%d / %d)"
+
+#: src/gtk/Window/Tools.zig:55
+#, c-format
+msgid "Compressed %d PDF in %s"
+msgid_plural "Compressed %d PDFs in %s"
+msgstr[0] "%d 件の PDF を圧縮し「%s」に保存しました"
+
+#: src/gtk/Window/Tools.zig:56
+msgid "Save Compressed PDF"
+msgstr "圧縮済み PDF を保存"
+
+#: src/gtk/Window/Tools.zig:60
+msgid "Flattening…"
+msgstr "フラット化しています…"
+
+#: src/gtk/Window/Tools.zig:61
+msgid "Flattened PDF"
+msgstr "PDF をフラット化しました"
+
+#: src/gtk/Window/Tools.zig:62
+#, c-format
+msgid "Flattening %d PDF…"
+msgid_plural "Flattening %d PDFs…"
+msgstr[0] "%d 件の PDF をフラット化しています…"
+
+#: src/gtk/Window/Tools.zig:63
+#, c-format
+msgid "Flattened %d of %d PDF"
+msgid_plural "Flattened %d of %d PDFs"
+msgstr[0] "PDF をフラット化しました (%d / %d)"
+
+#: src/gtk/Window/Tools.zig:64
+#, c-format
+msgid "Flattened %d PDF in %s"
+msgid_plural "Flattened %d PDFs in %s"
+msgstr[0] "%d 件の PDF をフラット化し「%s」に保存しました"
+
+#: src/gtk/Window/Tools.zig:65
+msgid "Save Flattened PDF"
+msgstr "フラット化済み PDF を保存"
+
+#: src/gtk/Window/Tools.zig:69
+msgid "Repairing…"
+msgstr "修復しています…"
+
+#: src/gtk/Window/Tools.zig:70
+msgid "Repaired PDF"
+msgstr "PDF を修復しました"
+
+#: src/gtk/Window/Tools.zig:71
+#, c-format
+msgid "Repairing %d PDF…"
+msgid_plural "Repairing %d PDFs…"
+msgstr[0] "%d 件の PDF を修復しています…"
+
+#: src/gtk/Window/Tools.zig:72
+#, c-format
+msgid "Repaired %d of %d PDF"
+msgid_plural "Repaired %d of %d PDFs"
+msgstr[0] "PDF を修復しました (%d / %d)"
+
+#: src/gtk/Window/Tools.zig:73
+#, c-format
+msgid "Repaired %d PDF in %s"
+msgid_plural "Repaired %d PDFs in %s"
+msgstr[0] "%d 件の PDF を修復し「%s」に保存しました"
+
+#: src/gtk/Window/Tools.zig:74
+msgid "Save Repaired PDF"
+msgstr "修復済み PDF を保存"
+
+#: src/gtk/Window/Tools.zig:78
+msgid "Protecting…"
+msgstr "保護しています…"
+
+#: src/gtk/Window/Tools.zig:79
+msgid "Protected PDF"
+msgstr "PDF を保護しました"
+
+#: src/gtk/Window/Tools.zig:80
+#, c-format
+msgid "Protecting %d PDF…"
+msgid_plural "Protecting %d PDFs…"
+msgstr[0] "%d 件の PDF を保護しています…"
+
+#: src/gtk/Window/Tools.zig:81
+#, c-format
+msgid "Protected %d of %d PDF"
+msgid_plural "Protected %d of %d PDFs"
+msgstr[0] "PDF を保護しました (%d / %d)"
+
+#: src/gtk/Window/Tools.zig:82
+#, c-format
+msgid "Protected %d PDF in %s"
+msgid_plural "Protected %d PDFs in %s"
+msgstr[0] "%d 件の PDF を保護し「%s」に保存しました"
+
+#: src/gtk/Window/Tools.zig:83
+msgid "Save Protected PDF"
+msgstr "保護済み PDF を保存"
+
+#: src/gtk/Window/Tools.zig:87
+msgid "Removing the password…"
+msgstr "パスワードを削除しています…"
+
+#: src/gtk/Window/Tools.zig:88
+msgid "Removed the password"
+msgstr "パスワードを削除しました"
+
+#: src/gtk/Window/Tools.zig:89
+#, c-format
+msgid "Removing the password from %d PDF…"
+msgid_plural "Removing the password from %d PDFs…"
+msgstr[0] "%d 件の PDF からパスワードを削除しています…"
+
+#: src/gtk/Window/Tools.zig:90
+#, c-format
+msgid "Unlocked %d of %d PDF"
+msgid_plural "Unlocked %d of %d PDFs"
+msgstr[0] "PDF のパスワードを解除しました (%d / %d)"
+
+#: src/gtk/Window/Tools.zig:91
+#, c-format
+msgid "Unlocked %d PDF in %s"
+msgid_plural "Unlocked %d PDFs in %s"
+msgstr[0] "%d 件の PDF のパスワードを解除し「%s」に保存しました"
+
+#: src/gtk/Window/Tools.zig:92
+msgid "Save PDF Without Password"
+msgstr "パスワードなしの PDF を保存"
+
+#: src/gtk/Window/Tools.zig:96
+msgid "Adding the watermark…"
+msgstr "透かしを追加しています…"
+
+#: src/gtk/Window/Tools.zig:97
+msgid "Added the watermark"
+msgstr "透かしを追加しました"
+
+#: src/gtk/Window/Tools.zig:98
+#, c-format
+msgid "Adding the watermark to %d PDF…"
+msgid_plural "Adding the watermark to %d PDFs…"
+msgstr[0] "%d 件の PDF に透かしを追加しています…"
+
+#: src/gtk/Window/Tools.zig:99
+#, c-format
+msgid "Watermarked %d of %d PDF"
+msgid_plural "Watermarked %d of %d PDFs"
+msgstr[0] "PDF に透かしを追加しました (%d / %d)"
+
+#: src/gtk/Window/Tools.zig:100
+#, c-format
+msgid "Watermarked %d PDF in %s"
+msgid_plural "Watermarked %d PDFs in %s"
+msgstr[0] "%d 件の PDF に透かしを追加し「%s」に保存しました"
+
+#: src/gtk/Window/Tools.zig:101
+msgid "Save Watermarked PDF"
+msgstr "透かし付き PDF を保存"
+
+#: src/gtk/Window/Tools.zig:105
+msgid "Adding Bates numbers…"
+msgstr "ベーツ番号を追加しています…"
+
+#: src/gtk/Window/Tools.zig:106
+msgid "Added Bates numbers"
+msgstr "ベーツ番号を追加しました"
+
+#: src/gtk/Window/Tools.zig:107
+#, c-format
+msgid "Numbering %d PDF…"
+msgid_plural "Numbering %d PDFs…"
+msgstr[0] "%d 件の PDF にベーツ番号を追加しています…"
+
+#: src/gtk/Window/Tools.zig:108
+#, c-format
+msgid "Numbered %d of %d PDF"
+msgid_plural "Numbered %d of %d PDFs"
+msgstr[0] "PDF にベーツ番号を追加しました (%d / %d)"
+
+#: src/gtk/Window/Tools.zig:109
+#, c-format
+msgid "Numbered %d PDF in %s"
+msgid_plural "Numbered %d PDFs in %s"
+msgstr[0] "%d 件の PDF にベーツ番号を追加し「%s」に保存しました"
+
+#: src/gtk/Window/Tools.zig:110
+msgid "Save Numbered PDF"
+msgstr "番号付き PDF を保存"
+
+#: src/gtk/Window/Tools.zig:114
+msgid "Arranging the pages…"
+msgstr "ページを割り付けています…"
+
+#: src/gtk/Window/Tools.zig:115
+msgid "Arranged the pages"
+msgstr "ページを割り付けました"
+
+#: src/gtk/Window/Tools.zig:116
+#, c-format
+msgid "Arranging %d PDF…"
+msgid_plural "Arranging %d PDFs…"
+msgstr[0] "%d 件の PDF を割り付けています…"
+
+#: src/gtk/Window/Tools.zig:117
+#, c-format
+msgid "Arranged %d of %d PDF"
+msgid_plural "Arranged %d of %d PDFs"
+msgstr[0] "PDF のページを割り付けました (%d / %d)"
+
+#: src/gtk/Window/Tools.zig:118
+#, c-format
+msgid "Arranged %d PDF in %s"
+msgid_plural "Arranged %d PDFs in %s"
+msgstr[0] "%d 件の PDF を割り付けし「%s」に保存しました"
+
+#: src/gtk/Window/Tools.zig:119
+msgid "Save Arranged PDF"
+msgstr "割り付け済み PDF を保存"
+
+#: src/gtk/Window/Tools.zig:123
+msgid "Cutting the pages…"
+msgstr "ページを裁断しています…"
+
+#: src/gtk/Window/Tools.zig:124
+msgid "Cut the pages"
+msgstr "ページを裁断しました"
+
+#: src/gtk/Window/Tools.zig:125
+#, c-format
+msgid "Cutting %d PDF…"
+msgid_plural "Cutting %d PDFs…"
+msgstr[0] "%d 件の PDF を裁断しています…"
+
+#: src/gtk/Window/Tools.zig:126
+#, c-format
+msgid "Cut %d of %d PDF"
+msgid_plural "Cut %d of %d PDFs"
+msgstr[0] "PDF のページを裁断しました (%d / %d)"
+
+#: src/gtk/Window/Tools.zig:127
+#, c-format
+msgid "Cut %d PDF in %s"
+msgid_plural "Cut %d PDFs in %s"
+msgstr[0] "%d 件の PDF を裁断し「%s」に保存しました"
+
+#: src/gtk/Window/Tools.zig:128
+msgid "Save Cut PDF"
+msgstr "裁断済み PDF を保存"
+
+#: src/gtk/Window/Tools.zig:132
+msgid "Making the poster…"
+msgstr "ポスターを作成しています…"
+
+#: src/gtk/Window/Tools.zig:133
+msgid "Made the poster"
+msgstr "ポスターを作成しました"
+
+#: src/gtk/Window/Tools.zig:134
+#, c-format
+msgid "Making %d poster…"
+msgid_plural "Making %d posters…"
+msgstr[0] "%d 件のポスターを作成しています…"
+
+#: src/gtk/Window/Tools.zig:135
+#, c-format
+msgid "Made %d of %d poster"
+msgid_plural "Made %d of %d posters"
+msgstr[0] "ポスターを作成しました (%d / %d)"
+
+#: src/gtk/Window/Tools.zig:136
+#, c-format
+msgid "Made %d poster in %s"
+msgid_plural "Made %d posters in %s"
+msgstr[0] "%d 件のポスターを作成し「%s」に保存しました"
+
+#: src/gtk/Window/Tools.zig:137
+msgid "Save Poster"
+msgstr "ポスターを保存"
+
+#: src/gtk/Window/Tools.zig:306
+msgid "Couldn't read the PDF"
+msgstr "PDF を読み込めませんでした"
+
+#: src/gtk/Window/Tools.zig:361
+msgid "Enter the permissions password to change the protection."
+msgstr "保護設定を変更するには、権限パスワードを入力してください。"
+
+#: src/gtk/Window/Tools.zig:369
+msgid "Incorrect permissions password"
+msgstr "権限パスワードが正しくありません"
+
+#: src/gtk/Window/Tools.zig:418
+msgid "Save Searchable PDF"
+msgstr "検索可能な PDF を保存"
+
+#: src/gtk/Window/Tools.zig:429
+msgid "Save PDF Without Recognized Text"
+msgstr "認識テキストなしの PDF を保存"
+
+#: src/gtk/Window/Tools.zig:474
+msgid "Save Merged PDF"
+msgstr "結合済み PDF を保存"
+
+#: src/gtk/Window/Tools.zig:494 src/gtk/Window/Tools.zig:564
+#: src/gtk/Window/Tools.zig:584
+msgid "Couldn't open the PDF"
+msgstr "PDF を開けませんでした"
+
+#: src/gtk/Window/Tools.zig:499
+msgid "Couldn't read the PDF. It may be password protected."
+msgstr "PDF を読み込めませんでした。パスワードで保護されている可能性があります。"
+
+#: src/gtk/Window/Tools.zig:503
+msgid "The PDF has no pages"
+msgstr "PDF にページがありません"
+
+#: src/gtk/Window/Tools.zig:512
+msgid "Save Extracted Pages"
+msgstr "抽出したページを保存"
+
+#: src/gtk/Window/Tools.zig:578
+msgid "Save Comparison"
+msgstr "比較結果を保存"
+
+#: src/gtk/Window/Tools.zig:585
+msgid "One of the PDFs has no text to compare. Recognize Text first."
+msgstr "いずれかの PDF に比較できるテキストがありません。先にテキスト認識を実行してください。"
+
+#: src/gtk/Window/Tools.zig:586
+msgid "These PDFs are too different to compare"
+msgstr "これらの PDF は差異が大きすぎるため比較できません"
+
+#. Translators: %s is words quoted from the document
+#: src/gtk/Window/Tools.zig:595
+#, c-format
+msgid "Deleted: \"%s\""
+msgstr "削除: 「%s」"
+
+#. Translators: %s is words quoted from the document
+#: src/gtk/Window/Tools.zig:597
+#, c-format
+msgid "Inserted: \"%s\""
+msgstr "挿入: 「%s」"
+
+#. Translators: the old words, then the new
+#: src/gtk/Window/Tools.zig:599
+#, c-format
+msgid "Replaced \"%s\" with \"%s\""
+msgstr "「%s」を「%s」に置換"
+
+#. Translators: the old page's number, then the new one's
+#: src/gtk/Window/Tools.zig:601
+#, c-format
+msgid "Page %d → %d"
+msgstr "ページ %d → %d"
+
+#. Translators: a page of the old version, missing from the new
+#: src/gtk/Window/Tools.zig:603
+#, c-format
+msgid "Page %d (removed)"
+msgstr "ページ %d (削除)"
+
+#. Translators: a page of the new version, not in the old
+#: src/gtk/Window/Tools.zig:605
+#, c-format
+msgid "Page %d (added)"
+msgstr "ページ %d (追加)"
+
+#. Translators: the comparison's title; the old file's name, then the new one's
+#: src/gtk/Window/Tools.zig:607
+#, c-format
+msgid "Comparison of %s and %s"
+msgstr "「%s」と「%s」の比較"
+
+#: src/gtk/Window/Tools.zig:679
+msgid "Choose a file other than the open one"
+msgstr "現在開いているファイルとは別のファイルを選択してください"
+
+#: src/gtk/Window/Tools.zig:680
+msgid "Couldn't export the pages"
+msgstr "ページをエクスポートできませんでした"
+
+#: src/gtk/Window/Tools.zig:694 src/gtk/Window.zig:1615 src/gtk/Window.zig:1632
+#: src/gtk/Window.zig:1684
+msgid "Pages no longer exist"
+msgstr "ページが存在しません"
+
+#: src/gtk/Window/Tools.zig:720
+#, c-format
+msgid "Exported %d image to %s"
+msgid_plural "Exported %d images to %s"
+msgstr[0] "%d 枚の画像を「%s」にエクスポートしました"
+
+#: src/gtk/Window/Viewport.zig:386
+msgid "Zoom"
+msgstr "拡大率"
+
+#. Translators: the zoom button's tooltip, e.g. "Fit Width 85%, Next: Fit Page"
+#: src/gtk/Window/Viewport.zig:389
+#, c-format
+msgid "%s %d%%, Next: %s"
+msgstr "%s %d%%、次: %s"
+
+#: src/gtk/Window.zig:214
+msgid "Recents"
+msgstr "最近の項目"
+
+#: src/gtk/Window.zig:262
+msgid "Present (F5)"
+msgstr "プレゼンテーション (F5)"
+
+#: src/gtk/Window.zig:267 src/gtk/Window.zig:272
+msgid "_Done"
+msgstr "完了(_D)"
+
+#: src/gtk/Window.zig:276
+msgid "Sync Views"
+msgstr "表示を同期"
+
+#: src/gtk/Window.zig:580
+msgid "Couldn't start presentation"
+msgstr "プレゼンテーションを開始できませんでした"
+
+#: src/gtk/Window.zig:842
+msgid "_Open Folder"
+msgstr "フォルダーを開く(_O)"
+
+#: src/gtk/Window.zig:868
+msgid "_Undo"
+msgstr "元に戻す(_U)"
+
+#. Translators: the page number beside its printed label, as in "iv (4 of 120)"
+#: src/gtk/Window.zig:993
+#, c-format
+msgid "(%d of %d)"
+msgstr "(%d / %d)"
+
+#: src/gtk/Window.zig:1192
+msgid "Couldn't show the changed pages"
+msgstr "変更されたページを表示できませんでした"
+
+#: src/gtk/Window.zig:1307
+msgid "Text copied"
+msgstr "テキストをコピーしました"
+
+#: src/gtk/Window.zig:1461
+msgid "Press Ctrl+H to show the header bar"
+msgstr "ヘッダーバーを表示するには Ctrl+H を押してください"
+
+#: src/gtk/Window.zig:1481
+msgid "Dual-page view"
+msgstr "見開き表示"
+
+#: src/gtk/Window.zig:1481
+msgid "Single-page view"
+msgstr "単一ページ表示"
+
+#: src/gtk/Window.zig:1482
+msgid "Continuous scrolling"
+msgstr "連続スクロール"
+
+#: src/gtk/Window.zig:1482
+msgid "One page at a time"
+msgstr "1 ページずつ表示"
+
+#: src/gtk/Window.zig:1483
+msgid "Odd pages on the left"
+msgstr "奇数ページを左側に表示"
+
+#: src/gtk/Window.zig:1483
+msgid "Odd pages on the right"
+msgstr "奇数ページを右側に表示"
+
+#: src/gtk/Window.zig:1484
+msgid "Right to left"
+msgstr "右から左"
+
+#: src/gtk/Window.zig:1484
+msgid "Left to right"
+msgstr "左から右"
+
+#: src/gtk/Window.zig:1546
+msgid "Link copied"
+msgstr "リンクをコピーしました"
+
+#: src/gtk/Window.zig:1587 src/gtk/Window.zig:1594
+msgid "Couldn't print the document"
+msgstr "ドキュメントを印刷できませんでした"
+
+#: src/gtk/Window.zig:1652 src/gtk/Window.zig:1666
+msgid "Couldn't remove the text"
+msgstr "テキストを削除できませんでした"
+
+#: src/gtk/Window.zig:1653
+msgid "No recognized text in the area"
+msgstr "選択範囲に認識テキストがありません"
+
+#: src/gtk/Window.zig:1654
+msgid "Removed recognized text from the area"
+msgstr "選択範囲から認識テキストを削除しました"
+
+#: src/gtk/Window.zig:1667
+msgid "No recognized text on this page"
+msgstr "このページに認識テキストがありません"
+
+#: src/gtk/Window.zig:1667
+msgid "No recognized text"
+msgstr "認識テキストがありません"
+
+#: src/gtk/Window.zig:1669
+#, c-format
+msgid "Removed recognized text from %d page"
+msgid_plural "Removed recognized text from %d pages"
+msgstr[0] "%d ページから認識テキストを削除しました"
+
+#: src/gtk/Window.zig:1689
+msgid "Couldn't add the watermark"
+msgstr "透かしを追加できませんでした"
+
+#: src/gtk/Window.zig:1697
+msgid "Couldn't rotate the pages"
+msgstr "ページを回転できませんでした"
+
+#: src/gtk/Window.zig:1704
+msgid "A document needs at least one page"
+msgstr "ドキュメントには少なくとも 1 ページ必要です"
+
+#: src/gtk/Window.zig:1708
+msgid "Couldn't delete the pages"
+msgstr "ページを削除できませんでした"
+
+#: src/gtk/Window.zig:1719
+msgid "Insert Pages From"
+msgstr "挿入元のファイルを選択"
+
+#: src/gtk/Window.zig:1737
+msgid "Couldn't insert the PDFs"
+msgstr "PDF を挿入できませんでした"
+
+#: src/gtk/Window.zig:1756
+#, c-format
+msgid "Page %d deleted"
+msgstr "ページ %d を削除しました"
+
+#: src/gtk/Window.zig:1990
+msgid "_Show Signatures"
+msgstr "署名を表示(_S)"
+
+#: src/gtk/writeback.zig:164
+msgid "Details couldn't be changed in an open document"
+msgstr "開いているドキュメントの詳細情報は変更できませんでした"
+
+#: src/gtk/writeback.zig:201
+#, c-format
+msgid "And %d more"
+msgid_plural "And %d more"
+msgstr[0] "ほか %d 件"
+
+#: src/gtk/writeback.zig:208
+msgid "A Document Couldn't Be Changed"
+msgid_plural "Some Documents Couldn't Be Changed"
+msgstr[0] "ドキュメントを変更できませんでした"
+
+#: src/gtk/writeback.zig:214
+msgid "its format's details can't be changed"
+msgstr "この形式の詳細情報は変更できません"
+
+#: src/gtk/writeback.zig:215
+msgid "it is signed, and can't be changed without breaking its signatures"
+msgstr "署名されているため、署名を無効にせず変更することはできません"
+
+#: src/gtk/writeback.zig:216
+msgid "it is protected by a password"
+msgstr "パスワードで保護されています"
+
+#: src/gtk/writeback.zig:217
+msgid "it couldn't be opened"
+msgstr "開けませんでした"
+
+#: src/gtk/writeback.zig:218
+msgid "it couldn't be saved"
+msgstr "保存できませんでした"
+
+#: src/gtk/writeback.zig:219
+msgid "not enough memory"
+msgstr "メモリーが不足しています"
+
+#: data/io.arrufat.trapezist.desktop:2 data/io.arrufat.trapezist.metainfo.xml:7
+msgid "Trapezist"
+msgstr "Trapezist"
+
+#: data/io.arrufat.trapezist.desktop:3
+msgid "Document Viewer"
+msgstr "ドキュメントビューアー"
+
+#: data/io.arrufat.trapezist.desktop:10
+msgid "pdf;epub;ebook;xps;cbz;comic;document;viewer;reader;mupdf;tpz;"
+msgstr "pdf;epub;ebook;xps;cbz;comic;document;viewer;reader;mupdf;tpz;電子書籍;コミック;漫画;ドキュメント;文書;ビューアー;リーダー;"
+
+#: data/io.arrufat.trapezist.metainfo.xml:10
+msgid "Adrià Arrufat"
+msgstr "Adrià Arrufat"
+
+#: data/io.arrufat.trapezist.metainfo.xml:14
+msgid ""
+"Trapezist is a fast viewer for PDF, EPUB, MOBI, FB2, XPS and CBZ files, "
+"built on MuPDF. Besides reading and annotating, it edits PDFs:"
+msgstr ""
+"Trapezist は、MuPDF をベースにした PDF、EPUB、MOBI、FB2、XPS、CBZ ファイル向けの高速なビューアーです。閲覧や注釈に加えて、PDF の編集機能も備えています:"
+
+#: data/io.arrufat.trapezist.metainfo.xml:19
+msgid "Redaction that deletes the text, images and drawings under a mark"
+msgstr "指定箇所の下にあるテキスト・画像・図形を完全に削除する墨消し"
+
+#: data/io.arrufat.trapezist.metainfo.xml:20
+msgid "Reordering, rotating, deleting, extracting and inserting pages"
+msgstr "ページの並べ替え、回転、削除、抽出、挿入"
+
+#: data/io.arrufat.trapezist.metainfo.xml:21
+msgid "Cropping pages to their content or edges, and removing crops"
+msgstr "内容や余白に合わせたページのトリミングおよびトリミングの解除"
+
+#: data/io.arrufat.trapezist.metainfo.xml:22
+msgid "Compressing, repairing and password protecting files"
+msgstr "ファイルの圧縮、修復、パスワード保護"
+
+#: data/io.arrufat.trapezist.metainfo.xml:23
+msgid "Flattening annotations and form fields into the page"
+msgstr "注釈やフォームフィールドのページへのフラット化"
+
+#: data/io.arrufat.trapezist.metainfo.xml:24
+msgid "Editing bookmarks and document properties"
+msgstr "ブックマークとドキュメントのプロパティの編集"
+
+#: data/io.arrufat.trapezist.metainfo.xml:25
+msgid "Exporting to Word, OpenDocument, HTML, text or images"
+msgstr "Word、OpenDocument、HTML、テキスト、画像へのエクスポート"
+
+#: data/io.arrufat.trapezist.metainfo.xml:27
+msgid ""
+"It highlights and comments, fills in forms, places saved signatures, and has "
+"a dark mode that keeps colors recognizable."
+msgstr ""
+"ハイライトやコメントの追加、フォームへの入力、保存済み署名の配置に対応し、色の見分けやすさを保つダークモードも搭載しています。"
+
+#: data/io.arrufat.trapezist.metainfo.xml:35
+msgid "A document, with its pages in the sidebar"
+msgstr "サイドバーにページ一覧を表示したドキュメント"
+
+#: data/io.arrufat.trapezist.metainfo.xml:39
+msgid "Organizing the pages of a PDF"
+msgstr "PDF のページ整理"
+
+#: data/io.arrufat.trapezist.metainfo.xml:71
+msgid ""
+"Sign with certificates and smart cards, open documents in tabs, and keep a "
+"library of your documents."
+msgstr ""
+"証明書やスマートカードによる署名、タブでのドキュメント表示、ドキュメントライブラリーの管理に対応しました。"
+
+#: data/io.arrufat.trapezist.metainfo.xml:73
+msgid ""
+"Sign PDFs with certificate files or smart cards, with timestamps and long-"
+"term validation"
+msgstr ""
+"タイムスタンプと長期検証に対応した、証明書ファイルまたはスマートカードによる PDF 署名"
+
+#: data/io.arrufat.trapezist.metainfo.xml:74
+msgid ""
+"Check signatures against the EU Trusted Lists, and remove the latest "
+"signature"
+msgstr ""
+"EU トラストリストに対する署名の検証と、最新署名の削除"
+
+#: data/io.arrufat.trapezist.metainfo.xml:75
+msgid ""
+"Place handwritten and certificate signatures on the page, and manage them in "
+"Preferences"
+msgstr ""
+"手書き署名および証明書署名のページへの配置と、設定画面での管理"
+
+#: data/io.arrufat.trapezist.metainfo.xml:76
+msgid "Open documents in tabs, and move a tab to a window of its own"
+msgstr "タブでドキュメントを開き、タブを独立したウィンドウへ移動可能に"
+
+#: data/io.arrufat.trapezist.metainfo.xml:77
+msgid ""
+"A collection of every document in your library folders, browsed folder by "
+"folder"
+msgstr ""
+"ライブラリーフォルダー内のすべてのドキュメントをフォルダーごとに閲覧できるコレクション機能"
+
+#: data/io.arrufat.trapezist.metainfo.xml:78
+msgid ""
+"Edit documents' details, fill them from a DOI or arXiv identifier, and "
+"rename files from them"
+msgstr ""
+"ドキュメント詳細情報の編集、DOI または arXiv 識別子からの自動入力、詳細情報からのファイル名変更"
+
+#: data/io.arrufat.trapezist.metainfo.xml:79
+msgid "Download OCR languages when needed, also in the Flatpak"
+msgstr "必要に応じた OCR 言語データのダウンロード (Flatpak 版にも対応)"
+
+#: data/io.arrufat.trapezist.metainfo.xml:80
+msgid "Uses much less memory with several documents and tabs open"
+msgstr "複数のドキュメントやタブを開いた際のメモリー使用量を大幅に削減"
+
+#: data/io.arrufat.trapezist.metainfo.xml:86
+msgid ""
+"Compare PDFs, recognize text on scanned pages, and build and fill forms."
+msgstr ""
+"PDF の比較、スキャンページのテキスト認識、フォームの作成と入力に対応しました。"
+
+#: data/io.arrufat.trapezist.metainfo.xml:88
+msgid ""
+"Compare two versions of a PDF side by side, with a Changes tab and saved "
+"report"
+msgstr ""
+"2 つのバージョンの PDF を並べて比較でき、変更タブの表示とレポートの保存に対応"
+
+#: data/io.arrufat.trapezist.metainfo.xml:89
+msgid "Recognize, edit and remove OCR text on scanned pages and selected areas"
+msgstr "スキャンページや選択範囲での OCR テキストの認識、編集、削除"
+
+#: data/io.arrufat.trapezist.metainfo.xml:90
+msgid ""
+"Create text fields, checkboxes, radio buttons and drop-downs, and copy/paste "
+"form fields"
+msgstr ""
+"テキストフィールド、チェックボックス、ラジオボタン、ドロップダウンの作成と、フォームフィールドのコピー／貼り付け"
+
+#: data/io.arrufat.trapezist.metainfo.xml:91
+msgid "Export and import form data (FDF, XFDF)"
+msgstr "フォームデータのエクスポートとインポート (FDF、XFDF)"
+
+#: data/io.arrufat.trapezist.metainfo.xml:92
+msgid "Run every document tool from the start page on multiple files"
+msgstr "スタートページからすべてのドキュメントツールを複数ファイルに対して一括実行"
+
+#: data/io.arrufat.trapezist.metainfo.xml:93
+msgid "Snap and align annotations while moving and resizing"
+msgstr "注釈の移動およびサイズ変更時のスナップと整列"
+
+#: data/io.arrufat.trapezist.metainfo.xml:94
+msgid "Microsoft Store MSIX packaging for Windows"
+msgstr "Windows 向け Microsoft Store MSIX パッケージに対応"
+
+#: data/io.arrufat.trapezist.metainfo.xml:100
+msgid ""
+"Edit the text already on a page, and new tools for laying out, marking and "
+"redacting pages."
+msgstr ""
+"ページ上の既存テキストの編集と、ページの割り付け・番号付与・墨消しを行う新しいツールを追加しました。"
+
+#: data/io.arrufat.trapezist.metainfo.xml:102
+msgid ""
+"Retype lines and whole paragraphs in their own fonts, re-wrapped as you type"
+msgstr ""
+"元のフォントを保ったまま行や段落全体を書き換えでき、入力に合わせて自動で折り返し"
+
+#: data/io.arrufat.trapezist.metainfo.xml:103
+msgid ""
+"Watermarks and Bates numbers, placed by dragging them in a preview, on one "
+"document or several from the start page"
+msgstr ""
+"プレビュー上でドラッグして配置できる透かしとベーツ番号 (単一ドキュメントおよびスタートページからの複数ドキュメントに対応)"
+
+#: data/io.arrufat.trapezist.metainfo.xml:104
+msgid ""
+"Several pages on each sheet, and pages cut into pieces to print as posters"
+msgstr ""
+"1 枚の用紙への複数ページ割り付けと、ポスター印刷用のページ分割"
+
+#: data/io.arrufat.trapezist.metainfo.xml:105
+msgid ""
+"Redactions in a color of your choice, with overlay text such as \"REDACTED\""
+msgstr ""
+"任意の色や「墨消し済み」などの重ね書きテキストを指定できる墨消し機能"
+
+#: data/io.arrufat.trapezist.metainfo.xml:106
+msgid ""
+"Copy tables from a page or save them as CSV, and copy or save any area as an "
+"image"
+msgstr ""
+"ページ上の表のコピーや CSV 保存、および任意の範囲の画像としてのコピー・保存"
+
+#: data/io.arrufat.trapezist.metainfo.xml:107
+msgid "Attach files to a PDF, and save the files it carries"
+msgstr "PDF へのファイル添付と、添付ファイルの保存"
+
+#: data/io.arrufat.trapezist.metainfo.xml:108
+msgid "Who signed a PDF, and whether it changed since, in Properties"
+msgstr "プロパティ画面で PDF の署名者と署名後の変更有無を確認可能に"
+
+#: data/io.arrufat.trapezist.metainfo.xml:109
+msgid ""
+"Page numbering as i, ii, iii or with a prefix, links on selected text, and "
+"export as SVG"
+msgstr ""
+"i、ii、iii 形式や接頭辞付きのページ番号、選択テキストへのリンク作成、SVG 形式でのエクスポート"
+
+#: data/io.arrufat.trapezist.metainfo.xml:110
+msgid "Drop-down and list form fields"
+msgstr "ドロップダウンおよびリスト形式のフォームフィールド"
+
+#: data/io.arrufat.trapezist.metainfo.xml:111
+msgid ""
+"Annotations move and change only in edit mode, so reading can't change a "
+"document by mistake"
+msgstr ""
+"編集モードでのみ注釈の移動や変更を有効にし、閲覧中の誤編集を防止"
+
+#: data/io.arrufat.trapezist.metainfo.xml:112
+msgid ""
+"Context menus by long press, the Menu key or Shift+F10, and better screen "
+"reader support"
+msgstr ""
+"長押し、Menu キー、または Shift+F10 でのコンテキストメニュー表示と、スクリーンリーダー対応の強化"
+
+#: data/io.arrufat.trapezist.metainfo.xml:118
+msgid "A start page with your recent documents, and two new PDF tools."
+msgstr "最近使ったドキュメントを表示するスタートページと、2 つの新しい PDF ツールを追加しました。"
+
+#: data/io.arrufat.trapezist.metainfo.xml:120
+msgid "Recent documents as cards, reopened where you stopped reading"
+msgstr "最近使ったドキュメントをカード形式で表示し、前回読み終えた位置から再開"
+
+#: data/io.arrufat.trapezist.metainfo.xml:121
+msgid "Search recent documents by name or by their text, filter and sort them"
+msgstr "最近使ったドキュメントの名前・本文による検索、絞り込み、並び替え"
+
+#: data/io.arrufat.trapezist.metainfo.xml:122
+msgid ""
+"Merge PDFs, and split a PDF by range, every few pages or into single pages"
+msgstr ""
+"PDF の結合と、範囲指定・指定ページ数ごと・1 ページごとの分割"
+
+#: data/io.arrufat.trapezist.metainfo.xml:123
+msgid "Tools that work on several documents selected on the start page"
+msgstr "スタートページで選択した複数のドキュメントに対して実行できるツール"
+
+#: data/io.arrufat.trapezist.metainfo.xml:124
+msgid "Compression by level, reporting how much smaller the file got"
+msgstr "圧縮レベルの指定と、削減されたファイルサイズの表示"
+
+#: data/io.arrufat.trapezist.metainfo.xml:125
+msgid "Printing that sends a PDF's own pages rather than pictures of them"
+msgstr "画像ではなく PDF のページデータを直接送信する印刷機能"
+
+#: data/io.arrufat.trapezist.metainfo.xml:126
+msgid "Interface text ready for translation"
+msgstr "UI テキストの多言語翻訳対応"
+
+#: data/io.arrufat.trapezist.metainfo.xml:132
+msgid "First release."
+msgstr "初回リリース。"
+
+#: data/io.arrufat.trapezist.metainfo.xml:142
+msgid "PDF"
+msgstr "PDF"
+
+#: data/io.arrufat.trapezist.metainfo.xml:143
+msgid "EPUB"
+msgstr "EPUB"
+
+#: data/io.arrufat.trapezist.metainfo.xml:144
+msgid "ebook"
+msgstr "電子書籍"
+
+#: data/io.arrufat.trapezist.metainfo.xml:145
+msgid "comic"
+msgstr "コミック"
+
+#: data/io.arrufat.trapezist.metainfo.xml:146
+msgid "annotate"
+msgstr "注釈"
+
+#: data/io.arrufat.trapezist.metainfo.xml:147
+msgid "redact"
+msgstr "墨消し"

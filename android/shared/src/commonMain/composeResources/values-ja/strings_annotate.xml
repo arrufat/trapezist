@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Annotation Tools (GTK 4 groups) -->
+    <string name="select_tool">選択</string>
+    <string name="select_area_tool">範囲を選択</string>
+    <string name="caret_tool">挿入記号</string>
+    <string name="form_field_tool">フォームフィールドを追加</string>
+    <string name="edit_text_tool">テキストを編集</string>
+    <string name="polygon">多角形</string>
+
+    <!-- Polygon Draft Controls -->
+    <string name="undo_corner">頂点を戻す</string>
+    <string name="close_polygon">多角形を閉じる</string>
+
+    <!-- Form Field Kinds -->
+    <string name="field_kind_text">テキストフィールド</string>
+    <string name="field_kind_checkbox">チェックボックス</string>
+    <string name="field_kind_radio">ラジオボタン</string>
+    <string name="field_kind_dropdown">ドロップダウンリスト</string>
+    <string name="field_kind_signature">署名フィールド</string>
+
+    <!-- Field Properties & Drop-Down Picker -->
+    <string name="field_properties">フィールドのプロパティ</string>
+    <string name="field_properties_action">フィールドのプロパティ…</string>
+    <string name="field_name">名前</string>
+    <string name="field_group_name">グループ名</string>
+    <string name="field_tooltip">ツールチップ</string>
+    <string name="field_required">必須</string>
+    <string name="field_required_detail">フォームを送信する前に入力が必要です</string>
+    <string name="field_read_only">読み取り専用</string>
+    <string name="field_read_only_detail">フォーム入力時に変更できません</string>
+    <string name="field_multiline">複数行</string>
+    <string name="field_multiline_detail">テキストを複数行に折り返します</string>
+    <string name="field_radio_value">ボタンの値</string>
+    <string name="field_entries">項目</string>
+    <string name="field_entry">項目</string>
+    <string name="field_add_entry">項目を追加</string>
+    <string name="field_remove_entry">項目を削除</string>
+    <string name="field_choose_option">オプションを選択</string>
+    <string name="field_no_options">このドロップダウンには選択肢がありません</string>
+
+    <!-- Redact Options -->
+    <string name="overlay_text">オーバーレイテキスト</string>
+    <string name="overlay_text_hint">墨消し領域に表示するテキスト</string>
+    <string name="repeat_overlay_text">領域を満たすまでテキストを繰り返す</string>
+    <string name="redact_selection">墨消し</string>
+
+    <!-- Stamp / Image & Clipboard Actions -->
+    <string name="change_image">画像を変更…</string>
+    <string name="cut">切り取り</string>
+    <string name="paste">貼り付け</string>
+    <string name="annot_copied">注釈をコピーしました</string>
+    <string name="annot_cut">注釈を切り取りました</string>
+    <string name="annot_pasted">注釈を貼り付けました</string>
+
+    <!-- Select Area & Table Extraction -->
+    <string name="copy_text">テキストをコピー</string>
+    <string name="copy_image">画像をコピー</string>
+    <string name="save_image">画像を保存…</string>
+    <string name="redact_area">墨消し</string>
+    <string name="copy_table">表をコピー</string>
+    <string name="save_csv">CSV を保存…</string>
+    <string name="image_copied">画像をコピーしました</string>
+    <string name="image_saved">画像を保存しました</string>
+    <string name="table_copied">表をコピーしました</string>
+    <string name="table_saved">表を保存しました</string>
+    <string name="no_text_in_area">選択範囲にテキストがありません</string>
+    <string name="copy_image_unsupported">このプラットフォームでは画像のコピーに対応していません</string>
+
+    <!-- Add Link Dialog -->
+    <string name="add_link">リンクを追加…</string>
+    <string name="add_link_title">リンクを追加</string>
+    <string name="link_url_label">URL</string>
+    <string name="link_url_placeholder">https://example.com</string>
+    <string name="link_added">リンクを追加しました</string>
+
+    <!-- Edit Text on Page -->
+    <string name="edit_text_title">ページ上のテキストを編集</string>
+    <string name="edit_text_recognized_hint">非表示の認識済みテキストレイヤーを編集しています</string>
+    <string name="edit_text_none_here">ここに編集可能なテキストはありません</string>
+    <string name="edit_text_overflows">テキストがページに収まりません</string>
+    <string name="add_whole_font_title">フォント全体を追加しますか？</string>
+    <string name="add_whole_font_body">「%1$s」は使用文字のみに縮小できないため、フォント全体（約 %2$s）がドキュメントに追加されます。</string>
+    <string name="add_font">フォントを追加</string>
+    <string name="bold">太字</string>
+    <string name="italic">斜体</string>
+    <string name="strikethrough">取り消し線</string>
+    <string name="font">フォント</string>
+    <string name="fonts_in_text">このテキスト内</string>
+    <string name="fonts_in_document">このドキュメント内</string>
+    <string name="fonts_installed">インストール済み</string>
+    <string name="search_fonts">フォントを検索</string>
+    <string name="no_highlight">なし</string>
+    <string name="align_left">左揃え</string>
+    <string name="align_center">中央揃え</string>
+    <string name="align_right">右揃え</string>
+    <string name="justify">両端揃え</string>
+    <string name="line_spacing">行間</string>
+    <string name="bulleted_list">箇条書き</string>
+    <string name="numbered_list">番号付きリスト</string>
+
+    <!-- Caret / Notes Enhancements -->
+    <string name="new_caret">挿入記号</string>
+    <string name="caret_hint">ここに挿入するテキスト</string>
+    <plurals name="reply_count">
+        <item quantity="other">%1$d 件の返信</item>
+    </plurals>
+
+    <!-- Page-Level Attachment Annotation -->
+    <string name="attachment">添付ファイル</string>
+    <string name="save_attachment">添付ファイルを保存…</string>
+    <string name="attach_file">ファイルを添付…</string>
+
+    <!-- Font size controls -->
+    <string name="decrease_font_size">フォントサイズを小さくする</string>
+    <string name="increase_font_size">フォントサイズを大きくする</string>
+</resources>

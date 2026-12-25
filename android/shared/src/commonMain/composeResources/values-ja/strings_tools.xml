@@ -1,0 +1,345 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 7 GTK Tool Group Headings -->
+    <string name="tool_group_export">エクスポート</string>
+    <string name="tool_group_combine_compare">結合と比較</string>
+    <string name="tool_group_page_layout">ページレイアウト</string>
+    <string name="tool_group_marks_numbering">マークと番号付け</string>
+    <string name="tool_group_text_recognition">テキスト認識</string>
+    <string name="tool_group_optimize_repair">最適化と修復</string>
+    <string name="tool_group_security_signing">セキュリティと署名</string>
+
+    <!-- Tool Titles, Details & Actions -->
+    <string name="tool_export_title">エクスポート…</string>
+    <string name="tool_export_detail">ページをPDF、画像、テキスト、HTML、DOCX、ODTとして保存します</string>
+    <string name="tool_export_action">エクスポート…</string>
+
+    <string name="tool_merge_title">PDFを結合…</string>
+    <string name="tool_merge_detail">複数のPDFを1つのファイルに結合します</string>
+    <string name="tool_merge_action">結合…</string>
+
+    <string name="tool_split_title">PDFを分割…</string>
+    <string name="tool_split_detail">ページ範囲を抽出するか、複数のファイルに分割します</string>
+    <string name="tool_split_action">分割…</string>
+
+    <string name="tool_compare_title">ファイルを比較…</string>
+    <string name="tool_compare_detail">2つのバージョン間のテキストの差分を検出します</string>
+    <string name="tool_compare_action">比較</string>
+
+    <string name="tool_crop_title">余白をトリミング…</string>
+    <string name="tool_crop_detail">ページの余白や端を切り取ります</string>
+
+    <string name="tool_nup_title">ページの割り付け…</string>
+    <string name="tool_nup_detail">1枚の用紙に複数のページを割り付けます</string>
+    <string name="tool_nup_action">割り付け…</string>
+
+    <string name="tool_cut_title">ページを裁断…</string>
+    <string name="tool_cut_detail">幅の広いページを半分またはグリッド状に裁断します</string>
+    <string name="tool_cut_action">裁断…</string>
+
+    <string name="tool_poster_title">ポスター…</string>
+    <string name="tool_poster_detail">ページを複数の用紙に拡大して分割配置します</string>
+    <string name="tool_poster_action">作成…</string>
+
+    <string name="tool_number_pages_title">ページ番号を設定…</string>
+    <string name="tool_number_pages_detail">i、ii、iiiや接頭辞などのページラベルを設定します</string>
+    <string name="tool_number_pages_action">番号付け</string>
+
+    <string name="tool_watermark_title">透かしを追加…</string>
+    <string name="tool_watermark_detail">ページの前面または背面にテキストを重ねます</string>
+    <string name="tool_watermark_action">追加…</string>
+
+    <string name="tool_bates_title">ベイツ番号を追加…</string>
+    <string name="tool_bates_detail">ページの余白に連番の識別子を追加します</string>
+    <string name="tool_bates_action">番号付け…</string>
+
+    <string name="tool_recognize_title">テキスト認識…</string>
+    <string name="tool_recognize_detail">スキャンしたページに検索可能な不可視のテキストレイヤーを追加します</string>
+    <string name="tool_recognize_action">認識</string>
+
+    <string name="tool_remove_ocr_title">認識済みテキストを削除</string>
+    <string name="tool_remove_ocr_detail">以前に認識された不可視のテキストレイヤーを削除します</string>
+    <string name="tool_remove_ocr_action">削除</string>
+
+    <string name="tool_compress_title">圧縮…</string>
+    <string name="tool_flatten_title">フラット化…</string>
+    <string name="tool_repair_title">修復…</string>
+
+    <string name="tool_protect_title">パスワードで保護…</string>
+    <string name="tool_remove_password_title">パスワードを削除…</string>
+
+    <string name="tool_sign_title">証明書で署名…</string>
+    <string name="tool_sign_detail">PKCS#12証明書を使用してコピーにデジタル署名します</string>
+    <string name="tool_sign_action">署名…</string>
+
+    <!-- Shared Page Scope & Paper Sizes -->
+    <string name="tool_pages_scope">ページ</string>
+    <string name="tool_scope_all">すべて</string>
+    <string name="tool_scope_current">現在</string>
+    <string name="tool_scope_range">範囲</string>
+    <string name="tool_range_label">ページ（例: 1-3, 7）</string>
+    <string name="tool_range_invalid">1から%1$dの範囲で有効なページを入力してください</string>
+    <string name="tool_paper_same">ページと同じ</string>
+    <string name="tool_paper_a4">A4</string>
+    <string name="tool_paper_a3">A3</string>
+    <string name="tool_paper_letter">レター</string>
+    <string name="tool_paper_legal">リーガル</string>
+    <string name="tool_sheet_size">用紙サイズ</string>
+    <string name="tool_percent">%1$d%%</string>
+    <string name="tool_dpi_value">%1$d dpi</string>
+    <string name="tool_decrease">減らす</string>
+    <string name="tool_increase">増やす</string>
+
+    <!-- Export Tool -->
+    <string name="export_format_pdf">PDF</string>
+    <string name="export_format_pdf_detail">現在のレイアウトのページ</string>
+    <string name="export_format_pdf_own_detail">リンク、フォーム、注釈を含む元のページ</string>
+    <string name="export_format_png">画像（PNG）</string>
+    <string name="export_format_png_detail">1ページごとに1枚の画像（複数ページはZIPアーカイブ）</string>
+    <string name="export_format_svg">ベクター画像（SVG）</string>
+    <string name="export_format_svg_detail">1ページごとにスケーラブルなベクター画像（複数ページはZIPアーカイブ）</string>
+    <string name="export_format_cbz">コミックブック（CBZ）</string>
+    <string name="export_format_cbz_detail">コミックリーダー向けにページ画像を1ファイルにまとめます</string>
+    <string name="export_format_text">プレーンテキスト</string>
+    <string name="export_format_text_detail">レイアウトなしのテキスト</string>
+    <string name="export_format_html">ウェブページ（HTML）</string>
+    <string name="export_format_html_detail">ブラウザー向けのテキストとレイアウト</string>
+    <string name="export_format_docx">Word（DOCX）</string>
+    <string name="export_format_docx_detail">おおよそのレイアウトを保持して編集可能</string>
+    <string name="export_format_odt">OpenDocument（ODT）</string>
+    <string name="export_format_odt_detail">おおよそのレイアウトを保持して編集可能</string>
+    <string name="export_resolution">解像度</string>
+    <string name="export_resolution_detail">1インチあたりのドット数（DPI）</string>
+
+    <!-- Merge Tool -->
+    <string name="merge_documents">ドキュメント</string>
+    <string name="merge_order_hint">下記の順番で結合されます</string>
+    <string name="merge_add_pdfs">PDFを追加…</string>
+    <string name="merge_need_two">結合するには2つ以上のPDFを追加してください</string>
+    <string name="merge_current_doc">開いているドキュメント</string>
+    <string name="merge_remove_file">削除</string>
+
+    <!-- Split Tool -->
+    <string name="split_method">分割方法</string>
+    <string name="split_range">ページ範囲</string>
+    <string name="split_every_n">指定ページごと</string>
+    <string name="split_each_page">1ページごと</string>
+    <string name="split_pages_per_file">1ファイルあたりのページ数</string>
+    <string name="split_multi_note">%1$d個のPDFファイルを作成します</string>
+    <plurals name="split_saved_count">
+        <item quantity="other">%1$d件のファイルを保存しました</item>
+    </plurals>
+
+    <!-- Compare Tool -->
+    <string name="compare_old_version">旧バージョン</string>
+    <string name="compare_new_version">新バージョン</string>
+    <string name="compare_choose">選択…</string>
+    <string name="compare_no_file">ファイルが選択されていません</string>
+    <string name="compare_swap">旧バージョンと新バージョンを入れ替え</string>
+    <string name="compare_hint">削除箇所は左側、挿入箇所は右側に表示されます</string>
+    <string name="compare_identical">テキストの差分は見つかりませんでした</string>
+    <string name="compare_summary_inserted">%1$d件の挿入</string>
+    <string name="compare_summary_deleted">%1$d件の削除</string>
+    <string name="compare_summary_replaced">%1$d件の置換</string>
+    <string name="compare_summary_pages_added">+%1$dページ</string>
+    <string name="compare_summary_pages_removed">-%1$dページ</string>
+    <string name="compare_kind_insert">挿入</string>
+    <string name="compare_kind_delete">削除</string>
+    <string name="compare_kind_replace">置換</string>
+    <string name="compare_save_report">比較レポートを保存…</string>
+    <string name="compare_tap_to_jump">変更箇所をタップすると該当ページへ移動します</string>
+    <string name="compare_old_password">旧バージョンのパスワード（任意）</string>
+    <string name="compare_new_password">新バージョンのパスワード（任意）</string>
+
+    <!-- Pages per Sheet (N-up) Tool -->
+    <string name="nup_hint">各ページは枠に合わせて縮小され、左上から横方向に配置されます</string>
+    <string name="nup_per_sheet">1枚あたりのページ数</string>
+    <string name="nup_margins_detail">ページの周囲と間隔の余白</string>
+    <string name="nup_borders">枠線</string>
+    <string name="nup_borders_detail">各ページの周囲に細い線を描画します</string>
+
+    <!-- Cut Pages Tool -->
+    <string name="cut_hint">裁断された各部分が独立したページになります。「半分」は横長のページを縦に、縦長のページを横に2分割します。</string>
+    <string name="cut_mode">裁断方法</string>
+    <string name="cut_in_half">半分</string>
+    <string name="cut_grid">グリッド</string>
+    <string name="cut_columns">列数</string>
+    <string name="cut_rows">行数</string>
+    <string name="cut_overlap">重なり</string>
+    <string name="cut_overlap_detail">各裁断線の両側に残す幅</string>
+    <string name="cut_rtl_detail">右綴じの書籍のように右側の部分を先に配置します</string>
+
+    <!-- Poster Tool -->
+    <string name="poster_hint">各ページを複数の用紙に拡大して配置し、切り取って貼り合わせられるようにします</string>
+    <string name="poster_sizing">サイズ指定方法</string>
+    <string name="poster_by_scale">倍率</string>
+    <string name="poster_by_across">横の枚数</string>
+    <string name="poster_by_down">縦の枚数</string>
+    <string name="poster_scale">倍率</string>
+    <string name="poster_margins_detail">プリンターの余白として空白を残します</string>
+    <string name="poster_overlap_detail">貼り合わせ用に隣接する用紙にも印刷します</string>
+    <string name="poster_marks">裁断線とラベル</string>
+    <string name="poster_marks_detail">切り取り位置と各用紙の配置を示します</string>
+    <string name="poster_readout_scale">%1$d × %2$d枚（%3$d × %4$d mm）</string>
+    <string name="poster_readout_fit">%1$d%%、%2$d × %3$d枚（%4$d × %5$d mm）</string>
+
+    <!-- Number Pages Tool -->
+    <string name="numbering_hint">指定したページから次の番号付け範囲までページラベルを設定します</string>
+    <string name="numbering_from_page">開始ページ</string>
+    <string name="numbering_style">書式</string>
+    <string name="numbering_style_decimal">1, 2, 3</string>
+    <string name="numbering_style_roman_lower">i, ii, iii</string>
+    <string name="numbering_style_roman_upper">I, II, III</string>
+    <string name="numbering_style_letters_lower">a, b, c</string>
+    <string name="numbering_style_letters_upper">A, B, C</string>
+    <string name="numbering_style_none">接頭辞のみ</string>
+    <string name="numbering_prefix">接頭辞</string>
+    <string name="numbering_start_at">開始番号</string>
+    <string name="numbering_preview">プレビュー: %1$s</string>
+    <string name="numbering_remove">番号付けを削除</string>
+    <string name="numbering_applied">ページ番号を更新しました</string>
+    <string name="numbering_removed">ページ番号を削除しました</string>
+
+    <!-- Watermark & Bates Numbers Tools -->
+    <string name="watermark_text">テキスト</string>
+    <string name="watermark_default_text">下書き</string>
+    <string name="mark_position">位置</string>
+    <string name="mark_pos_diagonal">斜め</string>
+    <string name="mark_pos_center">中央</string>
+    <string name="mark_pos_top_left">左上</string>
+    <string name="mark_pos_top_center">上中央</string>
+    <string name="mark_pos_top_right">右上</string>
+    <string name="mark_pos_bottom_left">左下</string>
+    <string name="mark_pos_bottom_center">下中央</string>
+    <string name="mark_pos_bottom_right">右下</string>
+    <string name="mark_font_size">フォントサイズ</string>
+    <string name="mark_opacity">不透明度</string>
+    <string name="mark_color">色</string>
+    <string name="bates_prefix">接頭辞</string>
+    <string name="bates_start">開始番号</string>
+    <string name="bates_digits">桁数</string>
+    <string name="bates_digits_detail">番号の先頭を0で埋める桁数</string>
+    <string name="bates_preview">サンプル: %1$s</string>
+
+    <!-- OCR & Remove Recognized Text Tools -->
+    <string name="ocr_hint">スキャンしたページに検索可能な不可視のテキストレイヤーを追加します（1回の操作で元に戻せます）</string>
+    <string name="ocr_language">言語</string>
+    <string name="ocr_no_languages">このシステムにTesseractの言語データが見つかりません</string>
+    <string name="ocr_skip_text">テキストのあるページをスキップ</string>
+    <string name="ocr_skip_text_detail">すでに検索可能なページは変更しません</string>
+    <plurals name="ocr_recognized_pages">
+        <item quantity="other">%1$dページのテキストを認識しました</item>
+    </plurals>
+    <string name="ocr_progress">%2$dページ中%1$dページ目を認識中…</string>
+    <string name="ocr_nothing_recognized">テキスト認識が必要なページはありませんでした</string>
+    <string name="remove_ocr_hint">選択したページから不可視の認識済みテキストレイヤーを削除します（1回の操作で元に戻せます）</string>
+    <string name="remove_ocr_none_available">このPDFには認識済みテキストレイヤーがありません</string>
+    <plurals name="remove_ocr_done">
+        <item quantity="other">%1$dページから認識済みテキストを削除しました</item>
+    </plurals>
+    <string name="remove_ocr_none_changed">選択したページに認識済みテキストは見つかりませんでした</string>
+
+    <!-- Compress Custom & Grayscale -->
+    <string name="compress_custom">カスタム</string>
+    <string name="compress_custom_detail">各最適化処理を選択します</string>
+    <string name="compress_grayscale">グレースケール</string>
+    <string name="compress_grayscale_detail">カラーをグレースケールに変換します</string>
+    <string name="compress_garbage">ガベージコレクション</string>
+    <string name="compress_garbage_0">すべてのオブジェクトを保持</string>
+    <string name="compress_garbage_1">未使用のオブジェクトを削除</string>
+    <string name="compress_garbage_2">未使用を削除しオブジェクト番号を振り直す</string>
+    <string name="compress_garbage_3">重複オブジェクトも統合</string>
+    <string name="compress_garbage_4">重複ストリームも統合（最も低速）</string>
+    <string name="compress_object_streams">オブジェクトストリーム</string>
+    <string name="compress_object_streams_detail">オブジェクトを圧縮ストリームにまとめます</string>
+    <string name="compress_max_effort">最大圧縮</string>
+    <string name="compress_max_effort_detail">時間はかかりますが、ファイルサイズをさらに小さくします</string>
+    <string name="compress_clean_content">コンテンツストリームを整理</string>
+    <string name="compress_clean_content_detail">ページ描画命令をよりコンパクトに書き換えます</string>
+    <string name="compress_sanitize">不可視コンテンツを削除</string>
+    <string name="compress_sanitize_detail">画面に表示されない描画データを削除します</string>
+    <string name="compress_subset_fonts">フォントのサブセット化</string>
+    <string name="compress_subset_fonts_detail">使用されている文字のみを保持します</string>
+    <string name="compress_downsample">画像をダウンサンプリング</string>
+    <string name="compress_downsample_detail">画像を指定解像度まで縮小します</string>
+    <string name="compress_recompress">JPEGとして再圧縮</string>
+    <string name="compress_recompress_detail">カラーおよびグレースケール画像を非可逆圧縮します</string>
+    <string name="compress_quality">JPEG品質</string>
+
+    <!-- Repair Diagnostic Status -->
+    <string name="repair_status_damaged">構造上の問題が検出されました</string>
+    <string name="repair_status_damaged_detail">開く際にエラーを修復しました。修復済みのコピーを保存すると、他のアプリでも開きやすくなります</string>
+    <string name="repair_status_intact">構造上の問題は検出されませんでした</string>
+    <string name="repair_status_intact_detail">PDFの構造に問題はないようです</string>
+
+    <!-- Remove Password Unrestricted -->
+    <string name="remove_password_unrestricted">このPDFに権限パスワードは必要ありません</string>
+
+    <!-- Sign with Certificate Tool -->
+    <string name="sign_cert_file">証明書（.p12 / .pfx）</string>
+    <string name="sign_cert_choose">証明書を選択…</string>
+    <string name="sign_cert_none">証明書が選択されていません</string>
+    <string name="sign_cert_password">証明書のパスワード</string>
+    <string name="sign_reason">理由（任意）</string>
+    <string name="sign_location">場所（任意）</string>
+
+    <!-- Form Data Import / Export & Signature Removal -->
+    <string name="form_data_exported">フォームデータをエクスポートしました</string>
+    <plurals name="form_data_imported">
+        <item quantity="other">%1$d件のフォームフィールドをインポートしました</item>
+    </plurals>
+    <string name="form_data_none_imported">一致するフォームフィールドは更新されませんでした</string>
+
+    <!-- Tool Error Fallbacks -->
+    <string name="numbering_failed">ページ番号を設定できませんでした</string>
+    <string name="numbering_remove_failed">ページ番号を削除できませんでした</string>
+    <string name="compare_failed">比較に失敗しました</string>
+    <string name="ocr_failed">テキスト認識に失敗しました</string>
+    <string name="remove_ocr_failed">認識済みテキストを削除できませんでした</string>
+
+    <!-- OCR Language Names -->
+    <string name="ocr_lang_ara">アラビア語</string>
+    <string name="ocr_lang_ben">ベンガル語</string>
+    <string name="ocr_lang_bul">ブルガリア語</string>
+    <string name="ocr_lang_cat">カタルーニャ語</string>
+    <string name="ocr_lang_ces">チェコ語</string>
+    <string name="ocr_lang_chi_sim">中国語（簡体字）</string>
+    <string name="ocr_lang_chi_tra">中国語（繁体字）</string>
+    <string name="ocr_lang_dan">デンマーク語</string>
+    <string name="ocr_lang_deu">ドイツ語</string>
+    <string name="ocr_lang_ell">ギリシャ語</string>
+    <string name="ocr_lang_eng">英語</string>
+    <string name="ocr_lang_est">エストニア語</string>
+    <string name="ocr_lang_eus">バスク語</string>
+    <string name="ocr_lang_fas">ペルシャ語</string>
+    <string name="ocr_lang_fin">フィンランド語</string>
+    <string name="ocr_lang_fra">フランス語</string>
+    <string name="ocr_lang_glg">ガリシア語</string>
+    <string name="ocr_lang_heb">ヘブライ語</string>
+    <string name="ocr_lang_hin">ヒンディー語</string>
+    <string name="ocr_lang_hrv">クロアチア語</string>
+    <string name="ocr_lang_hun">ハンガリー語</string>
+    <string name="ocr_lang_ind">インドネシア語</string>
+    <string name="ocr_lang_isl">アイスランド語</string>
+    <string name="ocr_lang_ita">イタリア語</string>
+    <string name="ocr_lang_jpn">日本語</string>
+    <string name="ocr_lang_kor">韓国語</string>
+    <string name="ocr_lang_lat">ラテン語</string>
+    <string name="ocr_lang_lav">ラトビア語</string>
+    <string name="ocr_lang_lit">リトアニア語</string>
+    <string name="ocr_lang_nld">オランダ語</string>
+    <string name="ocr_lang_nor">ノルウェー語</string>
+    <string name="ocr_lang_pol">ポーランド語</string>
+    <string name="ocr_lang_por">ポルトガル語</string>
+    <string name="ocr_lang_ron">ルーマニア語</string>
+    <string name="ocr_lang_rus">ロシア語</string>
+    <string name="ocr_lang_slk">スロバキア語</string>
+    <string name="ocr_lang_slv">スロベニア語</string>
+    <string name="ocr_lang_spa">スペイン語</string>
+    <string name="ocr_lang_srp">セルビア語</string>
+    <string name="ocr_lang_swe">スウェーデン語</string>
+    <string name="ocr_lang_tha">タイ語</string>
+    <string name="ocr_lang_tur">トルコ語</string>
+    <string name="ocr_lang_ukr">ウクライナ語</string>
+    <string name="ocr_lang_vie">ベトナム語</string>
+</resources>
