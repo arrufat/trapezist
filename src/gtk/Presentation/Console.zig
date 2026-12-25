@@ -24,6 +24,9 @@ const SlideBox = @import("Transitions.zig").SlideBox;
 pub const CURRENT_PAD: f32 = 12.0;
 pub const NEXT_PAD: f32 = 6.0;
 
+/// How long the slides keep their size before they're rendered for it, scaled until then
+const RESIZE_SETTLE_MS: c.guint = 150;
+
 window: *c.AdwWindow,
 overview_canvas: *c.GtkWidget,
 current_canvas: *c.GtkWidget,
@@ -42,6 +45,9 @@ notes_box: *c.GtkBox,
 notes_scroll: *c.GtkScrolledWindow,
 notes_size_label: *c.GtkLabel,
 surface_scale: f64 = 1.0,
+resize_timer: c.guint = 0,
+/// Past the resizes of opening, rendered for right away
+opened: bool = false,
 
 pub fn create(p: *Presentation, app: *c.GtkApplication) !*Console {
     const self = try p.allocator.create(Console);
@@ -282,6 +288,7 @@ pub fn create(p: *Presentation, app: *c.GtkApplication) !*Console {
 
 pub fn destroy(self: *Console, allocator: std.mem.Allocator) void {
     c.gtk_window_destroy(cast(*c.GtkWindow, self.window));
+    ui.removeSource(&self.resize_timer);
     allocator.destroy(self);
 }
 
@@ -405,7 +412,19 @@ pub fn refreshNotes(self: *Console, p: *Presentation) void {
 fn onCanvasResize(userdata: ?*anyopaque, _: c_int, _: c_int) void {
     const p = cast(*Presentation, userdata orelse return);
     if (p.closing) return;
+    const con = p.console orelse return;
+    ui.removeSource(&con.resize_timer);
+    con.resize_timer = c.g_timeout_add(RESIZE_SETTLE_MS, &onResizeSettled, p);
+    if (!con.opened) p.queueRenders();
+}
+
+fn onResizeSettled(userdata: ?*anyopaque) callconv(.c) c.gboolean {
+    const p = cast(*Presentation, userdata orelse return c.G_SOURCE_REMOVE);
+    const con = p.console orelse return c.G_SOURCE_REMOVE;
+    con.resize_timer = 0;
+    con.opened = true;
     p.queueRenders();
+    return c.G_SOURCE_REMOVE;
 }
 
 fn onScaleChanged(userdata: ?*anyopaque, scale: f64) void {
