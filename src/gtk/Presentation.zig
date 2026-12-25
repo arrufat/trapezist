@@ -893,7 +893,8 @@ pub fn onKeyPressed(
 ) callconv(.c) c.gboolean {
     const self = cast(*Presentation, userdata orelse return 0);
     if (self.closing) return 0;
-    if (self.overview.handleKey(self, keyval)) return 1;
+    const mods = state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK | c.GDK_SUPER_MASK);
+    if (mods == 0 and self.overview.handleKey(self, keyval)) return 1;
     // Don't hijack typing inside the jump-to-slide popover entry
     if (c.gtk_event_controller_get_widget(cast(*c.GtkEventController, ctrl))) |w| {
         if (ui.isA(w, c.gtk_window_get_type())) {
@@ -903,20 +904,19 @@ pub fn onKeyPressed(
         }
     }
 
-    const ctrl_mod = (state & c.GDK_CONTROL_MASK) != 0;
-
-    // Ctrl+Z: undo last drawing stroke
-    if (ctrl_mod and (keyval == c.GDK_KEY_z or keyval == c.GDK_KEY_Z)) {
+    // The rest are plain keys: Ctrl+C copies selected notes rather than clearing the drawings
+    if (mods != 0) {
+        if (mods != c.GDK_CONTROL_MASK or (keyval != c.GDK_KEY_z and keyval != c.GDK_KEY_Z)) return 0;
         self.undoDrawing();
         return 1;
     }
 
     // Multi-digit jump to slide (0..9 + Return)
-    if (!ctrl_mod and keyval >= c.GDK_KEY_0 and keyval <= c.GDK_KEY_9) {
+    if (keyval >= c.GDK_KEY_0 and keyval <= c.GDK_KEY_9) {
         self.pushJumpDigit(@intCast('0' + (keyval - c.GDK_KEY_0)));
         return 1;
     }
-    if (!ctrl_mod and keyval >= c.GDK_KEY_KP_0 and keyval <= c.GDK_KEY_KP_9) {
+    if (keyval >= c.GDK_KEY_KP_0 and keyval <= c.GDK_KEY_KP_9) {
         self.pushJumpDigit(@intCast('0' + (keyval - c.GDK_KEY_KP_0)));
         return 1;
     }
