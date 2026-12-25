@@ -52,6 +52,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import kotlinx.io.IOException
 import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
 private val MarkColors = listOf(0xFF808080.toInt()) + AnnotColors
@@ -252,7 +253,7 @@ internal fun NumberPagesToolView(
                     onApply(targetPage, style, prefix, parsedStart ?: 1)
                     onDone()
                 } catch (e: IOException) {
-                    error = e.message ?: "Couldn't number pages"
+                    error = e.message ?: getString(Res.string.numbering_failed)
                 } finally {
                     busy = false
                 }
@@ -269,7 +270,7 @@ internal fun NumberPagesToolView(
                                 onRemove(targetPage)
                                 onDone()
                             } catch (e: IOException) {
-                                error = e.message ?: "Couldn't remove numbering"
+                                error = e.message ?: getString(Res.string.numbering_remove_failed)
                             } finally {
                                 busy = false
                             }

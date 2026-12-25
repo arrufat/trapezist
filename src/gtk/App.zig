@@ -60,8 +60,8 @@ pub fn run(allocator: Allocator, io: Io, argv: [][*:0]u8) u8 {
         0,
         c.G_OPTION_FLAG_NONE,
         c.G_OPTION_ARG_STRING,
-        "Search the library for QUERY",
-        "QUERY",
+        i18n.tr("Search the library for QUERY"),
+        i18n.tr("QUERY"),
     );
 
     ui.connect(adw_app, "handle-local-options", &onHandleLocalOptions, &app_state);

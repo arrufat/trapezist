@@ -44,6 +44,7 @@ jobs:
             librsvg:p
             adwaita-icon-theme:p
             gcc:p
+            gettext:p
             tesseract-ocr:p
             leptonica:p
           install: >-
@@ -109,8 +110,11 @@ jobs:
           dist=trapezist-windows-x86_64
           mkdir -p "$dist/bin" "$dist/lib" "$dist/share/glib-2.0/schemas" "$dist/share/icons"
           cp zig-out/bin/tpz.exe "$dist/bin/"
-          # Its settings' schema, compiled
+          # Its settings' schema, compiled, and translations
           cp -r zig-out/share/trapezist "$dist/share/"
+          if [ -d zig-out/share/locale ]; then
+            cp -r zig-out/share/locale "$dist/share/"
+          fi
 
           # gdk-pixbuf loaders, including SVG, for icons
           cp -r /ucrt64/lib/gdk-pixbuf-2.0 "$dist/lib/"

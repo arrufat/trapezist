@@ -420,7 +420,7 @@ internal fun CompareFilesToolView(
 
     if (comparing) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
     if (compared is Compared.Failed) {
-        Text(compared.message ?: "Comparison failed", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+        Text(compared.message ?: stringResource(Res.string.compare_failed), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
     }
     ToolStatusBar(progress)
 

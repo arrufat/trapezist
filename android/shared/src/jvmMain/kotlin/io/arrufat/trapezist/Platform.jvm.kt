@@ -14,6 +14,14 @@ import io.arrufat.trapezist.core.BytePicture
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.Picture
 import io.arrufat.trapezist.core.Renderer
+import io.arrufat.trapezist.resources.Res
+import io.arrufat.trapezist.resources.dialog_choose_file
+import io.arrufat.trapezist.resources.dialog_choose_image
+import io.arrufat.trapezist.resources.dialog_open_document
+import io.arrufat.trapezist.resources.dialog_open_documents
+import io.arrufat.trapezist.resources.dialog_save_file
+import io.arrufat.trapezist.resources.print_failed
+import org.jetbrains.compose.resources.getString
 import java.awt.Color
 import java.awt.FileDialog
 import java.awt.Frame
@@ -60,7 +68,7 @@ actual fun rememberOpenDocument(onPick: (Place) -> Unit): () -> Unit {
     return remember {
         {
             scope.launch {
-                val picked = pickFile("Open document", FileDialog.LOAD, extensions = DocumentExtensions)
+                val picked = pickFile(getString(Res.string.dialog_open_document), FileDialog.LOAD, extensions = DocumentExtensions)
                 if (picked != null) current.value(Place(picked.absolutePath))
             }
         }
@@ -74,7 +82,7 @@ actual fun rememberOpenDocuments(onPick: (List<Place>) -> Unit): () -> Unit {
     return remember {
         {
             scope.launch {
-                val picked = pickFiles("Open documents", extensions = DocumentExtensions)
+                val picked = pickFiles(getString(Res.string.dialog_open_documents), extensions = DocumentExtensions)
                 if (picked.isNotEmpty()) current.value(picked.map { Place(it.absolutePath) })
             }
         }
@@ -88,7 +96,7 @@ actual fun rememberSaveCopyAs(onPick: (Place?) -> Unit): (name: String, mimeType
     return remember {
         { name, _ ->
             scope.launch {
-                val picked = pickFile("Save file", FileDialog.SAVE, suggestedName = name)
+                val picked = pickFile(getString(Res.string.dialog_save_file), FileDialog.SAVE, suggestedName = name)
                 current.value(picked?.let { Place(it.absolutePath) })
             }
         }
@@ -102,7 +110,7 @@ actual fun rememberSaveBytes(onResult: (Boolean) -> Unit): (name: String, mimeTy
     return remember {
         { name, _, bytes ->
             scope.launch {
-                val picked = pickFile("Save file", FileDialog.SAVE, suggestedName = name)
+                val picked = pickFile(getString(Res.string.dialog_save_file), FileDialog.SAVE, suggestedName = name)
                 if (picked == null) {
                     currentResult.value(false)
                     return@launch
@@ -122,7 +130,7 @@ actual fun rememberPickFile(mimeTypes: List<String>, onPick: (PickedFile?) -> Un
     return remember(extensions) {
         {
             scope.launch {
-                val picked = pickFile("Choose file", FileDialog.LOAD, extensions = extensions)
+                val picked = pickFile(getString(Res.string.dialog_choose_file), FileDialog.LOAD, extensions = extensions)
                 if (picked == null) {
                     current.value(null)
                     return@launch
@@ -143,7 +151,7 @@ actual fun rememberPickImage(onPick: (Picture?) -> Unit): () -> Unit {
     return remember {
         {
             scope.launch {
-                val picked = pickFile("Choose image", FileDialog.LOAD, extensions = ImageExtensions) ?: return@launch
+                val picked = pickFile(getString(Res.string.dialog_choose_image), FileDialog.LOAD, extensions = ImageExtensions) ?: return@launch
                 val picture = withContext(Dispatchers.IO) { pictureBytes(picked)?.let(::BytePicture) }
                 current.value(picture)
             }
@@ -276,7 +284,7 @@ actual fun rememberPrint(): ((Document) -> Unit)? {
                     }
                 } catch (_: PrinterAbortException) {
                 } catch (e: Exception) {
-                    platform.notify(e.message?.takeIf { it.isNotBlank() } ?: "Printing failed")
+                    platform.notify(e.message?.takeIf { it.isNotBlank() } ?: getString(Res.string.print_failed))
                 }
             }
         }

@@ -39,6 +39,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.io.IOException
 import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
 /** Certificate signing request containing PKCS#12 credentials and optional metadata. */
@@ -49,55 +50,56 @@ class SignRequest(
     val location: String?,
 )
 
-/** Tesseract ISO 639-2 language code to display name table. */
+/** Tesseract ISO 639-2 language code to display name resource table. */
 private val OcrLanguageNames = mapOf(
-    "ara" to "Arabic",
-    "ben" to "Bengali",
-    "bul" to "Bulgarian",
-    "cat" to "Catalan",
-    "ces" to "Czech",
-    "chi_sim" to "Chinese (Simplified)",
-    "chi_tra" to "Chinese (Traditional)",
-    "dan" to "Danish",
-    "deu" to "German",
-    "ell" to "Greek",
-    "eng" to "English",
-    "est" to "Estonian",
-    "eus" to "Basque",
-    "fas" to "Persian",
-    "fin" to "Finnish",
-    "fra" to "French",
-    "glg" to "Galician",
-    "heb" to "Hebrew",
-    "hin" to "Hindi",
-    "hrv" to "Croatian",
-    "hun" to "Hungarian",
-    "ind" to "Indonesian",
-    "isl" to "Icelandic",
-    "ita" to "Italian",
-    "jpn" to "Japanese",
-    "kor" to "Korean",
-    "lat" to "Latin",
-    "lav" to "Latvian",
-    "lit" to "Lithuanian",
-    "nld" to "Dutch",
-    "nor" to "Norwegian",
-    "pol" to "Polish",
-    "por" to "Portuguese",
-    "ron" to "Romanian",
-    "rus" to "Russian",
-    "slk" to "Slovak",
-    "slv" to "Slovenian",
-    "spa" to "Spanish",
-    "srp" to "Serbian",
-    "swe" to "Swedish",
-    "tha" to "Thai",
-    "tur" to "Turkish",
-    "ukr" to "Ukrainian",
-    "vie" to "Vietnamese",
+    "ara" to Res.string.ocr_lang_ara,
+    "ben" to Res.string.ocr_lang_ben,
+    "bul" to Res.string.ocr_lang_bul,
+    "cat" to Res.string.ocr_lang_cat,
+    "ces" to Res.string.ocr_lang_ces,
+    "chi_sim" to Res.string.ocr_lang_chi_sim,
+    "chi_tra" to Res.string.ocr_lang_chi_tra,
+    "dan" to Res.string.ocr_lang_dan,
+    "deu" to Res.string.ocr_lang_deu,
+    "ell" to Res.string.ocr_lang_ell,
+    "eng" to Res.string.ocr_lang_eng,
+    "est" to Res.string.ocr_lang_est,
+    "eus" to Res.string.ocr_lang_eus,
+    "fas" to Res.string.ocr_lang_fas,
+    "fin" to Res.string.ocr_lang_fin,
+    "fra" to Res.string.ocr_lang_fra,
+    "glg" to Res.string.ocr_lang_glg,
+    "heb" to Res.string.ocr_lang_heb,
+    "hin" to Res.string.ocr_lang_hin,
+    "hrv" to Res.string.ocr_lang_hrv,
+    "hun" to Res.string.ocr_lang_hun,
+    "ind" to Res.string.ocr_lang_ind,
+    "isl" to Res.string.ocr_lang_isl,
+    "ita" to Res.string.ocr_lang_ita,
+    "jpn" to Res.string.ocr_lang_jpn,
+    "kor" to Res.string.ocr_lang_kor,
+    "lat" to Res.string.ocr_lang_lat,
+    "lav" to Res.string.ocr_lang_lav,
+    "lit" to Res.string.ocr_lang_lit,
+    "nld" to Res.string.ocr_lang_nld,
+    "nor" to Res.string.ocr_lang_nor,
+    "pol" to Res.string.ocr_lang_pol,
+    "por" to Res.string.ocr_lang_por,
+    "ron" to Res.string.ocr_lang_ron,
+    "rus" to Res.string.ocr_lang_rus,
+    "slk" to Res.string.ocr_lang_slk,
+    "slv" to Res.string.ocr_lang_slv,
+    "spa" to Res.string.ocr_lang_spa,
+    "srp" to Res.string.ocr_lang_srp,
+    "swe" to Res.string.ocr_lang_swe,
+    "tha" to Res.string.ocr_lang_tha,
+    "tur" to Res.string.ocr_lang_tur,
+    "ukr" to Res.string.ocr_lang_ukr,
+    "vie" to Res.string.ocr_lang_vie,
 )
 
-fun ocrLanguageDisplayName(code: String): String = OcrLanguageNames[code] ?: code
+@Composable
+fun ocrLanguageDisplayName(code: String): String = OcrLanguageNames[code]?.let { stringResource(it) } ?: code
 
 /** In-place OCR text recognition tool view. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
@@ -138,7 +140,7 @@ internal fun RecognizeTextToolView(
         currentPage = currentPage,
         hint = Res.string.ocr_hint,
         actionLabel = Res.string.tool_recognize_action,
-        failed = "Text recognition failed",
+        failed = Res.string.ocr_failed,
         ready = installed.isNotEmpty(),
         onDone = onDone,
         onBack = onBack,
@@ -193,7 +195,7 @@ internal fun RemoveRecognizedTextToolView(
     currentPage = currentPage,
     hint = Res.string.remove_ocr_hint,
     actionLabel = Res.string.tool_remove_ocr_action,
-    failed = "Couldn't remove recognized text",
+    failed = Res.string.remove_ocr_failed,
     onDone = onDone,
     onBack = onBack,
     run = { pages, _ -> val _ = onRemove(pages) },
@@ -207,7 +209,7 @@ private fun PagesInPlaceTool(
     currentPage: Int,
     hint: StringResource,
     actionLabel: StringResource,
-    failed: String,
+    failed: StringResource,
     onDone: () -> Unit,
     onBack: () -> Unit,
     run: suspend (pages: IntArray, onProgress: (done: Int) -> Unit) -> Unit,
@@ -270,7 +272,7 @@ private fun PagesInPlaceTool(
                     run(pages) { done = it }
                     onDone()
                 } catch (e: IOException) {
-                    error = e.message ?: failed
+                    error = e.message ?: getString(failed)
                 } finally {
                     busy = false
                     job = null

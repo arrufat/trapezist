@@ -293,4 +293,57 @@
         <item quantity="other">Imported %1$d form fields</item>
     </plurals>
     <string name="form_data_none_imported">No matching form fields were updated</string>
+
+    <!-- Tool Error Fallbacks -->
+    <string name="numbering_failed">Couldn’t number pages</string>
+    <string name="numbering_remove_failed">Couldn’t remove numbering</string>
+    <string name="compare_failed">Comparison failed</string>
+    <string name="ocr_failed">Text recognition failed</string>
+    <string name="remove_ocr_failed">Couldn’t remove recognized text</string>
+
+    <!-- OCR Language Names -->
+    <string name="ocr_lang_ara">Arabic</string>
+    <string name="ocr_lang_ben">Bengali</string>
+    <string name="ocr_lang_bul">Bulgarian</string>
+    <string name="ocr_lang_cat">Catalan</string>
+    <string name="ocr_lang_ces">Czech</string>
+    <string name="ocr_lang_chi_sim">Chinese (Simplified)</string>
+    <string name="ocr_lang_chi_tra">Chinese (Traditional)</string>
+    <string name="ocr_lang_dan">Danish</string>
+    <string name="ocr_lang_deu">German</string>
+    <string name="ocr_lang_ell">Greek</string>
+    <string name="ocr_lang_eng">English</string>
+    <string name="ocr_lang_est">Estonian</string>
+    <string name="ocr_lang_eus">Basque</string>
+    <string name="ocr_lang_fas">Persian</string>
+    <string name="ocr_lang_fin">Finnish</string>
+    <string name="ocr_lang_fra">French</string>
+    <string name="ocr_lang_glg">Galician</string>
+    <string name="ocr_lang_heb">Hebrew</string>
+    <string name="ocr_lang_hin">Hindi</string>
+    <string name="ocr_lang_hrv">Croatian</string>
+    <string name="ocr_lang_hun">Hungarian</string>
+    <string name="ocr_lang_ind">Indonesian</string>
+    <string name="ocr_lang_isl">Icelandic</string>
+    <string name="ocr_lang_ita">Italian</string>
+    <string name="ocr_lang_jpn">Japanese</string>
+    <string name="ocr_lang_kor">Korean</string>
+    <string name="ocr_lang_lat">Latin</string>
+    <string name="ocr_lang_lav">Latvian</string>
+    <string name="ocr_lang_lit">Lithuanian</string>
+    <string name="ocr_lang_nld">Dutch</string>
+    <string name="ocr_lang_nor">Norwegian</string>
+    <string name="ocr_lang_pol">Polish</string>
+    <string name="ocr_lang_por">Portuguese</string>
+    <string name="ocr_lang_ron">Romanian</string>
+    <string name="ocr_lang_rus">Russian</string>
+    <string name="ocr_lang_slk">Slovak</string>
+    <string name="ocr_lang_slv">Slovenian</string>
+    <string name="ocr_lang_spa">Spanish</string>
+    <string name="ocr_lang_srp">Serbian</string>
+    <string name="ocr_lang_swe">Swedish</string>
+    <string name="ocr_lang_tha">Thai</string>
+    <string name="ocr_lang_tur">Turkish</string>
+    <string name="ocr_lang_ukr">Ukrainian</string>
+    <string name="ocr_lang_vie">Vietnamese</string>
 </resources>

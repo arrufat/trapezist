@@ -148,4 +148,13 @@
     <string name="ocr_heading">Text recognition</string>
     <string name="ocr_default_language">Default OCR language</string>
     <string name="about_heading">About</string>
+
+    <!-- Desktop File Dialogs & Notifications -->
+    <string name="dialog_open_document">Open document</string>
+    <string name="dialog_open_documents">Open documents</string>
+    <string name="dialog_save_file">Save file</string>
+    <string name="dialog_choose_file">Choose file</string>
+    <string name="dialog_choose_image">Choose image</string>
+    <string name="print_failed">Printing failed</string>
+    <string name="copied_to_clipboard">Copied to clipboard</string>
 </resources>

@@ -5,6 +5,8 @@ const std = @import("std");
 const builtin = @import("builtin");
 const c = @import("c");
 const ui = @import("ui.zig");
+const i18n = @import("i18n.zig");
+const tr = i18n.tr;
 const PagePicker = @import("PagePicker.zig");
 const RenderedPixmap = @import("core").Document.RenderedPixmap;
 
@@ -131,7 +133,7 @@ pub fn printPdf(
 
             const fd = c.g_file_open_tmp("trapezist-print-XXXXXX.pdf", @ptrCast(&job.path), null);
             if (fd < 0) {
-                failed(t, "Couldn't create a temporary file");
+                failed(t, tr("Couldn't create a temporary file"));
                 return job.deinit();
             }
             _ = c.g_close(fd, null);

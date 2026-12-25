@@ -18,7 +18,7 @@ rm -rf "$appdir"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q --no-install-recommends \
-    ca-certificates curl xz-utils git file build-essential pkg-config \
+    ca-certificates curl xz-utils git file build-essential pkg-config gettext \
     libadwaita-1-dev libgtk-4-dev libglib2.0-dev-bin \
     libfreetype-dev libharfbuzz-dev zlib1g-dev libjpeg-dev libbrotli-dev libssl-dev \
     librsvg2-common adwaita-icon-theme desktop-file-utils appstream

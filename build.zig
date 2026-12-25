@@ -471,6 +471,7 @@ fn androidNdk(b: *std.Build, target: std.Build.ResolvedTarget) ?AndroidNdk {
 /// the last release tag (ending in .0)
 /// The languages translated, one per line in po/LINGUAS
 fn readLinguas(b: *std.Build) []const []const u8 {
+    b.dependOnFileContents(b.path("po/LINGUAS"));
     const text = b.root.root_dir.handle.readFileAlloc(b.graph.io, "po/LINGUAS", b.allocator, .unlimited) catch return &.{};
     var langs: std.ArrayList([]const u8) = .empty;
     var it = std.mem.tokenizeAny(u8, text, " \r\n");
@@ -487,6 +488,8 @@ fn installTranslated(b: *std.Build, linguas: []const []const u8, mode: []const u
     if (linguas.len == 0) return b.installFile(src, dest);
     const msgfmt = b.addSystemCommand(&.{ "msgfmt", mode, "-d" });
     msgfmt.addDirectoryArg(b.path("po"));
+    msgfmt.addFileInput(b.path("po/LINGUAS"));
+    for (linguas) |lang| msgfmt.addFileInput(b.path(b.fmt("po/{s}.po", .{lang})));
     msgfmt.addArg("--template");
     msgfmt.addFileArg(b.path(src));
     msgfmt.addArg("-o");

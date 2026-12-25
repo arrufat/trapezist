@@ -11,6 +11,8 @@ import io.arrufat.trapezist.data.RecentList
 import io.arrufat.trapezist.data.Recovery
 import io.arrufat.trapezist.data.Settings
 import io.arrufat.trapezist.data.StoreJson
+import io.arrufat.trapezist.resources.Res
+import io.arrufat.trapezist.resources.copied_to_clipboard
 import java.awt.Desktop
 import java.awt.Toolkit
 import java.awt.datatransfer.DataFlavor
@@ -36,6 +38,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.compose.resources.getString
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.nullable
 import org.jetbrains.skia.EncodedImageFormat
@@ -132,7 +136,7 @@ class DesktopPlatform(
 
     override fun shareText(text: String) {
         copyText("Trapezist", text)
-        notify("Copied to clipboard")
+        notify(runBlocking { getString(Res.string.copied_to_clipboard) })
     }
 
     override val sharesDocuments = false
