@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Reader Chrome & Form Data -->
+    <string name="actual_size">Tamaño real (100 %)</string>
+    <string name="zoom_percent">%1$d %%</string>
+    <string name="forward">Adelante</string>
+    <string name="forward_to">Avanzar a %1$s</string>
+    <string name="fullscreen">Pantalla completa</string>
+    <string name="keyboard_shortcuts">Atajos de teclado</string>
+    <string name="about_trapezist">Acerca de Trapezist</string>
+    <string name="export_form_data">Exportar datos del formulario…</string>
+    <string name="import_form_data">Importar datos del formulario…</string>
+    <string name="export_form_data_title">Exportar datos del formulario</string>
+    <string name="export_form_data_prompt">Elige el formato de archivo para los valores del formulario exportados.</string>
+    <string name="form_format_fdf">FDF (formato de datos de formulario)</string>
+    <string name="form_format_xfdf">XFDF (datos de formulario XML)</string>
+
+    <!-- Search -->
+    <string name="regular_expression">Expresión regular</string>
+    <string name="invalid_regex">Expresión regular no válida</string>
+
+    <!-- Sidebar Signatures & Thumbnail Context Menu -->
+    <string name="no_signatures_doc">Este documento no tiene firmas de certificado</string>
+    <string name="remove_latest_signature">Quitar la última firma…</string>
+    <string name="remove_signature_title">¿Quitar la última firma?</string>
+    <string name="remove_signature_body">Crea una copia sin firmar en la que se quita la revisión de firma más reciente.</string>
+    <string name="sig_status_valid">Firma válida</string>
+    <string name="sig_status_warning">Válida, con advertencias</string>
+    <string name="sig_status_invalid">No válida</string>
+    <string name="sig_status_unchecked">No verificada</string>
+    <string name="sig_status_checking">Comprobando…</string>
+    <string name="sig_unknown_signer">Firmante desconocido</string>
+    <string name="sig_signed_on">Firmado el %1$s</string>
+    <string name="sig_reason">Motivo: %1$s</string>
+    <string name="sig_location">Ubicación: %1$s</string>
+    <string name="sig_verdict_broken">Dañada: se alteró el contenido firmado</string>
+    <string name="sig_verdict_revoked">No válida: el certificado fue revocado</string>
+    <string name="sig_verdict_revoked_on">No válida: el certificado fue revocado el %1$s</string>
+    <string name="sig_verdict_trusted">Válida, certificada por %1$s</string>
+    <string name="sig_verdict_untrusted">Válida, pero %1$s no es una autoridad de confianza</string>
+    <string name="sig_verdict_self_signed">Válida, pero el certificado es autofirmado</string>
+    <string name="sig_verdict_expired">Válida, pero el certificado ha caducado</string>
+    <string name="sig_verdict_not_yet_valid">Válida, pero el certificado aún no es válido</string>
+    <string name="sig_verdict_invalid_chain">Válida, pero no se puede comprobar el certificado</string>
+    <string name="sig_timestamp_untrusted">No se puede confiar en su sello de tiempo</string>
+    <string name="sig_timestamped_bare">Con sello de tiempo</string>
+    <string name="sig_timestamped">Sello de tiempo del %1$s</string>
+    <string name="sig_timestamped_by">Sello de tiempo del %1$s por %2$s</string>
+    <string name="sig_revoked_after">El certificado fue revocado después de esta firma</string>
+    <string name="sig_revoked_after_on">El certificado fue revocado el %1$s, después de esta firma</string>
+    <string name="sig_not_revoked_stored">No revocado al firmar; el archivo conserva la confirmación de su emisor, así que se puede comprobar más adelante</string>
+    <string name="sig_not_revoked">No revocado, según su emisor</string>
+    <string name="sig_revocation_unknown">No se pudo comprobar si el certificado fue revocado</string>
+    <string name="sig_revocation_unchecked">No se comprobó si el certificado fue revocado</string>
+    <string name="sig_changed_after">El documento se modificó después de esta firma</string>
+    <string name="sig_unchanged_since">El documento no ha cambiado desde esta firma</string>
+    <string name="delete_page">Eliminar página</string>
+    <string name="crop_page">Recortar página…</string>
+    <string name="number_from_here">Numerar desde aquí…</string>
+    <string name="extract_page">Extraer página…</string>
+    <string name="insert_pages_here">Insertar páginas aquí…</string>
+    <string name="page_options">Opciones de página</string>
+
+    <!-- Properties (3 tabs: Details, Fonts, Attachments) -->
+    <string name="prop_tab_details">Detalles</string>
+    <string name="prop_tab_fonts">Tipografías</string>
+    <string name="prop_tab_attachments">Adjuntos</string>
+    <string name="orientation_portrait">Vertical</string>
+    <string name="orientation_landscape">Horizontal</string>
+    <string name="orientation_square">Cuadrada</string>
+    <string name="size_mm_named">%1$d × %2$d mm (%3$s, %4$s)</string>
+    <string name="size_mm_oriented">%1$d × %2$d mm (%3$s)</string>
+    <string name="date_hint">AAAA-MM-DD (en blanco para limpiar)</string>
+    <string name="date_invalid">Usa el formato AAAA-MM-DD</string>
+    <string name="no_fonts">No hay tipografías en este documento</string>
+    <string name="font_embedded">Incrustada</string>
+    <string name="font_subset">Subconjunto</string>
+    <string name="font_not_embedded">No incrustada</string>
+    <string name="no_attachments">No hay archivos adjuntos</string>
+    <string name="attachment_document">Adjunto del documento</string>
+    <string name="attachment_page">Adjunto de la página %1$d</string>
+    <string name="remove_attachment">Quitar adjunto</string>
+    <string name="attachment_added">Archivo adjuntado</string>
+    <string name="attachment_removed">Adjunto quitado</string>
+
+    <!-- Organize -->
+    <string name="insert_blank_page">Insertar página en blanco</string>
+
+    <!-- Keyboard Shortcuts & About Dialogs -->
+    <string name="shortcuts_nav">Navegación</string>
+    <string name="shortcuts_view">Vista y ampliación</string>
+    <string name="shortcuts_search">Búsqueda</string>
+    <string name="shortcuts_annotate">Edición y anotaciones</string>
+    <string name="shortcuts_document">Documento y ventana</string>
+    <string name="shortcut_scroll">Desplazar arriba / abajo</string>
+    <string name="shortcut_page_turn">Página o pantalla anterior / siguiente</string>
+    <string name="shortcut_first_last">Primera / última página</string>
+    <string name="shortcut_go_to">Ir a la página</string>
+    <string name="shortcut_history">Ir atrás / adelante en el historial</string>
+    <string name="shortcut_zoom">Ampliar / reducir</string>
+    <string name="shortcut_actual_size">Tamaño real (100 %)</string>
+    <string name="shortcut_rotate">Girar la vista a la derecha / a la izquierda</string>
+    <string name="shortcut_links">Alternar el resaltado de enlaces</string>
+    <string name="shortcut_chrome">Alternar la visibilidad de la barra superior</string>
+    <string name="shortcut_fullscreen">Alternar pantalla completa</string>
+    <string name="shortcut_find">Buscar en el documento</string>
+    <string name="shortcut_find_next">Coincidencia siguiente / anterior</string>
+    <string name="shortcut_toggle_annotate">Alternar el modo de anotación</string>
+    <string name="shortcut_undo_redo">Deshacer / rehacer</string>
+    <string name="shortcut_clipboard">Copiar / cortar / pegar anotación</string>
+    <string name="shortcut_text_style">Negrita / cursiva / subrayado / tachado en texto editado</string>
+    <string name="shortcut_delete_annot">Eliminar anotación seleccionada</string>
+    <string name="shortcut_open">Abrir documento</string>
+    <string name="shortcut_save">Guardar cambios</string>
+    <string name="shortcut_organize">Organizar páginas</string>
+    <string name="shortcut_close">Cerrar documento</string>
+    <string name="shortcut_dismiss">Cerrar modo activo o diálogo</string>
+    <string name="shortcut_help">Mostrar atajos de teclado</string>
+    <string name="about_description">Lector de documentos y editor de PDF rápido y limpio basado en MuPDF.</string>
+    <string name="about_version">Versión %1$s</string>
+    <string name="about_license_label">Licencia</string>
+    <string name="about_license_value">Licencia Pública General de Affero de GNU v3.0 (AGPL-3.0)</string>
+    <string name="about_engine_label">Motor de renderizado</string>
+    <string name="about_engine_value">MuPDF de Artifex Software</string>
+
+    <!-- Home Screen Layout, Filters, Cover Size & Sort -->
+    <string name="home_layout">Disposición</string>
+    <string name="home_layout_covers">Portadas</string>
+    <string name="home_layout_list">Lista</string>
+    <string name="home_cover_size">Tamaño de portada</string>
+    <string name="cover_size_small">Pequeño</string>
+    <string name="cover_size_medium">Mediano</string>
+    <string name="cover_size_large">Grande</string>
+    <string name="sort_name_asc">Nombre (A–Z)</string>
+    <string name="sort_name_desc">Nombre (Z–A)</string>
+    <string name="filter_all">Todos</string>
+    <string name="filter_pdfs">PDF</string>
+    <string name="filter_books">Libros</string>
+    <string name="filter_in_progress">En curso</string>
+    <string name="no_filter_matches">No hay documentos recientes en esta categoría</string>
+
+    <!-- Preferences -->
+    <string name="signature_ink">Color de tinta de la firma</string>
+    <string name="signature_ink_as_drawn">Tal como se dibujó</string>
+    <string name="signature_ink_black">Negro</string>
+    <string name="signature_ink_blue">Azul</string>
+    <string name="signature_ink_dark_blue">Azul oscuro</string>
+    <string name="ocr_heading">Reconocimiento de texto</string>
+    <string name="ocr_default_language">Idioma de OCR predeterminado</string>
+    <string name="about_heading">Acerca de</string>
+
+    <!-- Desktop File Dialogs & Notifications -->
+    <string name="dialog_open_document">Abrir documento</string>
+    <string name="dialog_open_documents">Abrir documentos</string>
+    <string name="dialog_save_file">Guardar archivo</string>
+    <string name="dialog_choose_file">Elegir archivo</string>
+    <string name="dialog_choose_image">Elegir imagen</string>
+    <string name="print_failed">No se pudo imprimir</string>
+    <string name="copied_to_clipboard">Copiado al portapapeles</string>
+</resources>

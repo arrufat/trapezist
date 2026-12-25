@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Annotation Tools (GTK 4 groups) -->
+    <string name="select_tool">Seleccionar</string>
+    <string name="select_area_tool">Seleccionar área</string>
+    <string name="caret_tool">Marca de inserción</string>
+    <string name="form_field_tool">Añadir campos de formulario</string>
+    <string name="edit_text_tool">Editar texto</string>
+    <string name="polygon">Polígono</string>
+
+    <!-- Polygon Draft Controls -->
+    <string name="undo_corner">Deshacer vértice</string>
+    <string name="close_polygon">Cerrar polígono</string>
+
+    <!-- Form Field Kinds -->
+    <string name="field_kind_text">Campo de texto</string>
+    <string name="field_kind_checkbox">Casilla de verificación</string>
+    <string name="field_kind_radio">Botón de opción</string>
+    <string name="field_kind_dropdown">Lista desplegable</string>
+    <string name="field_kind_signature">Campo de firma</string>
+
+    <!-- Field Properties & Drop-Down Picker -->
+    <string name="field_properties">Propiedades del campo</string>
+    <string name="field_properties_action">Propiedades del campo…</string>
+    <string name="field_name">Nombre</string>
+    <string name="field_group_name">Nombre del grupo</string>
+    <string name="field_tooltip">Descripción emergente</string>
+    <string name="field_required">Obligatorio</string>
+    <string name="field_required_detail">Debe rellenarse antes de enviar el formulario</string>
+    <string name="field_read_only">Solo lectura</string>
+    <string name="field_read_only_detail">No se puede modificar al rellenar el formulario</string>
+    <string name="field_multiline">Multilínea</string>
+    <string name="field_multiline_detail">El texto se ajusta en varias líneas</string>
+    <string name="field_radio_value">Valor del botón</string>
+    <string name="field_entries">Entradas</string>
+    <string name="field_entry">Entrada</string>
+    <string name="field_add_entry">Añadir entrada</string>
+    <string name="field_remove_entry">Quitar entrada</string>
+    <string name="field_choose_option">Elige una opción</string>
+    <string name="field_no_options">Esta lista desplegable no tiene opciones</string>
+
+    <!-- Redact Options -->
+    <string name="overlay_text">Texto superpuesto</string>
+    <string name="overlay_text_hint">Texto mostrado sobre las áreas censuradas</string>
+    <string name="repeat_overlay_text">Repetir el texto para rellenar el área</string>
+    <string name="redact_selection">Censurar</string>
+
+    <!-- Stamp / Image & Clipboard Actions -->
+    <string name="change_image">Cambiar imagen…</string>
+    <string name="cut">Cortar</string>
+    <string name="paste">Pegar</string>
+    <string name="annot_copied">Anotación copiada</string>
+    <string name="annot_cut">Anotación cortada</string>
+    <string name="annot_pasted">Anotación pegada</string>
+
+    <!-- Select Area & Table Extraction -->
+    <string name="copy_text">Copiar texto</string>
+    <string name="copy_image">Copiar imagen</string>
+    <string name="save_image">Guardar imagen…</string>
+    <string name="redact_area">Censurar</string>
+    <string name="copy_table">Copiar tabla</string>
+    <string name="save_csv">Guardar CSV…</string>
+    <string name="image_copied">Imagen copiada</string>
+    <string name="image_saved">Imagen guardada</string>
+    <string name="table_copied">Tabla copiada</string>
+    <string name="table_saved">Tabla guardada</string>
+    <string name="no_text_in_area">No hay texto en el área seleccionada</string>
+    <string name="copy_image_unsupported">No se admite copiar imágenes en esta plataforma</string>
+
+    <!-- Add Link Dialog -->
+    <string name="add_link">Añadir enlace…</string>
+    <string name="add_link_title">Añadir enlace</string>
+    <string name="link_url_label">URL</string>
+    <string name="link_url_placeholder">https://example.com</string>
+    <string name="link_added">Enlace añadido</string>
+
+    <!-- Edit Text on Page -->
+    <string name="edit_text_title">Editar texto en la página</string>
+    <string name="edit_text_recognized_hint">Editando la capa invisible de texto reconocido</string>
+    <string name="edit_text_none_here">Aquí no hay texto editable</string>
+    <string name="edit_text_overflows">El texto ya no cabe en la página</string>
+    <string name="add_whole_font_title">¿Añadir toda la tipografía?</string>
+    <string name="add_whole_font_body">No se puede reducir «%1$s» a las letras usadas, por lo que se añade toda la tipografía al documento (aproximadamente %2$s).</string>
+    <string name="add_font">Añadir tipografía</string>
+    <string name="bold">Negrita</string>
+    <string name="italic">Cursiva</string>
+    <string name="strikethrough">Tachado</string>
+    <string name="font">Tipografía</string>
+    <string name="fonts_in_text">En este texto</string>
+    <string name="fonts_in_document">En este documento</string>
+    <string name="fonts_installed">Instaladas</string>
+    <string name="search_fonts">Buscar tipografías</string>
+    <string name="no_highlight">Ninguno</string>
+    <string name="align_left">Alinear a la izquierda</string>
+    <string name="align_center">Centrar</string>
+    <string name="align_right">Alinear a la derecha</string>
+    <string name="justify">Justificar</string>
+    <string name="line_spacing">Interlineado</string>
+    <string name="bulleted_list">Lista con viñetas</string>
+    <string name="numbered_list">Lista numerada</string>
+
+    <!-- Caret / Notes Enhancements -->
+    <string name="new_caret">Marca de inserción</string>
+    <string name="caret_hint">Texto para insertar aquí</string>
+    <plurals name="reply_count">
+        <item quantity="one">%1$d respuesta</item>
+        <item quantity="other">%1$d respuestas</item>
+    </plurals>
+
+    <!-- Page-Level Attachment Annotation -->
+    <string name="attachment">Adjunto</string>
+    <string name="save_attachment">Guardar adjunto…</string>
+    <string name="attach_file">Adjuntar archivo…</string>
+
+    <!-- Font size controls -->
+    <string name="decrease_font_size">Reducir el tamaño de letra</string>
+    <string name="increase_font_size">Aumentar el tamaño de letra</string>
+</resources>
