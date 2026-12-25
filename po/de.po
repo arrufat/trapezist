@@ -1,0 +1,6234 @@
+# German translation for Trapezist.
+# Copyright (C) 2026 Trapezist contributors
+# This file is distributed under the same license as the trapezist package.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: trapezist\n"
+"Report-Msgid-Bugs-To: https://github.com/arrufat/trapezist/issues\n"
+"POT-Creation-Date: 2026-12-25 23:33+0100\n"
+"PO-Revision-Date: 2026-12-26 00:21+0100\n"
+"Last-Translator: Trapezist contributors\n"
+"Language-Team: German\n"
+"Language: de\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: src/gtk/Annotator/Bar.zig:27 src/gtk/menus.zig:239
+msgid "Sans"
+msgstr "Serifenlos"
+
+#: src/gtk/Annotator/Bar.zig:27 src/gtk/menus.zig:239
+msgid "Serif"
+msgstr "Serifen"
+
+#: src/gtk/Annotator/Bar.zig:27 src/gtk/menus.zig:239
+msgid "Mono"
+msgstr "Festbreite"
+
+#: src/gtk/Annotator/Bar.zig:114
+msgid "Select"
+msgstr "Auswählen"
+
+#: src/gtk/Annotator/Bar.zig:115
+msgid "Select Area"
+msgstr "Bereich auswählen"
+
+#: src/gtk/Annotator/Bar.zig:116 src/gtk/Annotator/Bar.zig:257
+#: src/gtk/Annotator/MarkupPicker.zig:21 src/gtk/Sidebar.zig:412
+msgid "Highlight"
+msgstr "Hervorheben"
+
+#: src/gtk/Annotator/Bar.zig:117
+msgid "Add Note"
+msgstr "Notiz hinzufügen"
+
+#: src/gtk/Annotator/Bar.zig:118 src/gtk/Sidebar.zig:418
+msgid "Insertion Mark"
+msgstr "Einfügezeichen"
+
+#: src/gtk/Annotator/Bar.zig:119
+msgid "Add Text"
+msgstr "Text hinzufügen"
+
+#: src/gtk/Annotator/Bar.zig:120
+msgid "Draw"
+msgstr "Zeichnen"
+
+#: src/gtk/Annotator/Bar.zig:121
+msgid "Draw Shapes"
+msgstr "Formen zeichnen"
+
+#: src/gtk/Annotator/Bar.zig:122 src/gtk/Annotator.zig:1215
+msgid "Add Image"
+msgstr "Bild hinzufügen"
+
+#: src/gtk/Annotator/Bar.zig:123
+msgid "Add Form Fields"
+msgstr "Formularfelder hinzufügen"
+
+#: src/gtk/Annotator/Bar.zig:124
+msgid "Edit Text"
+msgstr "Text bearbeiten"
+
+#: src/gtk/Annotator/Bar.zig:125
+msgid "Redact"
+msgstr "Schwärzen"
+
+#: src/gtk/Annotator/Bar.zig:129
+msgid "Arrow"
+msgstr "Pfeil"
+
+#: src/gtk/Annotator/Bar.zig:130 src/gtk/Sidebar.zig:421
+msgid "Rectangle"
+msgstr "Rechteck"
+
+#: src/gtk/Annotator/Bar.zig:131 src/gtk/Sidebar.zig:422
+msgid "Ellipse"
+msgstr "Ellipse"
+
+#: src/gtk/Annotator/Bar.zig:132 src/gtk/Sidebar.zig:424
+msgid "Polygon"
+msgstr "Polygon"
+
+#: src/gtk/Annotator/Bar.zig:136
+msgid "Text Field"
+msgstr "Textfeld"
+
+#: src/gtk/Annotator/Bar.zig:137
+msgid "Checkbox"
+msgstr "Kontrollkästchen"
+
+#: src/gtk/Annotator/Bar.zig:138
+msgid "Radio Button"
+msgstr "Optionsfeld"
+
+#: src/gtk/Annotator/Bar.zig:139
+msgid "Drop-Down List"
+msgstr "Auswahlliste"
+
+#: src/gtk/Annotator/Bar.zig:140
+msgid "Signature Field"
+msgstr "Signaturfeld"
+
+#: src/gtk/Annotator/Bar.zig:144 src/gtk/keymap.zig:451
+msgid "Bold"
+msgstr "Fett"
+
+#: src/gtk/Annotator/Bar.zig:145 src/gtk/keymap.zig:452
+msgid "Italic"
+msgstr "Kursiv"
+
+#: src/gtk/Annotator/Bar.zig:146 src/gtk/Annotator/MarkupPicker.zig:23
+#: src/gtk/keymap.zig:453 src/gtk/Sidebar.zig:413
+msgid "Underline"
+msgstr "Unterstreichen"
+
+#: src/gtk/Annotator/Bar.zig:147 src/gtk/keymap.zig:454
+msgid "Strikethrough"
+msgstr "Durchstreichen"
+
+#: src/gtk/Annotator/Bar.zig:151
+msgid "Align Left"
+msgstr "Linksbündig"
+
+#: src/gtk/Annotator/Bar.zig:152 src/gtk/watermarks.zig:52
+msgid "Center"
+msgstr "Zentriert"
+
+#: src/gtk/Annotator/Bar.zig:153
+msgid "Align Right"
+msgstr "Rechtsbündig"
+
+#: src/gtk/Annotator/Bar.zig:154
+msgid "Justify"
+msgstr "Blocksatz"
+
+#: src/gtk/Annotator/Bar.zig:158
+msgid "Bulleted List"
+msgstr "Aufzählungsliste"
+
+#: src/gtk/Annotator/Bar.zig:159
+msgid "Numbered List"
+msgstr "Nummerierte Liste"
+
+#: src/gtk/Annotator/Bar.zig:213 src/gtk/Annotator/Bar.zig:497
+msgid "Annotation Color"
+msgstr "Anmerkungsfarbe"
+
+#: src/gtk/Annotator/Bar.zig:241 src/gtk/Annotator/Bar.zig:864
+msgid "Font"
+msgstr "Schriftart"
+
+#: src/gtk/Annotator/Bar.zig:247 src/gtk/settings.zig:580
+msgid "Font Size"
+msgstr "Schriftgröße"
+
+#: src/gtk/Annotator/Bar.zig:259 src/gtk/Presentation/Transitions.zig:27
+msgid "None"
+msgstr "Keine"
+
+#: src/gtk/Annotator/Bar.zig:277
+msgid "Line Spacing"
+msgstr "Zeilenabstand"
+
+#: src/gtk/Annotator/Bar.zig:287
+msgid "Line Width"
+msgstr "Linienbreite"
+
+#: src/gtk/Annotator/Bar.zig:291
+msgid "Overlay Text"
+msgstr "Überlagerungstext"
+
+#: src/gtk/Annotator/Bar.zig:292
+msgid "Text Shown on Redacted Areas"
+msgstr "Text, der auf geschwärzten Bereichen angezeigt wird"
+
+#: src/gtk/Annotator/Bar.zig:296
+msgid "Repeat Text to Fill the Area"
+msgstr "Text wiederholen, um den Bereich auszufüllen"
+
+#: src/gtk/Annotator/Bar.zig:299
+msgid "Apply"
+msgstr "Anwenden"
+
+#: src/gtk/Annotator/Bar.zig:303
+msgid "Change Image…"
+msgstr "Bild ändern…"
+
+#: src/gtk/Annotator/Bar.zig:308 src/gtk/keymap.zig:438
+#: src/gtk/PageGrid.zig:158 src/gtk/Presentation/Popovers.zig:190
+msgid "Undo"
+msgstr "Rückgängig"
+
+#: src/gtk/Annotator/Bar.zig:309 src/gtk/keymap.zig:439
+#: src/gtk/PageGrid.zig:159
+msgid "Redo"
+msgstr "Wiederholen"
+
+#: src/gtk/Annotator/Bar.zig:313
+msgid "Save PDF"
+msgstr "PDF speichern"
+
+#: src/gtk/Annotator/Bar.zig:326
+msgid "Annotate"
+msgstr "Anmerken"
+
+#: src/gtk/Annotator/Bar.zig:497
+msgid "Redaction Color"
+msgstr "Schwärzungsfarbe"
+
+#: src/gtk/Annotator/Bar.zig:904
+msgid "In this document"
+msgstr "In diesem Dokument"
+
+#: src/gtk/Annotator/Bar.zig:905
+msgid "Installed"
+msgstr "Installiert"
+
+#: src/gtk/Annotator/Comments.zig:106
+msgid "Reply…"
+msgstr "Antworten…"
+
+#: src/gtk/Annotator/Comments.zig:176
+msgid "Unknown Author"
+msgstr "Unbekannter Autor"
+
+#: src/gtk/Annotator/Comments.zig:191
+msgid "Delete Reply"
+msgstr "Antwort löschen"
+
+#: src/gtk/Annotator/FieldEditor.zig:90 src/gtk/Annotator/FieldEditor.zig:128
+#: src/gtk/Window/StartPage/Details.zig:220
+msgid "_Clear"
+msgstr "_Leeren"
+
+#: src/gtk/Annotator/FieldEditor.zig:94
+msgid "Field Options"
+msgstr "Feldoptionen"
+
+#: src/gtk/Annotator/FieldProperties.zig:41
+#: src/gtk/Annotator/FieldProperties.zig:46 src/gtk/Annotator/Overlays.zig:347
+msgid "Couldn't read the field"
+msgstr "Das Feld konnte nicht gelesen werden"
+
+#: src/gtk/Annotator/FieldProperties.zig:58
+msgid "Group Name"
+msgstr "Gruppenname"
+
+#: src/gtk/Annotator/FieldProperties.zig:58 src/gtk/properties.zig:90
+#: src/gtk/properties.zig:185
+msgid "Name"
+msgstr "Name"
+
+#. Translators: text that readers show on pointing at the field
+#: src/gtk/Annotator/FieldProperties.zig:60
+msgid "Tooltip"
+msgstr "Kurzinfo"
+
+#: src/gtk/Annotator/FieldProperties.zig:61
+msgid "Required"
+msgstr "Erforderlich"
+
+#: src/gtk/Annotator/FieldProperties.zig:61
+msgid "Must be filled in before the form is sent"
+msgstr "Muss ausgefüllt werden, bevor das Formular gesendet wird"
+
+#: src/gtk/Annotator/FieldProperties.zig:62
+msgid "Read Only"
+msgstr "Schreibgeschützt"
+
+#: src/gtk/Annotator/FieldProperties.zig:62
+msgid "Can't be changed when filling in the form"
+msgstr "Kann beim Ausfüllen des Formulars nicht geändert werden"
+
+#: src/gtk/Annotator/FieldProperties.zig:63
+msgid "Multiline"
+msgstr "Mehrzeilig"
+
+#: src/gtk/Annotator/FieldProperties.zig:63
+msgid "Text wraps onto several lines"
+msgstr "Text wird auf mehrere Zeilen umgebrochen"
+
+#: src/gtk/Annotator/FieldProperties.zig:67
+msgid "This Button"
+msgstr "Dieses Optionsfeld"
+
+#. Translators: what the form stores when this radio button is chosen
+#: src/gtk/Annotator/FieldProperties.zig:69
+msgid "Value"
+msgstr "Wert"
+
+#: src/gtk/Annotator/FieldProperties.zig:75
+msgid "Entries"
+msgstr "Einträge"
+
+#: src/gtk/Annotator/FieldProperties.zig:76
+msgid "Add Entry"
+msgstr "Eintrag hinzufügen"
+
+#: src/gtk/Annotator/FieldProperties.zig:93
+msgid "Field Properties"
+msgstr "Feldeigenschaften"
+
+#: src/gtk/Annotator/FieldProperties.zig:96 src/gtk/batch_edit.zig:91
+#: src/gtk/dialogs.zig:276 src/gtk/dialogs.zig:392 src/gtk/dialogs.zig:504
+#: src/gtk/lookup.zig:93 src/gtk/lookup.zig:166 src/gtk/numbering.zig:62
+#: src/gtk/numbering.zig:67 src/gtk/rename.zig:149
+#: src/gtk/signatures/SignWithCertificate.zig:250 src/gtk/ui.zig:437
+#: src/gtk/Window/StartPage/Details.zig:411
+msgid "_Cancel"
+msgstr "_Abbrechen"
+
+#: src/gtk/Annotator/FieldProperties.zig:97 src/gtk/dialogs.zig:447
+msgid "_Apply"
+msgstr "An_wenden"
+
+#: src/gtk/Annotator/FieldProperties.zig:118
+msgid "Entry"
+msgstr "Eintrag"
+
+#: src/gtk/Annotator/FieldProperties.zig:119
+msgid "Remove Entry"
+msgstr "Eintrag entfernen"
+
+#: src/gtk/Annotator/FieldProperties.zig:161
+#: src/gtk/Annotator/FieldProperties.zig:170 src/gtk/Annotator/Overlays.zig:327
+#: src/gtk/Annotator/Overlays.zig:397 src/gtk/Annotator/Overlays.zig:461
+msgid "Couldn't change the field"
+msgstr "Das Feld konnte nicht geändert werden"
+
+#: src/gtk/Annotator/MarkupPicker.zig:22 src/gtk/Sidebar.zig:414
+msgid "Strikeout"
+msgstr "Durchstreichen"
+
+#: src/gtk/Annotator/MarkupPicker.zig:24 src/gtk/Sidebar.zig:415
+msgid "Squiggly Underline"
+msgstr "Wellenlinie"
+
+#: src/gtk/Annotator/Overlays.zig:231
+msgid "Couldn't delete the text"
+msgstr "Der Text konnte nicht gelöscht werden"
+
+#: src/gtk/Annotator/Overlays.zig:245
+msgid "Couldn't save the text"
+msgstr "Der Text konnte nicht gespeichert werden"
+
+#: src/gtk/Annotator/Overlays.zig:258
+msgid "Couldn't edit the text"
+msgstr "Der Text konnte nicht bearbeitet werden"
+
+#: src/gtk/Annotator/Overlays.zig:261
+msgid "The text no longer fits on the page"
+msgstr "Der Text passt nicht mehr auf die Seite"
+
+#. Translators: %.*s is a font's family, %s a size such as "15.2 MB"
+#: src/gtk/Annotator/Overlays.zig:278
+#, c-format
+msgid ""
+"“%.*s” can't be reduced to the letters used, so the whole font is added to "
+"the document, about %s."
+msgstr ""
+"„%.*s“ kann nicht auf die verwendeten Zeichen reduziert werden, sodass die "
+"gesamte Schriftart zum Dokument hinzugefügt wird (etwa %s)."
+
+#: src/gtk/Annotator/Overlays.zig:280
+msgid "Add Whole Font?"
+msgstr "Gesamte Schriftart hinzufügen?"
+
+#: src/gtk/Annotator/Overlays.zig:280
+msgid "_Add Font"
+msgstr "Schriftart _hinzufügen"
+
+#: src/gtk/Annotator/SignaturePlacement.zig:60
+msgid "Move the signature into place, then confirm it"
+msgstr ""
+"Verschieben Sie die Signatur an die gewünschte Stelle und bestätigen Sie sie "
+"anschließend"
+
+#: src/gtk/Annotator/Transform.zig:228 src/gtk/Annotator/Transform.zig:474
+msgid "Couldn't move the annotation"
+msgstr "Die Anmerkung konnte nicht verschoben werden"
+
+#: src/gtk/Annotator/Transform.zig:463
+msgid "Couldn't change the annotation"
+msgstr "Die Anmerkung konnte nicht geändert werden"
+
+#: src/gtk/Annotator/Transform.zig:509
+msgid "Field copied"
+msgstr "Feld kopiert"
+
+#: src/gtk/Annotator/Transform.zig:509
+msgid "Annotation copied"
+msgstr "Anmerkung kopiert"
+
+#: src/gtk/Annotator/Transform.zig:517
+msgid "Couldn't copy the annotation"
+msgstr "Die Anmerkung konnte nicht kopiert werden"
+
+#: src/gtk/Annotator/Transform.zig:550
+msgid "No annotation to paste"
+msgstr "Keine Anmerkung zum Einfügen vorhanden"
+
+#: src/gtk/Annotator/Transform.zig:583 src/gtk/Annotator/Transform.zig:607
+msgid "Couldn't read the clipboard"
+msgstr "Die Zwischenablage konnte nicht gelesen werden"
+
+#: src/gtk/Annotator/Transform.zig:621
+msgid "Couldn't paste the annotation"
+msgstr "Die Anmerkung konnte nicht eingefügt werden"
+
+#: src/gtk/Annotator.zig:251
+msgid "Couldn't undo"
+msgstr "Aktion konnte nicht rückgängig gemacht werden"
+
+#: src/gtk/Annotator.zig:266
+msgid "Couldn't redo"
+msgstr "Aktion konnte nicht wiederholt werden"
+
+#: src/gtk/Annotator.zig:399 src/gtk/Annotator.zig:666
+msgid "Couldn't change the markup"
+msgstr "Die Markierung konnte nicht geändert werden"
+
+#: src/gtk/Annotator.zig:425 src/gtk/Annotator.zig:434
+msgid "Couldn't change the overlay text"
+msgstr "Der Überlagerungstext konnte nicht geändert werden"
+
+#: src/gtk/Annotator.zig:570
+msgid "Couldn't restyle the text"
+msgstr "Der Textstil konnte nicht geändert werden"
+
+#: src/gtk/Annotator.zig:577
+msgid "Couldn't restyle the annotation"
+msgstr "Der Stil der Anmerkung konnte nicht geändert werden"
+
+#: src/gtk/Annotator.zig:589
+msgid "Couldn't delete the annotation"
+msgstr "Die Anmerkung konnte nicht gelöscht werden"
+
+#: src/gtk/Annotator.zig:595
+msgid "A signed field can't be deleted: remove its signature instead"
+msgstr ""
+"Ein signiertes Feld kann nicht gelöscht werden: Entfernen Sie stattdessen "
+"dessen Signatur"
+
+#: src/gtk/Annotator.zig:684
+msgid "Couldn't mark the text"
+msgstr "Der Text konnte nicht markiert werden"
+
+#: src/gtk/Annotator.zig:712
+msgid "Couldn't add the image"
+msgstr "Das Bild konnte nicht hinzugefügt werden"
+
+#: src/gtk/Annotator.zig:724
+msgid "Couldn't add the signature"
+msgstr "Die Signatur konnte nicht hinzugefügt werden"
+
+#: src/gtk/Annotator.zig:733
+msgid "Change Image"
+msgstr "Bild ändern"
+
+#: src/gtk/Annotator.zig:740
+msgid "Couldn't change the image"
+msgstr "Das Bild konnte nicht geändert werden"
+
+#: src/gtk/Annotator.zig:755
+msgid "Couldn't add the note"
+msgstr "Die Notiz konnte nicht hinzugefügt werden"
+
+#: src/gtk/Annotator.zig:768 src/gtk/properties.zig:447
+#: src/gtk/Window/ContextActions.zig:305
+msgid "Couldn't read the file"
+msgstr "Die Datei konnte nicht gelesen werden"
+
+#: src/gtk/Annotator.zig:771 src/gtk/properties.zig:449
+msgid "Couldn't attach the file"
+msgstr "Die Datei konnte nicht angehängt werden"
+
+#: src/gtk/Annotator.zig:789
+msgid "Couldn't add the insertion mark"
+msgstr "Das Einfügezeichen konnte nicht hinzugefügt werden"
+
+#: src/gtk/Annotator.zig:814
+msgid "Couldn't save the comments"
+msgstr "Die Kommentare konnten nicht gespeichert werden"
+
+#: src/gtk/Annotator.zig:844
+msgid "Couldn't mark the text for redaction"
+msgstr "Der Text konnte nicht zur Schwärzung markiert werden"
+
+#: src/gtk/Annotator.zig:856
+msgid "Couldn't redact the text"
+msgstr "Der Text konnte nicht geschwärzt werden"
+
+#: src/gtk/Annotator.zig:869
+msgid "Add Link"
+msgstr "Link hinzufügen"
+
+#: src/gtk/Annotator.zig:869
+msgid "Enter a web address, or a page number"
+msgstr "Geben Sie eine Webadresse oder eine Seitenzahl ein"
+
+#: src/gtk/Annotator.zig:869 src/gtk/watermarks.zig:222
+#: src/gtk/Window/ContextActions.zig:332
+msgid "_Add"
+msgstr "_Hinzufügen"
+
+#: src/gtk/Annotator.zig:878
+msgid "No such page"
+msgstr "Diese Seite existiert nicht"
+
+#: src/gtk/Annotator.zig:879
+msgid "Couldn't add the link"
+msgstr "Der Link konnte nicht hinzugefügt werden"
+
+#: src/gtk/Annotator.zig:917
+msgid "Couldn't mark the area for redaction"
+msgstr "Der Bereich konnte nicht zur Schwärzung markiert werden"
+
+#: src/gtk/Annotator.zig:929
+msgid "Nothing is marked for redaction"
+msgstr "Es ist nichts zur Schwärzung markiert"
+
+#: src/gtk/Annotator.zig:939
+msgid "Couldn't apply the redactions"
+msgstr "Die Schwärzungen konnten nicht angewendet werden"
+
+#: src/gtk/Annotator.zig:945
+#, c-format
+msgid "Redacted %d page"
+msgid_plural "Redacted %d pages"
+msgstr[0] "%d Seite geschwärzt"
+msgstr[1] "%d Seiten geschwärzt"
+
+#: src/gtk/Annotator.zig:1006
+msgid "Couldn't add the field"
+msgstr "Das Feld konnte nicht hinzugefügt werden"
+
+#: src/gtk/Annotator.zig:1049 src/gtk/Annotator.zig:1083
+msgid "Couldn't add the shape"
+msgstr "Die Form konnte nicht hinzugefügt werden"
+
+#: src/gtk/Annotator.zig:1288 src/gtk/attachments.zig:22
+msgid "Couldn't read the attachment"
+msgstr "Der Anhang konnte nicht gelesen werden"
+
+#: src/gtk/Annotator.zig:1293
+msgid "This attachment has no file"
+msgstr "Dieser Anhang enthält keine Datei"
+
+#: src/gtk/Annotator.zig:1473
+msgid "Couldn't add the drawing"
+msgstr "Die Zeichnung konnte nicht hinzugefügt werden"
+
+#: src/gtk/App.zig:63
+msgid "Search the library for QUERY"
+msgstr "Die Bibliothek nach SUCHBEGRIFF durchsuchen"
+
+#: src/gtk/App.zig:64
+msgid "QUERY"
+msgstr "SUCHBEGRIFF"
+
+#: src/gtk/attachments.zig:35
+msgid "Save Attachment"
+msgstr "Anhang speichern"
+
+#: src/gtk/attachments.zig:47
+msgid "Couldn't save the attachment"
+msgstr "Der Anhang konnte nicht gespeichert werden"
+
+#: src/gtk/attachments.zig:49
+msgid "Attachment saved"
+msgstr "Anhang gespeichert"
+
+#: src/gtk/attachments.zig:81 src/gtk/properties.zig:393
+msgid "Attach File"
+msgstr "Datei anhängen"
+
+#: src/gtk/attachments.zig:82
+msgid "_Attach"
+msgstr "An_hängen"
+
+#: src/gtk/batch_edit.zig:48
+msgid "The details of these documents can't be changed"
+msgstr "Die Angaben dieser Dokumente können nicht geändert werden"
+
+#: src/gtk/batch_edit.zig:64
+#, c-format
+msgid "Change %d Document"
+msgid_plural "Change %d Documents"
+msgstr[0] "%d Dokument ändern"
+msgstr[1] "%d Dokumente ändern"
+
+#: src/gtk/batch_edit.zig:67
+msgid ""
+"Fields left blank keep what each document says. Changes are written into the "
+"files."
+msgstr ""
+"Leere Felder behalten die jeweiligen Angaben des Dokuments bei. Änderungen "
+"werden in die Dateien geschrieben."
+
+#: src/gtk/batch_edit.zig:72
+#, c-format
+msgid "%d document whose details can't be changed is left as it is."
+msgid_plural ""
+"%d documents whose details can't be changed are left as they are."
+msgstr[0] ""
+"%d Dokument, dessen Angaben nicht geändert werden können, bleibt unverändert."
+msgstr[1] ""
+"%d Dokumente, deren Angaben nicht geändert werden können, bleiben unverändert."
+
+#: src/gtk/batch_edit.zig:77
+#, c-format
+msgid "%d is signed: its signatures will show the change."
+msgid_plural "%d are signed: their signatures will show the change."
+msgstr[0] ""
+"%d Dokument ist signiert: Seine Signaturen werden die Änderung anzeigen."
+msgstr[1] ""
+"%d Dokumente sind signiert: Ihre Signaturen werden die Änderung anzeigen."
+
+#: src/gtk/batch_edit.zig:85
+msgid "Add to Keywords"
+msgstr "Zu Stichwörtern hinzufügen"
+
+#: src/gtk/batch_edit.zig:85
+msgid "Keep each document's own keywords too"
+msgstr "Vorhandene Stichwörter jedes Dokuments beibehalten"
+
+#: src/gtk/batch_edit.zig:92 src/gtk/Window/StartPage/Details.zig:412
+msgid "C_hange"
+msgstr "Ä_ndern"
+
+#: src/gtk/crop.zig:55
+msgid "Crop Margins"
+msgstr "Ränder zuschneiden"
+
+#: src/gtk/crop.zig:55 src/gtk/crop.zig:103
+msgid "_Crop"
+msgstr "_Zuschneiden"
+
+#: src/gtk/crop.zig:58
+msgid "Crop to Content"
+msgstr "Auf Inhalt zuschneiden"
+
+#: src/gtk/crop.zig:59
+msgid "Margin"
+msgstr "Rand"
+
+#: src/gtk/crop.zig:64
+msgid "Same Size"
+msgstr "Gleiche Größe"
+
+#: src/gtk/crop.zig:64
+msgid "One crop for all pages"
+msgstr "Einheitlicher Zuschnitt für alle Seiten"
+
+#: src/gtk/crop.zig:103
+msgid "_Restore"
+msgstr "_Wiederherstellen"
+
+#: src/gtk/crop.zig:105
+msgid "Trim to the visible content"
+msgstr "Auf den sichtbaren Inhalt zuschneiden"
+
+#: src/gtk/crop.zig:107
+msgid "This PDF has no crops"
+msgstr "Dieses PDF enthält keine Zuschnitte"
+
+#: src/gtk/crop.zig:109
+msgid "These pages aren't cropped"
+msgstr "Diese Seiten sind nicht zugeschnitten"
+
+#: src/gtk/crop.zig:109
+msgid "This page isn't cropped"
+msgstr "Diese Seite ist nicht zugeschnitten"
+
+#: src/gtk/crop.zig:111
+msgid "Show the full pages again"
+msgstr "Vollständige Seiten wieder anzeigen"
+
+#: src/gtk/crop.zig:113
+msgid "Trim from the edges of each page"
+msgstr "An den Rändern jeder Seite abschneiden"
+
+#: src/gtk/crop.zig:115
+msgid "Around the content"
+msgstr "Um den Inhalt herum"
+
+#: src/gtk/crop.zig:117
+msgid "Off each edge"
+msgstr "Von jeder Kante"
+
+#: src/gtk/dialogs.zig:146 src/gtk/menus.zig:199 src/gtk/Window/Tabs.zig:109
+msgid "_Close"
+msgstr "_Schließen"
+
+#: src/gtk/dialogs.zig:158 src/gtk/dialogs.zig:170
+msgid "Password Required"
+msgstr "Passwort erforderlich"
+
+#: src/gtk/dialogs.zig:158 src/gtk/dialogs.zig:170
+msgid "_Unlock"
+msgstr "_Entsperren"
+
+#: src/gtk/dialogs.zig:388
+msgid "Save Changes?"
+msgstr "Änderungen speichern?"
+
+#: src/gtk/dialogs.zig:389
+msgid ""
+"Open documents contain unsaved changes. Changes which are not saved will be "
+"permanently lost."
+msgstr ""
+"Geöffnete Dokumente enthalten ungespeicherte Änderungen. Nicht gespeicherte "
+"Änderungen gehen unwiderruflich verloren."
+
+#: src/gtk/dialogs.zig:391
+msgid ""
+"The document has unsaved changes. Changes which are not saved will be "
+"permanently lost."
+msgstr ""
+"Das Dokument enthält ungespeicherte Änderungen. Nicht gespeicherte "
+"Änderungen gehen unwiderruflich verloren."
+
+#: src/gtk/dialogs.zig:393
+msgid "_Discard All"
+msgstr "Alle _verwerfen"
+
+#: src/gtk/dialogs.zig:393
+msgid "_Discard"
+msgstr "_Verwerfen"
+
+#: src/gtk/dialogs.zig:394 src/gtk/menus.zig:158 src/gtk/signatures/Pad.zig:66
+msgid "_Save"
+msgstr "_Speichern"
+
+#: src/gtk/dialogs.zig:445
+msgid "Apply Redactions?"
+msgstr "Schwärzungen anwenden?"
+
+#: src/gtk/dialogs.zig:446
+msgid ""
+"Everything under the marks is removed. Once saved, it can't be recovered."
+msgstr ""
+"Alles unter den Markierungen wird entfernt. Nach dem Speichern kann es nicht "
+"wiederhergestellt werden."
+
+#: src/gtk/dialogs.zig:535 data/io.arrufat.trapezist.desktop:4
+#: data/io.arrufat.trapezist.metainfo.xml:8
+msgid "Read and edit PDFs and ebooks"
+msgstr "PDFs und E-Books lesen und bearbeiten"
+
+#. Translators: your names, one per line, with an optional email or website, as
+#. "Name <email>" or "Name https://example.org"
+#: src/gtk/dialogs.zig:538
+msgid "translator-credits"
+msgstr "Trapezist-Mitwirkende"
+
+#: src/gtk/dialogs.zig:551
+msgid "Built With"
+msgstr "Erstellt mit"
+
+#: src/gtk/dialogs.zig:622
+msgid "PDF Documents"
+msgstr "PDF-Dokumente"
+
+#: src/gtk/dialogs.zig:623 src/gtk/tools/compare.zig:53
+#: src/gtk/tools/merge.zig:45 src/gtk/watermarks.zig:294
+#: src/gtk/Window/StartPage/Details.zig:71
+msgid "Documents"
+msgstr "Dokumente"
+
+#: src/gtk/dialogs.zig:624 src/gtk/settings.zig:589
+#: src/gtk/tools/compress.zig:136
+msgid "Images"
+msgstr "Bilder"
+
+#: src/gtk/dialogs.zig:625
+msgid "PNG Images"
+msgstr "PNG-Bilder"
+
+#: src/gtk/dialogs.zig:626
+msgid "JPEG Images"
+msgstr "JPEG-Bilder"
+
+#: src/gtk/dialogs.zig:627
+msgid "Text Files"
+msgstr "Textdateien"
+
+#: src/gtk/dialogs.zig:628
+msgid "Word Documents"
+msgstr "Word-Dokumente"
+
+#: src/gtk/dialogs.zig:629
+msgid "OpenDocument Text"
+msgstr "OpenDocument-Text"
+
+#: src/gtk/dialogs.zig:630
+msgid "Web Pages"
+msgstr "Webseiten"
+
+#: src/gtk/dialogs.zig:631
+msgid "Comic Books"
+msgstr "Comicbücher"
+
+#: src/gtk/dialogs.zig:632
+msgid "SVG Images"
+msgstr "SVG-Bilder"
+
+#: src/gtk/dialogs.zig:633
+msgid "CSV Files"
+msgstr "CSV-Dateien"
+
+#: src/gtk/dialogs.zig:634
+msgid "Form Data (FDF, XFDF)"
+msgstr "Formulardaten (FDF, XFDF)"
+
+#: src/gtk/dialogs.zig:635
+msgid "Certificates (.p12, .pfx)"
+msgstr "Zertifikate (.p12, .pfx)"
+
+#: src/gtk/dialogs.zig:636
+msgid "PKCS#11 Modules"
+msgstr "PKCS#11-Module"
+
+#: src/gtk/keymap.zig:373 src/gtk/properties.zig:234
+msgid "Document"
+msgstr "Dokument"
+
+#: src/gtk/keymap.zig:374
+msgid "Open"
+msgstr "Öffnen"
+
+#: src/gtk/keymap.zig:375
+msgid "Save"
+msgstr "Speichern"
+
+#: src/gtk/keymap.zig:376
+msgid "Save As"
+msgstr "Speichern unter"
+
+#: src/gtk/keymap.zig:377
+msgid "Print"
+msgstr "Drucken"
+
+#: src/gtk/keymap.zig:378 src/gtk/properties.zig:262
+msgid "Properties"
+msgstr "Eigenschaften"
+
+#: src/gtk/keymap.zig:379
+msgid "New Window"
+msgstr "Neues Fenster"
+
+#: src/gtk/keymap.zig:380
+msgid "New Tab"
+msgstr "Neuer Reiter"
+
+#: src/gtk/keymap.zig:380
+msgid "With the recent documents"
+msgstr "Mit den zuletzt verwendeten Dokumenten"
+
+#: src/gtk/keymap.zig:381 src/gtk/Window/Tabs.zig:70
+msgid "Show All Tabs"
+msgstr "Alle Reiter anzeigen"
+
+#: src/gtk/keymap.zig:382
+msgid "Close Document"
+msgstr "Dokument schließen"
+
+#: src/gtk/keymap.zig:382
+msgid "The last one goes back to the recent documents"
+msgstr ""
+"Beim letzten Dokument wird zu den zuletzt verwendeten Dokumenten "
+"zurückgekehrt"
+
+#: src/gtk/keymap.zig:383
+msgid "Next Document"
+msgstr "Nächstes Dokument"
+
+#: src/gtk/keymap.zig:384
+msgid "Previous Document"
+msgstr "Vorheriges Dokument"
+
+#: src/gtk/keymap.zig:385
+msgid "Move Document Left"
+msgstr "Dokument nach links verschieben"
+
+#: src/gtk/keymap.zig:386
+msgid "Move Document Right"
+msgstr "Dokument nach rechts verschieben"
+
+#: src/gtk/keymap.zig:387
+msgid "Quit"
+msgstr "Beenden"
+
+#: src/gtk/keymap.zig:388 src/gtk/menus.zig:147 src/gtk/Window.zig:296
+msgid "Main Menu"
+msgstr "Hauptmenü"
+
+#: src/gtk/keymap.zig:389 src/gtk/settings.zig:568
+msgid "Preferences"
+msgstr "Einstellungen"
+
+#: src/gtk/keymap.zig:390
+msgid "Keyboard Shortcuts"
+msgstr "Tastenkürzel"
+
+#: src/gtk/keymap.zig:392
+msgid "Navigation"
+msgstr "Navigation"
+
+#: src/gtk/keymap.zig:393
+msgid "Scroll"
+msgstr "Scrollen"
+
+#: src/gtk/keymap.zig:393
+msgid "Or h, j, k and l"
+msgstr "Oder h, j, k und l"
+
+#: src/gtk/keymap.zig:394
+msgid "Half a Page Down"
+msgstr "Halbe Seite nach unten"
+
+#: src/gtk/keymap.zig:395
+msgid "Half a Page Up"
+msgstr "Halbe Seite nach oben"
+
+#: src/gtk/keymap.zig:396
+msgid "Screen Down"
+msgstr "Bildschirmseite nach unten"
+
+#: src/gtk/keymap.zig:397
+msgid "Screen Up"
+msgstr "Bildschirmseite nach oben"
+
+#: src/gtk/keymap.zig:398 src/gtk/tools/preview.zig:206
+msgid "Next Page"
+msgstr "Nächste Seite"
+
+#: src/gtk/keymap.zig:399 src/gtk/tools/preview.zig:202
+msgid "Previous Page"
+msgstr "Vorherige Seite"
+
+#: src/gtk/keymap.zig:400
+msgid "First Page"
+msgstr "Erste Seite"
+
+#: src/gtk/keymap.zig:401
+msgid "Last Page"
+msgstr "Letzte Seite"
+
+#: src/gtk/keymap.zig:402 src/gtk/Window.zig:245
+msgid "Go to Page"
+msgstr "Zu Seite springen"
+
+#: src/gtk/keymap.zig:403 src/gtk/Window.zig:232
+msgid "Back"
+msgstr "Zurück"
+
+#: src/gtk/keymap.zig:404 src/gtk/Window.zig:236
+msgid "Forward"
+msgstr "Vor"
+
+#: src/gtk/keymap.zig:406
+msgid "Search"
+msgstr "Suche"
+
+#: src/gtk/keymap.zig:407
+msgid "Find"
+msgstr "Suchen"
+
+#: src/gtk/keymap.zig:408
+msgid "Search Text in Recent Documents"
+msgstr "Text in zuletzt verwendeten Dokumenten suchen"
+
+#: src/gtk/keymap.zig:409
+msgid "Next Match"
+msgstr "Nächster Treffer"
+
+#: src/gtk/keymap.zig:410
+msgid "Previous Match"
+msgstr "Vorheriger Treffer"
+
+#: src/gtk/keymap.zig:412
+msgid "Comparing Versions"
+msgstr "Versionen vergleichen"
+
+#: src/gtk/keymap.zig:413 src/gtk/Window/Comparing.zig:478
+msgid "Next Change"
+msgstr "Nächste Änderung"
+
+#: src/gtk/keymap.zig:414 src/gtk/Window/Comparing.zig:475
+msgid "Previous Change"
+msgstr "Vorherige Änderung"
+
+#: src/gtk/keymap.zig:415
+msgid "Mark Change Reviewed"
+msgstr "Änderung als geprüft markieren"
+
+#: src/gtk/keymap.zig:415
+msgid "And go to the next"
+msgstr "Und zur nächsten wechseln"
+
+#: src/gtk/keymap.zig:417
+msgid "View"
+msgstr "Ansicht"
+
+#: src/gtk/keymap.zig:418 src/gtk/menus.zig:175 src/gtk/Window.zig:303
+msgid "Zoom In"
+msgstr "Vergrößern"
+
+#: src/gtk/keymap.zig:419 src/gtk/menus.zig:173 src/gtk/Window.zig:304
+msgid "Zoom Out"
+msgstr "Verkleinern"
+
+#: src/gtk/keymap.zig:420 src/gtk/menus.zig:174
+msgid "Actual Size"
+msgstr "Originalgröße"
+
+#: src/gtk/keymap.zig:421 src/gtk/Window/Viewport.zig:384
+#: src/gtk/Window/Viewport.zig:386
+msgid "Fit Width"
+msgstr "An Seitenbreite anpassen"
+
+#: src/gtk/keymap.zig:422 src/gtk/Window/Viewport.zig:384
+#: src/gtk/Window/Viewport.zig:385 src/gtk/Window.zig:301
+msgid "Fit Page"
+msgstr "An Seite anpassen"
+
+#: src/gtk/keymap.zig:423
+msgid "Continuous Scrolling"
+msgstr "Fortlaufender Bildlauf"
+
+#: src/gtk/keymap.zig:424
+msgid "Dual Page"
+msgstr "Doppelseite"
+
+#: src/gtk/keymap.zig:425 src/gtk/keymap.zig:477
+msgid "Dark Reading Mode"
+msgstr "Dunkler Lesemodus"
+
+#: src/gtk/keymap.zig:426
+msgid "Highlight Links"
+msgstr "Links hervorheben"
+
+#: src/gtk/keymap.zig:427 src/gtk/menus.zig:183 src/gtk/menus.zig:612
+#: src/gtk/PageGrid.zig:170
+msgid "Rotate Right"
+msgstr "Nach rechts drehen"
+
+#: src/gtk/keymap.zig:428 src/gtk/menus.zig:182 src/gtk/menus.zig:611
+#: src/gtk/PageGrid.zig:171
+msgid "Rotate Left"
+msgstr "Nach links drehen"
+
+#: src/gtk/keymap.zig:429 src/gtk/Window.zig:229
+msgid "Toggle Sidebar"
+msgstr "Seitenleiste ein-/ausblenden"
+
+#: src/gtk/keymap.zig:430
+msgid "Toggle Header Bar"
+msgstr "Kopfleiste ein-/ausblenden"
+
+#: src/gtk/keymap.zig:431
+msgid "Fullscreen"
+msgstr "Vollbild"
+
+#: src/gtk/keymap.zig:432
+msgid "Present"
+msgstr "Präsentieren"
+
+#: src/gtk/keymap.zig:433 src/gtk/Window/StartPage.zig:363
+msgid "Show List"
+msgstr "Liste anzeigen"
+
+#: src/gtk/keymap.zig:433 src/gtk/keymap.zig:434
+msgid "In the library and recent documents"
+msgstr "In der Bibliothek und den zuletzt verwendeten Dokumenten"
+
+#: src/gtk/keymap.zig:434 src/gtk/Window/StartPage.zig:363
+msgid "Show Covers"
+msgstr "Titelseiten anzeigen"
+
+#: src/gtk/keymap.zig:436 src/gtk/properties.zig:97 src/gtk/settings.zig:584
+#: src/gtk/Sidebar.zig:135 src/gtk/tools/flatten.zig:42
+msgid "Annotations"
+msgstr "Anmerkungen"
+
+#: src/gtk/keymap.zig:437
+msgid "Annotation Toolbar"
+msgstr "Anmerkungsleiste"
+
+#: src/gtk/keymap.zig:440
+msgid "Copy Selected Text or Annotation"
+msgstr "Ausgewählten Text oder ausgewählte Anmerkung kopieren"
+
+#: src/gtk/keymap.zig:441
+msgid "Select Text in a Box"
+msgstr "Text rechteckig auswählen"
+
+#: src/gtk/keymap.zig:441
+msgid "Drag with Alt held, for a column or part of a table"
+msgstr ""
+"Mit gedrückter Alt-Taste ziehen, für eine Spalte oder einen Teil einer "
+"Tabelle"
+
+#: src/gtk/keymap.zig:442
+msgid "Cut Selected Annotation"
+msgstr "Ausgewählte Anmerkung ausschneiden"
+
+#: src/gtk/keymap.zig:443
+msgid "Paste Annotation"
+msgstr "Anmerkung einfügen"
+
+#: src/gtk/keymap.zig:443
+msgid "At the pointer"
+msgstr "An der Zeigerposition"
+
+#: src/gtk/keymap.zig:444
+msgid "Paste Annotation in Place"
+msgstr "Anmerkung an Originalposition einfügen"
+
+#: src/gtk/keymap.zig:444
+msgid "On the current page"
+msgstr "Auf der aktuellen Seite"
+
+#: src/gtk/keymap.zig:445
+msgid "Move Selected Annotation"
+msgstr "Ausgewählte Anmerkung verschieben"
+
+#: src/gtk/keymap.zig:445
+msgid "Shift moves faster, Ctrl or Alt by a pixel"
+msgstr "Umschalttaste verschiebt schneller, Strg oder Alt um ein Pixel"
+
+#: src/gtk/keymap.zig:446
+msgid "Move or Resize Without Snapping"
+msgstr "Ohne Einrasten verschieben oder Größe ändern"
+
+#: src/gtk/keymap.zig:446
+msgid "Hold Ctrl while dragging"
+msgstr "Strg beim Ziehen gedrückt halten"
+
+#: src/gtk/keymap.zig:447
+msgid "Draw a Polygon"
+msgstr "Polygon zeichnen"
+
+#: src/gtk/keymap.zig:447
+msgid "Click each corner, double-click to close"
+msgstr "Jede Ecke anklicken, Doppelklick zum Schließen"
+
+#: src/gtk/keymap.zig:448
+msgid "Edit Selected Text"
+msgstr "Ausgewählten Text bearbeiten"
+
+#: src/gtk/keymap.zig:449
+msgid "Delete Selected Annotation"
+msgstr "Ausgewählte Anmerkung löschen"
+
+#: src/gtk/keymap.zig:450
+msgid "Finish Typing or Drawing"
+msgstr "Tippen oder Zeichnen beenden"
+
+#: src/gtk/keymap.zig:451 src/gtk/keymap.zig:452 src/gtk/keymap.zig:453
+#: src/gtk/keymap.zig:454
+msgid "While editing page text"
+msgstr "Beim Bearbeiten von Seitentext"
+
+#: src/gtk/keymap.zig:456 src/gtk/keymap.zig:457 src/gtk/PageGrid.zig:152
+msgid "Organize Pages"
+msgstr "Seiten anordnen"
+
+#: src/gtk/keymap.zig:458
+msgid "Select Pages"
+msgstr "Seiten auswählen"
+
+#: src/gtk/keymap.zig:458
+msgid "Shift extends the selection, Ctrl or Shift click adds to it"
+msgstr ""
+"Umschalttaste erweitert die Auswahl, Strg- oder Umschalt-Klick fügt hinzu"
+
+#: src/gtk/keymap.zig:459
+msgid "Select All Pages"
+msgstr "Alle Seiten auswählen"
+
+#: src/gtk/keymap.zig:460
+msgid "Move Pages"
+msgstr "Seiten verschieben"
+
+#: src/gtk/keymap.zig:460
+msgid "Drag them, or drop PDFs between pages to insert them"
+msgstr "Ziehen Sie Seiten oder legen Sie PDFs dazwischen ab, um sie einzufügen"
+
+#: src/gtk/keymap.zig:461
+msgid "Rotate Selected Pages"
+msgstr "Ausgewählte Seiten drehen"
+
+#: src/gtk/keymap.zig:462
+msgid "Delete Selected Pages"
+msgstr "Ausgewählte Seiten löschen"
+
+#: src/gtk/keymap.zig:463
+msgid "Thumbnail Size"
+msgstr "Größe der Vorschaubilder"
+
+#: src/gtk/keymap.zig:464
+msgid "Open Page"
+msgstr "Seite öffnen"
+
+#: src/gtk/keymap.zig:464
+msgid "Or double-click it"
+msgstr "Oder doppelklicken Sie darauf"
+
+#: src/gtk/keymap.zig:465
+msgid "Back to the Document"
+msgstr "Zurück zum Dokument"
+
+#: src/gtk/keymap.zig:467 src/gtk/Presentation/Audience.zig:51
+msgid "Presentation"
+msgstr "Präsentation"
+
+#: src/gtk/keymap.zig:468 src/gtk/Presentation/Audience.zig:97
+#: src/gtk/Presentation/Console.zig:77 src/gtk/Presentation/Console.zig:190
+#: src/gtk/Presentation/Console.zig:199 src/gtk/Presentation/Console.zig:305
+msgid "Next Slide"
+msgstr "Nächste Folie"
+
+#: src/gtk/keymap.zig:469 src/gtk/Presentation/Audience.zig:92
+#: src/gtk/Presentation/Console.zig:68
+msgid "Previous Slide"
+msgstr "Vorherige Folie"
+
+#: src/gtk/keymap.zig:470
+msgid "First / Last Slide"
+msgstr "Erste / letzte Folie"
+
+#: src/gtk/keymap.zig:471
+msgid "Go to Slide"
+msgstr "Zu Folie wechseln"
+
+#: src/gtk/keymap.zig:471
+msgid "Type a slide number and press Enter"
+msgstr "Geben Sie eine Foliennummer ein und drücken Sie die Eingabetaste"
+
+#: src/gtk/keymap.zig:472
+msgid "Toggle Laser Pointer"
+msgstr "Laserpointer umschalten"
+
+#: src/gtk/keymap.zig:472 src/gtk/Presentation/Popovers.zig:163
+msgid "Drag left button to draw, right-click to erase"
+msgstr "Zum Zeichnen mit linker Maustaste ziehen, zum Löschen rechtsklicken"
+
+#: src/gtk/keymap.zig:473
+msgid "Undo Stroke"
+msgstr "Strich rückgängig machen"
+
+#: src/gtk/keymap.zig:474
+msgid "Clear Slide Drawings"
+msgstr "Folienzeichnungen löschen"
+
+#: src/gtk/keymap.zig:475
+msgid "Black Screen"
+msgstr "Schwarzer Bildschirm"
+
+#: src/gtk/keymap.zig:476
+msgid "White Screen"
+msgstr "Weißer Bildschirm"
+
+#: src/gtk/keymap.zig:478
+msgid "Slide Overview"
+msgstr "Folienübersicht"
+
+#: src/gtk/keymap.zig:479
+msgid "Speaker Notes View"
+msgstr "Referentenansicht"
+
+#: src/gtk/keymap.zig:480
+msgid "Swap Screens"
+msgstr "Bildschirme tauschen"
+
+#: src/gtk/keymap.zig:481
+msgid "Pause / Reset Timer"
+msgstr "Timer anhalten / zurücksetzen"
+
+#: src/gtk/keymap.zig:482
+msgid "Exit Presentation"
+msgstr "Präsentation beenden"
+
+#: src/gtk/lookup.zig:80
+msgid ""
+"Found in the document. Only it is sent, to Crossref for a DOI or to arXiv."
+msgstr ""
+"Im Dokument gefunden. Nur diese Kennung wird gesendet – für eine DOI an "
+"Crossref oder an arXiv."
+
+#: src/gtk/lookup.zig:82
+msgid ""
+"None was found in the document: type or paste one. Only it is sent, to "
+"Crossref for a DOI or to arXiv."
+msgstr ""
+"Im Dokument wurde keine gefunden: Geben Sie eine ein oder fügen Sie sie ein. "
+"Nur diese Kennung wird gesendet – für eine DOI an Crossref oder an arXiv."
+
+#: src/gtk/lookup.zig:86
+msgid "DOI or arXiv Identifier"
+msgstr "DOI- oder arXiv-Kennung"
+
+#: src/gtk/lookup.zig:89
+msgid "Look Up Details"
+msgstr "Angaben nachschlagen"
+
+#: src/gtk/lookup.zig:94
+msgid "_Look Up"
+msgstr "_Nachschlagen"
+
+#: src/gtk/lookup.zig:129
+msgid "No Details Found"
+msgstr "Keine Angaben gefunden"
+
+#: src/gtk/lookup.zig:129
+msgid ""
+"Crossref and arXiv know nothing of this identifier. Check that it is the "
+"document's."
+msgstr ""
+"Crossref und arXiv kennen diese Kennung nicht. Prüfen Sie, ob sie zum "
+"Dokument gehört."
+
+#: src/gtk/lookup.zig:130 src/gtk/lookup.zig:131
+msgid "Couldn't Look Up Details"
+msgstr "Angaben konnten nicht nachgeschlagen werden"
+
+#: src/gtk/lookup.zig:130
+msgid "The server couldn't be reached. Check the connection and try again."
+msgstr ""
+"Der Server konnte nicht erreicht werden. Prüfen Sie Ihre Verbindung und "
+"versuchen Sie es erneut."
+
+#: src/gtk/lookup.zig:131
+msgid "Not enough memory"
+msgstr "Nicht genügend Arbeitsspeicher"
+
+#: src/gtk/lookup.zig:146
+msgid ""
+"These are written into the file. Its signatures stay valid, but they will "
+"show that it was changed after it was signed."
+msgstr ""
+"Diese Angaben werden in die Datei geschrieben. Ihre Signaturen bleiben "
+"gültig, zeigen jedoch an, dass die Datei nach dem Signieren geändert wurde."
+
+#: src/gtk/lookup.zig:148
+msgid "These are written into the file, in place of what it says."
+msgstr ""
+"Diese Angaben werden anstelle der bisherigen Einträge in die Datei "
+"geschrieben."
+
+#: src/gtk/lookup.zig:158 src/gtk/Window/StartPage/Listing.zig:934
+#: src/gtk/Window/StartPage.zig:246
+msgid "Year"
+msgstr "Jahr"
+
+#: src/gtk/lookup.zig:159
+msgid "Not written: documents have no field for it"
+msgstr "Wird nicht geschrieben: Dokumente haben kein Feld dafür"
+
+#: src/gtk/lookup.zig:162
+msgid "Use These Details?"
+msgstr "Diese Angaben übernehmen?"
+
+#: src/gtk/lookup.zig:167
+msgid "_Write Details"
+msgstr "Angaben _schreiben"
+
+#: src/gtk/menus.zig:137
+msgid "New _Window"
+msgstr "Neues _Fenster"
+
+#: src/gtk/menus.zig:138
+msgid "New _Tab"
+msgstr "Neuer _Reiter"
+
+#: src/gtk/menus.zig:139
+msgid "Show _All Tabs"
+msgstr "_Alle Reiter anzeigen"
+
+#: src/gtk/menus.zig:141
+msgid "_Open…"
+msgstr "Öff_nen…"
+
+#: src/gtk/menus.zig:143
+msgid "_Preferences"
+msgstr "_Einstellungen"
+
+#: src/gtk/menus.zig:144
+msgid "_Keyboard Shortcuts"
+msgstr "_Tastenkürzel"
+
+#: src/gtk/menus.zig:145
+msgid "_About Trapezist"
+msgstr "Ü_ber Trapezist"
+
+#: src/gtk/menus.zig:159
+msgid "Save _As…"
+msgstr "Speichern _unter…"
+
+#: src/gtk/menus.zig:160
+msgid "_Print…"
+msgstr "_Drucken…"
+
+#: src/gtk/menus.zig:161
+msgid "P_roperties"
+msgstr "_Eigenschaften"
+
+#: src/gtk/menus.zig:169
+msgid "_Export Form Data…"
+msgstr "Formulardaten e_xportieren…"
+
+#: src/gtk/menus.zig:170
+msgid "_Import Form Data…"
+msgstr "Formulardaten _importieren…"
+
+#: src/gtk/menus.zig:178
+msgid "Fit _Width"
+msgstr "An _Breite anpassen"
+
+#: src/gtk/menus.zig:179
+msgid "Fit _Page"
+msgstr "An Seite an_passen"
+
+#: src/gtk/menus.zig:186
+msgid "_Continuous"
+msgstr "_Fortlaufend"
+
+#: src/gtk/menus.zig:187
+msgid "_Dual Page"
+msgstr "_Zweiseitig"
+
+#: src/gtk/menus.zig:188
+msgid "_Odd Pages Left"
+msgstr "Ungerade Seiten _links"
+
+#: src/gtk/menus.zig:189
+msgid "Right _to Left"
+msgstr "_Rechts nach links"
+
+#: src/gtk/menus.zig:190
+msgid "Dark _Reading Mode"
+msgstr "Dunkler Lese_modus"
+
+#: src/gtk/menus.zig:191
+msgid "Highlight _Links"
+msgstr "Links _hervorheben"
+
+#: src/gtk/menus.zig:194
+msgid "Hide _Header Bar"
+msgstr "_Kopfleiste ausblenden"
+
+#: src/gtk/menus.zig:195
+msgid "_Fullscreen"
+msgstr "_Vollbild"
+
+#: src/gtk/menus.zig:196 src/gtk/Window/StartPage.zig:928
+msgid "_Present"
+msgstr "Präse_ntieren"
+
+#: src/gtk/menus.zig:201
+msgid "Document Menu"
+msgstr "Dokumentmenü"
+
+#: src/gtk/menus.zig:214 src/gtk/menus.zig:622
+msgid "Or_ganize Pages"
+msgstr "Seiten _organisieren"
+
+#: src/gtk/menus.zig:239
+msgid "Original"
+msgstr "Original"
+
+#: src/gtk/menus.zig:249 src/gtk/properties.zig:108 src/gtk/tools/poster.zig:69
+#: src/gtk/watermarks.zig:248 src/gtk/Window/StartPage/Details.zig:75
+#: src/gtk/Window/StartPage/Listing.zig:937 src/gtk/Window/StartPage.zig:244
+msgid "Size"
+msgstr "Größe"
+
+#: src/gtk/menus.zig:255
+msgid "Smaller Text"
+msgstr "Text verkleinern"
+
+#: src/gtk/menus.zig:261
+msgid "Reset Text Size"
+msgstr "Textgröße zurücksetzen"
+
+#: src/gtk/menus.zig:262
+msgid "Larger Text"
+msgstr "Text vergrößern"
+
+#: src/gtk/menus.zig:278
+msgid "_Publisher Styles"
+msgstr "Verla_gsstile"
+
+#: src/gtk/menus.zig:284
+msgid "Use the Book's Own Styles"
+msgstr "Eigene Stile des Buchs verwenden"
+
+#. Translators: the books' text size in points
+#: src/gtk/menus.zig:309 src/gtk/Presentation/Console.zig:321
+#, c-format
+msgid "%d pt"
+msgstr "%d pt"
+
+#: src/gtk/menus.zig:384 src/gtk/tools/convert.zig:105
+msgid "_Export…"
+msgstr "_Exportieren…"
+
+#: src/gtk/menus.zig:386
+msgid "_Merge PDFs…"
+msgstr "PDFs _zusammenführen…"
+
+#: src/gtk/menus.zig:387
+msgid "_Split PDF…"
+msgstr "PDF _teilen…"
+
+#: src/gtk/menus.zig:388
+msgid "Compare F_iles…"
+msgstr "Dateien _vergleichen…"
+
+#: src/gtk/menus.zig:391
+msgid "_Crop Margins…"
+msgstr "Ränder zus_chneiden…"
+
+#: src/gtk/menus.zig:392
+msgid "Pages per S_heet…"
+msgstr "Seiten pro _Blatt…"
+
+#: src/gtk/menus.zig:393
+msgid "Cu_t Pages…"
+msgstr "Seiten _schneiden…"
+
+#: src/gtk/menus.zig:394
+msgid "P_oster…"
+msgstr "_Poster…"
+
+#: src/gtk/menus.zig:397 src/gtk/PageGrid.zig:684
+msgid "_Number Pages…"
+msgstr "Seiten _nummerieren…"
+
+#: src/gtk/menus.zig:398
+msgid "Add _Watermark…"
+msgstr "_Wasserzeichen hinzufügen…"
+
+#: src/gtk/menus.zig:399
+msgid "Add _Bates Numbers…"
+msgstr "Bates-Nummerierung _hinzufügen…"
+
+#: src/gtk/menus.zig:402
+msgid "Recognize Te_xt…"
+msgstr "Te_xt erkennen…"
+
+#: src/gtk/menus.zig:403
+msgid "Remove Reco_gnized Text"
+msgstr "Erkannten Text ent_fernen"
+
+#: src/gtk/menus.zig:406
+msgid "Comp_ress…"
+msgstr "_Komprimieren…"
+
+#: src/gtk/menus.zig:407 src/gtk/tools/flatten.zig:36
+msgid "_Flatten…"
+msgstr "_Abflachen…"
+
+#: src/gtk/menus.zig:408
+msgid "Rep_air…"
+msgstr "_Reparieren…"
+
+#: src/gtk/menus.zig:411
+msgid "_Protect with Password…"
+msgstr "Mit Passw_ort schützen…"
+
+#: src/gtk/menus.zig:412
+msgid "Remove Passwor_d…"
+msgstr "Passwortsch_utz entfernen…"
+
+#: src/gtk/menus.zig:413
+msgid "Sign with Certificate…"
+msgstr "Mit Zertifikat signieren…"
+
+#: src/gtk/menus.zig:448
+msgid "_Tools"
+msgstr "_Werkzeuge"
+
+#: src/gtk/menus.zig:511 src/gtk/menus.zig:648
+msgid "_Copy"
+msgstr "_Kopieren"
+
+#: src/gtk/menus.zig:515
+msgid "Add _Link…"
+msgstr "Link hinz_ufügen…"
+
+#: src/gtk/menus.zig:516
+msgid "_Redact Selection"
+msgstr "Auswahl _schwärzen"
+
+#: src/gtk/menus.zig:521
+msgid "Copy _Area as Image"
+msgstr "Bereich als _Bild kopieren"
+
+#: src/gtk/menus.zig:522
+msgid "Sav_e Area as Image…"
+msgstr "Bereich als Bild s_peichern…"
+
+#: src/gtk/menus.zig:527
+msgid "Rec_ognize Text in Area"
+msgstr "Text im Bereich _erkennen"
+
+#: src/gtk/menus.zig:529
+msgid "Remove Recognized Te_xt in Area"
+msgstr "Erkannten Te_xt im Bereich entfernen"
+
+#: src/gtk/menus.zig:533
+msgid "Copy _Table"
+msgstr "_Tabelle kopieren"
+
+#: src/gtk/menus.zig:534
+msgid "Save Table as CS_V…"
+msgstr "Tabelle als _CSV speichern…"
+
+#: src/gtk/menus.zig:537
+msgid "Copy _Image"
+msgstr "B_ild kopieren"
+
+#: src/gtk/menus.zig:538
+msgid "_Save Image As…"
+msgstr "Bild speichern _unter…"
+
+#: src/gtk/menus.zig:544
+msgid "_Paste"
+msgstr "Ein_fügen"
+
+#: src/gtk/menus.zig:546 src/gtk/Window/Comparing.zig:491
+msgid "Add _Note"
+msgstr "_Notiz hinzufügen"
+
+#: src/gtk/menus.zig:547
+msgid "_Attach File…"
+msgstr "Datei an_hängen…"
+
+#: src/gtk/menus.zig:551 src/gtk/signatures/SignWithCertificate.zig:807
+msgid "_Manage Signatures…"
+msgstr "Signaturen _verwalten…"
+
+#: src/gtk/menus.zig:552
+msgid "Sign with _Certificate…"
+msgstr "Mit _Zertifikat signieren…"
+
+#: src/gtk/menus.zig:553
+msgid "Add _Signature"
+msgstr "Si_gnatur hinzufügen"
+
+#: src/gtk/menus.zig:558
+msgid "Open _Link"
+msgstr "_Link öffnen"
+
+#: src/gtk/menus.zig:559
+msgid "Copy Link _Address"
+msgstr "Link-A_dresse kopieren"
+
+#: src/gtk/menus.zig:561
+msgid "Add _Bookmark…"
+msgstr "Lese_zeichen hinzufügen…"
+
+#: src/gtk/menus.zig:565
+msgid "_Back"
+msgstr "Zu_rück"
+
+#: src/gtk/menus.zig:566
+msgid "_Forward"
+msgstr "_Vorwärts"
+
+#: src/gtk/menus.zig:616
+msgid "_Delete Page"
+msgstr "Seite _löschen"
+
+#: src/gtk/menus.zig:619
+msgid "_Extract Page…"
+msgstr "Seite _extrahieren…"
+
+#: src/gtk/menus.zig:620 src/gtk/PageGrid.zig:683
+msgid "_Insert Pages From File…"
+msgstr "Seiten aus _Datei einfügen…"
+
+#: src/gtk/menus.zig:647
+msgid "Cu_t"
+msgstr "_Ausschneiden"
+
+#: src/gtk/menus.zig:651 src/gtk/menus.zig:695
+msgid "Field _Properties…"
+msgstr "Feld_eigenschaften…"
+
+#: src/gtk/menus.zig:652 src/gtk/menus.zig:655 src/gtk/menus.zig:689
+msgid "_Delete"
+msgstr "_Löschen"
+
+#: src/gtk/menus.zig:654
+msgid "_Reply…"
+msgstr "Ant_worten…"
+
+#: src/gtk/menus.zig:657
+msgid "_Edit Text…"
+msgstr "Text _bearbeiten…"
+
+#: src/gtk/menus.zig:658
+msgid "Change _Image…"
+msgstr "_Bild ändern…"
+
+#: src/gtk/menus.zig:659
+msgid "_Edit Note…"
+msgstr "Notiz _bearbeiten…"
+
+#: src/gtk/menus.zig:660
+msgid "_Edit Insertion Mark…"
+msgstr "Einfügemarke _bearbeiten…"
+
+#: src/gtk/menus.zig:663
+msgid "_Save Attachment…"
+msgstr "Anhang _speichern…"
+
+#: src/gtk/menus.zig:677
+msgid "_Rename…"
+msgstr "_Umbenennen…"
+
+#: src/gtk/menus.zig:683
+msgid "Move _Up"
+msgstr "Nach _oben verschieben"
+
+#: src/gtk/menus.zig:684
+msgid "Move _Down"
+msgstr "Nach u_nten verschieben"
+
+#: src/gtk/menus.zig:685
+msgid "_Indent"
+msgstr "_Einrücken"
+
+#: src/gtk/menus.zig:686
+msgid "_Outdent"
+msgstr "_Ausrücken"
+
+#: src/gtk/menus.zig:688 src/gtk/Sidebar/Outline.zig:50
+msgid "_Add Bookmark…"
+msgstr "Lese_zeichen hinzufügen…"
+
+#: src/gtk/menus.zig:696 src/gtk/menus.zig:702
+msgid "_Remove Signature…"
+msgstr "Signatur ent_fernen…"
+
+#: src/gtk/numbering.zig:18
+msgid "1, 2, 3"
+msgstr "1, 2, 3"
+
+#: src/gtk/numbering.zig:19
+msgid "i, ii, iii"
+msgstr "i, ii, iii"
+
+#: src/gtk/numbering.zig:20
+msgid "I, II, III"
+msgstr "I, II, III"
+
+#: src/gtk/numbering.zig:21
+msgid "a, b, c"
+msgstr "a, b, c"
+
+#: src/gtk/numbering.zig:22
+msgid "A, B, C"
+msgstr "A, B, C"
+
+#: src/gtk/numbering.zig:23
+msgid "Prefix Only"
+msgstr "Nur Präfix"
+
+#. Translators: the page Number Pages starts at, by its number or printed label
+#: src/gtk/numbering.zig:49
+#, c-format
+msgid "Page %s and the pages after it, up to the next change in numbering"
+msgstr ""
+"Seite %s und die nachfolgenden Seiten bis zur nächsten Änderung der "
+"Nummerierung"
+
+#: src/gtk/numbering.zig:57
+msgid "Style"
+msgstr "Stil"
+
+#: src/gtk/numbering.zig:58 src/gtk/watermarks.zig:237
+msgid "Prefix"
+msgstr "Präfix"
+
+#: src/gtk/numbering.zig:59 src/gtk/watermarks.zig:241
+msgid "Start At"
+msgstr "Beginnen bei"
+
+#: src/gtk/numbering.zig:63 src/gtk/signatures/remove.zig:45
+msgid "_Remove"
+msgstr "_Entfernen"
+
+#: src/gtk/numbering.zig:64 src/gtk/numbering.zig:68 src/gtk/watermarks.zig:223
+msgid "_Number"
+msgstr "_Nummerieren"
+
+#: src/gtk/numbering.zig:71
+msgid "Number Pages"
+msgstr "Seiten nummerieren"
+
+#: src/gtk/numbering.zig:84 src/gtk/numbering.zig:90 src/gtk/Window.zig:1690
+msgid "Couldn't number the pages"
+msgstr "Seiten konnten nicht nummeriert werden"
+
+#: src/gtk/PageGrid.zig:161
+msgid "Insert Blank Page"
+msgstr "Leere Seite einfügen"
+
+#: src/gtk/PageGrid.zig:162
+msgid "Insert Pages From File…"
+msgstr "Seiten aus Datei einfügen…"
+
+#: src/gtk/PageGrid.zig:167
+msgid "Delete Pages"
+msgstr "Seiten löschen"
+
+#: src/gtk/PageGrid.zig:169
+msgid "Extract Pages…"
+msgstr "Seiten extrahieren…"
+
+#: src/gtk/PageGrid.zig:452 src/gtk/tools/split.zig:63
+#, c-format
+msgid "%d page"
+msgid_plural "%d pages"
+msgstr[0] "%d Seite"
+msgstr[1] "%d Seiten"
+
+#: src/gtk/PageGrid.zig:454
+#, c-format
+msgid "%d of %d selected"
+msgid_plural "%d of %d selected"
+msgstr[0] "%d von %d ausgewählt"
+msgstr[1] "%d von %d ausgewählt"
+
+#: src/gtk/PageGrid.zig:504
+msgid "Couldn't move the pages"
+msgstr "Seiten konnten nicht verschoben werden"
+
+#: src/gtk/PageGrid.zig:536
+msgid "Couldn't insert a page"
+msgstr "Seite konnte nicht eingefügt werden"
+
+#: src/gtk/PageGrid.zig:659 src/gtk/Window/StartPage/Listing.zig:827
+#, c-format
+msgid "Page %d of %d"
+msgstr "Seite %d von %d"
+
+#: src/gtk/PageGrid.zig:681
+msgid "Rotate _Left"
+msgstr "Nach _links drehen"
+
+#: src/gtk/PageGrid.zig:681
+msgid "Rotate _Right"
+msgstr "Nach _rechts drehen"
+
+#: src/gtk/PageGrid.zig:682
+msgid "_Extract Pages…"
+msgstr "Seiten _extrahieren…"
+
+#: src/gtk/PageGrid.zig:682
+msgid "_Delete Pages"
+msgstr "Seiten lö_schen"
+
+#: src/gtk/PageGrid.zig:683
+msgid "Insert _Blank Page"
+msgstr "Leere Seite ein_fügen"
+
+#: src/gtk/PageGrid.zig:685 src/gtk/Window/StartPage/Details.zig:218
+msgid "Select _All"
+msgstr "_Alle auswählen"
+
+#: src/gtk/PagePicker.zig:61
+msgid "All"
+msgstr "Alle"
+
+#: src/gtk/PagePicker.zig:61
+msgid "Current Page"
+msgstr "Aktuelle Seite"
+
+#: src/gtk/PagePicker.zig:61
+msgid "Range"
+msgstr "Bereich"
+
+#: src/gtk/PagePicker.zig:62 src/gtk/properties.zig:210
+#: src/gtk/Sidebar/Thumbnails.zig:51 src/gtk/Window/StartPage/Listing.zig:936
+#: src/gtk/Window/Viewport.zig:62
+msgid "Pages"
+msgstr "Seiten"
+
+#: src/gtk/PagePicker.zig:65 src/gtk/tools/split.zig:78
+msgid "Pages, like 1-3, 7"
+msgstr "Seiten, z. B. 1-3, 7"
+
+#: src/gtk/Presentation/Audience.zig:62
+msgid "Slide"
+msgstr "Folie"
+
+#: src/gtk/Presentation/Audience.zig:99 src/gtk/Presentation/Console.zig:136
+#: src/gtk/Presentation/Popovers.zig:157
+msgid "Laser Pointer (L)"
+msgstr "Laserpointer (L)"
+
+#: src/gtk/Presentation/Audience.zig:105 src/gtk/Presentation/Console.zig:129
+msgid "Clear Slide Drawings (C)"
+msgstr "Folienzeichnungen löschen (C)"
+
+#: src/gtk/Presentation/Audience.zig:109 src/gtk/Presentation/Console.zig:83
+msgid "Slide Overview (Tab)"
+msgstr "Folienübersicht (Tab)"
+
+#: src/gtk/Presentation/Audience.zig:110
+msgid "Speaker Notes View (S)"
+msgstr "Referentenansicht (S)"
+
+#: src/gtk/Presentation/Audience.zig:111
+msgid "Exit Presentation (Esc)"
+msgstr "Präsentation beenden (Esc)"
+
+#: src/gtk/Presentation/Audience.zig:206
+#, c-format
+msgid "Slide %s"
+msgstr "Folie %s"
+
+#: src/gtk/Presentation/Console.zig:59 src/gtk/Presentation/Console.zig:209
+msgid "Speaker Notes"
+msgstr "Referentennotizen"
+
+#: src/gtk/Presentation/Console.zig:73
+msgid "Jump to Slide"
+msgstr "Zu Folie springen"
+
+#: src/gtk/Presentation/Console.zig:94
+msgid "Set Countdown Timer"
+msgstr "Countdown-Timer einstellen"
+
+#: src/gtk/Presentation/Console.zig:103
+msgid "Start / Pause Timer (T)"
+msgstr "Timer starten / anhalten (T)"
+
+#: src/gtk/Presentation/Console.zig:104
+msgid "Reset Timer (R)"
+msgstr "Timer zurücksetzen (R)"
+
+#: src/gtk/Presentation/Console.zig:114
+msgid "End"
+msgstr "Beenden"
+
+#: src/gtk/Presentation/Console.zig:116
+msgid "End Presentation (Esc)"
+msgstr "Präsentation beenden (Esc)"
+
+#: src/gtk/Presentation/Console.zig:119
+msgid "Swap Screens (X)"
+msgstr "Bildschirme tauschen (X)"
+
+#: src/gtk/Presentation/Console.zig:162
+msgid "Current Slide"
+msgstr "Aktuelle Folie"
+
+#: src/gtk/Presentation/Console.zig:216
+msgid "Smaller Notes Text"
+msgstr "Notizentext verkleinern"
+
+#: src/gtk/Presentation/Console.zig:222
+msgid "Larger Notes Text"
+msgstr "Notizentext vergrößern"
+
+#: src/gtk/Presentation/Console.zig:305
+msgid "End of Presentation"
+msgstr "Ende der Präsentation"
+
+#: src/gtk/Presentation/Console.zig:311
+msgid "Audience screen blanked (Black)"
+msgstr "Publikumsbildschirm ausgeblendet (Schwarz)"
+
+#: src/gtk/Presentation/Console.zig:315
+msgid "Audience screen blanked (White)"
+msgstr "Publikumsbildschirm ausgeblendet (Weiß)"
+
+#: src/gtk/Presentation/Console.zig:365
+msgid "No speaker notes for this slide"
+msgstr "Keine Referentennotizen für diese Folie"
+
+#: src/gtk/Presentation/Console.zig:530
+msgid "Go"
+msgstr "Springen"
+
+#: src/gtk/Presentation/Console.zig:564
+msgid "Count Up (No Limit)"
+msgstr "Aufwärts zählen (ohne Limit)"
+
+#: src/gtk/Presentation/Console.zig:565
+msgid "5 Minutes"
+msgstr "5 Minuten"
+
+#: src/gtk/Presentation/Console.zig:566
+msgid "10 Minutes"
+msgstr "10 Minuten"
+
+#: src/gtk/Presentation/Console.zig:567
+msgid "15 Minutes"
+msgstr "15 Minuten"
+
+#: src/gtk/Presentation/Console.zig:568
+msgid "20 Minutes"
+msgstr "20 Minuten"
+
+#: src/gtk/Presentation/Console.zig:569
+msgid "30 Minutes"
+msgstr "30 Minuten"
+
+#: src/gtk/Presentation/Console.zig:570
+msgid "45 Minutes"
+msgstr "45 Minuten"
+
+#: src/gtk/Presentation/Console.zig:571
+msgid "60 Minutes"
+msgstr "60 Minuten"
+
+#: src/gtk/Presentation/Popovers.zig:110
+msgid "Slide Transitions"
+msgstr "Folienübergänge"
+
+#: src/gtk/Presentation/Popovers.zig:118
+msgid "Use PDF Transitions"
+msgstr "PDF-Übergänge verwenden"
+
+#: src/gtk/Presentation/Popovers.zig:121
+msgid "Default Transition"
+msgstr "Standardübergang"
+
+#: src/gtk/Presentation/Popovers.zig:149
+msgid "Pointer & Drawing"
+msgstr "Zeiger und Zeichnen"
+
+#: src/gtk/Presentation/Popovers.zig:158
+msgid "Fading Trail"
+msgstr "Verblassende Spur"
+
+#: src/gtk/Presentation/Popovers.zig:168 src/gtk/signatures.zig:292
+msgid "Red"
+msgstr "Rot"
+
+#: src/gtk/Presentation/Popovers.zig:169 src/gtk/signatures.zig:291
+msgid "Blue"
+msgstr "Blau"
+
+#: src/gtk/Presentation/Popovers.zig:170
+msgid "Green"
+msgstr "Grün"
+
+#: src/gtk/Presentation/Popovers.zig:171
+msgid "Amber"
+msgstr "Bernstein"
+
+#: src/gtk/Presentation/Popovers.zig:195
+msgid "Clear Slide"
+msgstr "Folie leeren"
+
+#: src/gtk/Presentation/Popovers.zig:231
+msgid "Blank Screen"
+msgstr "Bildschirm ausblenden"
+
+#: src/gtk/Presentation/Popovers.zig:240
+msgid "Black Screen (B)"
+msgstr "Schwarzer Bildschirm (B)"
+
+#: src/gtk/Presentation/Popovers.zig:241
+msgid "White Screen (W)"
+msgstr "Weißer Bildschirm (W)"
+
+#: src/gtk/Presentation/Popovers.zig:242
+msgid "Show Slide"
+msgstr "Folie anzeigen"
+
+#: src/gtk/Presentation/Transitions.zig:28
+msgid "Fade"
+msgstr "Überblenden"
+
+#: src/gtk/Presentation/Transitions.zig:29
+msgid "Dissolve"
+msgstr "Auflösen"
+
+#: src/gtk/Presentation/Transitions.zig:30
+msgid "Push"
+msgstr "Schieben"
+
+#: src/gtk/Presentation/Transitions.zig:31
+msgid "Wipe"
+msgstr "Wischen"
+
+#: src/gtk/Presentation/Transitions.zig:32
+msgid "Cover"
+msgstr "Verdecken"
+
+#: src/gtk/Presentation/Transitions.zig:33
+msgid "Uncover"
+msgstr "Aufdecken"
+
+#: src/gtk/Presentation/Transitions.zig:34
+msgid "Split"
+msgstr "Teilen"
+
+#: src/gtk/Presentation/Transitions.zig:35
+msgid "Box"
+msgstr "Kasten"
+
+#: src/gtk/Presentation.zig:159
+msgid "Presenting slides"
+msgstr "Folien werden präsentiert"
+
+#: src/gtk/print.zig:136
+msgid "Couldn't create a temporary file"
+msgstr "Temporäre Datei konnte nicht erstellt werden"
+
+#: src/gtk/properties.zig:20 src/gtk/Window/StartPage/Listing.zig:932
+#: src/gtk/writeback.zig:24
+msgid "Title"
+msgstr "Titel"
+
+#: src/gtk/properties.zig:21 src/gtk/writeback.zig:26
+msgid "Subject"
+msgstr "Thema"
+
+#: src/gtk/properties.zig:22 src/gtk/settings.zig:585
+#: src/gtk/Window/StartPage/Listing.zig:933 src/gtk/Window/StartPage.zig:245
+#: src/gtk/writeback.zig:25
+msgid "Author"
+msgstr "Autor"
+
+#: src/gtk/properties.zig:23 src/gtk/writeback.zig:27
+msgid "Keywords"
+msgstr "Schlagwörter"
+
+#: src/gtk/properties.zig:24
+msgid "Producer"
+msgstr "PDF-Erzeuger"
+
+#: src/gtk/properties.zig:25
+msgid "Creator"
+msgstr "Ersteller"
+
+#: src/gtk/properties.zig:28
+msgid "Created"
+msgstr "Erstellt"
+
+#: src/gtk/properties.zig:29 src/gtk/Window/StartPage/Listing.zig:938
+msgid "Modified"
+msgstr "Geändert"
+
+#: src/gtk/properties.zig:88 src/gtk/properties.zig:171
+msgid "File"
+msgstr "Datei"
+
+#: src/gtk/properties.zig:90 src/gtk/properties.zig:174
+msgid "Open With…"
+msgstr "Öffnen mit…"
+
+#: src/gtk/properties.zig:91 src/gtk/properties.zig:186
+#: src/gtk/Window/StartPage/Listing.zig:940
+#: src/gtk/Window/StartPage/Listing.zig:1093
+msgid "Folder"
+msgstr "Ordner"
+
+#: src/gtk/properties.zig:91 src/gtk/properties.zig:175
+msgid "Open File Location"
+msgstr "Dateispeicherort öffnen"
+
+#: src/gtk/properties.zig:93
+msgid "Last Read"
+msgstr "Zuletzt gelesen"
+
+#: src/gtk/properties.zig:104
+msgid "Path"
+msgstr "Pfad"
+
+#: src/gtk/properties.zig:104
+msgid "Copy Path"
+msgstr "Pfad kopieren"
+
+#: src/gtk/properties.zig:104
+msgid "Path copied"
+msgstr "Pfad kopiert"
+
+#: src/gtk/properties.zig:185
+msgid "Copy Name"
+msgstr "Namen kopieren"
+
+#: src/gtk/properties.zig:185
+msgid "Name copied"
+msgstr "Name kopiert"
+
+#: src/gtk/properties.zig:186
+msgid "Copy Folder Path"
+msgstr "Ordnerpfad kopieren"
+
+#: src/gtk/properties.zig:186
+msgid "Folder path copied"
+msgstr "Ordnerpfad kopiert"
+
+#: src/gtk/properties.zig:189 src/gtk/tools/compress.zig:131
+msgid "Content"
+msgstr "Inhalt"
+
+#: src/gtk/properties.zig:195
+msgid "Date &amp; Time"
+msgstr "Datum und Uhrzeit"
+
+#: src/gtk/properties.zig:205
+msgid "Yes"
+msgstr "Ja"
+
+#: src/gtk/properties.zig:206
+msgid "No"
+msgstr "Nein"
+
+#: src/gtk/properties.zig:207 src/gtk/properties.zig:208
+#: src/gtk/tools/convert.zig:112 src/gtk/Window/StartPage/Listing.zig:935
+msgid "Format"
+msgstr "Format"
+
+#: src/gtk/properties.zig:211
+msgid "Optimized"
+msgstr "Optimiert"
+
+#: src/gtk/properties.zig:212
+msgid "Security"
+msgstr "Sicherheit"
+
+#: src/gtk/properties.zig:216
+msgid "Paper Size"
+msgstr "Papierformat"
+
+#: src/gtk/properties.zig:218
+msgid "Contains JavaScript"
+msgstr "Enthält JavaScript"
+
+#: src/gtk/properties.zig:223
+msgid "Edit Metadata"
+msgstr "Metadaten bearbeiten"
+
+#: src/gtk/properties.zig:239
+msgid "Fonts"
+msgstr "Schriftarten"
+
+#: src/gtk/properties.zig:242
+msgid "Files carried in this document"
+msgstr "In diesem Dokument enthaltene Dateien"
+
+#: src/gtk/properties.zig:247
+msgid "Attachments"
+msgstr "Anhänge"
+
+#: src/gtk/properties.zig:300
+msgid "Couldn't read the fonts"
+msgstr "Schriftarten konnten nicht gelesen werden"
+
+#: src/gtk/properties.zig:310
+msgid "This document uses no fonts"
+msgstr "Dieses Dokument verwendet keine Schriftarten"
+
+#: src/gtk/properties.zig:312
+msgid "All fonts are standard or embedded"
+msgstr "Alle Schriftarten sind Standardschriftarten oder eingebettet"
+
+#: src/gtk/properties.zig:314
+msgid "Some fonts aren't embedded and may look different elsewhere"
+msgstr ""
+"Einige Schriftarten sind nicht eingebettet und können anderswo abweichend "
+"aussehen"
+
+#: src/gtk/properties.zig:321
+msgid "Embedded subset"
+msgstr "Eingebettete Teilmenge"
+
+#: src/gtk/properties.zig:323
+msgid "Embedded"
+msgstr "Eingebettet"
+
+#: src/gtk/properties.zig:325
+msgid "Not embedded, standard"
+msgstr "Nicht eingebettet, Standard"
+
+#: src/gtk/properties.zig:327
+msgid "Not embedded"
+msgstr "Nicht eingebettet"
+
+#. Translators: the font type, as "TrueType", its encoding, and how it is embedded
+#: src/gtk/properties.zig:330
+#, c-format
+msgid ""
+"%s\n"
+"Encoding: %s\n"
+"%s"
+msgstr ""
+"%s\n"
+"Kodierung: %s\n"
+"%s"
+
+#: src/gtk/properties.zig:350 src/gtk/settings.zig:608 src/gtk/settings.zig:609
+#: src/gtk/Sidebar/Signatures.zig:60 src/gtk/signatures.zig:234
+msgid "Signatures"
+msgstr "Signaturen"
+
+#: src/gtk/properties.zig:351
+msgid ""
+"Names are as each signature gives them; the certificates are still being "
+"checked"
+msgstr ""
+"Die Namen entsprechen den Angaben der jeweiligen Signatur; die Zertifikate "
+"werden noch geprüft"
+
+#: src/gtk/properties.zig:353
+msgid "Names are as each signature gives them; certificates aren't checked"
+msgstr ""
+"Die Namen entsprechen den Angaben der jeweiligen Signatur; Zertifikate "
+"werden nicht geprüft"
+
+#: src/gtk/properties.zig:355
+msgid ""
+"Checked against the system's trusted authorities, asking issuers online when "
+"the file doesn't say"
+msgstr ""
+"Anhand der vertrauenswürdigen Zertifizierungsstellen des Systems geprüft; "
+"bei fehlenden Angaben in der Datei wird online beim Aussteller nachgefragt"
+
+#: src/gtk/properties.zig:357
+msgid ""
+"Checked against the system's trusted authorities; revocation only as the "
+"file says"
+msgstr ""
+"Anhand der vertrauenswürdigen Zertifizierungsstellen des Systems geprüft; "
+"Sperrstatus nur gemäß den Angaben in der Datei"
+
+#: src/gtk/properties.zig:391
+msgid "No files are attached"
+msgstr "Keine Dateien angehängt"
+
+#. Translators: an attached file's size, then the page it is on
+#: src/gtk/properties.zig:407
+#, c-format
+msgid "%s, page %s"
+msgstr "%s, Seite %s"
+
+#. Translators: a new bookmark's name, with the page's number or printed label
+#: src/gtk/properties.zig:409 src/gtk/Sidebar/Signatures.zig:184
+#: src/gtk/Sidebar.zig:444 src/gtk/Window/ContextActions.zig:331
+#, c-format
+msgid "Page %s"
+msgstr "Seite %s"
+
+#: src/gtk/properties.zig:412
+msgid "Save As…"
+msgstr "Speichern unter…"
+
+#: src/gtk/properties.zig:413 src/gtk/rows.zig:303
+msgid "Remove"
+msgstr "Entfernen"
+
+#: src/gtk/properties.zig:433
+msgid "Couldn't remove the attachment"
+msgstr "Der Anhang konnte nicht entfernt werden"
+
+#: src/gtk/properties.zig:544 src/gtk/settings.zig:687
+msgid "Clear"
+msgstr "Leeren"
+
+#: src/gtk/properties.zig:646
+msgid "Hours"
+msgstr "Stunden"
+
+#: src/gtk/properties.zig:646
+msgid "Minutes"
+msgstr "Minuten"
+
+#: src/gtk/properties.zig:646
+msgid "Seconds"
+msgstr "Sekunden"
+
+#: src/gtk/properties.zig:654
+msgid "Now"
+msgstr "Jetzt"
+
+#: src/gtk/properties.zig:692
+msgid "Not Set"
+msgstr "Nicht festgelegt"
+
+#: src/gtk/properties.zig:774
+msgid "Landscape"
+msgstr "Querformat"
+
+#: src/gtk/properties.zig:774
+msgid "Portrait"
+msgstr "Hochformat"
+
+#. Translators: width × height, the paper's name, as "A4", and its orientation
+#: src/gtk/properties.zig:781
+#, c-format
+msgid "%d × %d mm (%s, %s)"
+msgstr "%d × %d mm (%s, %s)"
+
+#: src/gtk/properties.zig:783
+#, c-format
+msgid "%d × %d mm"
+msgstr "%d × %d mm"
+
+#: src/gtk/recognize.zig:60
+msgid "Arabic"
+msgstr "Arabisch"
+
+#: src/gtk/recognize.zig:61
+msgid "Bengali"
+msgstr "Bengalisch"
+
+#: src/gtk/recognize.zig:62
+msgid "Bulgarian"
+msgstr "Bulgarisch"
+
+#: src/gtk/recognize.zig:63
+msgid "Catalan"
+msgstr "Katalanisch"
+
+#: src/gtk/recognize.zig:64
+msgid "Czech"
+msgstr "Tschechisch"
+
+#: src/gtk/recognize.zig:65
+msgid "Chinese (Simplified)"
+msgstr "Chinesisch (Vereinfacht)"
+
+#: src/gtk/recognize.zig:66
+msgid "Chinese (Traditional)"
+msgstr "Chinesisch (Traditionell)"
+
+#: src/gtk/recognize.zig:67
+msgid "Danish"
+msgstr "Dänisch"
+
+#: src/gtk/recognize.zig:68
+msgid "German"
+msgstr "Deutsch"
+
+#: src/gtk/recognize.zig:69
+msgid "Greek"
+msgstr "Griechisch"
+
+#: src/gtk/recognize.zig:70
+msgid "English"
+msgstr "Englisch"
+
+#: src/gtk/recognize.zig:71
+msgid "Estonian"
+msgstr "Estnisch"
+
+#: src/gtk/recognize.zig:72
+msgid "Basque"
+msgstr "Baskisch"
+
+#: src/gtk/recognize.zig:73
+msgid "Persian"
+msgstr "Persisch"
+
+#: src/gtk/recognize.zig:74
+msgid "Finnish"
+msgstr "Finnisch"
+
+#: src/gtk/recognize.zig:75
+msgid "French"
+msgstr "Französisch"
+
+#: src/gtk/recognize.zig:76
+msgid "Galician"
+msgstr "Galicisch"
+
+#: src/gtk/recognize.zig:77
+msgid "Hebrew"
+msgstr "Hebräisch"
+
+#: src/gtk/recognize.zig:78
+msgid "Hindi"
+msgstr "Hindi"
+
+#: src/gtk/recognize.zig:79
+msgid "Croatian"
+msgstr "Kroatisch"
+
+#: src/gtk/recognize.zig:80
+msgid "Hungarian"
+msgstr "Ungarisch"
+
+#: src/gtk/recognize.zig:81
+msgid "Indonesian"
+msgstr "Indonesisch"
+
+#: src/gtk/recognize.zig:82
+msgid "Icelandic"
+msgstr "Isländisch"
+
+#: src/gtk/recognize.zig:83
+msgid "Italian"
+msgstr "Italienisch"
+
+#: src/gtk/recognize.zig:84
+msgid "Japanese"
+msgstr "Japanisch"
+
+#: src/gtk/recognize.zig:85
+msgid "Korean"
+msgstr "Koreanisch"
+
+#: src/gtk/recognize.zig:86
+msgid "Latin"
+msgstr "Latein"
+
+#: src/gtk/recognize.zig:87
+msgid "Latvian"
+msgstr "Lettisch"
+
+#: src/gtk/recognize.zig:88
+msgid "Lithuanian"
+msgstr "Litauisch"
+
+#: src/gtk/recognize.zig:89
+msgid "Dutch"
+msgstr "Niederländisch"
+
+#: src/gtk/recognize.zig:90
+msgid "Norwegian"
+msgstr "Norwegisch"
+
+#: src/gtk/recognize.zig:91
+msgid "Polish"
+msgstr "Polnisch"
+
+#: src/gtk/recognize.zig:92
+msgid "Portuguese"
+msgstr "Portugiesisch"
+
+#: src/gtk/recognize.zig:93
+msgid "Romanian"
+msgstr "Rumänisch"
+
+#: src/gtk/recognize.zig:94
+msgid "Russian"
+msgstr "Russisch"
+
+#: src/gtk/recognize.zig:95
+msgid "Slovak"
+msgstr "Slowakisch"
+
+#: src/gtk/recognize.zig:96
+msgid "Slovenian"
+msgstr "Slowenisch"
+
+#: src/gtk/recognize.zig:97
+msgid "Spanish"
+msgstr "Spanisch"
+
+#: src/gtk/recognize.zig:98
+msgid "Serbian"
+msgstr "Serbisch"
+
+#: src/gtk/recognize.zig:99
+msgid "Swedish"
+msgstr "Schwedisch"
+
+#: src/gtk/recognize.zig:100
+msgid "Thai"
+msgstr "Thailändisch"
+
+#: src/gtk/recognize.zig:101
+msgid "Turkish"
+msgstr "Türkisch"
+
+#: src/gtk/recognize.zig:102
+msgid "Ukrainian"
+msgstr "Ukrainisch"
+
+#: src/gtk/recognize.zig:103
+msgid "Vietnamese"
+msgstr "Vietnamesisch"
+
+#: src/gtk/recognize.zig:165
+#, c-format
+msgid "Downloading %s… (%s / %s)"
+msgstr "%s wird heruntergeladen… (%s / %s)"
+
+#: src/gtk/recognize.zig:179
+msgid "Could not download language data. Check your connection and try again."
+msgstr ""
+"Sprachdaten konnten nicht heruntergeladen werden. Prüfen Sie Ihre Verbindung "
+"und versuchen Sie es erneut."
+
+#: src/gtk/recognize.zig:230
+msgid "download"
+msgstr "herunterladen"
+
+#: src/gtk/recognize.zig:236
+msgid "Recognize Text"
+msgstr "Text erkennen"
+
+#: src/gtk/recognize.zig:236 src/gtk/recognize.zig:281
+msgid "_Recognize"
+msgstr "_Erkennen"
+
+#: src/gtk/recognize.zig:238
+msgid ""
+"Scanned pages get text to search, select and copy, laid over them unseen"
+msgstr ""
+"Gescannte Seiten erhalten eine unsichtbare Textebene zum Suchen, Auswählen "
+"und Kopieren"
+
+#: src/gtk/recognize.zig:239
+msgid "Language"
+msgstr "Sprache"
+
+#: src/gtk/recognize.zig:245
+msgid "Skip Pages with Text"
+msgstr "Seiten mit Text überspringen"
+
+#: src/gtk/recognize.zig:245
+msgid "Leave pages that can be searched already"
+msgstr "Bereits durchsuchbare Seiten unverändert lassen"
+
+#: src/gtk/recognize.zig:281
+msgid "_Download & Recognize"
+msgstr "_Herunterladen und erkennen"
+
+#: src/gtk/recognize.zig:326
+#, c-format
+msgid "Downloading %s…"
+msgstr "%s wird heruntergeladen…"
+
+#: src/gtk/rename.zig:43
+msgid "Kept: it doesn't give a title"
+msgstr "Beibehalten: kein Titel angegeben"
+
+#: src/gtk/rename.zig:44
+msgid "Reading its details…"
+msgstr "Details werden gelesen…"
+
+#: src/gtk/rename.zig:45
+msgid "Kept: already named so"
+msgstr "Beibehalten: heißt bereits so"
+
+#: src/gtk/rename.zig:46
+msgid "Kept: another file has this name"
+msgstr "Beibehalten: eine andere Datei hat diesen Namen"
+
+#: src/gtk/rename.zig:47
+msgid "Kept: open in a tab"
+msgstr "Beibehalten: in einem Reiter geöffnet"
+
+#: src/gtk/rename.zig:105
+#, c-format
+msgid "Rename %d Document"
+msgid_plural "Rename %d Documents"
+msgstr[0] "%d Dokument umbenennen"
+msgstr[1] "%d Dokumente umbenennen"
+
+#: src/gtk/rename.zig:111
+msgid "Pattern"
+msgstr "Muster"
+
+#: src/gtk/rename.zig:146
+msgid ""
+"Names are made from each document's details: {title}, {author}, {year} and "
+"{subject} stand for them."
+msgstr ""
+"Namen werden aus den Details jedes Dokuments gebildet: {title}, {author}, "
+"{year} und {subject} stehen als Platzhalter dafür."
+
+#: src/gtk/rename.zig:150 src/gtk/Window/ContextActions.zig:355
+msgid "_Rename"
+msgstr "_Umbenennen"
+
+#. Translators: a file's name before renaming
+#: src/gtk/rename.zig:256
+#, c-format
+msgid "Was %s"
+msgstr "Vorher %s"
+
+#: src/gtk/rename.zig:294
+#, c-format
+msgid "%d document couldn't be renamed: it may be read-only, or its folder."
+msgid_plural ""
+"%d documents couldn't be renamed: they may be read-only, or their folders."
+msgstr[0] ""
+"%d Dokument konnte nicht umbenannt werden: Möglicherweise ist es oder sein "
+"Ordner schreibgeschützt."
+msgstr[1] ""
+"%d Dokumente konnten nicht umbenannt werden: Möglicherweise sind sie oder "
+"ihre Ordner schreibgeschützt."
+
+#: src/gtk/rename.zig:295
+msgid "A Document Couldn't Be Renamed"
+msgid_plural "Some Documents Couldn't Be Renamed"
+msgstr[0] "Ein Dokument konnte nicht umbenannt werden"
+msgstr[1] "Einige Dokumente konnten nicht umbenannt werden"
+
+#: src/gtk/rows.zig:213 src/gtk/tools/compare.zig:57
+#: src/gtk/tools/compare.zig:58
+msgid "Choose…"
+msgstr "Auswählen…"
+
+#: src/gtk/rows.zig:300
+msgid "Move Up"
+msgstr "Nach oben verschieben"
+
+#: src/gtk/rows.zig:301
+msgid "Move Down"
+msgstr "Nach unten verschieben"
+
+#: src/gtk/settings.zig:571
+msgid "General"
+msgstr "Allgemein"
+
+#: src/gtk/settings.zig:574
+msgid "Window"
+msgstr "Fenster"
+
+#: src/gtk/settings.zig:575
+msgid "System Title Bar"
+msgstr "Systemtitelleiste"
+
+#: src/gtk/settings.zig:575
+msgid "Let the system draw the window frame"
+msgstr "Den Fensterrahmen vom System zeichnen lassen"
+
+#: src/gtk/settings.zig:579
+msgid "Books"
+msgstr "Bücher"
+
+#: src/gtk/settings.zig:580
+msgid "For EPUB, MOBI and FB2 books"
+msgstr "Für EPUB-, MOBI- und FB2-Bücher"
+
+#: src/gtk/settings.zig:590
+msgid "Drag Image Data"
+msgstr "Bilddaten ziehen"
+
+#: src/gtk/settings.zig:590
+msgid "For apps that don't accept files"
+msgstr "Für Anwendungen, die keine Dateien annehmen"
+
+#: src/gtk/settings.zig:594 src/gtk/Window/Tab.zig:129 src/gtk/Window.zig:214
+#: src/gtk/Window.zig:1050
+msgid "Collection"
+msgstr "Sammlung"
+
+#: src/gtk/settings.zig:595
+msgid "Folders"
+msgstr "Ordner"
+
+#: src/gtk/settings.zig:595
+msgid ""
+"The documents in these folders and in their folders are listed in the "
+"collection"
+msgstr ""
+"Die Dokumente in diesen Ordnern und ihren Unterordnern werden in der "
+"Sammlung aufgeführt"
+
+#: src/gtk/settings.zig:596
+msgid "Add Folder…"
+msgstr "Ordner hinzufügen…"
+
+#: src/gtk/settings.zig:603 src/gtk/Sidebar.zig:127
+#: src/gtk/Window/StartPage/Details.zig:122
+msgid "Details"
+msgstr "Details"
+
+#: src/gtk/settings.zig:604
+msgid "Look Up Details Online"
+msgstr "Details online nachschlagen"
+
+#: src/gtk/settings.zig:604
+msgid ""
+"Offer to fill a paper's details from Crossref or arXiv, sending only its DOI "
+"or arXiv identifier"
+msgstr ""
+"Anbieten, Dokumentdetails über Crossref oder arXiv auszufüllen; dabei wird "
+"nur die DOI- oder arXiv-Kennung gesendet"
+
+#: src/gtk/settings.zig:610
+msgid "Handwritten Signatures"
+msgstr "Handschriftliche Signaturen"
+
+#: src/gtk/settings.zig:610
+msgid "Draw, import and put them in order"
+msgstr "Zeichnen, importieren und sortieren"
+
+#: src/gtk/settings.zig:613
+msgid "Certificate Signatures"
+msgstr "Zertifikatssignaturen"
+
+#: src/gtk/settings.zig:613
+msgid ""
+"Signing asks the certificate's issuer whether it was revoked, and a "
+"timestamp server when the signature was made, so it can be checked after the "
+"certificate expires. The server gets only a fingerprint of the signature. "
+"Leave the server empty for the default. The smart card module is the library "
+"that reaches the cards, such as OpenSC's or a token maker's."
+msgstr ""
+"Beim Signieren wird beim Aussteller des Zertifikats geprüft, ob es "
+"widerrufen wurde, und bei einem Zeitstempelserver der Zeitpunkt der Signatur "
+"bestätigt, sodass sie auch nach Ablauf des Zertifikats geprüft werden kann. "
+"Der Server erhält nur einen Fingerabdruck der Signatur. Lassen Sie das "
+"Serverfeld für die Vorgabe leer. Das Smartcard-Modul ist die Bibliothek für "
+"den Zugriff auf Karten, z. B. von OpenSC oder einem Token-Hersteller."
+
+#: src/gtk/settings.zig:614
+msgid "Timestamp Signatures"
+msgstr "Signaturen mit Zeitstempel versehen"
+
+#: src/gtk/settings.zig:614
+msgid "Proves when each signature was made"
+msgstr "Belegt den Erstellungszeitpunkt jeder Signatur"
+
+#: src/gtk/settings.zig:615
+msgid "Timestamp Server"
+msgstr "Zeitstempelserver"
+
+#: src/gtk/settings.zig:620
+msgid "Smart Card Module"
+msgstr "Smartcard-Modul"
+
+#: src/gtk/settings.zig:620
+msgid "Use the System's"
+msgstr "Systemvorgabe verwenden"
+
+#: src/gtk/settings.zig:624
+msgid "Check Signatures Online"
+msgstr "Signaturen online prüfen"
+
+#: src/gtk/settings.zig:624
+msgid ""
+"Asks the issuer whether the certificate was revoked, when the signature "
+"doesn't say, and fetches the EU's trusted authorities for its country"
+msgstr ""
+"Fragt beim Aussteller nach, ob das Zertifikat widerrufen wurde, falls dies "
+"nicht in der Signatur vermerkt ist, und ruft die vertrauenswürdigen "
+"EU-Stellen für das jeweilige Land ab"
+
+#: src/gtk/settings.zig:628 src/gtk/settings.zig:629
+msgid "Cache"
+msgstr "Zwischenspeicher"
+
+#: src/gtk/settings.zig:629
+msgid ""
+"Cached files are recreated as needed. Password-protected documents are never "
+"cached."
+msgstr ""
+"Zwischengespeicherte Dateien werden bei Bedarf neu erstellt. "
+"Passwortgeschützte Dokumente werden niemals zwischengespeichert."
+
+#: src/gtk/settings.zig:630 src/gtk/Sidebar/Thumbnails.zig:48
+msgid "Thumbnails"
+msgstr "Vorschaubilder"
+
+#: src/gtk/settings.zig:631
+msgid "Temporary Images"
+msgstr "Temporäre Bilder"
+
+#: src/gtk/settings.zig:633
+msgid "Downloaded Languages"
+msgstr "Heruntergeladene Sprachen"
+
+#: src/gtk/settings.zig:633
+msgid ""
+"Text recognition language models downloaded on demand. System-installed "
+"languages are not listed here."
+msgstr ""
+"Bei Bedarf heruntergeladene Sprachmodelle für die Texterkennung. Im System "
+"installierte Sprachen werden hier nicht aufgeführt."
+
+#: src/gtk/settings.zig:634
+msgid "Clear All"
+msgstr "Alle leeren"
+
+#: src/gtk/settings.zig:676
+msgid "Empty"
+msgstr "Leer"
+
+#: src/gtk/settings.zig:736
+msgid "No languages downloaded"
+msgstr "Keine Sprachen heruntergeladen"
+
+#: src/gtk/settings.zig:755
+msgid "Update Language"
+msgstr "Sprache aktualisieren"
+
+#: src/gtk/settings.zig:763
+msgid "Remove Language"
+msgstr "Sprache entfernen"
+
+#: src/gtk/settings.zig:806
+#, c-format
+msgid "Updating… %s / %s"
+msgstr "Wird aktualisiert… %s / %s"
+
+#: src/gtk/settings.zig:819
+msgid "Update failed"
+msgstr "Aktualisierung fehlgeschlagen"
+
+#: src/gtk/settings.zig:875
+msgid "Updating…"
+msgstr "Wird aktualisiert…"
+
+#: src/gtk/settings.zig:913
+msgid "Remove Folder"
+msgstr "Ordner entfernen"
+
+#: src/gtk/settings.zig:933
+msgid "Add a Folder of Documents"
+msgstr "Ordner mit Dokumenten hinzufügen"
+
+#. Translators: the smart card module when none was chosen
+#: src/gtk/settings.zig:978
+msgid "The system's"
+msgstr "Systemvorgabe"
+
+#: src/gtk/settings.zig:983
+msgid "Choose Smart Card Module"
+msgstr "Smartcard-Modul wählen"
+
+#: src/gtk/Sidebar/Layers.zig:30
+msgid "Layers"
+msgstr "Ebenen"
+
+#: src/gtk/Sidebar/Outline.zig:45
+msgid "Outline"
+msgstr "Inhaltsverzeichnis"
+
+#: src/gtk/Sidebar/Outline.zig:47
+msgid "No Outline"
+msgstr "Kein Inhaltsverzeichnis"
+
+#: src/gtk/Sidebar/Outline.zig:48
+msgid "This document has no table of contents"
+msgstr "Dieses Dokument hat kein Inhaltsverzeichnis"
+
+#: src/gtk/Sidebar/Outline.zig:225 src/gtk/Sidebar/Outline.zig:281
+msgid "Fold"
+msgstr "Einklappen"
+
+#: src/gtk/Sidebar/Outline.zig:225 src/gtk/Sidebar/Outline.zig:281
+msgid "Unfold"
+msgstr "Ausklappen"
+
+#: src/gtk/Sidebar.zig:107
+msgid "Search Document"
+msgstr "Dokument durchsuchen"
+
+#: src/gtk/Sidebar.zig:107
+msgid "Search Text in Documents"
+msgstr "Text in Dokumenten suchen"
+
+#: src/gtk/Sidebar.zig:137
+msgid "No Annotations"
+msgstr "Keine Anmerkungen"
+
+#: src/gtk/Sidebar.zig:138
+msgid "Highlights, notes and drawings appear here"
+msgstr "Hervorhebungen, Notizen und Zeichnungen erscheinen hier"
+
+#: src/gtk/Sidebar.zig:416 src/gtk/watermarks.zig:237
+msgid "Text"
+msgstr "Text"
+
+#: src/gtk/Sidebar.zig:417
+msgid "Note"
+msgstr "Notiz"
+
+#: src/gtk/Sidebar.zig:419
+msgid "Drawing"
+msgstr "Zeichnung"
+
+#: src/gtk/Sidebar.zig:420
+msgid "Stamp"
+msgstr "Stempel"
+
+#: src/gtk/Sidebar.zig:423
+msgid "Line"
+msgstr "Linie"
+
+#: src/gtk/Sidebar.zig:425
+msgid "Polyline"
+msgstr "Polylinie"
+
+#: src/gtk/Sidebar.zig:426
+msgid "Attachment"
+msgstr "Anhang"
+
+#: src/gtk/Sidebar.zig:427
+msgid "Redaction"
+msgstr "Schwärzung"
+
+#: src/gtk/Sidebar.zig:428
+msgid "Annotation"
+msgstr "Anmerkung"
+
+#: src/gtk/Sidebar.zig:495
+#, c-format
+msgid "%d reply"
+msgid_plural "%d replies"
+msgstr[0] "%d Antwort"
+msgstr[1] "%d Antworten"
+
+#: src/gtk/signatures/CardSession.zig:145
+msgid "Wrong PIN"
+msgstr "Falsche PIN"
+
+#: src/gtk/signatures/CardSession.zig:146
+msgid "The card's PIN is locked"
+msgstr "Die PIN der Karte ist gesperrt"
+
+#: src/gtk/signatures/CardSession.zig:147
+msgid "The card has no key for this certificate"
+msgstr "Die Karte enthält keinen Schlüssel für dieses Zertifikat"
+
+#: src/gtk/signatures/CardSession.zig:148
+msgid "The card can't be read"
+msgstr "Die Karte kann nicht gelesen werden"
+
+#: src/gtk/signatures/CardSession.zig:180
+#: src/gtk/signatures/SignWithCertificate.zig:264
+msgid "Certificate File"
+msgstr "Zertifikatsdatei"
+
+#. Translators: a card certificate for signing documents, then its holder
+#: src/gtk/signatures/CardSession.zig:203
+#, c-format
+msgid "Sign: %s"
+msgstr "Signieren: %s"
+
+#. Translators: a card certificate for logging in, as a DNIe's, then its holder
+#: src/gtk/signatures/CardSession.zig:206
+#, c-format
+msgid "Auth: %s"
+msgstr "Anmelden: %s"
+
+#: src/gtk/signatures/Pad.zig:52
+msgid "Sign above"
+msgstr "Oben signieren"
+
+#: src/gtk/signatures/Pad.zig:54
+msgid "C_lear"
+msgstr "_Leeren"
+
+#: src/gtk/signatures/Pad.zig:73
+msgid "Draw Signature"
+msgstr "Signatur zeichnen"
+
+#: src/gtk/signatures/remove.zig:31
+msgid "Can't Remove Signature"
+msgstr "Signatur kann nicht entfernt werden"
+
+#: src/gtk/signatures/remove.zig:32
+msgid ""
+"Only the latest signature can be removed. The signatures made after this one "
+"cover it, and removing it would break them."
+msgstr ""
+"Nur die letzte Signatur kann entfernt werden. Spätere Signaturen schließen "
+"diese mit ein und würden durch das Entfernen ungültig."
+
+#: src/gtk/signatures/remove.zig:34
+msgid ""
+"The document was first saved with this signature, so there's no version "
+"without it to go back to."
+msgstr ""
+"Das Dokument wurde erstmals mit dieser Signatur gespeichert, daher gibt es "
+"keine frühere Version ohne sie."
+
+#. Translators: who made the signature
+#: src/gtk/signatures/remove.zig:40
+#, c-format
+msgid "The document goes back to how it was before %s signed it."
+msgstr ""
+"Das Dokument wird auf den Zustand vor der Signatur durch %s zurückgesetzt."
+
+#: src/gtk/signatures/remove.zig:41
+msgid "What was added to it after the signature goes too."
+msgstr "Alles, was nach der Signatur hinzugefügt wurde, geht ebenfalls verloren."
+
+#: src/gtk/signatures/remove.zig:42
+msgid "Unsaved changes are lost."
+msgstr "Ungespeicherte Änderungen gehen verloren."
+
+#: src/gtk/signatures/remove.zig:43
+msgid "This can't be undone."
+msgstr "Dies kann nicht rückgängig gemacht werden."
+
+#: src/gtk/signatures/remove.zig:45
+msgid "Remove Signature?"
+msgstr "Signatur entfernen?"
+
+#: src/gtk/signatures/remove.zig:85 src/gtk/signatures/remove.zig:127
+msgid "Couldn't save the document"
+msgstr "Das Dokument konnte nicht gespeichert werden"
+
+#: src/gtk/signatures/remove.zig:89
+msgid "Removing Signature"
+msgstr "Signatur wird entfernt"
+
+#: src/gtk/signatures/remove.zig:125
+msgid "The version before the signature can't be found in the file"
+msgstr ""
+"Die Version vor der Signatur konnte in der Datei nicht gefunden werden"
+
+#: src/gtk/signatures/remove.zig:126
+msgid "The file can't be read"
+msgstr "Die Datei kann nicht gelesen werden"
+
+#: src/gtk/signatures/remove.zig:131
+msgid "Signature removed"
+msgstr "Signatur entfernt"
+
+#: src/gtk/signatures/Signing.zig:55 src/gtk/signatures/status.zig:93
+msgid "Couldn't sign the document"
+msgstr "Das Dokument konnte nicht signiert werden"
+
+#: src/gtk/signatures/Signing.zig:83
+msgid "Signing"
+msgstr "Wird signiert"
+
+#: src/gtk/signatures/Signing.zig:157 src/gtk/Window/Tools/Job.zig:41
+msgid "Signing stopped"
+msgstr "Signieren abgebrochen"
+
+#: src/gtk/signatures/Signing.zig:177 src/gtk/Window/Tools/Runner.zig:316
+msgid "Document signed"
+msgstr "Dokument signiert"
+
+#: src/gtk/signatures/SignWithCertificate.zig:74
+msgid "Signature and Details"
+msgstr "Signatur und Details"
+
+#: src/gtk/signatures/SignWithCertificate.zig:75
+msgid "Signature Only"
+msgstr "Nur Signatur"
+
+#: src/gtk/signatures/SignWithCertificate.zig:76
+msgid "Details Only"
+msgstr "Nur Details"
+
+#: src/gtk/signatures/SignWithCertificate.zig:77
+msgid "Invisible"
+msgstr "Unsichtbar"
+
+#: src/gtk/signatures/SignWithCertificate.zig:238
+msgid ""
+"The signed copy is saved as a new file, with the changes not yet saved here."
+msgstr ""
+"Die signierte Kopie wird als neue Datei gespeichert, einschließlich der hier "
+"noch nicht gespeicherten Änderungen."
+
+#: src/gtk/signatures/SignWithCertificate.zig:240
+#: src/gtk/signatures/SignWithCertificate.zig:241
+msgid "The signed copy is saved as a new file."
+msgstr "Die signierte Kopie wird als neue Datei gespeichert."
+
+#: src/gtk/signatures/SignWithCertificate.zig:241
+msgid "The signed copies are saved as new files."
+msgstr "Die signierten Kopien werden als neue Dateien gespeichert."
+
+#. Translators: two sentences, the second of which says how the signed copy is saved
+#: src/gtk/signatures/SignWithCertificate.zig:246
+#, c-format
+msgid ""
+"The signature shows on no page; apps list it with the document's signatures. "
+"%s"
+msgstr ""
+"Die Signatur wird auf keiner Seite angezeigt; Anwendungen führen sie bei den "
+"Signaturen des Dokuments auf. %s"
+
+#: src/gtk/signatures/SignWithCertificate.zig:249
+msgid "Sign with Certificate"
+msgstr "Mit Zertifikat signieren"
+
+#: src/gtk/signatures/SignWithCertificate.zig:251
+msgid "_Sign…"
+msgstr "_Signieren…"
+
+#: src/gtk/signatures/SignWithCertificate.zig:261
+msgid "Sign With"
+msgstr "Signieren mit"
+
+#: src/gtk/signatures/SignWithCertificate.zig:264
+msgid "_Choose…"
+msgstr "Aus_wählen…"
+
+#: src/gtk/signatures/SignWithCertificate.zig:267
+#: src/gtk/signatures/SignWithCertificate.zig:566 src/gtk/tools/password.zig:86
+msgid "Password"
+msgstr "Passwort"
+
+#: src/gtk/signatures/SignWithCertificate.zig:268
+msgid "Unlock"
+msgstr "Entsperren"
+
+#: src/gtk/signatures/SignWithCertificate.zig:275
+msgid "Lock"
+msgstr "Sperren"
+
+#: src/gtk/signatures/SignWithCertificate.zig:308
+msgid "Signature"
+msgstr "Signatur"
+
+#. Translators: why the document is signed, as "Approval"
+#: src/gtk/signatures/SignWithCertificate.zig:315
+msgid "Reason"
+msgstr "Grund"
+
+#. Translators: where the document is signed, as a city
+#: src/gtk/signatures/SignWithCertificate.zig:317
+msgid "Location"
+msgstr "Ort"
+
+#: src/gtk/signatures/SignWithCertificate.zig:319
+msgid "Lock Form Fields"
+msgstr "Formularfelder sperren"
+
+#: src/gtk/signatures/SignWithCertificate.zig:319
+msgid "The fields can't be changed after signing"
+msgstr "Die Felder können nach dem Signieren nicht mehr geändert werden"
+
+#: src/gtk/signatures/SignWithCertificate.zig:350
+msgid "Appearance"
+msgstr "Darstellung"
+
+#: src/gtk/signatures/SignWithCertificate.zig:404
+msgid "Your Name"
+msgstr "Ihr Name"
+
+#: src/gtk/signatures/SignWithCertificate.zig:433
+#: src/gtk/signatures/SignWithCertificate.zig:442
+msgid "The certificate file can't be read"
+msgstr "Die Zertifikatsdatei kann nicht gelesen werden"
+
+#: src/gtk/signatures/SignWithCertificate.zig:438
+msgid "Wrong password"
+msgstr "Falsches Passwort"
+
+#: src/gtk/signatures/SignWithCertificate.zig:439
+msgid "Not a certificate file"
+msgstr "Keine Zertifikatsdatei"
+
+#: src/gtk/signatures/SignWithCertificate.zig:440
+msgid "The file has no private key to sign with"
+msgstr "Die Datei enthält keinen privaten Schlüssel zum Signieren"
+
+#: src/gtk/signatures/SignWithCertificate.zig:441
+msgid "The file has no certificate"
+msgstr "Die Datei enthält kein Zertifikat"
+
+#: src/gtk/signatures/SignWithCertificate.zig:451
+msgid "The certificate can't be read"
+msgstr "Das Zertifikat kann nicht gelesen werden"
+
+#: src/gtk/signatures/SignWithCertificate.zig:469
+msgid "This certificate isn't for signing"
+msgstr "Dieses Zertifikat ist nicht zum Signieren bestimmt"
+
+#: src/gtk/signatures/SignWithCertificate.zig:471
+#, c-format
+msgid "This certificate expired on %s"
+msgstr "Dieses Zertifikat ist am %s abgelaufen"
+
+#: src/gtk/signatures/SignWithCertificate.zig:473
+msgid "This certificate isn't valid yet"
+msgstr "Dieses Zertifikat ist noch nicht gültig"
+
+#: src/gtk/signatures/SignWithCertificate.zig:481
+msgid "This certificate is for logging in"
+msgstr "Dieses Zertifikat ist zum Anmelden bestimmt"
+
+#: src/gtk/signatures/SignWithCertificate.zig:481
+msgid ""
+"Signatures made with it aren't qualified: choose the signing certificate for "
+"documents"
+msgstr ""
+"Damit erstellte Signaturen sind nicht qualifiziert: Wählen Sie das "
+"Signaturzertifikat für Dokumente"
+
+#. Translators: the certificate's issuer, then the date it expires
+#: src/gtk/signatures/SignWithCertificate.zig:486
+#, c-format
+msgid "Issued by %s, valid until %s"
+msgstr "Ausgestellt von %s, gültig bis %s"
+
+#: src/gtk/signatures/SignWithCertificate.zig:549
+#, c-format
+msgid "Signed %d of the %d PDFs already: it's skipped"
+msgid_plural "Signed %d of the %d PDFs already: they're skipped"
+msgstr[0] "Hat %d der %d PDF-Dateien bereits signiert: wird übersprungen"
+msgstr[1] "Hat %d der %d PDF-Dateien bereits signiert: werden übersprungen"
+
+#. Translators: the date it signed the document
+#: src/gtk/signatures/SignWithCertificate.zig:552
+#, c-format
+msgid "Signed this document already, on %s"
+msgstr "Hat dieses Dokument bereits am %s signiert"
+
+#: src/gtk/signatures/SignWithCertificate.zig:554
+msgid "Signed this document already"
+msgstr "Hat dieses Dokument bereits signiert"
+
+#: src/gtk/signatures/SignWithCertificate.zig:566
+msgid "PIN"
+msgstr "PIN"
+
+#: src/gtk/signatures/SignWithCertificate.zig:612
+msgid "Choose Certificate"
+msgstr "Zertifikat wählen"
+
+#. Translators: the signed copy's file name, from the document's
+#: src/gtk/signatures/SignWithCertificate.zig:728
+#, c-format
+msgid "%s-signed.pdf"
+msgstr "%s-signiert.pdf"
+
+#: src/gtk/signatures/SignWithCertificate.zig:732 src/gtk/Window/Tools.zig:452
+msgid "Save Signed Copy"
+msgstr "Signierte Kopie speichern"
+
+#: src/gtk/signatures/SignWithCertificate.zig:748
+#, c-format
+msgid "Digitally signed by %s"
+msgstr "Digital signiert von %s"
+
+#. Translators: when the document was signed
+#: src/gtk/signatures/SignWithCertificate.zig:752
+#, c-format
+msgid "Date: %s"
+msgstr "Datum: %s"
+
+#: src/gtk/signatures/SignWithCertificate.zig:757
+#: src/gtk/signatures/status.zig:47
+#, c-format
+msgid "Reason: %s"
+msgstr "Grund: %s"
+
+#: src/gtk/signatures/SignWithCertificate.zig:761
+#: src/gtk/signatures/status.zig:48
+#, c-format
+msgid "Location: %s"
+msgstr "Ort: %s"
+
+#: src/gtk/signatures/SignWithCertificate.zig:773
+msgid "Handwritten Signature"
+msgstr "Handschriftliche Signatur"
+
+#. Translators: shown for the handwritten signature while none is saved, as the
+#. holder's name is then written in its place
+#: src/gtk/signatures/SignWithCertificate.zig:797
+msgid "Typed Name"
+msgstr "Name als Text"
+
+#: src/gtk/signatures/status.zig:11
+msgid "Unknown Signer"
+msgstr "Unbekannter Unterzeichner"
+
+#: src/gtk/signatures/status.zig:20
+msgid "Broken: the signed content was altered"
+msgstr "Beschädigt: Der signierte Inhalt wurde verändert"
+
+#. Translators: %s is when, as "20 May 2025, 13:02"
+#: src/gtk/signatures/status.zig:25
+#, c-format
+msgid "Not valid: the certificate was revoked %s"
+msgstr "Ungültig: Das Zertifikat wurde am %s widerrufen"
+
+#: src/gtk/signatures/status.zig:26
+msgid "Not valid: the certificate was revoked"
+msgstr "Ungültig: Das Zertifikat wurde widerrufen"
+
+#. Translators: %s is who issued the signer's certificate, as "AC FNMT Usuarios"
+#: src/gtk/signatures/status.zig:29
+#, c-format
+msgid "Valid, certified by %s"
+msgstr "Gültig, zertifiziert von %s"
+
+#. Translators: %s is who issued the signer's certificate, as "AC FNMT Usuarios"
+#: src/gtk/signatures/status.zig:31
+#, c-format
+msgid "Valid, but %s isn't a trusted authority"
+msgstr "Gültig, aber %s ist keine vertrauenswürdige Zertifizierungsstelle"
+
+#: src/gtk/signatures/status.zig:32
+msgid "Valid, but the certificate is self-signed"
+msgstr "Gültig, aber das Zertifikat ist selbstsigniert"
+
+#: src/gtk/signatures/status.zig:33
+msgid "Valid, but the certificate has expired"
+msgstr "Gültig, aber das Zertifikat ist abgelaufen"
+
+#: src/gtk/signatures/status.zig:34
+msgid "Valid, but the certificate isn't valid yet"
+msgstr "Gültig, aber das Zertifikat ist noch nicht gültig"
+
+#: src/gtk/signatures/status.zig:35
+msgid "Valid, but the certificate can't be checked"
+msgstr "Gültig, aber das Zertifikat kann nicht geprüft werden"
+
+#: src/gtk/signatures/status.zig:44 src/gtk/Window/Tools/Runner.zig:314
+#, c-format
+msgid "Signed %s"
+msgstr "Signiert: %s"
+
+#: src/gtk/signatures/status.zig:53
+msgid "Its timestamp can't be trusted"
+msgstr "Dem Zeitstempel kann nicht vertraut werden"
+
+#: src/gtk/signatures/status.zig:55
+msgid "Timestamped"
+msgstr "Mit Zeitstempel"
+
+#. Translators: %s is when, then the timestamp server's name, as "DigiCert Timestamp 2025"
+#: src/gtk/signatures/status.zig:57
+#, c-format
+msgid "Timestamped %s by %s"
+msgstr "Am %s von %s mit Zeitstempel versehen"
+
+#: src/gtk/signatures/status.zig:58
+#, c-format
+msgid "Timestamped %s"
+msgstr "Am %s mit Zeitstempel versehen"
+
+#: src/gtk/signatures/status.zig:66
+msgid "The certificate was revoked after this signature"
+msgstr "Das Zertifikat wurde nach dieser Signatur widerrufen"
+
+#. Translators: %s is when, as "20 May 2025, 13:02"
+#: src/gtk/signatures/status.zig:68
+#, c-format
+msgid "The certificate was revoked %s, after this signature"
+msgstr "Das Zertifikat wurde am %s widerrufen, nach dieser Signatur"
+
+#: src/gtk/signatures/status.zig:70
+msgid ""
+"Not revoked when signed; the file keeps its issuer's word, so it can be "
+"checked later"
+msgstr ""
+"Beim Signieren nicht widerrufen; die Datei speichert die Bestätigung des "
+"Ausstellers zur späteren Prüfung"
+
+#: src/gtk/signatures/status.zig:71
+msgid "Not revoked, as its issuer says"
+msgstr "Laut Aussteller nicht widerrufen"
+
+#: src/gtk/signatures/status.zig:72
+msgid "Whether the certificate was revoked couldn't be checked"
+msgstr ""
+"Es konnte nicht geprüft werden, ob das Zertifikat widerrufen wurde"
+
+#: src/gtk/signatures/status.zig:73
+msgid "Whether the certificate was revoked wasn't checked"
+msgstr "Es wurde nicht geprüft, ob das Zertifikat widerrufen wurde"
+
+#: src/gtk/signatures/status.zig:79
+msgid ""
+"Signed without the certificate's revocation status, as its issuer couldn't "
+"be reached"
+msgstr ""
+"Ohne Widerrufsstatus des Zertifikats signiert, da der Aussteller nicht "
+"erreicht werden konnte"
+
+#: src/gtk/signatures/status.zig:84
+msgid "Signed without a timestamp, as the timestamp server couldn't be reached"
+msgstr ""
+"Ohne Zeitstempel signiert, da der Zeitstempelserver nicht erreicht werden "
+"konnte"
+
+#: src/gtk/signatures/status.zig:90
+msgid "This document can only be saved whole, which would break its signatures"
+msgstr ""
+"Dieses Dokument kann nur vollständig gespeichert werden, wodurch seine "
+"Signaturen ungültig würden"
+
+#: src/gtk/signatures/status.zig:91
+msgid "Couldn't save the signed copy"
+msgstr "Die signierte Kopie konnte nicht gespeichert werden"
+
+#: src/gtk/signatures/status.zig:92
+msgid "The certificate was revoked by its issuer, so it can't sign"
+msgstr ""
+"Das Zertifikat wurde von seinem Aussteller widerrufen und kann daher nicht "
+"zum Signieren verwendet werden"
+
+#: src/gtk/signatures/status.zig:99
+msgid "The document was changed after this signature"
+msgstr "Das Dokument wurde nach dieser Signatur geändert"
+
+#: src/gtk/signatures/status.zig:101
+msgid "The document is unchanged since this signature"
+msgstr "Das Dokument ist seit dieser Signatur unverändert"
+
+#: src/gtk/signatures/status.zig:153
+msgid ""
+"Signed, but the signature is broken: the document was altered after signing"
+msgstr ""
+"Signiert, aber die Signatur ist beschädigt: Das Dokument wurde nach dem "
+"Signieren verändert"
+
+#: src/gtk/signatures/status.zig:155
+#, c-format
+msgid ""
+"Signed, but %d signature is broken: the document was altered after signing"
+msgid_plural ""
+"Signed, but %d signatures are broken: the document was altered after signing"
+msgstr[0] ""
+"Signiert, aber %d Signatur ist beschädigt: Das Dokument wurde nach dem "
+"Signieren verändert"
+msgstr[1] ""
+"Signiert, aber %d Signaturen sind beschädigt: Das Dokument wurde nach dem "
+"Signieren verändert"
+
+#: src/gtk/signatures/status.zig:157
+msgid "Signed, but the signer's certificate was revoked"
+msgstr "Signiert, aber das Zertifikat des Unterzeichners wurde widerrufen"
+
+#: src/gtk/signatures/status.zig:159
+#, c-format
+msgid "Signed, but %d signer's certificate was revoked"
+msgid_plural "Signed, but %d signers' certificates were revoked"
+msgstr[0] "Signiert, aber das Zertifikat von %d Unterzeichner wurde widerrufen"
+msgstr[1] "Signiert, aber die Zertifikate von %d Unterzeichnern wurden widerrufen"
+
+#: src/gtk/signatures/status.zig:161
+msgid "Signed, but the signature can't be checked"
+msgstr "Signiert, aber die Signatur kann nicht geprüft werden"
+
+#: src/gtk/signatures/status.zig:163
+#, c-format
+msgid "Signed, but %d signature can't be checked"
+msgid_plural "Signed, but %d signatures can't be checked"
+msgstr[0] "Signiert, aber %d Signatur kann nicht geprüft werden"
+msgstr[1] "Signiert, aber %d Signaturen können nicht geprüft werden"
+
+#: src/gtk/signatures/status.zig:165
+msgid "Signed, but the signer isn't certified by a trusted authority"
+msgstr ""
+"Signiert, aber der Unterzeichner ist nicht von einer vertrauenswürdigen "
+"Zertifizierungsstelle zertifiziert"
+
+#: src/gtk/signatures/status.zig:167
+#, c-format
+msgid "Signed, but %d signer isn't certified by a trusted authority"
+msgid_plural "Signed, but %d signers aren't certified by a trusted authority"
+msgstr[0] ""
+"Signiert, aber %d Unterzeichner ist nicht von einer vertrauenswürdigen "
+"Zertifizierungsstelle zertifiziert"
+msgstr[1] ""
+"Signiert, aber %d Unterzeichner sind nicht von einer vertrauenswürdigen "
+"Zertifizierungsstelle zertifiziert"
+
+#: src/gtk/signatures/status.zig:168
+msgid "Signed and valid, but the document was changed after signing"
+msgstr ""
+"Signiert und gültig, aber das Dokument wurde nach dem Signieren geändert"
+
+#: src/gtk/signatures/status.zig:170
+msgid "Signed, and the signature is valid"
+msgstr "Signiert, und die Signatur ist gültig"
+
+#: src/gtk/signatures/status.zig:172
+msgid "Signed, and all signatures are valid"
+msgstr "Signiert, und alle Signaturen sind gültig"
+
+#: src/gtk/signatures.zig:237
+msgid "Draw a Signature"
+msgstr "Signatur zeichnen"
+
+#: src/gtk/signatures.zig:238
+msgid "Import a Picture"
+msgstr "Bild importieren"
+
+#: src/gtk/signatures.zig:243
+msgid "Manage Signatures"
+msgstr "Signaturen verwalten"
+
+#: src/gtk/signatures.zig:255
+msgid "Delete Signature"
+msgstr "Signatur löschen"
+
+#: src/gtk/signatures.zig:273
+msgid "Draw a signature or import a picture of one"
+msgstr "Zeichnen Sie eine Signatur oder importieren Sie ein Bild davon"
+
+#: src/gtk/signatures.zig:290
+msgid "Black"
+msgstr "Schwarz"
+
+#: src/gtk/signatures.zig:293
+msgid "Dark Green"
+msgstr "Dunkelgrün"
+
+#: src/gtk/signatures.zig:329
+msgid "As Drawn"
+msgstr "Wie gezeichnet"
+
+#: src/gtk/signatures.zig:408
+msgid "Import Signature"
+msgstr "Signatur importieren"
+
+#: src/gtk/signatures.zig:412
+msgid "Couldn't Import the Picture"
+msgstr "Das Bild konnte nicht importiert werden"
+
+#: src/gtk/signatures.zig:412
+msgid "The picture is unreadable or blank."
+msgstr "Das Bild ist unlesbar oder leer."
+
+#: src/gtk/tools/compare.zig:51
+msgid "Compare Files"
+msgstr "Dateien vergleichen"
+
+#: src/gtk/tools/compare.zig:51
+msgid "_Compare"
+msgstr "_Vergleichen"
+
+#: src/gtk/tools/compare.zig:53
+msgid "Deletions appear on the left, insertions on the right"
+msgstr "Entfernungen erscheinen links, Ergänzungen rechts"
+
+#: src/gtk/tools/compare.zig:54
+msgid "Swap Old and New"
+msgstr "Alt und Neu tauschen"
+
+#: src/gtk/tools/compare.zig:57
+msgid "Old Version"
+msgstr "Alte Version"
+
+#: src/gtk/tools/compare.zig:58
+msgid "New Version"
+msgstr "Neue Version"
+
+#: src/gtk/tools/compare.zig:67
+msgid "Choose Old Version"
+msgstr "Alte Version auswählen"
+
+#: src/gtk/tools/compare.zig:68
+msgid "Choose New Version"
+msgstr "Neue Version auswählen"
+
+#: src/gtk/tools/compare.zig:84
+msgid "No file chosen"
+msgstr "Keine Datei ausgewählt"
+
+#: src/gtk/tools/compress.zig:16
+msgid "Keep every object"
+msgstr "Alle Objekte behalten"
+
+#: src/gtk/tools/compress.zig:17
+msgid "Remove unused objects"
+msgstr "Unbenutzte Objekte entfernen"
+
+#: src/gtk/tools/compress.zig:18
+msgid "Remove unused objects and renumber the rest"
+msgstr "Unbenutzte Objekte entfernen und den Rest neu nummerieren"
+
+#: src/gtk/tools/compress.zig:19
+msgid "Also merge duplicate objects"
+msgstr "Auch doppelte Objekte zusammenführen"
+
+#: src/gtk/tools/compress.zig:20
+msgid "Also merge duplicate streams, slowest"
+msgstr "Auch doppelte Datenströme zusammenführen, am langsamsten"
+
+#: src/gtk/tools/compress.zig:32
+msgid "Lossless"
+msgstr "Verlustfrei"
+
+#: src/gtk/tools/compress.zig:32
+msgid "Balanced"
+msgstr "Ausgewogen"
+
+#: src/gtk/tools/compress.zig:32
+msgid "Smallest"
+msgstr "Kleinste"
+
+#. Translators: a position chosen by dragging the mark in the preview
+#: src/gtk/tools/compress.zig:32 src/gtk/watermarks.zig:60
+msgid "Custom"
+msgstr "Benutzerdefiniert"
+
+#: src/gtk/tools/compress.zig:36
+msgid "Pages look the same"
+msgstr "Seiten sehen unverändert aus"
+
+#: src/gtk/tools/compress.zig:37
+msgid "Images at 150 dpi"
+msgstr "Bilder mit 150 dpi"
+
+#: src/gtk/tools/compress.zig:38
+msgid "Images at 100 dpi, in lower quality"
+msgstr "Bilder mit 100 dpi, in geringerer Qualität"
+
+#: src/gtk/tools/compress.zig:39
+msgid "Choose each step"
+msgstr "Jeden Schritt einzeln wählen"
+
+#: src/gtk/tools/compress.zig:108
+msgid "Compress PDF"
+msgstr "PDF komprimieren"
+
+#: src/gtk/tools/compress.zig:108
+msgid "C_ompress…"
+msgstr "_Komprimieren…"
+
+#: src/gtk/tools/compress.zig:111
+msgid "Compression"
+msgstr "Komprimierung"
+
+#: src/gtk/tools/compress.zig:112
+msgid "Grayscale"
+msgstr "Graustufen"
+
+#: src/gtk/tools/compress.zig:112
+msgid "Turn colors gray, for black and white printing"
+msgstr "Farben in Graustufen umwandeln, für Schwarzweißdruck"
+
+#: src/gtk/tools/compress.zig:114
+msgid "Objects"
+msgstr "Objekte"
+
+#: src/gtk/tools/compress.zig:115
+msgid "Garbage Collection"
+msgstr "Objektbereinigung"
+
+#: src/gtk/tools/compress.zig:128
+msgid "Object Streams"
+msgstr "Objektdatenströme"
+
+#: src/gtk/tools/compress.zig:128
+msgid "Pack objects into compressed streams"
+msgstr "Objekte in komprimierte Datenströme packen"
+
+#: src/gtk/tools/compress.zig:129
+msgid "Maximum Effort"
+msgstr "Maximaler Aufwand"
+
+#: src/gtk/tools/compress.zig:129
+msgid "Slower, slightly smaller"
+msgstr "Langsamer, etwas kleiner"
+
+#: src/gtk/tools/compress.zig:132
+msgid "Clean Content Streams"
+msgstr "Inhaltsdatenströme bereinigen"
+
+#: src/gtk/tools/compress.zig:132
+msgid "Rewrite page drawing more compactly"
+msgstr "Seitenzeichnung kompakter neu schreiben"
+
+#: src/gtk/tools/compress.zig:133
+msgid "Remove Invisible Content"
+msgstr "Unsichtbare Inhalte entfernen"
+
+#: src/gtk/tools/compress.zig:133
+msgid "Drop drawing that isn't seen"
+msgstr "Nicht sichtbare Zeichnungen verwerfen"
+
+#: src/gtk/tools/compress.zig:134
+msgid "Subset Fonts"
+msgstr "Schriften reduzieren"
+
+#: src/gtk/tools/compress.zig:134
+msgid "Keep only the characters used, experimental"
+msgstr "Nur verwendete Zeichen behalten, experimentell"
+
+#: src/gtk/tools/compress.zig:136
+msgid "An image is replaced only if the new one is smaller"
+msgstr "Ein Bild wird nur ersetzt, wenn das neue kleiner ist"
+
+#: src/gtk/tools/compress.zig:137
+msgid "Downsample"
+msgstr "Herunterskalieren"
+
+#: src/gtk/tools/compress.zig:137
+msgid "Reduce images to a resolution"
+msgstr "Bilder auf eine Auflösung reduzieren"
+
+#: src/gtk/tools/compress.zig:138 src/gtk/tools/convert.zig:113
+msgid "Resolution"
+msgstr "Auflösung"
+
+#: src/gtk/tools/compress.zig:138
+msgid "Dots per inch, for images above 1.5× this"
+msgstr "Punkte pro Zoll, für Bilder über dem 1,5-Fachen davon"
+
+#: src/gtk/tools/compress.zig:139
+msgid "Recompress as JPEG"
+msgstr "Als JPEG neu komprimieren"
+
+#: src/gtk/tools/compress.zig:139
+msgid "Lossy, for color and gray images"
+msgstr "Verlustbehaftet, für Farb- und Graustufenbilder"
+
+#: src/gtk/tools/compress.zig:140
+msgid "Quality"
+msgstr "Qualität"
+
+#: src/gtk/tools/compress.zig:140
+msgid "1 is the smallest, 100 the best"
+msgstr "1 ist am kleinsten, 100 am besten"
+
+#: src/gtk/tools/convert.zig:21
+msgid "Images (PNG)"
+msgstr "Bilder (PNG)"
+
+#: src/gtk/tools/convert.zig:22
+msgid "Vector Images (SVG)"
+msgstr "Vektorgrafiken (SVG)"
+
+#: src/gtk/tools/convert.zig:23
+msgid "Comic Book (CBZ)"
+msgstr "Comicbuch (CBZ)"
+
+#: src/gtk/tools/convert.zig:24
+msgid "Plain Text"
+msgstr "Reintext"
+
+#: src/gtk/tools/convert.zig:25
+msgid "Web Page (HTML)"
+msgstr "Webseite (HTML)"
+
+#: src/gtk/tools/convert.zig:26
+msgid "Word (DOCX)"
+msgstr "Word (DOCX)"
+
+#: src/gtk/tools/convert.zig:27
+msgid "OpenDocument (ODT)"
+msgstr "OpenDocument (ODT)"
+
+#: src/gtk/tools/convert.zig:32
+msgid "Pages as they are, with links, forms and annotations"
+msgstr "Seiten unverändert, mit Links, Formularen und Anmerkungen"
+
+#: src/gtk/tools/convert.zig:34
+msgid "Pages as laid out now"
+msgstr "Seiten im aktuellen Layout"
+
+#: src/gtk/tools/convert.zig:35
+msgid "One image per page, in a folder"
+msgstr "Ein Bild pro Seite, in einem Ordner"
+
+#: src/gtk/tools/convert.zig:36
+msgid "One scalable image per page, in a folder"
+msgstr "Eine skalierbare Grafik pro Seite, in einem Ordner"
+
+#: src/gtk/tools/convert.zig:37
+msgid "Page images in one file, for comic readers"
+msgstr "Seitenbilder in einer Datei, für Comic-Reader"
+
+#: src/gtk/tools/convert.zig:38
+msgid "Text without the layout"
+msgstr "Text ohne Layout"
+
+#: src/gtk/tools/convert.zig:39
+msgid "Text and layout, for browsers"
+msgstr "Text und Layout, für Browser"
+
+#: src/gtk/tools/convert.zig:40
+msgid "Editable, with an approximate layout"
+msgstr "Bearbeitbar, mit angenähertem Layout"
+
+#: src/gtk/tools/convert.zig:105 src/gtk/Window/Tools.zig:635
+#: src/gtk/Window/Tools.zig:668 src/gtk/Window/Tools.zig:671
+msgid "Export"
+msgstr "Exportieren"
+
+#: src/gtk/tools/convert.zig:113
+msgid "Dots per inch"
+msgstr "Punkte pro Zoll"
+
+#. Translators: how pages are cut: each in two, across its longer side
+#: src/gtk/tools/cut.zig:18
+msgid "In Half"
+msgstr "In Hälften"
+
+#. Translators: how pages are cut: into the columns and rows chosen
+#: src/gtk/tools/cut.zig:20
+msgid "Into a Grid"
+msgstr "In ein Raster"
+
+#: src/gtk/tools/cut.zig:58
+msgid "Cut Pages"
+msgstr "Seiten schneiden"
+
+#: src/gtk/tools/cut.zig:58
+msgid "_Cut…"
+msgstr "_Schneiden…"
+
+#: src/gtk/tools/cut.zig:61
+msgid ""
+"Each piece becomes a page of its own. In half cuts wide pages down the "
+"middle and tall ones across."
+msgstr ""
+"Jedes Stück wird eine eigene Seite. „In Hälften“ schneidet breite Seiten in "
+"der Mitte senkrecht und hohe waagerecht."
+
+#: src/gtk/tools/cut.zig:62
+msgid "Cut"
+msgstr "Schneiden"
+
+#: src/gtk/tools/cut.zig:63
+msgid "Columns"
+msgstr "Spalten"
+
+#: src/gtk/tools/cut.zig:64
+msgid "Rows"
+msgstr "Zeilen"
+
+#: src/gtk/tools/cut.zig:65 src/gtk/tools/poster.zig:75
+msgid "Overlap"
+msgstr "Überlappung"
+
+#: src/gtk/tools/cut.zig:65
+msgid "Kept on both sides of each cut"
+msgstr "Bleibt auf beiden Seiten jedes Schnitts erhalten"
+
+#: src/gtk/tools/cut.zig:67
+msgid "Right to Left"
+msgstr "Rechts nach links"
+
+#: src/gtk/tools/cut.zig:67
+msgid "The right piece first, as for books read right to left"
+msgstr "Das rechte Stück zuerst, wie bei Büchern von rechts nach links"
+
+#: src/gtk/tools/flatten.zig:36
+msgid "Flatten PDF"
+msgstr "PDF abflachen"
+
+#: src/gtk/tools/flatten.zig:37
+msgid "Flattened items look the same but can't be edited"
+msgstr ""
+"Abgeflachte Elemente sehen gleich aus, können aber nicht mehr bearbeitet "
+"werden"
+
+#: src/gtk/tools/flatten.zig:42
+msgid "Highlights, notes, drawings, pictures and signatures"
+msgstr "Hervorhebungen, Notizen, Zeichnungen, Bilder und Signaturen"
+
+#: src/gtk/tools/flatten.zig:43
+msgid "Form Fields"
+msgstr "Formularfelder"
+
+#: src/gtk/tools/flatten.zig:43
+msgid "With their values"
+msgstr "Mit ihren Werten"
+
+#: src/gtk/tools/merge.zig:37
+msgid "Merge PDFs"
+msgstr "PDFs zusammenführen"
+
+#: src/gtk/tools/merge.zig:37
+msgid "_Merge…"
+msgstr "_Zusammenführen…"
+
+#: src/gtk/tools/merge.zig:45
+msgid "Merged in the order shown below"
+msgstr "In der unten angezeigten Reihenfolge zusammengeführt"
+
+#: src/gtk/tools/merge.zig:46
+msgid "Add PDFs to Merge"
+msgstr "PDFs zum Zusammenführen hinzufügen"
+
+#: src/gtk/tools/merge.zig:46
+msgid "Add at least two PDFs to merge"
+msgstr "Fügen Sie mindestens zwei PDFs zum Zusammenführen hinzu"
+
+#. Translators: the sheets are as large as the pages put on them
+#: src/gtk/tools/n_up.zig:21
+msgid "Same as the Pages"
+msgstr "Wie die Seiten"
+
+#: src/gtk/tools/n_up.zig:58 src/gtk/tools/n_up.zig:62
+msgid "Pages per Sheet"
+msgstr "Seiten pro Blatt"
+
+#: src/gtk/tools/n_up.zig:58
+msgid "_Arrange…"
+msgstr "An_ordnen…"
+
+#: src/gtk/tools/n_up.zig:61
+msgid "Each page is scaled to fit, in rows from the top left"
+msgstr ""
+"Jede Seite wird passend skaliert, zeilenweise von oben links angeordnet"
+
+#: src/gtk/tools/n_up.zig:63 src/gtk/tools/poster.zig:68
+msgid "Sheet Size"
+msgstr "Blattgröße"
+
+#: src/gtk/tools/n_up.zig:64 src/gtk/tools/poster.zig:73
+msgid "Margins"
+msgstr "Ränder"
+
+#: src/gtk/tools/n_up.zig:64
+msgid "Around and between the pages"
+msgstr "Um die Seiten herum und dazwischen"
+
+#: src/gtk/tools/n_up.zig:66
+msgid "Borders"
+msgstr "Rahmen"
+
+#: src/gtk/tools/n_up.zig:66
+msgid "A thin line around each page"
+msgstr "Eine dünne Linie um jede Seite"
+
+#: src/gtk/tools/n_up.zig:115
+#, c-format
+msgid "Sheet %d"
+msgstr "Blatt %d"
+
+#: src/gtk/tools/password.zig:81
+msgid "Protect PDF"
+msgstr "PDF schützen"
+
+#: src/gtk/tools/password.zig:81
+msgid "_Protect…"
+msgstr "_Schützen…"
+
+#: src/gtk/tools/password.zig:83
+msgid "Opening"
+msgstr "Öffnen"
+
+#: src/gtk/tools/password.zig:84
+msgid "Require a Password"
+msgstr "Passwort erforderlich"
+
+#: src/gtk/tools/password.zig:84
+msgid "Needed to open the PDF"
+msgstr "Zum Öffnen des PDFs erforderlich"
+
+#: src/gtk/tools/password.zig:87
+msgid "Confirm Password"
+msgstr "Passwort bestätigen"
+
+#: src/gtk/tools/password.zig:89
+msgid "Restrictions"
+msgstr "Einschränkungen"
+
+#: src/gtk/tools/password.zig:89
+msgid "Some apps ignore them"
+msgstr "Einige Anwendungen ignorieren diese"
+
+#: src/gtk/tools/password.zig:90
+msgid "Restrict Permissions"
+msgstr "Berechtigungen einschränken"
+
+#: src/gtk/tools/password.zig:90
+msgid "A password lifts them"
+msgstr "Ein Passwort hebt sie auf"
+
+#: src/gtk/tools/password.zig:92
+msgid "Allow Printing"
+msgstr "Drucken erlauben"
+
+#: src/gtk/tools/password.zig:93
+msgid "Allow Copying"
+msgstr "Kopieren erlauben"
+
+#: src/gtk/tools/password.zig:93
+msgid "Text and images"
+msgstr "Text und Bilder"
+
+#: src/gtk/tools/password.zig:94
+msgid "Allow Editing"
+msgstr "Bearbeiten erlauben"
+
+#: src/gtk/tools/password.zig:94
+msgid "Annotations, forms and pages"
+msgstr "Anmerkungen, Formulare und Seiten"
+
+#: src/gtk/tools/password.zig:95
+msgid "Permissions Password"
+msgstr "Berechtigungspasswort"
+
+#. Translators: how large a poster is: by a percentage of the page
+#: src/gtk/tools/poster.zig:19
+msgid "By Scale"
+msgstr "Nach Skalierung"
+
+#. Translators: how large a poster is: as many sheets across as chosen
+#: src/gtk/tools/poster.zig:21
+msgid "By Sheets Across"
+msgstr "Nach Blättern nebeneinander"
+
+#. Translators: how large a poster is: as many sheets down as chosen
+#: src/gtk/tools/poster.zig:23
+msgid "By Sheets Down"
+msgstr "Nach Blättern untereinander"
+
+#: src/gtk/tools/poster.zig:64
+msgid "Poster"
+msgstr "Poster"
+
+#: src/gtk/tools/poster.zig:64
+msgid "_Make…"
+msgstr "_Erstellen…"
+
+#: src/gtk/tools/poster.zig:67
+msgid ""
+"Each page is printed larger, over as few sheets as fit, to trim and glue "
+"together"
+msgstr ""
+"Jede Seite wird vergrößert auf möglichst wenige Blätter gedruckt, zum "
+"Zuschneiden und Zusammenkleben"
+
+#: src/gtk/tools/poster.zig:70
+msgid "Scale"
+msgstr "Skalierung"
+
+#: src/gtk/tools/poster.zig:72 src/gtk/tools/poster.zig:157
+msgid "Sheets Across"
+msgstr "Blätter nebeneinander"
+
+#: src/gtk/tools/poster.zig:73
+msgid "Left blank, where most printers can't print"
+msgstr "Bleiben leer, wo die meisten Drucker nicht drucken können"
+
+#: src/gtk/tools/poster.zig:75
+msgid "Printed on both neighboring sheets, to glue one over the other"
+msgstr ""
+"Wird auf beiden benachbarten Blättern gedruckt, zum Übereinanderkleben"
+
+#: src/gtk/tools/poster.zig:77
+msgid "Cut Marks and Labels"
+msgstr "Schnittmarken und Beschriftungen"
+
+#: src/gtk/tools/poster.zig:77
+msgid "Where to trim, and each sheet's place, in the margins"
+msgstr "Schnittlinien und Position jedes Blatts an den Rändern"
+
+#. Translators: the poster's scale, its size, and how many sheets it takes
+#: src/gtk/tools/poster.zig:147
+#, c-format
+msgid "%d%%, %d × %d mm, on %d sheet"
+msgid_plural "%d%%, %d × %d mm, on %d sheets"
+msgstr[0] "%d %%, %d × %d mm, auf %d Blatt"
+msgstr[1] "%d %%, %d × %d mm, auf %d Blättern"
+
+#: src/gtk/tools/poster.zig:149
+#, c-format
+msgid "%d × %d mm, on %d sheet"
+msgid_plural "%d × %d mm, on %d sheets"
+msgstr[0] "%d × %d mm, auf %d Blatt"
+msgstr[1] "%d × %d mm, auf %d Blättern"
+
+#: src/gtk/tools/poster.zig:157
+msgid "Sheets Down"
+msgstr "Blätter untereinander"
+
+#: src/gtk/tools/preview.zig:95 src/gtk/watermarks.zig:485
+#, c-format
+msgid "Page %d"
+msgstr "Seite %d"
+
+#: src/gtk/tools/preview.zig:193
+msgid "Previewed Page"
+msgstr "Vorschauseite"
+
+#: src/gtk/tools/repair.zig:38
+msgid "Repair PDF"
+msgstr "PDF reparieren"
+
+#: src/gtk/tools/repair.zig:38
+msgid "_Repair…"
+msgstr "_Reparieren…"
+
+#: src/gtk/tools/repair.zig:42
+msgid "File Is Damaged"
+msgstr "Datei ist beschädigt"
+
+#: src/gtk/tools/repair.zig:42
+msgid "No Damage Found"
+msgstr "Keine Beschädigung gefunden"
+
+#: src/gtk/tools/repair.zig:42
+msgid "The repaired copy opens in other apps too"
+msgstr "Die reparierte Kopie lässt sich auch in anderen Anwendungen öffnen"
+
+#: src/gtk/tools/repair.zig:42
+msgid "The file is intact"
+msgstr "Die Datei ist intakt"
+
+#: src/gtk/tools/repair.zig:48
+msgid "Forms"
+msgstr "Formulare"
+
+#: src/gtk/tools/repair.zig:49
+msgid "Redraw Form Fields"
+msgstr "Formularfelder neu zeichnen"
+
+#: src/gtk/tools/repair.zig:49
+msgid "For apps that show fields blank"
+msgstr "Für Anwendungen, die Felder leer anzeigen"
+
+#: src/gtk/tools/split.zig:59
+msgid "Split PDF"
+msgstr "PDF teilen"
+
+#: src/gtk/tools/split.zig:59
+msgid "_Split…"
+msgstr "_Teilen…"
+
+#: src/gtk/tools/split.zig:67
+msgid "Extract Page Range"
+msgstr "Seitenbereich extrahieren"
+
+#: src/gtk/tools/split.zig:68
+msgid "Split Every Few Pages"
+msgstr "Nach fester Seitenzahl teilen"
+
+#: src/gtk/tools/split.zig:69
+msgid "One PDF per Page"
+msgstr "Ein PDF pro Seite"
+
+#: src/gtk/tools/split.zig:71
+msgid "Method"
+msgstr "Methode"
+
+#: src/gtk/tools/split.zig:82
+msgid "Pages per File"
+msgstr "Seiten pro Datei"
+
+#: src/gtk/tools/split.zig:82
+msgid "Written into a chosen folder"
+msgstr "In einen ausgewählten Ordner geschrieben"
+
+#. Translators: US Letter paper
+#: src/gtk/tools.zig:26
+msgid "Letter"
+msgstr "US Letter"
+
+#. Translators: US Legal paper
+#: src/gtk/tools.zig:28
+msgid "Legal"
+msgstr "US Legal"
+
+#: src/gtk/tools.zig:63
+msgid "Unsaved changes will be saved first"
+msgstr "Ungespeicherte Änderungen werden zuerst gespeichert"
+
+#. Translators: a date and time as g_date_time_format() takes it, here "20 May 2025, 13:02"
+#: src/gtk/ui.zig:680
+msgid "%-e %B %Y, %H:%M"
+msgstr "%-e. %B %Y, %H:%M"
+
+#: src/gtk/watermarks.zig:51
+msgid "Across the Page"
+msgstr "Über die Seite"
+
+#: src/gtk/watermarks.zig:53
+msgid "Top Left"
+msgstr "Oben links"
+
+#: src/gtk/watermarks.zig:54
+msgid "Top Center"
+msgstr "Oben mittig"
+
+#: src/gtk/watermarks.zig:55
+msgid "Top Right"
+msgstr "Oben rechts"
+
+#: src/gtk/watermarks.zig:56
+msgid "Bottom Left"
+msgstr "Unten links"
+
+#: src/gtk/watermarks.zig:57
+msgid "Bottom Center"
+msgstr "Unten mittig"
+
+#: src/gtk/watermarks.zig:58
+msgid "Bottom Right"
+msgstr "Unten rechts"
+
+#: src/gtk/watermarks.zig:222
+msgid "Add Watermark"
+msgstr "Wasserzeichen hinzufügen"
+
+#: src/gtk/watermarks.zig:223
+msgid "Add Bates Numbers"
+msgstr "Bates-Nummern hinzufügen"
+
+#: src/gtk/watermarks.zig:236
+msgid "DRAFT"
+msgstr "ENTWURF"
+
+#: src/gtk/watermarks.zig:242
+msgid "Digits"
+msgstr "Stellen"
+
+#: src/gtk/watermarks.zig:242
+msgid "Zeros fill in before the number"
+msgstr "Führende Nullen vor der Nummer"
+
+#: src/gtk/watermarks.zig:247
+msgid "Position"
+msgstr "Position"
+
+#: src/gtk/watermarks.zig:250
+msgid "Color"
+msgstr "Farbe"
+
+#: src/gtk/watermarks.zig:251
+msgid "Opacity"
+msgstr "Deckkraft"
+
+#: src/gtk/watermarks.zig:279
+msgid "Drag to Place the Mark"
+msgstr "Ziehen, um die Markierung zu platzieren"
+
+#: src/gtk/watermarks.zig:294
+msgid "Numbered in the order shown below, running on from one to the next"
+msgstr "In der unten angezeigten Reihenfolge fortlaufend nummeriert"
+
+#: src/gtk/watermarks.zig:295
+msgid "Add PDFs"
+msgstr "PDFs hinzufügen"
+
+#: src/gtk/watermarks.zig:295
+msgid "Add PDFs to mark"
+msgstr "PDFs zum Markieren hinzufügen"
+
+#. Translators: the first Bates number, e.g. "ABC000001", numbering files one after another
+#: src/gtk/watermarks.zig:331
+#, c-format
+msgid "%s on, through the files in turn"
+msgstr "Ab %s, fortlaufend durch die Dateien"
+
+#. Translators: the first and last Bates numbers, e.g. "ABC000001 to ABC000012"
+#: src/gtk/watermarks.zig:340
+#, c-format
+msgid "%s to %s"
+msgstr "%s bis %s"
+
+#: src/gtk/Window/Comparing.zig:220
+msgid "Comparing…"
+msgstr "Wird verglichen…"
+
+#: src/gtk/Window/Comparing.zig:235 src/gtk/Window/Comparing.zig:262
+msgid "Couldn't compare the PDFs"
+msgstr "Die PDFs konnten nicht verglichen werden"
+
+#. Translators: the old file's name, then the new one's
+#: src/gtk/Window/Comparing.zig:247
+#, c-format
+msgid "The text of “%s” and “%s” is the same."
+msgstr "Der Text von „%s“ und „%s“ ist identisch."
+
+#: src/gtk/Window/Comparing.zig:249 src/gtk/Window/Tools/Runner.zig:280
+msgid "No Differences"
+msgstr "Keine Unterschiede"
+
+#. Translators: over the old version's pages while comparing; %s is its file name
+#: src/gtk/Window/Comparing.zig:346
+#, c-format
+msgid "Old · %s"
+msgstr "Alt · %s"
+
+#. Translators: over the new version's pages while comparing; %s is its file name
+#: src/gtk/Window/Comparing.zig:350
+#, c-format
+msgid "New · %s"
+msgstr "Neu · %s"
+
+#: src/gtk/Window/Comparing.zig:486
+msgid "All Changes"
+msgstr "Alle Änderungen"
+
+#: src/gtk/Window/Comparing.zig:486
+msgid "Insertions"
+msgstr "Einfügungen"
+
+#: src/gtk/Window/Comparing.zig:486
+msgid "Deletions"
+msgstr "Löschungen"
+
+#: src/gtk/Window/Comparing.zig:486
+msgid "Replacements"
+msgstr "Ersetzungen"
+
+#: src/gtk/Window/Comparing.zig:486
+msgid "Not Reviewed"
+msgstr "Nicht geprüft"
+
+#: src/gtk/Window/Comparing.zig:492
+msgid "Comment on the selected change in this document"
+msgstr "Ausgewählte Änderung in diesem Dokument kommentieren"
+
+#: src/gtk/Window/Comparing.zig:495
+msgid "Save Comparison Report"
+msgstr "Vergleichsbericht speichern"
+
+#: src/gtk/Window/Comparing.zig:512
+msgid "Changes"
+msgstr "Änderungen"
+
+#: src/gtk/Window/Comparing.zig:535
+msgid "Reviewed"
+msgstr "Geprüft"
+
+#: src/gtk/Window/Comparing.zig:557
+#, c-format
+msgid "%d change, %d reviewed"
+msgid_plural "%d changes, %d reviewed"
+msgstr[0] "%d Änderung, %d geprüft"
+msgstr[1] "%d Änderungen, %d geprüft"
+
+#: src/gtk/Window/Comparing.zig:658
+msgid "Select a change first"
+msgstr "Wählen Sie zuerst eine Änderung aus"
+
+#: src/gtk/Window/ContextActions.zig:73
+msgid "Couldn't copy the area"
+msgstr "Der Bereich konnte nicht kopiert werden"
+
+#: src/gtk/Window/ContextActions.zig:76 src/gtk/Window/ContextActions.zig:114
+msgid "Image copied"
+msgstr "Bild kopiert"
+
+#: src/gtk/Window/ContextActions.zig:84
+msgid "Save Area as Image"
+msgstr "Bereich als Bild speichern"
+
+#: src/gtk/Window/ContextActions.zig:88 src/gtk/Window/ContextActions.zig:90
+msgid "Couldn't save the area"
+msgstr "Der Bereich konnte nicht gespeichert werden"
+
+#: src/gtk/Window/ContextActions.zig:91 src/gtk/Window/ContextActions.zig:139
+msgid "Image saved"
+msgstr "Bild gespeichert"
+
+#: src/gtk/Window/ContextActions.zig:98
+msgid "Couldn't extract the image"
+msgstr "Das Bild konnte nicht extrahiert werden"
+
+#: src/gtk/Window/ContextActions.zig:109
+msgid "Couldn't read the image"
+msgstr "Das Bild konnte nicht gelesen werden"
+
+#: src/gtk/Window/ContextActions.zig:124
+msgid "Save Image As"
+msgstr "Bild speichern unter"
+
+#: src/gtk/Window/ContextActions.zig:139
+msgid "Couldn't save the image"
+msgstr "Das Bild konnte nicht gespeichert werden"
+
+#: src/gtk/Window/ContextActions.zig:246 src/gtk/Window/ContextActions.zig:248
+msgid "Couldn't copy the table"
+msgstr "Die Tabelle konnte nicht kopiert werden"
+
+#: src/gtk/Window/ContextActions.zig:259
+msgid "Table copied"
+msgstr "Tabelle kopiert"
+
+#: src/gtk/Window/ContextActions.zig:267
+msgid "Save Table as CSV"
+msgstr "Tabelle als CSV speichern"
+
+#: src/gtk/Window/ContextActions.zig:273 src/gtk/Window/ContextActions.zig:275
+msgid "Couldn't save the table"
+msgstr "Die Tabelle konnte nicht gespeichert werden"
+
+#: src/gtk/Window/ContextActions.zig:275
+msgid "Table saved"
+msgstr "Tabelle gespeichert"
+
+#: src/gtk/Window/ContextActions.zig:285
+msgid "Export Form Data"
+msgstr "Formulardaten exportieren"
+
+#: src/gtk/Window/ContextActions.zig:293 src/gtk/Window/ContextActions.zig:295
+msgid "Couldn't export the form data"
+msgstr "Die Formulardaten konnten nicht exportiert werden"
+
+#: src/gtk/Window/ContextActions.zig:295
+msgid "Form data exported"
+msgstr "Formulardaten exportiert"
+
+#: src/gtk/Window/ContextActions.zig:300
+msgid "Import Form Data"
+msgstr "Formulardaten importieren"
+
+#: src/gtk/Window/ContextActions.zig:307
+msgid "Couldn't import the form data"
+msgstr "Die Formulardaten konnten nicht importiert werden"
+
+#: src/gtk/Window/ContextActions.zig:308
+msgid "No values in the file match this form's fields"
+msgstr "Keine Werte in der Datei passen zu den Feldern dieses Formulars"
+
+#: src/gtk/Window/ContextActions.zig:312
+#, c-format
+msgid "Filled %d field"
+msgid_plural "Filled %d fields"
+msgstr[0] "%d Feld ausgefüllt"
+msgstr[1] "%d Felder ausgefüllt"
+
+#: src/gtk/Window/ContextActions.zig:314
+#, c-format
+msgid "Filled %d field; some values match no field in this form"
+msgid_plural "Filled %d fields; some values match no field in this form"
+msgstr[0] ""
+"%d Feld ausgefüllt; einige Werte passen zu keinem Feld in diesem Formular"
+msgstr[1] ""
+"%d Felder ausgefüllt; einige Werte passen zu keinem Feld in diesem Formular"
+
+#: src/gtk/Window/ContextActions.zig:332
+msgid "Add Bookmark"
+msgstr "Lesezeichen hinzufügen"
+
+#: src/gtk/Window/ContextActions.zig:346 src/gtk/Window/ContextActions.zig:364
+msgid "Couldn't edit the bookmarks"
+msgstr "Die Lesezeichen konnten nicht bearbeitet werden"
+
+#: src/gtk/Window/ContextActions.zig:355
+msgid "Rename Bookmark"
+msgstr "Lesezeichen umbenennen"
+
+#: src/gtk/Window/Cropping.zig:33 src/gtk/Window/Cropping.zig:37
+#: src/gtk/Window/Cropping.zig:84 src/gtk/Window/Cropping.zig:101
+msgid "Couldn't crop the pages"
+msgstr "Die Seiten konnten nicht zugeschnitten werden"
+
+#: src/gtk/Window/Cropping.zig:47
+msgid "Cropping…"
+msgstr "Wird zugeschnitten…"
+
+#: src/gtk/Window/Cropping.zig:55
+msgid "Stopped cropping"
+msgstr "Zuschneiden abgebrochen"
+
+#: src/gtk/Window/Cropping.zig:77 src/gtk/Window/Cropping.zig:99
+msgid "Pages changed. Crop again."
+msgstr "Seiten wurden geändert. Schneiden Sie erneut zu."
+
+#: src/gtk/Window/Cropping.zig:92
+#, c-format
+msgid "Cropping page %d of %d…"
+msgstr "Seite %d von %d wird zugeschnitten…"
+
+#: src/gtk/Window/Progress.zig:51
+msgid "Work in Progress"
+msgstr "Laufende Vorgänge"
+
+#: src/gtk/Window/Progress.zig:112
+msgid "Stop"
+msgstr "Anhalten"
+
+#: src/gtk/Window/Recognizing.zig:102 src/gtk/Window/Recognizing.zig:109
+#: src/gtk/Window/Recognizing.zig:146 src/gtk/Window/Recognizing.zig:150
+msgid "Couldn't recognize the text"
+msgstr "Der Text konnte nicht erkannt werden"
+
+#: src/gtk/Window/Recognizing.zig:104 src/gtk/Window/Tools/Runner.zig:147
+msgid "Recognizing text…"
+msgstr "Text wird erkannt…"
+
+#: src/gtk/Window/Recognizing.zig:120 src/gtk/Window/Tools/Job.zig:39
+msgid "Stopped recognizing text"
+msgstr "Texterkennung abgebrochen"
+
+#: src/gtk/Window/Recognizing.zig:127 src/gtk/Window/Recognizing.zig:148
+msgid "Pages changed. Recognize the text again."
+msgstr "Seiten wurden geändert. Erkennen Sie den Text erneut."
+
+#: src/gtk/Window/Recognizing.zig:136
+#, c-format
+msgid "Recognizing page %d of %d…"
+msgstr "Seite %d von %d wird erkannt…"
+
+#: src/gtk/Window/Recognizing.zig:155
+msgid "No text found"
+msgstr "Kein Text gefunden"
+
+#: src/gtk/Window/Recognizing.zig:155
+msgid "This page has text already"
+msgstr "Diese Seite enthält bereits Text"
+
+#: src/gtk/Window/Recognizing.zig:155
+msgid "These pages have text already"
+msgstr "Diese Seiten enthalten bereits Text"
+
+#: src/gtk/Window/Recognizing.zig:156
+msgid "Couldn't add the text"
+msgstr "Der Text konnte nicht hinzugefügt werden"
+
+#: src/gtk/Window/Recognizing.zig:157
+msgid "Text recognized in the area"
+msgstr "Text im Bereich erkannt"
+
+#: src/gtk/Window/Recognizing.zig:160
+#, c-format
+msgid "Text recognized on %d page"
+msgid_plural "Text recognized on %d pages"
+msgstr[0] "Text auf %d Seite erkannt"
+msgstr[1] "Text auf %d Seiten erkannt"
+
+#: src/gtk/Window/Search.zig:17
+msgid "_Case Sensitive"
+msgstr "_Groß-/Kleinschreibung beachten"
+
+#: src/gtk/Window/Search.zig:18
+msgid "_Whole Words Only"
+msgstr "Nur ganze _Wörter"
+
+#: src/gtk/Window/Search.zig:19
+msgid "Ignore _Accents"
+msgstr "_Akzente ignorieren"
+
+#: src/gtk/Window/Search.zig:20
+msgid "_Regular Expression"
+msgstr "_Regulärer Ausdruck"
+
+#: src/gtk/Window/Search.zig:77
+msgid "Search Options"
+msgstr "Suchoptionen"
+
+#: src/gtk/Window/Search.zig:163
+msgid "Search document…"
+msgstr "Dokument durchsuchen…"
+
+#: src/gtk/Window/Search.zig:199
+msgid "Searching…"
+msgstr "Suche läuft…"
+
+#: src/gtk/Window/Search.zig:199
+msgid "No matches"
+msgstr "Keine Treffer"
+
+#. Translators: the match shown and how many; "+" while more are being searched for
+#: src/gtk/Window/Search.zig:205
+#, c-format
+msgid "%d of %d+"
+msgstr "%d von %d+"
+
+#: src/gtk/Window/Search.zig:205
+#, c-format
+msgid "%d of %d"
+msgstr "%d von %d"
+
+#: src/gtk/Window/Search.zig:225 src/gtk/Window/StartPage.zig:635
+msgid "Invalid pattern"
+msgstr "Ungültiges Muster"
+
+#: src/gtk/Window/Session.zig:125
+msgid "Incorrect password. Try again."
+msgstr "Falsches Passwort. Versuchen Sie es erneut."
+
+#: src/gtk/Window/Session.zig:127
+msgid "Enter the password to open this document."
+msgstr "Geben Sie das Passwort ein, um dieses Dokument zu öffnen."
+
+#: src/gtk/Window/Session.zig:138 src/gtk/Window.zig:485 src/gtk/Window.zig:498
+msgid "Couldn't open the document"
+msgstr "Das Dokument konnte nicht geöffnet werden"
+
+#: src/gtk/Window/Session.zig:336
+msgid "File changed on disk. Your edits are kept."
+msgstr ""
+"Die Datei wurde auf dem Datenträger geändert. Ihre Änderungen bleiben "
+"erhalten."
+
+#: src/gtk/Window/Session.zig:390
+msgid "Only PDFs can be saved"
+msgstr "Nur PDFs können gespeichert werden"
+
+#: src/gtk/Window/Session.zig:413 src/gtk/Window/Session.zig:426
+#: src/gtk/Window/Session.zig:456
+msgid "Couldn't save the PDF"
+msgstr "Das PDF konnte nicht gespeichert werden"
+
+#: src/gtk/Window/Session.zig:445
+msgid "Save PDF As"
+msgstr "PDF speichern unter"
+
+#: src/gtk/Window/StartPage/Details.zig:72 src/gtk/Window/StartPage.zig:254
+msgid "PDFs"
+msgstr "PDFs"
+
+#: src/gtk/Window/StartPage/Details.zig:73 src/gtk/Window/StartPage.zig:255
+msgid "Books & Comics"
+msgstr "Bücher & Comics"
+
+#: src/gtk/Window/StartPage/Details.zig:74 src/gtk/Window/StartPage.zig:257
+msgid "In Progress"
+msgstr "Angefangen"
+
+#: src/gtk/Window/StartPage/Details.zig:115
+#: src/gtk/Window/StartPage/Details.zig:159 src/gtk/Window/StartPage.zig:927
+#: src/gtk/Window/StartPage.zig:931 src/gtk/Window.zig:841
+msgid "_Open"
+msgstr "Ö_ffnen"
+
+#: src/gtk/Window/StartPage/Details.zig:123
+msgid "Written into the file"
+msgstr "Wird in die Datei geschrieben"
+
+#: src/gtk/Window/StartPage/Details.zig:132
+msgid "_Look Up Details…"
+msgstr "Details _nachschlagen…"
+
+#: src/gtk/Window/StartPage/Details.zig:132
+msgid "From its DOI or arXiv identifier"
+msgstr "Anhand der DOI- oder arXiv-Kennung"
+
+#: src/gtk/Window/StartPage/Details.zig:165
+msgid "Contents"
+msgstr "Inhalt"
+
+#: src/gtk/Window/StartPage/Details.zig:181 src/gtk/Window/StartPage.zig:933
+msgid "Open in File _Manager"
+msgstr "Im Datei_manager öffnen"
+
+#: src/gtk/Window/StartPage/Details.zig:231 src/gtk/Window/StartPage.zig:939
+msgid "_Edit Details…"
+msgstr "Details _bearbeiten…"
+
+#: src/gtk/Window/StartPage/Details.zig:261
+msgid "No Recent Documents"
+msgstr "Keine kürzlich geöffneten Dokumente"
+
+#: src/gtk/Window/StartPage/Details.zig:262
+msgid "Documents you open show here"
+msgstr "Dokumente, die Sie öffnen, erscheinen hier"
+
+#: src/gtk/Window/StartPage/Details.zig:266
+msgid "No Document Selected"
+msgstr "Kein Dokument ausgewählt"
+
+#: src/gtk/Window/StartPage/Details.zig:267
+msgid "Select one to preview it, or several to work on them all"
+msgstr ""
+"Wählen Sie eines für die Vorschau aus oder mehrere, um sie gemeinsam zu "
+"bearbeiten"
+
+#: src/gtk/Window/StartPage/Details.zig:408
+msgid "Change a Signed Document?"
+msgstr "Signiertes Dokument ändern?"
+
+#: src/gtk/Window/StartPage/Details.zig:409
+msgid ""
+"Its signatures stay valid, but they will show that the file was changed "
+"after it was signed."
+msgstr ""
+"Die Signaturen bleiben gültig, zeigen jedoch an, dass die Datei nach dem "
+"Signieren geändert wurde."
+
+#. Translators: the reading position, then how far through in percent
+#: src/gtk/Window/StartPage/Details.zig:480
+#, c-format
+msgid "Page %d of %d · %d%%"
+msgstr "Seite %d von %d · %d %%"
+
+#: src/gtk/Window/StartPage/Details.zig:526
+#, c-format
+msgid "For Its %d Document"
+msgid_plural "For Its %d Documents"
+msgstr[0] "Für %d enthaltenes Dokument"
+msgstr[1] "Für %d enthaltene Dokumente"
+
+#: src/gtk/Window/StartPage/Details.zig:563
+#, c-format
+msgid "%d Document Selected"
+msgid_plural "%d Documents Selected"
+msgstr[0] "%d Dokument ausgewählt"
+msgstr[1] "%d Dokumente ausgewählt"
+
+#: src/gtk/Window/StartPage/Details.zig:569
+#, c-format
+msgid "%d PDF"
+msgid_plural "%d PDFs"
+msgstr[0] "%d PDF"
+msgstr[1] "%d PDFs"
+
+#: src/gtk/Window/StartPage/Details.zig:571
+msgid "PDF tools need a PDF"
+msgstr "PDF-Werkzeuge erfordern ein PDF"
+
+#. Translators: how many of the documents selected are PDFs, then how many aren't
+#: src/gtk/Window/StartPage/Details.zig:574
+#, c-format
+msgid "%d PDF · %d other"
+msgid_plural "%d PDFs · %d other"
+msgstr[0] "%d PDF · %d weitere"
+msgstr[1] "%d PDFs · %d weitere"
+
+#. Translators: a time today, as strftime's %R
+#: src/gtk/Window/StartPage/Details.zig:611
+msgid "Today, %R"
+msgstr "Heute, %R"
+
+#. Translators: a time yesterday, as strftime's %R
+#: src/gtk/Window/StartPage/Details.zig:613
+msgid "Yesterday, %R"
+msgstr "Gestern, %R"
+
+#. Translators: a date this year and its time, in g_date_time_format's codes
+#: src/gtk/Window/StartPage/Details.zig:616
+msgid "%-e %B, %R"
+msgstr "%-e. %B, %R"
+
+#. Translators: a date in another year, in g_date_time_format's codes
+#: src/gtk/Window/StartPage/Details.zig:619
+msgid "%-e %B %Y"
+msgstr "%-e. %B %Y"
+
+#: src/gtk/Window/StartPage/Folders.zig:211
+msgid "Library"
+msgstr "Bibliothek"
+
+#: src/gtk/Window/StartPage/Listing.zig:128
+msgid "No Matching Documents"
+msgstr "Keine passenden Dokumente"
+
+#: src/gtk/Window/StartPage/Listing.zig:129
+msgid "Try a different search or filter"
+msgstr "Versuchen Sie eine andere Suche oder einen anderen Filter"
+
+#: src/gtk/Window/StartPage/Listing.zig:130
+msgid "_Reset Filters"
+msgstr "Filter _zurücksetzen"
+
+#: src/gtk/Window/StartPage/Listing.zig:132
+msgid "Search _Content"
+msgstr "_Inhalt durchsuchen"
+
+#: src/gtk/Window/StartPage/Listing.zig:157
+msgid "No Documents"
+msgstr "Keine Dokumente"
+
+#: src/gtk/Window/StartPage/Listing.zig:158
+msgid "_Choose Folder…"
+msgstr "_Ordner wählen…"
+
+#: src/gtk/Window/StartPage/Listing.zig:506
+#, c-format
+msgid "Documents in %s show here, with those in its folders"
+msgstr "Dokumente in %s sowie in dessen Unterordnern werden hier angezeigt"
+
+#: src/gtk/Window/StartPage/Listing.zig:514
+#, c-format
+msgid "Changing details: %d of %d"
+msgstr "Angaben werden geändert: %d von %d"
+
+#: src/gtk/Window/StartPage/Listing.zig:518
+#, c-format
+msgid "Reading documents: %d of %d"
+msgstr "Dokumente werden gelesen: %d von %d"
+
+#: src/gtk/Window/StartPage/Listing.zig:522
+msgid "Looking for documents…"
+msgstr "Dokumente werden gesucht…"
+
+#: src/gtk/Window/StartPage/Listing.zig:825
+#, c-format
+msgid "%d match"
+msgid_plural "%d matches"
+msgstr[0] "%d Treffer"
+msgstr[1] "%d Treffer"
+
+#: src/gtk/Window/StartPage/Listing.zig:858
+#: src/gtk/Window/StartPage/Listing.zig:1094
+#, c-format
+msgid "%d document"
+msgid_plural "%d documents"
+msgstr[0] "%d Dokument"
+msgstr[1] "%d Dokumente"
+
+#: src/gtk/Window/StartPage/Listing.zig:939 src/gtk/Window/StartPage.zig:241
+msgid "Last Opened"
+msgstr "Zuletzt geöffnet"
+
+#. Translators: a file's date in the start page's list, as strftime writes it
+#: src/gtk/Window/StartPage/Listing.zig:1128
+msgid "%-d %b %Y"
+msgstr "%-d. %b %Y"
+
+#: src/gtk/Window/StartPage/Listing.zig:1374
+msgid "Choose a Folder of Documents"
+msgstr "Ordner mit Dokumenten wählen"
+
+#: src/gtk/Window/StartPage.zig:145
+msgid "Open a Document"
+msgstr "Dokument öffnen"
+
+#: src/gtk/Window/StartPage.zig:146
+msgid "Drop a PDF, ebook or comic here"
+msgstr "PDF, E-Book oder Comic hier ablegen"
+
+#: src/gtk/Window/StartPage.zig:165
+msgid "Search In"
+msgstr "Suchen in"
+
+#: src/gtk/Window/StartPage.zig:171
+msgid "_Names"
+msgstr "_Namen"
+
+#: src/gtk/Window/StartPage.zig:172
+msgid "C_ontent"
+msgstr "_Inhalt"
+
+#: src/gtk/Window/StartPage.zig:182
+msgid "View Options"
+msgstr "Ansichtsoptionen"
+
+#: src/gtk/Window/StartPage.zig:188
+msgid "Smaller Covers"
+msgstr "Kleinere Titelbilder"
+
+#: src/gtk/Window/StartPage.zig:189
+msgid "Larger Covers"
+msgstr "Größere Titelbilder"
+
+#: src/gtk/Window/StartPage.zig:234
+msgid "Cover Size"
+msgstr "Titelbildgröße"
+
+#: src/gtk/Window/StartPage.zig:239
+msgid "A–Z"
+msgstr "A–Z"
+
+#: src/gtk/Window/StartPage.zig:240
+msgid "Z–A"
+msgstr "Z–A"
+
+#: src/gtk/Window/StartPage.zig:242
+msgid "Last Modified"
+msgstr "Zuletzt geändert"
+
+#: src/gtk/Window/StartPage.zig:243
+msgid "First Modified"
+msgstr "Zuerst geändert"
+
+#: src/gtk/Window/StartPage.zig:248
+msgid "Sort"
+msgstr "Sortieren"
+
+#: src/gtk/Window/StartPage.zig:253
+msgid "All Documents"
+msgstr "Alle Dokumente"
+
+#: src/gtk/Window/StartPage.zig:256
+msgid "Annotated"
+msgstr "Mit Anmerkungen"
+
+#: src/gtk/Window/StartPage.zig:259
+msgid "Show"
+msgstr "Anzeigen"
+
+#: src/gtk/Window/StartPage.zig:264
+msgid "_Open Document…"
+msgstr "_Dokument öffnen…"
+
+#: src/gtk/Window/StartPage.zig:496
+msgid "Search document content…"
+msgstr "Dokumentinhalt durchsuchen…"
+
+#: src/gtk/Window/StartPage.zig:496
+msgid "Search document names…"
+msgstr "Dokumentnamen durchsuchen…"
+
+#: src/gtk/Window/StartPage.zig:638
+#, c-format
+msgid "Searching %d of %d…"
+msgstr "%d von %d wird durchsucht…"
+
+#: src/gtk/Window/StartPage.zig:641
+#, c-format
+msgid "%d document couldn't be searched"
+msgid_plural "%d documents couldn't be searched"
+msgstr[0] "%d Dokument konnte nicht durchsucht werden"
+msgstr[1] "%d Dokumente konnten nicht durchsucht werden"
+
+#: src/gtk/Window/StartPage.zig:939 src/gtk/Window/StartPage.zig:940
+msgid "Re_name From Details…"
+msgstr "Aus Angaben umbe_nennen…"
+
+#: src/gtk/Window/StartPage.zig:941
+msgid "Open File _Location"
+msgstr "Datei_ort öffnen"
+
+#: src/gtk/Window/StartPage.zig:942
+msgid "_Remove From Recent"
+msgstr "Aus „Zuletzt geöffnet“ _entfernen"
+
+#: src/gtk/Window/Tabs.zig:103
+msgid "Move _Left"
+msgstr "Nach _links verschieben"
+
+#: src/gtk/Window/Tabs.zig:104
+msgid "Move _Right"
+msgstr "Nach _rechts verschieben"
+
+#: src/gtk/Window/Tabs.zig:105
+msgid "Move to New _Window"
+msgstr "In neues _Fenster verschieben"
+
+#: src/gtk/Window/Tabs.zig:226
+msgid "Already open in a tab"
+msgstr "Bereits in einem Reiter geöffnet"
+
+#: src/gtk/Window/Tabs.zig:248
+msgid "Open Document"
+msgstr "Dokument öffnen"
+
+#: src/gtk/Window/Tabs.zig:785
+msgid "There are unsaved changes"
+msgstr "Es gibt ungespeicherte Änderungen"
+
+#: src/gtk/Window/Tab.zig:123
+msgid "The document"
+msgstr "Das Dokument"
+
+#: src/gtk/Window/Tab.zig:130 src/gtk/Window.zig:1051
+msgid "Recent Documents"
+msgstr "Zuletzt geöffnete Dokumente"
+
+#: src/gtk/Window/Tools/Export.zig:47 src/gtk/Window/Tools/Export.zig:121
+#: src/gtk/Window/Tools.zig:714
+msgid "Couldn't export"
+msgstr "Konnte nicht exportiert werden"
+
+#: src/gtk/Window/Tools/Export.zig:57 src/gtk/Window/Tools/Runner.zig:159
+msgid "Exporting…"
+msgstr "Wird exportiert…"
+
+#: src/gtk/Window/Tools/Export.zig:66
+msgid "Stopped exporting"
+msgstr "Exportieren abgebrochen"
+
+#: src/gtk/Window/Tools/Export.zig:102
+#, c-format
+msgid "Exporting page %d of %d…"
+msgstr "Seite %d von %d wird exportiert…"
+
+#: src/gtk/Window/Tools/Job.zig:40
+msgid "Stopped comparing"
+msgstr "Vergleich abgebrochen"
+
+#: src/gtk/Window/Tools/Runner.zig:60
+#, c-format
+msgid "Enter the password to open %s."
+msgstr "Geben Sie das Passwort ein, um %s zu öffnen."
+
+#: src/gtk/Window/Tools/Runner.zig:80
+msgid "Incorrect password"
+msgstr "Falsches Passwort"
+
+#: src/gtk/Window/Tools/Runner.zig:89
+msgid "Choose Output Folder"
+msgstr "Ausgabeordner wählen"
+
+#: src/gtk/Window/Tools/Runner.zig:117
+msgid "Couldn't run the tool"
+msgstr "Werkzeug konnte nicht ausgeführt werden"
+
+#: src/gtk/Window/Tools/Runner.zig:143
+msgid "Merging PDFs…"
+msgstr "PDFs werden zusammengeführt…"
+
+#: src/gtk/Window/Tools/Runner.zig:144
+msgid "Splitting PDF…"
+msgstr "PDF wird geteilt…"
+
+#: src/gtk/Window/Tools/Runner.zig:145
+msgid "Comparing PDFs…"
+msgstr "PDFs werden verglichen…"
+
+#: src/gtk/Window/Tools/Runner.zig:149
+#, c-format
+msgid "Recognizing text in %d PDF…"
+msgid_plural "Recognizing text in %d PDFs…"
+msgstr[0] "Text in %d PDF wird erkannt…"
+msgstr[1] "Text in %d PDFs wird erkannt…"
+
+#: src/gtk/Window/Tools/Runner.zig:151
+msgid "Removing recognized text…"
+msgstr "Erkannter Text wird entfernt…"
+
+#: src/gtk/Window/Tools/Runner.zig:153
+#, c-format
+msgid "Removing recognized text from %d PDF…"
+msgid_plural "Removing recognized text from %d PDFs…"
+msgstr[0] "Erkannter Text wird aus %d PDF entfernt…"
+msgstr[1] "Erkannter Text wird aus %d PDFs entfernt…"
+
+#: src/gtk/Window/Tools/Runner.zig:155
+msgid "Signing…"
+msgstr "Wird signiert…"
+
+#: src/gtk/Window/Tools/Runner.zig:157
+#, c-format
+msgid "Signing %d PDF…"
+msgid_plural "Signing %d PDFs…"
+msgstr[0] "%d PDF wird signiert…"
+msgstr[1] "%d PDFs werden signiert…"
+
+#: src/gtk/Window/Tools/Runner.zig:161
+#, c-format
+msgid "Exporting %d document…"
+msgid_plural "Exporting %d documents…"
+msgstr[0] "%d Dokument wird exportiert…"
+msgstr[1] "%d Dokumente werden exportiert…"
+
+#: src/gtk/Window/Tools/Runner.zig:213
+#, c-format
+msgid "Recognizing text in PDF %d of %d…"
+msgstr "Text in PDF %d von %d wird erkannt…"
+
+#: src/gtk/Window/Tools/Runner.zig:242
+msgid "Couldn't write the file"
+msgstr "Datei konnte nicht geschrieben werden"
+
+#: src/gtk/Window/Tools/Runner.zig:269
+#, c-format
+msgid "Merged %d PDF into %s"
+msgid_plural "Merged %d PDFs into %s"
+msgstr[0] "%d PDF in %s zusammengeführt"
+msgstr[1] "%d PDFs in %s zusammengeführt"
+
+#: src/gtk/Window/Tools/Runner.zig:271 src/gtk/Window/Tools/Runner.zig:275
+#: src/gtk/Window/Tools/Runner.zig:296 src/gtk/Window/Tools/Runner.zig:302
+#, c-format
+msgid "Saved %s"
+msgstr "%s gespeichert"
+
+#: src/gtk/Window/Tools/Runner.zig:273
+#, c-format
+msgid "Created %d PDF in %s"
+msgid_plural "Created %d PDFs in %s"
+msgstr[0] "%d PDF in %s erstellt"
+msgstr[1] "%d PDFs in %s erstellt"
+
+#. Translators: the old file's name, then the new one's
+#: src/gtk/Window/Tools/Runner.zig:279
+#, c-format
+msgid "The text of “%s” and “%s” is the same. No report was saved."
+msgstr "Der Text von „%s“ und „%s“ ist identisch. Es wurde kein Bericht gespeichert."
+
+#: src/gtk/Window/Tools/Runner.zig:288
+msgid "No differences in the text"
+msgstr "Keine Unterschiede im Text"
+
+#: src/gtk/Window/Tools/Runner.zig:290
+#, c-format
+msgid "Found %d change"
+msgid_plural "Found %d changes"
+msgstr[0] "%d Änderung gefunden"
+msgstr[1] "%d Änderungen gefunden"
+
+#: src/gtk/Window/Tools/Runner.zig:294
+#, c-format
+msgid "Recognized text in %d of %d PDF"
+msgid_plural "Recognized text in %d of %d PDFs"
+msgstr[0] "Text in %d von %d PDF erkannt"
+msgstr[1] "Text in %d von %d PDFs erkannt"
+
+#: src/gtk/Window/Tools/Runner.zig:298
+#, c-format
+msgid "Recognized text in %d PDF in %s"
+msgid_plural "Recognized text in %d PDFs in %s"
+msgstr[0] "Text in %d PDF in %s erkannt"
+msgstr[1] "Text in %d PDFs in %s erkannt"
+
+#: src/gtk/Window/Tools/Runner.zig:300
+#, c-format
+msgid "Removed recognized text from %d of %d PDF"
+msgid_plural "Removed recognized text from %d of %d PDFs"
+msgstr[0] "Erkannter Text aus %d von %d PDF entfernt"
+msgstr[1] "Erkannter Text aus %d von %d PDFs entfernt"
+
+#: src/gtk/Window/Tools/Runner.zig:304
+#, c-format
+msgid "Removed recognized text from %d PDF in %s"
+msgid_plural "Removed recognized text from %d PDFs in %s"
+msgstr[0] "Erkannter Text aus %d PDF in %s entfernt"
+msgstr[1] "Erkannter Text aus %d PDFs in %s entfernt"
+
+#: src/gtk/Window/Tools/Runner.zig:310
+#, c-format
+msgid "Skipped %d PDF signed with this certificate already"
+msgid_plural "Skipped %d PDFs signed with this certificate already"
+msgstr[0] "%d bereits mit diesem Zertifikat signiertes PDF übersprungen"
+msgstr[1] "%d bereits mit diesem Zertifikat signierte PDFs übersprungen"
+
+#: src/gtk/Window/Tools/Runner.zig:312
+#, c-format
+msgid "Signed %d of %d PDF"
+msgid_plural "Signed %d of %d PDFs"
+msgstr[0] "%d von %d PDF signiert"
+msgstr[1] "%d von %d PDFs signiert"
+
+#: src/gtk/Window/Tools/Runner.zig:313
+#, c-format
+msgid "Signed %d PDF in %s"
+msgid_plural "Signed %d PDFs in %s"
+msgstr[0] "%d PDF in %s signiert"
+msgstr[1] "%d PDFs in %s signiert"
+
+#: src/gtk/Window/Tools/Runner.zig:319 src/gtk/Window/Tools.zig:682
+#: src/gtk/Window/Tools.zig:703
+#, c-format
+msgid "Exported %s"
+msgstr "%s exportiert"
+
+#: src/gtk/Window/Tools/Runner.zig:322
+#, c-format
+msgid "Exported %d of %d document"
+msgid_plural "Exported %d of %d documents"
+msgstr[0] "%d von %d Dokument exportiert"
+msgstr[1] "%d von %d Dokumenten exportiert"
+
+#: src/gtk/Window/Tools/Runner.zig:324
+#, c-format
+msgid "Exported images to %s"
+msgstr "Bilder nach %s exportiert"
+
+#: src/gtk/Window/Tools/Runner.zig:326
+#, c-format
+msgid "Exported %d document to %s"
+msgid_plural "Exported %d documents to %s"
+msgstr[0] "%d Dokument nach %s exportiert"
+msgstr[1] "%d Dokumente nach %s exportiert"
+
+#: src/gtk/Window/Tools/Runner.zig:341 src/gtk/Window/Tools.zig:52
+msgid "Compressed PDF"
+msgstr "PDF komprimiert"
+
+#. Translators: the sizes before and after, then how much smaller in percent
+#: src/gtk/Window/Tools/Runner.zig:350
+#, c-format
+msgid "Compressed from %s to %s, %d%% smaller"
+msgstr "Von %s auf %s komprimiert, %d %% kleiner"
+
+#: src/gtk/Window/Tools/Runner.zig:352
+msgid "Couldn't make it smaller"
+msgstr "Konnte nicht verkleinert werden"
+
+#: src/gtk/Window/Tools/Runner.zig:354
+#, c-format
+msgid "Compressed to %s"
+msgstr "Auf %s komprimiert"
+
+#: src/gtk/Window/Tools.zig:51
+msgid "Compressing…"
+msgstr "Wird komprimiert…"
+
+#: src/gtk/Window/Tools.zig:53
+#, c-format
+msgid "Compressing %d PDF…"
+msgid_plural "Compressing %d PDFs…"
+msgstr[0] "%d PDF wird komprimiert…"
+msgstr[1] "%d PDFs werden komprimiert…"
+
+#: src/gtk/Window/Tools.zig:54
+#, c-format
+msgid "Compressed %d of %d PDF"
+msgid_plural "Compressed %d of %d PDFs"
+msgstr[0] "%d von %d PDF komprimiert"
+msgstr[1] "%d von %d PDFs komprimiert"
+
+#: src/gtk/Window/Tools.zig:55
+#, c-format
+msgid "Compressed %d PDF in %s"
+msgid_plural "Compressed %d PDFs in %s"
+msgstr[0] "%d PDF in %s komprimiert"
+msgstr[1] "%d PDFs in %s komprimiert"
+
+#: src/gtk/Window/Tools.zig:56
+msgid "Save Compressed PDF"
+msgstr "Komprimiertes PDF speichern"
+
+#: src/gtk/Window/Tools.zig:60
+msgid "Flattening…"
+msgstr "Wird abgeflacht…"
+
+#: src/gtk/Window/Tools.zig:61
+msgid "Flattened PDF"
+msgstr "PDF abgeflacht"
+
+#: src/gtk/Window/Tools.zig:62
+#, c-format
+msgid "Flattening %d PDF…"
+msgid_plural "Flattening %d PDFs…"
+msgstr[0] "%d PDF wird abgeflacht…"
+msgstr[1] "%d PDFs werden abgeflacht…"
+
+#: src/gtk/Window/Tools.zig:63
+#, c-format
+msgid "Flattened %d of %d PDF"
+msgid_plural "Flattened %d of %d PDFs"
+msgstr[0] "%d von %d PDF abgeflacht"
+msgstr[1] "%d von %d PDFs abgeflacht"
+
+#: src/gtk/Window/Tools.zig:64
+#, c-format
+msgid "Flattened %d PDF in %s"
+msgid_plural "Flattened %d PDFs in %s"
+msgstr[0] "%d PDF in %s abgeflacht"
+msgstr[1] "%d PDFs in %s abgeflacht"
+
+#: src/gtk/Window/Tools.zig:65
+msgid "Save Flattened PDF"
+msgstr "Abgeflachtes PDF speichern"
+
+#: src/gtk/Window/Tools.zig:69
+msgid "Repairing…"
+msgstr "Wird repariert…"
+
+#: src/gtk/Window/Tools.zig:70
+msgid "Repaired PDF"
+msgstr "PDF repariert"
+
+#: src/gtk/Window/Tools.zig:71
+#, c-format
+msgid "Repairing %d PDF…"
+msgid_plural "Repairing %d PDFs…"
+msgstr[0] "%d PDF wird repariert…"
+msgstr[1] "%d PDFs werden repariert…"
+
+#: src/gtk/Window/Tools.zig:72
+#, c-format
+msgid "Repaired %d of %d PDF"
+msgid_plural "Repaired %d of %d PDFs"
+msgstr[0] "%d von %d PDF repariert"
+msgstr[1] "%d von %d PDFs repariert"
+
+#: src/gtk/Window/Tools.zig:73
+#, c-format
+msgid "Repaired %d PDF in %s"
+msgid_plural "Repaired %d PDFs in %s"
+msgstr[0] "%d PDF in %s repariert"
+msgstr[1] "%d PDFs in %s repariert"
+
+#: src/gtk/Window/Tools.zig:74
+msgid "Save Repaired PDF"
+msgstr "Repariertes PDF speichern"
+
+#: src/gtk/Window/Tools.zig:78
+msgid "Protecting…"
+msgstr "Wird geschützt…"
+
+#: src/gtk/Window/Tools.zig:79
+msgid "Protected PDF"
+msgstr "PDF geschützt"
+
+#: src/gtk/Window/Tools.zig:80
+#, c-format
+msgid "Protecting %d PDF…"
+msgid_plural "Protecting %d PDFs…"
+msgstr[0] "%d PDF wird geschützt…"
+msgstr[1] "%d PDFs werden geschützt…"
+
+#: src/gtk/Window/Tools.zig:81
+#, c-format
+msgid "Protected %d of %d PDF"
+msgid_plural "Protected %d of %d PDFs"
+msgstr[0] "%d von %d PDF geschützt"
+msgstr[1] "%d von %d PDFs geschützt"
+
+#: src/gtk/Window/Tools.zig:82
+#, c-format
+msgid "Protected %d PDF in %s"
+msgid_plural "Protected %d PDFs in %s"
+msgstr[0] "%d PDF in %s geschützt"
+msgstr[1] "%d PDFs in %s geschützt"
+
+#: src/gtk/Window/Tools.zig:83
+msgid "Save Protected PDF"
+msgstr "Geschütztes PDF speichern"
+
+#: src/gtk/Window/Tools.zig:87
+msgid "Removing the password…"
+msgstr "Passwort wird entfernt…"
+
+#: src/gtk/Window/Tools.zig:88
+msgid "Removed the password"
+msgstr "Passwort entfernt"
+
+#: src/gtk/Window/Tools.zig:89
+#, c-format
+msgid "Removing the password from %d PDF…"
+msgid_plural "Removing the password from %d PDFs…"
+msgstr[0] "Passwort wird aus %d PDF entfernt…"
+msgstr[1] "Passwort wird aus %d PDFs entfernt…"
+
+#: src/gtk/Window/Tools.zig:90
+#, c-format
+msgid "Unlocked %d of %d PDF"
+msgid_plural "Unlocked %d of %d PDFs"
+msgstr[0] "%d von %d PDF entsperrt"
+msgstr[1] "%d von %d PDFs entsperrt"
+
+#: src/gtk/Window/Tools.zig:91
+#, c-format
+msgid "Unlocked %d PDF in %s"
+msgid_plural "Unlocked %d PDFs in %s"
+msgstr[0] "%d PDF in %s entsperrt"
+msgstr[1] "%d PDFs in %s entsperrt"
+
+#: src/gtk/Window/Tools.zig:92
+msgid "Save PDF Without Password"
+msgstr "PDF ohne Passwort speichern"
+
+#: src/gtk/Window/Tools.zig:96
+msgid "Adding the watermark…"
+msgstr "Wasserzeichen wird hinzugefügt…"
+
+#: src/gtk/Window/Tools.zig:97
+msgid "Added the watermark"
+msgstr "Wasserzeichen hinzugefügt"
+
+#: src/gtk/Window/Tools.zig:98
+#, c-format
+msgid "Adding the watermark to %d PDF…"
+msgid_plural "Adding the watermark to %d PDFs…"
+msgstr[0] "Wasserzeichen wird zu %d PDF hinzugefügt…"
+msgstr[1] "Wasserzeichen wird zu %d PDFs hinzugefügt…"
+
+#: src/gtk/Window/Tools.zig:99
+#, c-format
+msgid "Watermarked %d of %d PDF"
+msgid_plural "Watermarked %d of %d PDFs"
+msgstr[0] "Wasserzeichen zu %d von %d PDF hinzugefügt"
+msgstr[1] "Wasserzeichen zu %d von %d PDFs hinzugefügt"
+
+#: src/gtk/Window/Tools.zig:100
+#, c-format
+msgid "Watermarked %d PDF in %s"
+msgid_plural "Watermarked %d PDFs in %s"
+msgstr[0] "Wasserzeichen zu %d PDF in %s hinzugefügt"
+msgstr[1] "Wasserzeichen zu %d PDFs in %s hinzugefügt"
+
+#: src/gtk/Window/Tools.zig:101
+msgid "Save Watermarked PDF"
+msgstr "PDF mit Wasserzeichen speichern"
+
+#: src/gtk/Window/Tools.zig:105
+msgid "Adding Bates numbers…"
+msgstr "Bates-Nummern werden hinzugefügt…"
+
+#: src/gtk/Window/Tools.zig:106
+msgid "Added Bates numbers"
+msgstr "Bates-Nummern hinzugefügt"
+
+#: src/gtk/Window/Tools.zig:107
+#, c-format
+msgid "Numbering %d PDF…"
+msgid_plural "Numbering %d PDFs…"
+msgstr[0] "%d PDF wird nummeriert…"
+msgstr[1] "%d PDFs werden nummeriert…"
+
+#: src/gtk/Window/Tools.zig:108
+#, c-format
+msgid "Numbered %d of %d PDF"
+msgid_plural "Numbered %d of %d PDFs"
+msgstr[0] "%d von %d PDF nummeriert"
+msgstr[1] "%d von %d PDFs nummeriert"
+
+#: src/gtk/Window/Tools.zig:109
+#, c-format
+msgid "Numbered %d PDF in %s"
+msgid_plural "Numbered %d PDFs in %s"
+msgstr[0] "%d PDF in %s nummeriert"
+msgstr[1] "%d PDFs in %s nummeriert"
+
+#: src/gtk/Window/Tools.zig:110
+msgid "Save Numbered PDF"
+msgstr "Nummeriertes PDF speichern"
+
+#: src/gtk/Window/Tools.zig:114
+msgid "Arranging the pages…"
+msgstr "Seiten werden angeordnet…"
+
+#: src/gtk/Window/Tools.zig:115
+msgid "Arranged the pages"
+msgstr "Seiten angeordnet"
+
+#: src/gtk/Window/Tools.zig:116
+#, c-format
+msgid "Arranging %d PDF…"
+msgid_plural "Arranging %d PDFs…"
+msgstr[0] "%d PDF wird angeordnet…"
+msgstr[1] "%d PDFs werden angeordnet…"
+
+#: src/gtk/Window/Tools.zig:117
+#, c-format
+msgid "Arranged %d of %d PDF"
+msgid_plural "Arranged %d of %d PDFs"
+msgstr[0] "%d von %d PDF angeordnet"
+msgstr[1] "%d von %d PDFs angeordnet"
+
+#: src/gtk/Window/Tools.zig:118
+#, c-format
+msgid "Arranged %d PDF in %s"
+msgid_plural "Arranged %d PDFs in %s"
+msgstr[0] "%d PDF in %s angeordnet"
+msgstr[1] "%d PDFs in %s angeordnet"
+
+#: src/gtk/Window/Tools.zig:119
+msgid "Save Arranged PDF"
+msgstr "Angeordnetes PDF speichern"
+
+#: src/gtk/Window/Tools.zig:123
+msgid "Cutting the pages…"
+msgstr "Seiten werden geschnitten…"
+
+#: src/gtk/Window/Tools.zig:124
+msgid "Cut the pages"
+msgstr "Seiten geschnitten"
+
+#: src/gtk/Window/Tools.zig:125
+#, c-format
+msgid "Cutting %d PDF…"
+msgid_plural "Cutting %d PDFs…"
+msgstr[0] "%d PDF wird geschnitten…"
+msgstr[1] "%d PDFs werden geschnitten…"
+
+#: src/gtk/Window/Tools.zig:126
+#, c-format
+msgid "Cut %d of %d PDF"
+msgid_plural "Cut %d of %d PDFs"
+msgstr[0] "%d von %d PDF geschnitten"
+msgstr[1] "%d von %d PDFs geschnitten"
+
+#: src/gtk/Window/Tools.zig:127
+#, c-format
+msgid "Cut %d PDF in %s"
+msgid_plural "Cut %d PDFs in %s"
+msgstr[0] "%d PDF in %s geschnitten"
+msgstr[1] "%d PDFs in %s geschnitten"
+
+#: src/gtk/Window/Tools.zig:128
+msgid "Save Cut PDF"
+msgstr "Geschnittenes PDF speichern"
+
+#: src/gtk/Window/Tools.zig:132
+msgid "Making the poster…"
+msgstr "Poster wird erstellt…"
+
+#: src/gtk/Window/Tools.zig:133
+msgid "Made the poster"
+msgstr "Poster erstellt"
+
+#: src/gtk/Window/Tools.zig:134
+#, c-format
+msgid "Making %d poster…"
+msgid_plural "Making %d posters…"
+msgstr[0] "%d Poster wird erstellt…"
+msgstr[1] "%d Poster werden erstellt…"
+
+#: src/gtk/Window/Tools.zig:135
+#, c-format
+msgid "Made %d of %d poster"
+msgid_plural "Made %d of %d posters"
+msgstr[0] "%d von %d Poster erstellt"
+msgstr[1] "%d von %d Postern erstellt"
+
+#: src/gtk/Window/Tools.zig:136
+#, c-format
+msgid "Made %d poster in %s"
+msgid_plural "Made %d posters in %s"
+msgstr[0] "%d Poster in %s erstellt"
+msgstr[1] "%d Poster in %s erstellt"
+
+#: src/gtk/Window/Tools.zig:137
+msgid "Save Poster"
+msgstr "Poster speichern"
+
+#: src/gtk/Window/Tools.zig:306
+msgid "Couldn't read the PDF"
+msgstr "PDF konnte nicht gelesen werden"
+
+#: src/gtk/Window/Tools.zig:361
+msgid "Enter the permissions password to change the protection."
+msgstr "Geben Sie das Berechtigungspasswort ein, um den Schutz zu ändern."
+
+#: src/gtk/Window/Tools.zig:369
+msgid "Incorrect permissions password"
+msgstr "Falsches Berechtigungspasswort"
+
+#: src/gtk/Window/Tools.zig:418
+msgid "Save Searchable PDF"
+msgstr "Durchsuchbares PDF speichern"
+
+#: src/gtk/Window/Tools.zig:429
+msgid "Save PDF Without Recognized Text"
+msgstr "PDF ohne erkannten Text speichern"
+
+#: src/gtk/Window/Tools.zig:474
+msgid "Save Merged PDF"
+msgstr "Zusammengeführtes PDF speichern"
+
+#: src/gtk/Window/Tools.zig:494 src/gtk/Window/Tools.zig:564
+#: src/gtk/Window/Tools.zig:584
+msgid "Couldn't open the PDF"
+msgstr "PDF konnte nicht geöffnet werden"
+
+#: src/gtk/Window/Tools.zig:499
+msgid "Couldn't read the PDF. It may be password protected."
+msgstr "PDF konnte nicht gelesen werden. Es ist möglicherweise durch ein Passwort geschützt."
+
+#: src/gtk/Window/Tools.zig:503
+msgid "The PDF has no pages"
+msgstr "Das PDF hat keine Seiten"
+
+#: src/gtk/Window/Tools.zig:512
+msgid "Save Extracted Pages"
+msgstr "Extrahierte Seiten speichern"
+
+#: src/gtk/Window/Tools.zig:578
+msgid "Save Comparison"
+msgstr "Vergleich speichern"
+
+#: src/gtk/Window/Tools.zig:585
+msgid "One of the PDFs has no text to compare. Recognize Text first."
+msgstr "Eines der PDFs enthält keinen Text zum Vergleichen. Führen Sie zuerst „Text erkennen“ aus."
+
+#: src/gtk/Window/Tools.zig:586
+msgid "These PDFs are too different to compare"
+msgstr "Diese PDFs sind für einen Vergleich zu unterschiedlich"
+
+#. Translators: %s is words quoted from the document
+#: src/gtk/Window/Tools.zig:595
+#, c-format
+msgid "Deleted: \"%s\""
+msgstr "Gelöscht: „%s“"
+
+#. Translators: %s is words quoted from the document
+#: src/gtk/Window/Tools.zig:597
+#, c-format
+msgid "Inserted: \"%s\""
+msgstr "Eingefügt: „%s“"
+
+#. Translators: the old words, then the new
+#: src/gtk/Window/Tools.zig:599
+#, c-format
+msgid "Replaced \"%s\" with \"%s\""
+msgstr "„%s“ durch „%s“ ersetzt"
+
+#. Translators: the old page's number, then the new one's
+#: src/gtk/Window/Tools.zig:601
+#, c-format
+msgid "Page %d → %d"
+msgstr "Seite %d → %d"
+
+#. Translators: a page of the old version, missing from the new
+#: src/gtk/Window/Tools.zig:603
+#, c-format
+msgid "Page %d (removed)"
+msgstr "Seite %d (entfernt)"
+
+#. Translators: a page of the new version, not in the old
+#: src/gtk/Window/Tools.zig:605
+#, c-format
+msgid "Page %d (added)"
+msgstr "Seite %d (hinzugefügt)"
+
+#. Translators: the comparison's title; the old file's name, then the new one's
+#: src/gtk/Window/Tools.zig:607
+#, c-format
+msgid "Comparison of %s and %s"
+msgstr "Vergleich von %s und %s"
+
+#: src/gtk/Window/Tools.zig:679
+msgid "Choose a file other than the open one"
+msgstr "Wählen Sie eine andere als die geöffnete Datei"
+
+#: src/gtk/Window/Tools.zig:680
+msgid "Couldn't export the pages"
+msgstr "Seiten konnten nicht exportiert werden"
+
+#: src/gtk/Window/Tools.zig:694 src/gtk/Window.zig:1615 src/gtk/Window.zig:1632
+#: src/gtk/Window.zig:1684
+msgid "Pages no longer exist"
+msgstr "Seiten sind nicht mehr vorhanden"
+
+#: src/gtk/Window/Tools.zig:720
+#, c-format
+msgid "Exported %d image to %s"
+msgid_plural "Exported %d images to %s"
+msgstr[0] "%d Bild nach %s exportiert"
+msgstr[1] "%d Bilder nach %s exportiert"
+
+#: src/gtk/Window/Viewport.zig:386
+msgid "Zoom"
+msgstr "Zoom"
+
+#. Translators: the zoom button's tooltip, e.g. "Fit Width 85%, Next: Fit Page"
+#: src/gtk/Window/Viewport.zig:389
+#, c-format
+msgid "%s %d%%, Next: %s"
+msgstr "%s %d %%, Als Nächstes: %s"
+
+#: src/gtk/Window.zig:214
+msgid "Recents"
+msgstr "Zuletzt geöffnet"
+
+#: src/gtk/Window.zig:262
+msgid "Present (F5)"
+msgstr "Präsentieren (F5)"
+
+#: src/gtk/Window.zig:267 src/gtk/Window.zig:272
+msgid "_Done"
+msgstr "_Fertig"
+
+#: src/gtk/Window.zig:276
+msgid "Sync Views"
+msgstr "Ansichten synchronisieren"
+
+#: src/gtk/Window.zig:580
+msgid "Couldn't start presentation"
+msgstr "Präsentation konnte nicht gestartet werden"
+
+#: src/gtk/Window.zig:842
+msgid "_Open Folder"
+msgstr "_Ordner öffnen"
+
+#: src/gtk/Window.zig:868
+msgid "_Undo"
+msgstr "_Rückgängig"
+
+#. Translators: the page number beside its printed label, as in "iv (4 of 120)"
+#: src/gtk/Window.zig:993
+#, c-format
+msgid "(%d of %d)"
+msgstr "(%d von %d)"
+
+#: src/gtk/Window.zig:1192
+msgid "Couldn't show the changed pages"
+msgstr "Geänderte Seiten konnten nicht angezeigt werden"
+
+#: src/gtk/Window.zig:1307
+msgid "Text copied"
+msgstr "Text kopiert"
+
+#: src/gtk/Window.zig:1461
+msgid "Press Ctrl+H to show the header bar"
+msgstr "Drücken Sie Strg+H, um die Kopfleiste anzuzeigen"
+
+#: src/gtk/Window.zig:1481
+msgid "Dual-page view"
+msgstr "Doppelseitenansicht"
+
+#: src/gtk/Window.zig:1481
+msgid "Single-page view"
+msgstr "Einzelseitenansicht"
+
+#: src/gtk/Window.zig:1482
+msgid "Continuous scrolling"
+msgstr "Fortlaufendes Scrollen"
+
+#: src/gtk/Window.zig:1482
+msgid "One page at a time"
+msgstr "Seitenweise"
+
+#: src/gtk/Window.zig:1483
+msgid "Odd pages on the left"
+msgstr "Ungerade Seiten links"
+
+#: src/gtk/Window.zig:1483
+msgid "Odd pages on the right"
+msgstr "Ungerade Seiten rechts"
+
+#: src/gtk/Window.zig:1484
+msgid "Right to left"
+msgstr "Rechts nach links"
+
+#: src/gtk/Window.zig:1484
+msgid "Left to right"
+msgstr "Links nach rechts"
+
+#: src/gtk/Window.zig:1546
+msgid "Link copied"
+msgstr "Link kopiert"
+
+#: src/gtk/Window.zig:1587 src/gtk/Window.zig:1594
+msgid "Couldn't print the document"
+msgstr "Dokument konnte nicht gedruckt werden"
+
+#: src/gtk/Window.zig:1652 src/gtk/Window.zig:1666
+msgid "Couldn't remove the text"
+msgstr "Text konnte nicht entfernt werden"
+
+#: src/gtk/Window.zig:1653
+msgid "No recognized text in the area"
+msgstr "Kein erkannter Text in diesem Bereich"
+
+#: src/gtk/Window.zig:1654
+msgid "Removed recognized text from the area"
+msgstr "Erkannter Text aus diesem Bereich entfernt"
+
+#: src/gtk/Window.zig:1667
+msgid "No recognized text on this page"
+msgstr "Kein erkannter Text auf dieser Seite"
+
+#: src/gtk/Window.zig:1667
+msgid "No recognized text"
+msgstr "Kein erkannter Text"
+
+#: src/gtk/Window.zig:1669
+#, c-format
+msgid "Removed recognized text from %d page"
+msgid_plural "Removed recognized text from %d pages"
+msgstr[0] "Erkannter Text von %d Seite entfernt"
+msgstr[1] "Erkannter Text von %d Seiten entfernt"
+
+#: src/gtk/Window.zig:1689
+msgid "Couldn't add the watermark"
+msgstr "Wasserzeichen konnte nicht hinzugefügt werden"
+
+#: src/gtk/Window.zig:1697
+msgid "Couldn't rotate the pages"
+msgstr "Seiten konnten nicht gedreht werden"
+
+#: src/gtk/Window.zig:1704
+msgid "A document needs at least one page"
+msgstr "Ein Dokument benötigt mindestens eine Seite"
+
+#: src/gtk/Window.zig:1708
+msgid "Couldn't delete the pages"
+msgstr "Seiten konnten nicht gelöscht werden"
+
+#: src/gtk/Window.zig:1719
+msgid "Insert Pages From"
+msgstr "Seiten einfügen aus"
+
+#: src/gtk/Window.zig:1737
+msgid "Couldn't insert the PDFs"
+msgstr "PDFs konnten nicht eingefügt werden"
+
+#: src/gtk/Window.zig:1756
+#, c-format
+msgid "Page %d deleted"
+msgstr "Seite %d gelöscht"
+
+#: src/gtk/Window.zig:1990
+msgid "_Show Signatures"
+msgstr "_Signaturen anzeigen"
+
+#: src/gtk/writeback.zig:164
+msgid "Details couldn't be changed in an open document"
+msgstr "Angaben können in einem geöffneten Dokument nicht geändert werden"
+
+#: src/gtk/writeback.zig:201
+#, c-format
+msgid "And %d more"
+msgid_plural "And %d more"
+msgstr[0] "Und %d weiteres"
+msgstr[1] "Und %d weitere"
+
+#: src/gtk/writeback.zig:208
+msgid "A Document Couldn't Be Changed"
+msgid_plural "Some Documents Couldn't Be Changed"
+msgstr[0] "Ein Dokument konnte nicht geändert werden"
+msgstr[1] "Einige Dokumente konnten nicht geändert werden"
+
+#: src/gtk/writeback.zig:214
+msgid "its format's details can't be changed"
+msgstr "Die Angaben dieses Formats können nicht geändert werden"
+
+#: src/gtk/writeback.zig:215
+msgid "it is signed, and can't be changed without breaking its signatures"
+msgstr "Es ist signiert und kann nicht geändert werden, ohne die Signaturen ungültig zu machen"
+
+#: src/gtk/writeback.zig:216
+msgid "it is protected by a password"
+msgstr "Es ist durch ein Passwort geschützt"
+
+#: src/gtk/writeback.zig:217
+msgid "it couldn't be opened"
+msgstr "Es konnte nicht geöffnet werden"
+
+#: src/gtk/writeback.zig:218
+msgid "it couldn't be saved"
+msgstr "Es konnte nicht gespeichert werden"
+
+#: src/gtk/writeback.zig:219
+msgid "not enough memory"
+msgstr "Nicht genügend Arbeitsspeicher"
+
+#: data/io.arrufat.trapezist.desktop:2 data/io.arrufat.trapezist.metainfo.xml:7
+msgid "Trapezist"
+msgstr "Trapezist"
+
+#: data/io.arrufat.trapezist.desktop:3
+msgid "Document Viewer"
+msgstr "Dokumentenbetrachter"
+
+#: data/io.arrufat.trapezist.desktop:10
+msgid "pdf;epub;ebook;xps;cbz;comic;document;viewer;reader;mupdf;tpz;"
+msgstr "pdf;epub;ebook;e-book;xps;cbz;comic;document;dokument;viewer;betrachter;reader;leser;mupdf;tpz;"
+
+#: data/io.arrufat.trapezist.metainfo.xml:10
+msgid "Adrià Arrufat"
+msgstr "Adrià Arrufat"
+
+#: data/io.arrufat.trapezist.metainfo.xml:14
+msgid ""
+"Trapezist is a fast viewer for PDF, EPUB, MOBI, FB2, XPS and CBZ files, "
+"built on MuPDF. Besides reading and annotating, it edits PDFs:"
+msgstr ""
+"Trapezist ist ein schneller Betrachter für PDF-, EPUB-, MOBI-, FB2-, XPS- und "
+"CBZ-Dateien auf Basis von MuPDF. Neben dem Lesen und Kommentieren lassen sich "
+"PDFs auch bearbeiten:"
+
+#: data/io.arrufat.trapezist.metainfo.xml:19
+msgid "Redaction that deletes the text, images and drawings under a mark"
+msgstr "Schwärzung, die Text, Bilder und Zeichnungen unter einer Markierung löscht"
+
+#: data/io.arrufat.trapezist.metainfo.xml:20
+msgid "Reordering, rotating, deleting, extracting and inserting pages"
+msgstr "Seiten neu anordnen, drehen, löschen, extrahieren und einfügen"
+
+#: data/io.arrufat.trapezist.metainfo.xml:21
+msgid "Cropping pages to their content or edges, and removing crops"
+msgstr "Seiten auf ihren Inhalt oder ihre Ränder zuschneiden und Zuschnitte entfernen"
+
+#: data/io.arrufat.trapezist.metainfo.xml:22
+msgid "Compressing, repairing and password protecting files"
+msgstr "Dateien komprimieren, reparieren und mit einem Passwort schützen"
+
+#: data/io.arrufat.trapezist.metainfo.xml:23
+msgid "Flattening annotations and form fields into the page"
+msgstr "Anmerkungen und Formularfelder in die Seite abflachen"
+
+#: data/io.arrufat.trapezist.metainfo.xml:24
+msgid "Editing bookmarks and document properties"
+msgstr "Lesezeichen und Dokumenteigenschaften bearbeiten"
+
+#: data/io.arrufat.trapezist.metainfo.xml:25
+msgid "Exporting to Word, OpenDocument, HTML, text or images"
+msgstr "Export nach Word, OpenDocument, HTML, Text oder als Bilder"
+
+#: data/io.arrufat.trapezist.metainfo.xml:27
+msgid ""
+"It highlights and comments, fills in forms, places saved signatures, and has "
+"a dark mode that keeps colors recognizable."
+msgstr ""
+"Es ermöglicht das Hervorheben und Kommentieren, das Ausfüllen von Formularen, "
+"das Platzieren gespeicherter Signaturen und bietet einen dunklen Modus, bei "
+"dem Farben erkennbar bleiben."
+
+#: data/io.arrufat.trapezist.metainfo.xml:35
+msgid "A document, with its pages in the sidebar"
+msgstr "Ein Dokument mit seinen Seiten in der Seitenleiste"
+
+#: data/io.arrufat.trapezist.metainfo.xml:39
+msgid "Organizing the pages of a PDF"
+msgstr "Seiten eines PDFs organisieren"
+
+#: data/io.arrufat.trapezist.metainfo.xml:71
+msgid ""
+"Sign with certificates and smart cards, open documents in tabs, and keep a "
+"library of your documents."
+msgstr ""
+"Mit Zertifikaten und Smartcards signieren, Dokumente in Reitern öffnen und "
+"eine Bibliothek Ihrer Dokumente verwalten."
+
+#: data/io.arrufat.trapezist.metainfo.xml:73
+msgid ""
+"Sign PDFs with certificate files or smart cards, with timestamps and long-"
+"term validation"
+msgstr ""
+"PDFs mit Zertifikatsdateien oder Smartcards signieren, einschließlich "
+"Zeitstempeln und Langzeitvalidierung"
+
+#: data/io.arrufat.trapezist.metainfo.xml:74
+msgid ""
+"Check signatures against the EU Trusted Lists, and remove the latest "
+"signature"
+msgstr ""
+"Signaturen anhand der EU-Vertrauenslisten prüfen und die letzte Signatur "
+"entfernen"
+
+#: data/io.arrufat.trapezist.metainfo.xml:75
+msgid ""
+"Place handwritten and certificate signatures on the page, and manage them in "
+"Preferences"
+msgstr ""
+"Handschriftliche und Zertifikatssignaturen auf der Seite platzieren und in "
+"den Einstellungen verwalten"
+
+#: data/io.arrufat.trapezist.metainfo.xml:76
+msgid "Open documents in tabs, and move a tab to a window of its own"
+msgstr ""
+"Dokumente in Reitern öffnen und einen Reiter in ein eigenes Fenster "
+"verschieben"
+
+#: data/io.arrufat.trapezist.metainfo.xml:77
+msgid ""
+"A collection of every document in your library folders, browsed folder by "
+"folder"
+msgstr ""
+"Eine Sammlung aller Dokumente in Ihren Bibliotheksordnern, Ordner für Ordner "
+"durchsuchbar"
+
+#: data/io.arrufat.trapezist.metainfo.xml:78
+msgid ""
+"Edit documents' details, fill them from a DOI or arXiv identifier, and "
+"rename files from them"
+msgstr ""
+"Dokumentangaben bearbeiten, anhand einer DOI- oder arXiv-Kennung ausfüllen "
+"und Dateien danach umbenennen"
+
+#: data/io.arrufat.trapezist.metainfo.xml:79
+msgid "Download OCR languages when needed, also in the Flatpak"
+msgstr "OCR-Sprachen bei Bedarf herunterladen, auch im Flatpak"
+
+#: data/io.arrufat.trapezist.metainfo.xml:80
+msgid "Uses much less memory with several documents and tabs open"
+msgstr ""
+"Deutlich geringerer Arbeitsspeicherverbrauch bei mehreren geöffneten "
+"Dokumenten und Reitern"
+
+#: data/io.arrufat.trapezist.metainfo.xml:86
+msgid ""
+"Compare PDFs, recognize text on scanned pages, and build and fill forms."
+msgstr ""
+"PDFs vergleichen, Text auf gescannten Seiten erkennen sowie Formulare "
+"erstellen und ausfüllen."
+
+#: data/io.arrufat.trapezist.metainfo.xml:88
+msgid ""
+"Compare two versions of a PDF side by side, with a Changes tab and saved "
+"report"
+msgstr ""
+"Zwei Versionen eines PDFs nebeneinander vergleichen, mit einem Reiter "
+"„Änderungen“ und gespeichertem Bericht"
+
+#: data/io.arrufat.trapezist.metainfo.xml:89
+msgid "Recognize, edit and remove OCR text on scanned pages and selected areas"
+msgstr ""
+"OCR-Text auf gescannten Seiten und in ausgewählten Bereichen erkennen, "
+"bearbeiten und entfernen"
+
+#: data/io.arrufat.trapezist.metainfo.xml:90
+msgid ""
+"Create text fields, checkboxes, radio buttons and drop-downs, and copy/paste "
+"form fields"
+msgstr ""
+"Textfelder, Ankreuzfelder, Auswahlknöpfe und Auswahlmenüs erstellen sowie "
+"Formularfelder kopieren und einfügen"
+
+#: data/io.arrufat.trapezist.metainfo.xml:91
+msgid "Export and import form data (FDF, XFDF)"
+msgstr "Formulardaten exportieren und importieren (FDF, XFDF)"
+
+#: data/io.arrufat.trapezist.metainfo.xml:92
+msgid "Run every document tool from the start page on multiple files"
+msgstr "Alle Dokumentwerkzeuge von der Startseite aus auf mehrere Dateien anwenden"
+
+#: data/io.arrufat.trapezist.metainfo.xml:93
+msgid "Snap and align annotations while moving and resizing"
+msgstr "Anmerkungen beim Verschieben und Ändern der Größe einrasten und ausrichten"
+
+#: data/io.arrufat.trapezist.metainfo.xml:94
+msgid "Microsoft Store MSIX packaging for Windows"
+msgstr "Microsoft-Store-MSIX-Paketierung für Windows"
+
+#: data/io.arrufat.trapezist.metainfo.xml:100
+msgid ""
+"Edit the text already on a page, and new tools for laying out, marking and "
+"redacting pages."
+msgstr ""
+"Vorhandenen Text auf einer Seite bearbeiten sowie neue Werkzeuge zum "
+"Anordnen, Markieren und Schwärzen von Seiten."
+
+#: data/io.arrufat.trapezist.metainfo.xml:102
+msgid ""
+"Retype lines and whole paragraphs in their own fonts, re-wrapped as you type"
+msgstr ""
+"Zeilen und ganze Absätze in ihrer eigenen Schriftart neu eingeben, mit "
+"automatischem Umbruch während der Eingabe"
+
+#: data/io.arrufat.trapezist.metainfo.xml:103
+msgid ""
+"Watermarks and Bates numbers, placed by dragging them in a preview, on one "
+"document or several from the start page"
+msgstr ""
+"Wasserzeichen und Bates-Nummern durch Ziehen in einer Vorschau platzieren, "
+"für ein Dokument oder mehrere von der Startseite aus"
+
+#: data/io.arrufat.trapezist.metainfo.xml:104
+msgid ""
+"Several pages on each sheet, and pages cut into pieces to print as posters"
+msgstr ""
+"Mehrere Seiten pro Blatt sowie in Teile geschnittene Seiten zum Drucken als "
+"Poster"
+
+#: data/io.arrufat.trapezist.metainfo.xml:105
+msgid ""
+"Redactions in a color of your choice, with overlay text such as \"REDACTED\""
+msgstr ""
+"Schwärzungen in einer Farbe Ihrer Wahl mit Überlagerungstext wie „GESCHWÄRZT“"
+
+#: data/io.arrufat.trapezist.metainfo.xml:106
+msgid ""
+"Copy tables from a page or save them as CSV, and copy or save any area as an "
+"image"
+msgstr ""
+"Tabellen von einer Seite kopieren oder als CSV speichern sowie beliebige "
+"Bereiche als Bild kopieren oder speichern"
+
+#: data/io.arrufat.trapezist.metainfo.xml:107
+msgid "Attach files to a PDF, and save the files it carries"
+msgstr "Dateien an ein PDF anhängen und enthaltene Dateien speichern"
+
+#: data/io.arrufat.trapezist.metainfo.xml:108
+msgid "Who signed a PDF, and whether it changed since, in Properties"
+msgstr ""
+"In den Eigenschaften anzeigen, wer ein PDF signiert hat und ob es seitdem "
+"geändert wurde"
+
+#: data/io.arrufat.trapezist.metainfo.xml:109
+msgid ""
+"Page numbering as i, ii, iii or with a prefix, links on selected text, and "
+"export as SVG"
+msgstr ""
+"Seitennummerierung als i, ii, iii oder mit Präfix, Links auf ausgewähltem "
+"Text und Export als SVG"
+
+#: data/io.arrufat.trapezist.metainfo.xml:110
+msgid "Drop-down and list form fields"
+msgstr "Auswahlmenü- und Listen-Formularfelder"
+
+#: data/io.arrufat.trapezist.metainfo.xml:111
+msgid ""
+"Annotations move and change only in edit mode, so reading can't change a "
+"document by mistake"
+msgstr ""
+"Anmerkungen lassen sich nur im Bearbeitungsmodus verschieben und ändern, "
+"sodass beim Lesen nichts versehentlich verändert wird"
+
+#: data/io.arrufat.trapezist.metainfo.xml:112
+msgid ""
+"Context menus by long press, the Menu key or Shift+F10, and better screen "
+"reader support"
+msgstr ""
+"Kontextmenüs durch langes Drücken, die Menütaste oder Umschalt+F10 sowie "
+"bessere Unterstützung für Bildschirmleser"
+
+#: data/io.arrufat.trapezist.metainfo.xml:118
+msgid "A start page with your recent documents, and two new PDF tools."
+msgstr ""
+"Eine Startseite mit Ihren zuletzt geöffneten Dokumenten und zwei neue "
+"PDF-Werkzeuge."
+
+#: data/io.arrufat.trapezist.metainfo.xml:120
+msgid "Recent documents as cards, reopened where you stopped reading"
+msgstr ""
+"Zuletzt geöffnete Dokumente als Karten, die dort wieder geöffnet werden, wo "
+"Sie aufgehört haben zu lesen"
+
+#: data/io.arrufat.trapezist.metainfo.xml:121
+msgid "Search recent documents by name or by their text, filter and sort them"
+msgstr ""
+"Zuletzt geöffnete Dokumente nach Name oder Text durchsuchen, filtern und "
+"sortieren"
+
+#: data/io.arrufat.trapezist.metainfo.xml:122
+msgid ""
+"Merge PDFs, and split a PDF by range, every few pages or into single pages"
+msgstr ""
+"PDFs zusammenführen und ein PDF nach Seitenbereich, alle paar Seiten oder in "
+"Einzelseiten teilen"
+
+#: data/io.arrufat.trapezist.metainfo.xml:123
+msgid "Tools that work on several documents selected on the start page"
+msgstr "Werkzeuge für mehrere auf der Startseite ausgewählte Dokumente"
+
+#: data/io.arrufat.trapezist.metainfo.xml:124
+msgid "Compression by level, reporting how much smaller the file got"
+msgstr ""
+"Stufenweise Komprimierung mit Anzeige, um wie viel kleiner die Datei "
+"geworden ist"
+
+#: data/io.arrufat.trapezist.metainfo.xml:125
+msgid "Printing that sends a PDF's own pages rather than pictures of them"
+msgstr "Drucken, das die eigenen Seiten eines PDFs statt Bildern davon sendet"
+
+#: data/io.arrufat.trapezist.metainfo.xml:126
+msgid "Interface text ready for translation"
+msgstr "Oberflächentexte für die Übersetzung vorbereitet"
+
+#: data/io.arrufat.trapezist.metainfo.xml:132
+msgid "First release."
+msgstr "Erste Veröffentlichung."
+
+#: data/io.arrufat.trapezist.metainfo.xml:142
+msgid "PDF"
+msgstr "PDF"
+
+#: data/io.arrufat.trapezist.metainfo.xml:143
+msgid "EPUB"
+msgstr "EPUB"
+
+#: data/io.arrufat.trapezist.metainfo.xml:144
+msgid "ebook"
+msgstr "E-Book"
+
+#: data/io.arrufat.trapezist.metainfo.xml:145
+msgid "comic"
+msgstr "Comic"
+
+#: data/io.arrufat.trapezist.metainfo.xml:146
+msgid "annotate"
+msgstr "Kommentieren"
+
+#: data/io.arrufat.trapezist.metainfo.xml:147
+msgid "redact"
+msgstr "Schwärzen"

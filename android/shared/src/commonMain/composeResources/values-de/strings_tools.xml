@@ -1,0 +1,349 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 7 GTK Tool Group Headings -->
+    <string name="tool_group_export">Exportieren</string>
+    <string name="tool_group_combine_compare">Kombinieren &amp; Vergleichen</string>
+    <string name="tool_group_page_layout">Seitenlayout</string>
+    <string name="tool_group_marks_numbering">Markierungen &amp; Nummerierung</string>
+    <string name="tool_group_text_recognition">Texterkennung</string>
+    <string name="tool_group_optimize_repair">Optimieren &amp; Reparieren</string>
+    <string name="tool_group_security_signing">Sicherheit &amp; Signieren</string>
+
+    <!-- Tool Titles, Details & Actions -->
+    <string name="tool_export_title">Exportieren…</string>
+    <string name="tool_export_detail">Seiten als PDF, Bilder, Text, HTML, DOCX oder ODT speichern</string>
+    <string name="tool_export_action">Exportieren…</string>
+
+    <string name="tool_merge_title">PDFs zusammenführen…</string>
+    <string name="tool_merge_detail">Mehrere PDFs zu einer Datei verbinden</string>
+    <string name="tool_merge_action">Zusammenführen…</string>
+
+    <string name="tool_split_title">PDF teilen…</string>
+    <string name="tool_split_detail">Einen Seitenbereich extrahieren oder in einzelne Dateien teilen</string>
+    <string name="tool_split_action">Teilen…</string>
+
+    <string name="tool_compare_title">Dateien vergleichen…</string>
+    <string name="tool_compare_detail">Textunterschiede zwischen zwei Versionen finden</string>
+    <string name="tool_compare_action">Vergleichen</string>
+
+    <string name="tool_crop_title">Ränder zuschneiden…</string>
+    <string name="tool_crop_detail">Leerräume oder Ränder von Seiten abschneiden</string>
+
+    <string name="tool_nup_title">Seiten pro Blatt…</string>
+    <string name="tool_nup_detail">Mehrere Seiten auf jedem Blatt anordnen</string>
+    <string name="tool_nup_action">Anordnen…</string>
+
+    <string name="tool_cut_title">Seiten schneiden…</string>
+    <string name="tool_cut_detail">Breite Seiten halbieren oder in ein Raster teilen</string>
+    <string name="tool_cut_action">Schneiden…</string>
+
+    <string name="tool_poster_title">Poster…</string>
+    <string name="tool_poster_detail">Seiten vergrößert auf mehrere Blätter aufteilen</string>
+    <string name="tool_poster_action">Erstellen…</string>
+
+    <string name="tool_number_pages_title">Seiten nummerieren…</string>
+    <string name="tool_number_pages_detail">Seitenbezeichnungen wie i, ii, iii oder Präfixe festlegen</string>
+    <string name="tool_number_pages_action">Nummerieren</string>
+
+    <string name="tool_watermark_title">Wasserzeichen hinzufügen…</string>
+    <string name="tool_watermark_detail">Text über oder hinter Seiten platzieren</string>
+    <string name="tool_watermark_action">Hinzufügen…</string>
+
+    <string name="tool_bates_title">Bates-Nummerierung hinzufügen…</string>
+    <string name="tool_bates_detail">Fortlaufende Kennungen an Seitenrändern hinzufügen</string>
+    <string name="tool_bates_action">Nummerieren…</string>
+
+    <string name="tool_recognize_title">Text erkennen…</string>
+    <string name="tool_recognize_detail">Gescannten Seiten eine unsichtbare, durchsuchbare Textebene hinzufügen</string>
+    <string name="tool_recognize_action">Erkennen</string>
+
+    <string name="tool_remove_ocr_title">Erkannten Text entfernen</string>
+    <string name="tool_remove_ocr_detail">Zuvor erkannte unsichtbare Textebenen entfernen</string>
+    <string name="tool_remove_ocr_action">Entfernen</string>
+
+    <string name="tool_compress_title">Komprimieren…</string>
+    <string name="tool_flatten_title">Abflachen…</string>
+    <string name="tool_repair_title">Reparieren…</string>
+
+    <string name="tool_protect_title">Mit Passwort schützen…</string>
+    <string name="tool_remove_password_title">Passwort entfernen…</string>
+
+    <string name="tool_sign_title">Mit Zertifikat signieren…</string>
+    <string name="tool_sign_detail">Eine Kopie digital mit einem PKCS#12-Zertifikat signieren</string>
+    <string name="tool_sign_action">Signieren…</string>
+
+    <!-- Shared Page Scope & Paper Sizes -->
+    <string name="tool_pages_scope">Seiten</string>
+    <string name="tool_scope_all">Alle</string>
+    <string name="tool_scope_current">Aktuelle</string>
+    <string name="tool_scope_range">Bereich</string>
+    <string name="tool_range_label">Seiten (z. B. 1-3, 7)</string>
+    <string name="tool_range_invalid">Geben Sie gültige Seiten zwischen 1 und %1$d ein</string>
+    <string name="tool_paper_same">Wie Seiten</string>
+    <string name="tool_paper_a4">A4</string>
+    <string name="tool_paper_a3">A3</string>
+    <string name="tool_paper_letter">Letter</string>
+    <string name="tool_paper_legal">Legal</string>
+    <string name="tool_sheet_size">Blattgröße</string>
+    <string name="tool_percent">%1$d %%</string>
+    <string name="tool_dpi_value">%1$d dpi</string>
+    <string name="tool_decrease">Verringern</string>
+    <string name="tool_increase">Erhöhen</string>
+
+    <!-- Export Tool -->
+    <string name="export_format_pdf">PDF</string>
+    <string name="export_format_pdf_detail">Seiten im aktuellen Layout</string>
+    <string name="export_format_pdf_own_detail">Unveränderte Seiten mit Links, Formularen und Anmerkungen</string>
+    <string name="export_format_png">Bilder (PNG)</string>
+    <string name="export_format_png_detail">Ein Bild pro Seite (ZIP-Archiv bei mehreren Seiten)</string>
+    <string name="export_format_svg">Vektorgrafiken (SVG)</string>
+    <string name="export_format_svg_detail">Skalierbare Vektorgrafik pro Seite (ZIP-Archiv bei mehreren Seiten)</string>
+    <string name="export_format_cbz">Comic (CBZ)</string>
+    <string name="export_format_cbz_detail">Seitenbilder in einer Datei, für Comic-Reader</string>
+    <string name="export_format_text">Reiner Text</string>
+    <string name="export_format_text_detail">Text ohne Layout</string>
+    <string name="export_format_html">Webseite (HTML)</string>
+    <string name="export_format_html_detail">Text und Layout, für Browser</string>
+    <string name="export_format_docx">Word (DOCX)</string>
+    <string name="export_format_docx_detail">Bearbeitbar, mit angenähertem Layout</string>
+    <string name="export_format_odt">OpenDocument (ODT)</string>
+    <string name="export_format_odt_detail">Bearbeitbar, mit angenähertem Layout</string>
+    <string name="export_resolution">Auflösung</string>
+    <string name="export_resolution_detail">Punkte pro Zoll</string>
+
+    <!-- Merge Tool -->
+    <string name="merge_documents">Dokumente</string>
+    <string name="merge_order_hint">Werden in der unten angezeigten Reihenfolge zusammengeführt</string>
+    <string name="merge_add_pdfs">PDFs hinzufügen…</string>
+    <string name="merge_need_two">Fügen Sie mindestens zwei PDFs zum Zusammenführen hinzu</string>
+    <string name="merge_current_doc">Geöffnetes Dokument</string>
+    <string name="merge_remove_file">Entfernen</string>
+
+    <!-- Split Tool -->
+    <string name="split_method">Methode</string>
+    <string name="split_range">Seitenbereich</string>
+    <string name="split_every_n">Alle N Seiten</string>
+    <string name="split_each_page">Jede Seite</string>
+    <string name="split_pages_per_file">Seiten pro Datei</string>
+    <string name="split_multi_note">Erstellt %1$d einzelne PDF-Dateien</string>
+    <plurals name="split_saved_count">
+        <item quantity="one">%1$d Datei gespeichert</item>
+        <item quantity="other">%1$d Dateien gespeichert</item>
+    </plurals>
+
+    <!-- Compare Tool -->
+    <string name="compare_old_version">Alte Version</string>
+    <string name="compare_new_version">Neue Version</string>
+    <string name="compare_choose">Auswählen…</string>
+    <string name="compare_no_file">Keine Datei ausgewählt</string>
+    <string name="compare_swap">Alt und Neu tauschen</string>
+    <string name="compare_hint">Löschungen erscheinen links, Einfügungen rechts</string>
+    <string name="compare_identical">Keine Textunterschiede gefunden</string>
+    <string name="compare_summary_inserted">%1$d eingefügt</string>
+    <string name="compare_summary_deleted">%1$d gelöscht</string>
+    <string name="compare_summary_replaced">%1$d ersetzt</string>
+    <string name="compare_summary_pages_added">+%1$d Seiten</string>
+    <string name="compare_summary_pages_removed">-%1$d Seiten</string>
+    <string name="compare_kind_insert">Eingefügt</string>
+    <string name="compare_kind_delete">Gelöscht</string>
+    <string name="compare_kind_replace">Ersetzt</string>
+    <string name="compare_save_report">Vergleichsbericht speichern…</string>
+    <string name="compare_tap_to_jump">Tippen Sie auf eine Änderung, um zu ihrer Seite zu springen</string>
+    <string name="compare_old_password">Passwort der alten Version (optional)</string>
+    <string name="compare_new_password">Passwort der neuen Version (optional)</string>
+
+    <!-- Pages per Sheet (N-up) Tool -->
+    <string name="nup_hint">Jede Seite wird passend skaliert, in Zeilen von oben links</string>
+    <string name="nup_per_sheet">Seiten pro Blatt</string>
+    <string name="nup_margins_detail">Um die Seiten herum und dazwischen</string>
+    <string name="nup_borders">Rahmen</string>
+    <string name="nup_borders_detail">Eine dünne Linie um jede Seite</string>
+
+    <!-- Cut Pages Tool -->
+    <string name="cut_hint">Jedes Teilstück wird zu einer eigenen Seite. „In zwei Hälften“ schneidet breite Seiten senkrecht in der Mitte und hohe Seiten waagerecht.</string>
+    <string name="cut_mode">Schneiden</string>
+    <string name="cut_in_half">In zwei Hälften</string>
+    <string name="cut_grid">In ein Raster</string>
+    <string name="cut_columns">Spalten</string>
+    <string name="cut_rows">Zeilen</string>
+    <string name="cut_overlap">Überlappung</string>
+    <string name="cut_overlap_detail">Wird auf beiden Seiten jedes Schnitts beibehalten</string>
+    <string name="cut_rtl_detail">Das rechte Teilstück zuerst, wie bei Büchern von rechts nach links</string>
+
+    <!-- Poster Tool -->
+    <string name="poster_hint">Jede Seite wird auf mehrere Blätter zum Zuschneiden und Zusammenfügen vergrößert</string>
+    <string name="poster_sizing">Größe nach</string>
+    <string name="poster_by_scale">Skalierung</string>
+    <string name="poster_by_across">Blätter nebeneinander</string>
+    <string name="poster_by_down">Blätter untereinander</string>
+    <string name="poster_scale">Skalierung</string>
+    <string name="poster_margins_detail">Bleibt für Druckerränder frei</string>
+    <string name="poster_overlap_detail">Wird zum Zusammenkleben auf benachbarten Blättern mitgedruckt</string>
+    <string name="poster_marks">Schnittmarken und Beschriftungen</string>
+    <string name="poster_marks_detail">Wo geschnitten wird und die Position jedes Blatts</string>
+    <string name="poster_readout_scale">%1$d × %2$d Blätter (%3$d × %4$d mm)</string>
+    <string name="poster_readout_fit">%1$d %%, %2$d × %3$d Blätter (%4$d × %5$d mm)</string>
+
+    <!-- Number Pages Tool -->
+    <string name="numbering_hint">Legt Seitenbezeichnungen ab der gewählten Seite bis zum nächsten Nummerierungsbereich fest</string>
+    <string name="numbering_from_page">Beginnen ab Seite</string>
+    <string name="numbering_style">Stil</string>
+    <string name="numbering_style_decimal">1, 2, 3</string>
+    <string name="numbering_style_roman_lower">i, ii, iii</string>
+    <string name="numbering_style_roman_upper">I, II, III</string>
+    <string name="numbering_style_letters_lower">a, b, c</string>
+    <string name="numbering_style_letters_upper">A, B, C</string>
+    <string name="numbering_style_none">Nur Präfix</string>
+    <string name="numbering_prefix">Präfix</string>
+    <string name="numbering_start_at">Startwert</string>
+    <string name="numbering_preview">Vorschau: %1$s</string>
+    <string name="numbering_remove">Nummerierung entfernen</string>
+    <string name="numbering_applied">Seitennummerierung aktualisiert</string>
+    <string name="numbering_removed">Seitennummerierung entfernt</string>
+
+    <!-- Watermark & Bates Numbers Tools -->
+    <string name="watermark_text">Text</string>
+    <string name="watermark_default_text">ENTWURF</string>
+    <string name="mark_position">Position</string>
+    <string name="mark_pos_diagonal">Diagonal</string>
+    <string name="mark_pos_center">Mitte</string>
+    <string name="mark_pos_top_left">Oben links</string>
+    <string name="mark_pos_top_center">Oben Mitte</string>
+    <string name="mark_pos_top_right">Oben rechts</string>
+    <string name="mark_pos_bottom_left">Unten links</string>
+    <string name="mark_pos_bottom_center">Unten Mitte</string>
+    <string name="mark_pos_bottom_right">Unten rechts</string>
+    <string name="mark_font_size">Schriftgröße</string>
+    <string name="mark_opacity">Deckkraft</string>
+    <string name="mark_color">Farbe</string>
+    <string name="bates_prefix">Präfix</string>
+    <string name="bates_start">Startnummer</string>
+    <string name="bates_digits">Stellen</string>
+    <string name="bates_digits_detail">Führende Nullen zum Auffüllen der Nummer</string>
+    <string name="bates_preview">Beispiel: %1$s</string>
+
+    <!-- OCR & Remove Recognized Text Tools -->
+    <string name="ocr_hint">Gescannte Seiten erhalten eine unsichtbare, durchsuchbare Textebene (ein Schritt zum Rückgängigmachen)</string>
+    <string name="ocr_language">Sprache</string>
+    <string name="ocr_no_languages">Keine Tesseract-Sprachdaten auf diesem System gefunden</string>
+    <string name="ocr_skip_text">Seiten mit Text überspringen</string>
+    <string name="ocr_skip_text_detail">Bereits durchsuchbare Seiten unverändert lassen</string>
+    <plurals name="ocr_recognized_pages">
+        <item quantity="one">Text auf %1$d Seite erkannt</item>
+        <item quantity="other">Text auf %1$d Seiten erkannt</item>
+    </plurals>
+    <string name="ocr_progress">Seite %1$d von %2$d wird erkannt…</string>
+    <string name="ocr_nothing_recognized">Keine Seiten erforderten eine Texterkennung</string>
+    <string name="remove_ocr_hint">Entfernt unsichtbare erkannte Textebenen von den ausgewählten Seiten (ein Schritt zum Rückgängigmachen)</string>
+    <string name="remove_ocr_none_available">Keine erkannten Textebenen in dieser PDF-Datei</string>
+    <plurals name="remove_ocr_done">
+        <item quantity="one">Erkannten Text von %1$d Seite entfernt</item>
+        <item quantity="other">Erkannten Text von %1$d Seiten entfernt</item>
+    </plurals>
+    <string name="remove_ocr_none_changed">Auf den ausgewählten Seiten wurde kein erkannter Text gefunden</string>
+
+    <!-- Compress Custom & Grayscale -->
+    <string name="compress_custom">Benutzerdefiniert</string>
+    <string name="compress_custom_detail">Jeden Optimierungsschritt einzeln auswählen</string>
+    <string name="compress_grayscale">Graustufen</string>
+    <string name="compress_grayscale_detail">Farben in Graustufen konvertieren</string>
+    <string name="compress_garbage">Objektbereinigung</string>
+    <string name="compress_garbage_0">Alle Objekte behalten</string>
+    <string name="compress_garbage_1">Unbenutzte Objekte entfernen</string>
+    <string name="compress_garbage_2">Unbenutzte entfernen und Objekte neu nummerieren</string>
+    <string name="compress_garbage_3">Auch doppelte Objekte zusammenführen</string>
+    <string name="compress_garbage_4">Auch doppelte Datenströme zusammenführen (am langsamsten)</string>
+    <string name="compress_object_streams">Objektströme</string>
+    <string name="compress_object_streams_detail">Objekte in komprimierte Datenströme packen</string>
+    <string name="compress_max_effort">Maximaler Aufwand</string>
+    <string name="compress_max_effort_detail">Langsamer, etwas kleiner</string>
+    <string name="compress_clean_content">Inhaltsströme bereinigen</string>
+    <string name="compress_clean_content_detail">Seitenzeichnungen kompakter neu schreiben</string>
+    <string name="compress_sanitize">Unsichtbare Inhalte entfernen</string>
+    <string name="compress_sanitize_detail">Nicht sichtbare Zeichnungen verwerfen</string>
+    <string name="compress_subset_fonts">Schriftart-Teilmengen erstellen</string>
+    <string name="compress_subset_fonts_detail">Nur die verwendeten Zeichen behalten</string>
+    <string name="compress_downsample">Bilder herunterskalieren</string>
+    <string name="compress_downsample_detail">Bilder auf eine Zielauflösung reduzieren</string>
+    <string name="compress_recompress">Als JPEG neu komprimieren</string>
+    <string name="compress_recompress_detail">Verlustbehaftete Komprimierung für Farb- und Graustufenbilder</string>
+    <string name="compress_quality">JPEG-Qualität</string>
+
+    <!-- Repair Diagnostic Status -->
+    <string name="repair_status_damaged">Strukturprobleme erkannt</string>
+    <string name="repair_status_damaged_detail">Fehler wurden beim Öffnen repariert; das Speichern einer reparierten Kopie hilft anderen Apps beim Öffnen</string>
+    <string name="repair_status_intact">Keine Strukturprobleme erkannt</string>
+    <string name="repair_status_intact_detail">Die PDF-Struktur scheint intakt zu sein</string>
+
+    <!-- Remove Password Unrestricted -->
+    <string name="remove_password_unrestricted">Für diese PDF-Datei ist kein Berechtigungspasswort erforderlich</string>
+
+    <!-- Sign with Certificate Tool -->
+    <string name="sign_cert_file">Zertifikat (.p12 / .pfx)</string>
+    <string name="sign_cert_choose">Zertifikat auswählen…</string>
+    <string name="sign_cert_none">Kein Zertifikat ausgewählt</string>
+    <string name="sign_cert_password">Zertifikatspasswort</string>
+    <string name="sign_reason">Grund (optional)</string>
+    <string name="sign_location">Ort (optional)</string>
+
+    <!-- Form Data Import / Export & Signature Removal -->
+    <string name="form_data_exported">Formulardaten exportiert</string>
+    <plurals name="form_data_imported">
+        <item quantity="one">%1$d Formularfeld importiert</item>
+        <item quantity="other">%1$d Formularfelder importiert</item>
+    </plurals>
+    <string name="form_data_none_imported">Keine passenden Formularfelder wurden aktualisiert</string>
+
+    <!-- Tool Error Fallbacks -->
+    <string name="numbering_failed">Seiten konnten nicht nummeriert werden</string>
+    <string name="numbering_remove_failed">Nummerierung konnte nicht entfernt werden</string>
+    <string name="compare_failed">Vergleich fehlgeschlagen</string>
+    <string name="ocr_failed">Texterkennung fehlgeschlagen</string>
+    <string name="remove_ocr_failed">Erkannter Text konnte nicht entfernt werden</string>
+
+    <!-- OCR Language Names -->
+    <string name="ocr_lang_ara">Arabisch</string>
+    <string name="ocr_lang_ben">Bengalisch</string>
+    <string name="ocr_lang_bul">Bulgarisch</string>
+    <string name="ocr_lang_cat">Katalanisch</string>
+    <string name="ocr_lang_ces">Tschechisch</string>
+    <string name="ocr_lang_chi_sim">Chinesisch (vereinfacht)</string>
+    <string name="ocr_lang_chi_tra">Chinesisch (traditionell)</string>
+    <string name="ocr_lang_dan">Dänisch</string>
+    <string name="ocr_lang_deu">Deutsch</string>
+    <string name="ocr_lang_ell">Griechisch</string>
+    <string name="ocr_lang_eng">Englisch</string>
+    <string name="ocr_lang_est">Estnisch</string>
+    <string name="ocr_lang_eus">Baskisch</string>
+    <string name="ocr_lang_fas">Persisch</string>
+    <string name="ocr_lang_fin">Finnisch</string>
+    <string name="ocr_lang_fra">Französisch</string>
+    <string name="ocr_lang_glg">Galicisch</string>
+    <string name="ocr_lang_heb">Hebräisch</string>
+    <string name="ocr_lang_hin">Hindi</string>
+    <string name="ocr_lang_hrv">Kroatisch</string>
+    <string name="ocr_lang_hun">Ungarisch</string>
+    <string name="ocr_lang_ind">Indonesisch</string>
+    <string name="ocr_lang_isl">Isländisch</string>
+    <string name="ocr_lang_ita">Italienisch</string>
+    <string name="ocr_lang_jpn">Japanisch</string>
+    <string name="ocr_lang_kor">Koreanisch</string>
+    <string name="ocr_lang_lat">Latein</string>
+    <string name="ocr_lang_lav">Lettisch</string>
+    <string name="ocr_lang_lit">Litauisch</string>
+    <string name="ocr_lang_nld">Niederländisch</string>
+    <string name="ocr_lang_nor">Norwegisch</string>
+    <string name="ocr_lang_pol">Polnisch</string>
+    <string name="ocr_lang_por">Portugiesisch</string>
+    <string name="ocr_lang_ron">Rumänisch</string>
+    <string name="ocr_lang_rus">Russisch</string>
+    <string name="ocr_lang_slk">Slowakisch</string>
+    <string name="ocr_lang_slv">Slowenisch</string>
+    <string name="ocr_lang_spa">Spanisch</string>
+    <string name="ocr_lang_srp">Serbisch</string>
+    <string name="ocr_lang_swe">Schwedisch</string>
+    <string name="ocr_lang_tha">Thailändisch</string>
+    <string name="ocr_lang_tur">Türkisch</string>
+    <string name="ocr_lang_ukr">Ukrainisch</string>
+    <string name="ocr_lang_vie">Vietnamesisch</string>
+</resources>
