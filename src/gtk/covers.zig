@@ -29,6 +29,28 @@ pub fn load(io: std.Io, path: []const u8, picture: Picture) ?*c.GdkTexture {
     return c.gdk_texture_new_from_filename(file.ptr, null);
 }
 
+pub const Size = struct { w: u32, h: u32 };
+
+/// Width and height of `path`'s cached cover PNG from its 24-byte IHDR header, without decoding pixels.
+pub fn dimensions(io: std.Io, path: []const u8) ?Size {
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const file_path = filePath(&buf, path, .cover) orelse return null;
+    const file = std.Io.Dir.openFileAbsolute(io, file_path, .{}) catch return null;
+    defer file.close(io);
+    var head: [24]u8 = undefined;
+    if ((file.readPositionalAll(io, &head, 0) catch return null) < head.len) return null;
+    return pngDimensions(&head);
+}
+
+fn pngDimensions(head: *const [24]u8) ?Size {
+    if (!std.mem.eql(u8, head[0..8], "\x89PNG\r\n\x1a\n")) return null;
+    if (!std.mem.eql(u8, head[12..16], "IHDR")) return null;
+    return .{
+        .w = std.mem.readInt(u32, head[16..20], .big),
+        .h = std.mem.readInt(u32, head[20..24], .big),
+    };
+}
+
 /// File mtime in microseconds since Unix epoch, or null if absent.
 pub fn modified(io: std.Io, file_path: []const u8) ?i64 {
     const stat = std.Io.Dir.cwd().statFile(io, file_path, .{}) catch return null;

@@ -922,12 +922,12 @@ fn selectionMenu(self: *StartPage) ?*c.GMenu {
     all.deinit(a);
 
     const root = c.g_menu_new().?;
-    if (one) {
+    if (one and self.selectedLooksLikeSlides()) {
         menus.appendSection(root, &.{
             .{ i18n.mark("_Open"), "card.open" },
             .{ i18n.mark("_Present"), "card.present" },
         });
-    } else if (folder) {
+    } else if (one or folder) {
         menus.appendSection(root, &.{.{ i18n.mark("_Open"), "card.open" }});
     }
     if (folder) menus.appendSection(root, &.{.{ i18n.mark("Open in File _Manager"), "card.show-folder" }});
@@ -980,6 +980,15 @@ pub fn openSelected(self: *StartPage) void {
     if (l.selectedFolder()) |f| return l.goTo(f.path);
     const row = l.selectedRow() orelse return;
     self.openDocument(row.path);
+}
+
+fn selectedLooksLikeSlides(self: *StartPage) bool {
+    const row = self.shownListing().selectedRow() orelse return false;
+    if (self.coverOf(row.path)) |cover| {
+        return c.gdk_texture_get_width(cover.cover) > c.gdk_texture_get_height(cover.cover);
+    }
+    const sz = covers.dimensions(self.window().io, row.path) orelse return false;
+    return sz.w > sz.h;
 }
 
 pub fn presentSelected(self: *StartPage) void {
