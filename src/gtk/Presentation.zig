@@ -96,6 +96,11 @@ drag_drawing: bool = false,
 right_start_x: f64 = 0,
 right_start_y: f64 = 0,
 right_erased_any: bool = false,
+/// Last observed pointer position so synthetic GTK enter/motion events don't wake the laser
+last_pointer_canvas: ?*c.GtkWidget = null,
+last_pointer_x: f64 = 0,
+last_pointer_y: f64 = 0,
+has_last_pointer: bool = false,
 
 closing: bool = false,
 
@@ -173,6 +178,8 @@ pub fn start(owner: *Window) !*Presentation {
     }
 
     c.gtk_window_present(self.audience.window);
+    // Start with cursor & laser hidden until the user actually moves the mouse
+    ui.setCursor(self.audience.canvas, "none");
 
     // Automatically open Speaker Console when 2+ monitors are available
     if (mon_count >= 2) {
@@ -670,7 +677,7 @@ pub fn attachSlideControllers(self: *Presentation, canvas: *c.GtkWidget, win: *c
 
     const motion = c.gtk_event_controller_motion_new().?;
     connect(motion, "motion", &onSlideMotion, self);
-    connect(motion, "enter", &onSlideMotion, self);
+    connect(motion, "enter", &onSlideEnter, self);
     connect(motion, "leave", &onSlideLeave, self);
     c.gtk_widget_add_controller(canvas, motion);
 
@@ -692,10 +699,41 @@ fn canvasSlideBox(self: *const Presentation, canvas: *c.GtkWidget) SlideBox {
     return self.slideRect(self.current_slide, w, h);
 }
 
+fn hidePointer(self: *Presentation) void {
+    ui.removeSource(&self.idle_hide_timer);
+    const was_visible = self.laser.active or self.laser.len > 0;
+    self.laser.hide();
+    self.laser.clearTrail();
+    ui.setCursor(self.audience.canvas, "none");
+    if (was_visible) self.queueDrawAll();
+}
+
+fn onSlideEnter(ctrl: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
+    const self = cast(*Presentation, userdata orelse return);
+    const canvas = c.gtk_event_controller_get_widget(cast(*c.GtkEventController, ctrl)) orelse return;
+    // Record entry position without waking the laser (avoids synthetic enter on map/focus/slide change)
+    self.last_pointer_canvas = canvas;
+    self.last_pointer_x = x;
+    self.last_pointer_y = y;
+    self.has_last_pointer = true;
+}
+
 fn onSlideMotion(ctrl: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const self = cast(*Presentation, userdata orelse return);
     const canvas = c.gtk_event_controller_get_widget(cast(*c.GtkEventController, ctrl)) orelse return;
     if (canvas == self.audience.canvas and self.blank != .none) return;
+
+    // Ignore synthetic zero-delta motion events emitted on focus/layout/redraw changes
+    if (self.has_last_pointer and self.last_pointer_canvas == canvas and
+        @abs(x - self.last_pointer_x) < 0.5 and @abs(y - self.last_pointer_y) < 0.5)
+    {
+        return;
+    }
+    self.last_pointer_canvas = canvas;
+    self.last_pointer_x = x;
+    self.last_pointer_y = y;
+    self.has_last_pointer = true;
+
     const box = self.canvasSlideBox(canvas);
 
     if (Laser.toNormalized(x, y, box)) |n| {
@@ -717,6 +755,8 @@ fn onSlideMotion(ctrl: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*
 
 fn onSlideLeave(_: *c.GtkEventControllerMotion, userdata: ?*anyopaque) callconv(.c) void {
     const self = cast(*Presentation, userdata orelse return);
+    self.has_last_pointer = false;
+    self.last_pointer_canvas = null;
     self.laser.hide();
     self.queueDrawAll();
 }
@@ -908,18 +948,22 @@ pub fn onKeyPressed(
             return 1;
         },
         c.GDK_KEY_Right, c.GDK_KEY_Down, c.GDK_KEY_Page_Down, c.GDK_KEY_space, c.GDK_KEY_Return, c.GDK_KEY_KP_Enter, c.GDK_KEY_n, c.GDK_KEY_N => {
+            self.hidePointer();
             self.step(1);
             return 1;
         },
         c.GDK_KEY_Left, c.GDK_KEY_Up, c.GDK_KEY_Page_Up, c.GDK_KEY_BackSpace, c.GDK_KEY_p, c.GDK_KEY_P => {
+            self.hidePointer();
             self.step(-1);
             return 1;
         },
         c.GDK_KEY_Home => {
+            self.hidePointer();
             self.goTo(0, true);
             return 1;
         },
         c.GDK_KEY_End => {
+            self.hidePointer();
             self.goTo(self.page_count - 1, true);
             return 1;
         },
@@ -979,6 +1023,7 @@ fn pushJumpDigit(self: *Presentation, ch: u8) void {
 fn commitJumpDigits(self: *Presentation) void {
     const num = std.fmt.parseInt(usize, self.jump_digits[0..self.jump_len], 10) catch 0;
     self.clearJumpDigits();
+    self.hidePointer();
     if (num >= 1 and num <= self.page_count) self.goTo(num - 1, true);
 }
 

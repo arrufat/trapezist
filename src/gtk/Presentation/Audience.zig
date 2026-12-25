@@ -24,6 +24,9 @@ canvas: *c.GtkWidget,
 hud: *c.GtkWidget,
 hud_shown: bool = false,
 hud_hide_timer: c.guint = 0,
+hud_last_x: f64 = 0,
+hud_last_y: f64 = 0,
+hud_has_pos: bool = false,
 slide_label: *c.GtkLabel,
 laser_btn: *c.GtkToggleButton,
 clear_btn: *c.GtkWidget,
@@ -239,20 +242,32 @@ fn onHudHideTimeout(userdata: ?*anyopaque) callconv(.c) c.gboolean {
     return c.G_SOURCE_REMOVE;
 }
 
-fn onOverlayMotion(_: *c.GtkEventControllerMotion, _: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
+fn onOverlayMotion(_: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const p = cast(*Presentation, userdata orelse return);
-    const h: f64 = @floatFromInt(@max(c.gtk_widget_get_height(p.audience.canvas), 1));
+    const a = &p.audience;
+    if (!a.hud_has_pos) {
+        a.hud_last_x = x;
+        a.hud_last_y = y;
+        a.hud_has_pos = true;
+        return;
+    }
+    if (@abs(x - a.hud_last_x) < 0.5 and @abs(y - a.hud_last_y) < 0.5) return;
+    a.hud_last_x = x;
+    a.hud_last_y = y;
+
+    const h: f64 = @floatFromInt(@max(c.gtk_widget_get_height(a.canvas), 1));
     if (y >= h - HUD_TRIGGER_PX) {
-        p.audience.showHud();
+        a.showHud();
         p.laser.hide();
-        ui.setCursor(p.audience.canvas, null);
-    } else if (p.audience.hud_shown and p.audience.hud_hide_timer == 0) {
-        p.audience.hideHudLater(HUD_HIDE_MS);
+        ui.setCursor(a.canvas, null);
+    } else if (a.hud_shown and a.hud_hide_timer == 0) {
+        a.hideHudLater(HUD_HIDE_MS);
     }
 }
 
 fn onOverlayLeave(_: *c.GtkEventControllerMotion, userdata: ?*anyopaque) callconv(.c) void {
     const p = cast(*Presentation, userdata orelse return);
+    p.audience.hud_has_pos = false;
     if (p.audience.hud_shown) p.audience.hideHudLater(HUD_HIDE_MS);
 }
 
