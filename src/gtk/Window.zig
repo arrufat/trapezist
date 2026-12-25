@@ -1126,7 +1126,7 @@ fn onDocChanged(context: *anyopaque, change: Document.Change) void {
         .all_pages => self.invalidateAndRerenderAll(),
         .drawing => |pages| {
             self.rerenderPages(pages);
-            if (self.presentation) |p| p.documentChanged();
+            if (self.presentation) |p| p.documentChanged(change);
             return;
         },
         .layout => self.pagesChanged(),
@@ -1138,7 +1138,7 @@ fn onDocChanged(context: *anyopaque, change: Document.Change) void {
     switch (change) {
         .pages, .all_pages, .layout => {
             self.syncContentActions();
-            if (self.presentation) |p| p.documentChanged();
+            if (self.presentation) |p| p.documentChanged(change);
         },
         else => {},
     }

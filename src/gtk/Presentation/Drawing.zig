@@ -54,11 +54,32 @@ pub fn init(allocator: Allocator) Drawing {
 pub fn deinit(self: *Drawing) void {
     var it = self.slides.valueIterator();
     while (it.next()) |list| {
-        for (list.items) |*s| s.deinit(self.allocator);
-        list.deinit(self.allocator);
+        freeStrokes(self.allocator, list);
     }
     self.slides.deinit(self.allocator);
     self.render_buf.deinit(self.allocator);
+}
+
+fn freeStrokes(allocator: Allocator, list: *SlideStrokes) void {
+    for (list.items) |*s| s.deinit(allocator);
+    list.deinit(allocator);
+}
+
+/// Move strokes with their pages, old page `i` now being `map[i]`, and drop those of deleted ones
+pub fn remapPages(self: *Drawing, map: []const ?usize) void {
+    var moved: std.AutoHashMapUnmanaged(usize, SlideStrokes) = .empty;
+    moved.ensureTotalCapacity(self.allocator, self.slides.count()) catch return;
+    var it = self.slides.iterator();
+    while (it.next()) |entry| {
+        const slide = entry.key_ptr.*;
+        if (if (slide < map.len) map[slide] else null) |to| {
+            moved.putAssumeCapacity(to, entry.value_ptr.*);
+        } else {
+            freeStrokes(self.allocator, entry.value_ptr);
+        }
+    }
+    self.slides.deinit(self.allocator);
+    self.slides = moved;
 }
 
 pub fn hasStrokes(self: *const Drawing, slide: usize) bool {
@@ -226,4 +247,16 @@ test "per-slide stroke lifecycle, decimation, hit-erase, undo and clear" {
     // Slide 5 still intact until cleared
     try std.testing.expect(d.clearSlide(5));
     try std.testing.expect(!d.hasStrokes(5));
+}
+
+test "remapPages keeps strokes with their pages and drops those of deleted ones" {
+    var d = Drawing.init(std.testing.allocator);
+    defer d.deinit();
+    for (0..3) |slide| d.beginStroke(slide, 0.1 * @as(f32, @floatFromInt(slide)), 0.5);
+    d.endStroke();
+
+    d.remapPages(&.{ 1, null, 0 });
+    try std.testing.expectEqual(@as(f32, 0.0), d.slides.get(1).?.items[0].points.items[0]);
+    try std.testing.expectEqual(@as(f32, 0.2), d.slides.get(0).?.items[0].points.items[0]);
+    try std.testing.expect(!d.hasStrokes(2));
 }

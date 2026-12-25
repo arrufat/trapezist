@@ -234,20 +234,42 @@ pub fn requestExit(self: *Presentation) void {
     self.owner.stopPresentation();
 }
 
-pub fn documentChanged(self: *Presentation) void {
-    const new_count = self.doc.pageCount();
-    if (new_count == 0) return self.requestExit();
-    self.page_count = new_count;
-    if (self.current_slide >= new_count) self.current_slide = new_count - 1;
+/// Follow a change of the document made in the main window
+pub fn documentChanged(self: *Presentation, change: Document.Change) void {
+    switch (change) {
+        .pages, .drawing => |pages| for (pages) |p| self.cache.invalidatePage(p),
+        .all_pages => self.cache.invalidateAll(),
+        .layout => if (!self.followPages()) return self.requestExit(),
+        .metadata, .outline, .labels, .attachments => return,
+    }
+    self.renderer.invalidateContent();
+    if (change != .drawing) {
+        if (self.console) |con| con.refreshNotes(self);
+    }
+    self.queueRenders();
+    self.overview.queueVisibleThumbs(self);
+    self.queueDrawAll();
+}
+
+/// Keep the slide shown, renderings and strokes with their pages; false when none are left
+fn followPages(self: *Presentation) bool {
+    self.page_count = self.doc.pageCount();
+    if (self.page_count == 0) return false;
     self.overview.stop();
     self.clearPendingTransition();
     self.transitions.stop();
-    self.cache.invalidateAll();
-    self.renderer.invalidateContent();
+    self.drawing.endStroke();
+    self.drag_drawing = false;
+
+    self.cache.remapPages(self.doc.render_map);
+    var slide = self.current_slide;
+    if (self.doc.page_map) |map| {
+        self.drawing.remapPages(map);
+        if (slide < map.len) slide = map[slide] orelse slide;
+    }
+    self.current_slide = @min(slide, self.page_count - 1);
     self.syncUi();
-    if (self.console) |con| con.refreshNotes(self);
-    self.queueRenders();
-    self.queueDrawAll();
+    return true;
 }
 
 // ---- Navigation & Transitions ----
