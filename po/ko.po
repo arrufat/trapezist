@@ -1,0 +1,6040 @@
+# Korean translation for Trapezist.
+# Copyright (C) 2026 Trapezist contributors
+# This file is distributed under the same license as the trapezist package.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: trapezist\n"
+"Report-Msgid-Bugs-To: https://github.com/arrufat/trapezist/issues\n"
+"POT-Creation-Date: 2026-12-25 23:33+0100\n"
+"PO-Revision-Date: 2026-12-26 00:47+0100\n"
+"Last-Translator: Trapezist contributors\n"
+"Language-Team: Korean\n"
+"Language: ko\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+#: src/gtk/Annotator/Bar.zig:27 src/gtk/menus.zig:239
+msgid "Sans"
+msgstr "산세리프"
+
+#: src/gtk/Annotator/Bar.zig:27 src/gtk/menus.zig:239
+msgid "Serif"
+msgstr "세리프"
+
+#: src/gtk/Annotator/Bar.zig:27 src/gtk/menus.zig:239
+msgid "Mono"
+msgstr "고정폭"
+
+#: src/gtk/Annotator/Bar.zig:114
+msgid "Select"
+msgstr "선택"
+
+#: src/gtk/Annotator/Bar.zig:115
+msgid "Select Area"
+msgstr "영역 선택"
+
+#: src/gtk/Annotator/Bar.zig:116 src/gtk/Annotator/Bar.zig:257
+#: src/gtk/Annotator/MarkupPicker.zig:21 src/gtk/Sidebar.zig:412
+msgid "Highlight"
+msgstr "강조 표시"
+
+#: src/gtk/Annotator/Bar.zig:117
+msgid "Add Note"
+msgstr "메모 추가"
+
+#: src/gtk/Annotator/Bar.zig:118 src/gtk/Sidebar.zig:418
+msgid "Insertion Mark"
+msgstr "삽입 기호"
+
+#: src/gtk/Annotator/Bar.zig:119
+msgid "Add Text"
+msgstr "텍스트 추가"
+
+#: src/gtk/Annotator/Bar.zig:120
+msgid "Draw"
+msgstr "그리기"
+
+#: src/gtk/Annotator/Bar.zig:121
+msgid "Draw Shapes"
+msgstr "도형 그리기"
+
+#: src/gtk/Annotator/Bar.zig:122 src/gtk/Annotator.zig:1215
+msgid "Add Image"
+msgstr "이미지 추가"
+
+#: src/gtk/Annotator/Bar.zig:123
+msgid "Add Form Fields"
+msgstr "양식 필드 추가"
+
+#: src/gtk/Annotator/Bar.zig:124
+msgid "Edit Text"
+msgstr "텍스트 편집"
+
+#: src/gtk/Annotator/Bar.zig:125
+msgid "Redact"
+msgstr "가리기"
+
+#: src/gtk/Annotator/Bar.zig:129
+msgid "Arrow"
+msgstr "화살표"
+
+#: src/gtk/Annotator/Bar.zig:130 src/gtk/Sidebar.zig:421
+msgid "Rectangle"
+msgstr "직사각형"
+
+#: src/gtk/Annotator/Bar.zig:131 src/gtk/Sidebar.zig:422
+msgid "Ellipse"
+msgstr "타원"
+
+#: src/gtk/Annotator/Bar.zig:132 src/gtk/Sidebar.zig:424
+msgid "Polygon"
+msgstr "다각형"
+
+#: src/gtk/Annotator/Bar.zig:136
+msgid "Text Field"
+msgstr "텍스트 필드"
+
+#: src/gtk/Annotator/Bar.zig:137
+msgid "Checkbox"
+msgstr "확인란"
+
+#: src/gtk/Annotator/Bar.zig:138
+msgid "Radio Button"
+msgstr "라디오 버튼"
+
+#: src/gtk/Annotator/Bar.zig:139
+msgid "Drop-Down List"
+msgstr "드롭다운 목록"
+
+#: src/gtk/Annotator/Bar.zig:140
+msgid "Signature Field"
+msgstr "서명 필드"
+
+#: src/gtk/Annotator/Bar.zig:144 src/gtk/keymap.zig:451
+msgid "Bold"
+msgstr "굵게"
+
+#: src/gtk/Annotator/Bar.zig:145 src/gtk/keymap.zig:452
+msgid "Italic"
+msgstr "기울임꼴"
+
+#: src/gtk/Annotator/Bar.zig:146 src/gtk/Annotator/MarkupPicker.zig:23
+#: src/gtk/keymap.zig:453 src/gtk/Sidebar.zig:413
+msgid "Underline"
+msgstr "밑줄"
+
+#: src/gtk/Annotator/Bar.zig:147 src/gtk/keymap.zig:454
+msgid "Strikethrough"
+msgstr "취소선"
+
+#: src/gtk/Annotator/Bar.zig:151
+msgid "Align Left"
+msgstr "왼쪽 맞춤"
+
+#: src/gtk/Annotator/Bar.zig:152 src/gtk/watermarks.zig:52
+msgid "Center"
+msgstr "가운데"
+
+#: src/gtk/Annotator/Bar.zig:153
+msgid "Align Right"
+msgstr "오른쪽 맞춤"
+
+#: src/gtk/Annotator/Bar.zig:154
+msgid "Justify"
+msgstr "양쪽 맞춤"
+
+#: src/gtk/Annotator/Bar.zig:158
+msgid "Bulleted List"
+msgstr "글머리 기호 목록"
+
+#: src/gtk/Annotator/Bar.zig:159
+msgid "Numbered List"
+msgstr "번호 매기기 목록"
+
+#: src/gtk/Annotator/Bar.zig:213 src/gtk/Annotator/Bar.zig:497
+msgid "Annotation Color"
+msgstr "주석 색상"
+
+#: src/gtk/Annotator/Bar.zig:241 src/gtk/Annotator/Bar.zig:864
+msgid "Font"
+msgstr "글꼴"
+
+#: src/gtk/Annotator/Bar.zig:247 src/gtk/settings.zig:580
+msgid "Font Size"
+msgstr "글꼴 크기"
+
+#: src/gtk/Annotator/Bar.zig:259 src/gtk/Presentation/Transitions.zig:27
+msgid "None"
+msgstr "없음"
+
+#: src/gtk/Annotator/Bar.zig:277
+msgid "Line Spacing"
+msgstr "줄 간격"
+
+#: src/gtk/Annotator/Bar.zig:287
+msgid "Line Width"
+msgstr "선 두께"
+
+#: src/gtk/Annotator/Bar.zig:291
+msgid "Overlay Text"
+msgstr "오버레이 텍스트"
+
+#: src/gtk/Annotator/Bar.zig:292
+msgid "Text Shown on Redacted Areas"
+msgstr "가린 영역에 표시할 텍스트"
+
+#: src/gtk/Annotator/Bar.zig:296
+msgid "Repeat Text to Fill the Area"
+msgstr "영역을 채우도록 텍스트 반복"
+
+#: src/gtk/Annotator/Bar.zig:299
+msgid "Apply"
+msgstr "적용"
+
+#: src/gtk/Annotator/Bar.zig:303
+msgid "Change Image…"
+msgstr "이미지 변경…"
+
+#: src/gtk/Annotator/Bar.zig:308 src/gtk/keymap.zig:438
+#: src/gtk/PageGrid.zig:158 src/gtk/Presentation/Popovers.zig:190
+msgid "Undo"
+msgstr "실행 취소"
+
+#: src/gtk/Annotator/Bar.zig:309 src/gtk/keymap.zig:439
+#: src/gtk/PageGrid.zig:159
+msgid "Redo"
+msgstr "다시 실행"
+
+#: src/gtk/Annotator/Bar.zig:313
+msgid "Save PDF"
+msgstr "PDF 저장"
+
+#: src/gtk/Annotator/Bar.zig:326
+msgid "Annotate"
+msgstr "주석 달기"
+
+#: src/gtk/Annotator/Bar.zig:497
+msgid "Redaction Color"
+msgstr "가림 표시 색상"
+
+#: src/gtk/Annotator/Bar.zig:904
+msgid "In this document"
+msgstr "이 문서에 포함됨"
+
+#: src/gtk/Annotator/Bar.zig:905
+msgid "Installed"
+msgstr "설치됨"
+
+#: src/gtk/Annotator/Comments.zig:106
+msgid "Reply…"
+msgstr "답글…"
+
+#: src/gtk/Annotator/Comments.zig:176
+msgid "Unknown Author"
+msgstr "알 수 없는 작성자"
+
+#: src/gtk/Annotator/Comments.zig:191
+msgid "Delete Reply"
+msgstr "답글 삭제"
+
+#: src/gtk/Annotator/FieldEditor.zig:90 src/gtk/Annotator/FieldEditor.zig:128
+#: src/gtk/Window/StartPage/Details.zig:220
+msgid "_Clear"
+msgstr "지우기(_C)"
+
+#: src/gtk/Annotator/FieldEditor.zig:94
+msgid "Field Options"
+msgstr "필드 옵션"
+
+#: src/gtk/Annotator/FieldProperties.zig:41
+#: src/gtk/Annotator/FieldProperties.zig:46 src/gtk/Annotator/Overlays.zig:347
+msgid "Couldn't read the field"
+msgstr "필드를 읽을 수 없습니다"
+
+#: src/gtk/Annotator/FieldProperties.zig:58
+msgid "Group Name"
+msgstr "그룹 이름"
+
+#: src/gtk/Annotator/FieldProperties.zig:58 src/gtk/properties.zig:90
+#: src/gtk/properties.zig:185
+msgid "Name"
+msgstr "이름"
+
+#. Translators: text that readers show on pointing at the field
+#: src/gtk/Annotator/FieldProperties.zig:60
+msgid "Tooltip"
+msgstr "도구 설명"
+
+#: src/gtk/Annotator/FieldProperties.zig:61
+msgid "Required"
+msgstr "필수"
+
+#: src/gtk/Annotator/FieldProperties.zig:61
+msgid "Must be filled in before the form is sent"
+msgstr "양식을 제출하기 전에 반드시 입력해야 합니다"
+
+#: src/gtk/Annotator/FieldProperties.zig:62
+msgid "Read Only"
+msgstr "읽기 전용"
+
+#: src/gtk/Annotator/FieldProperties.zig:62
+msgid "Can't be changed when filling in the form"
+msgstr "양식을 작성할 때 변경할 수 없습니다"
+
+#: src/gtk/Annotator/FieldProperties.zig:63
+msgid "Multiline"
+msgstr "여러 줄"
+
+#: src/gtk/Annotator/FieldProperties.zig:63
+msgid "Text wraps onto several lines"
+msgstr "텍스트가 여러 줄로 줄 바꿈됩니다"
+
+#: src/gtk/Annotator/FieldProperties.zig:67
+msgid "This Button"
+msgstr "이 버튼"
+
+#. Translators: what the form stores when this radio button is chosen
+#: src/gtk/Annotator/FieldProperties.zig:69
+msgid "Value"
+msgstr "값"
+
+#: src/gtk/Annotator/FieldProperties.zig:75
+msgid "Entries"
+msgstr "항목"
+
+#: src/gtk/Annotator/FieldProperties.zig:76
+msgid "Add Entry"
+msgstr "항목 추가"
+
+#: src/gtk/Annotator/FieldProperties.zig:93
+msgid "Field Properties"
+msgstr "필드 속성"
+
+#: src/gtk/Annotator/FieldProperties.zig:96 src/gtk/batch_edit.zig:91
+#: src/gtk/dialogs.zig:276 src/gtk/dialogs.zig:392 src/gtk/dialogs.zig:504
+#: src/gtk/lookup.zig:93 src/gtk/lookup.zig:166 src/gtk/numbering.zig:62
+#: src/gtk/numbering.zig:67 src/gtk/rename.zig:149
+#: src/gtk/signatures/SignWithCertificate.zig:250 src/gtk/ui.zig:437
+#: src/gtk/Window/StartPage/Details.zig:411
+msgid "_Cancel"
+msgstr "취소(_C)"
+
+#: src/gtk/Annotator/FieldProperties.zig:97 src/gtk/dialogs.zig:447
+msgid "_Apply"
+msgstr "적용(_A)"
+
+#: src/gtk/Annotator/FieldProperties.zig:118
+msgid "Entry"
+msgstr "항목"
+
+#: src/gtk/Annotator/FieldProperties.zig:119
+msgid "Remove Entry"
+msgstr "항목 제거"
+
+#: src/gtk/Annotator/FieldProperties.zig:161
+#: src/gtk/Annotator/FieldProperties.zig:170 src/gtk/Annotator/Overlays.zig:327
+#: src/gtk/Annotator/Overlays.zig:397 src/gtk/Annotator/Overlays.zig:461
+msgid "Couldn't change the field"
+msgstr "필드를 변경할 수 없습니다"
+
+#: src/gtk/Annotator/MarkupPicker.zig:22 src/gtk/Sidebar.zig:414
+msgid "Strikeout"
+msgstr "취소선"
+
+#: src/gtk/Annotator/MarkupPicker.zig:24 src/gtk/Sidebar.zig:415
+msgid "Squiggly Underline"
+msgstr "물결선 밑줄"
+
+#: src/gtk/Annotator/Overlays.zig:231
+msgid "Couldn't delete the text"
+msgstr "텍스트를 삭제할 수 없습니다"
+
+#: src/gtk/Annotator/Overlays.zig:245
+msgid "Couldn't save the text"
+msgstr "텍스트를 저장할 수 없습니다"
+
+#: src/gtk/Annotator/Overlays.zig:258
+msgid "Couldn't edit the text"
+msgstr "텍스트를 편집할 수 없습니다"
+
+#: src/gtk/Annotator/Overlays.zig:261
+msgid "The text no longer fits on the page"
+msgstr "텍스트가 페이지에 더 이상 맞지 않습니다"
+
+#. Translators: %.*s is a font's family, %s a size such as "15.2 MB"
+#: src/gtk/Annotator/Overlays.zig:278
+#, c-format
+msgid ""
+"“%.*s” can't be reduced to the letters used, so the whole font is added to "
+"the document, about %s."
+msgstr ""
+"“%.*s” 글꼴은 사용한 글자만 추출할 수 없어 전체 글꼴(약 %s)이 문서에 추가됩니"
+"다."
+
+#: src/gtk/Annotator/Overlays.zig:280
+msgid "Add Whole Font?"
+msgstr "전체 글꼴을 추가하시겠습니까?"
+
+#: src/gtk/Annotator/Overlays.zig:280
+msgid "_Add Font"
+msgstr "글꼴 추가(_A)"
+
+#: src/gtk/Annotator/SignaturePlacement.zig:60
+msgid "Move the signature into place, then confirm it"
+msgstr "서명을 원하는 위치로 옮긴 다음 확인하세요"
+
+#: src/gtk/Annotator/Transform.zig:228 src/gtk/Annotator/Transform.zig:474
+msgid "Couldn't move the annotation"
+msgstr "주석을 이동할 수 없습니다"
+
+#: src/gtk/Annotator/Transform.zig:463
+msgid "Couldn't change the annotation"
+msgstr "주석을 변경할 수 없습니다"
+
+#: src/gtk/Annotator/Transform.zig:509
+msgid "Field copied"
+msgstr "필드를 복사했습니다"
+
+#: src/gtk/Annotator/Transform.zig:509
+msgid "Annotation copied"
+msgstr "주석을 복사했습니다"
+
+#: src/gtk/Annotator/Transform.zig:517
+msgid "Couldn't copy the annotation"
+msgstr "주석을 복사할 수 없습니다"
+
+#: src/gtk/Annotator/Transform.zig:550
+msgid "No annotation to paste"
+msgstr "붙여넣을 주석이 없습니다"
+
+#: src/gtk/Annotator/Transform.zig:583 src/gtk/Annotator/Transform.zig:607
+msgid "Couldn't read the clipboard"
+msgstr "클립보드를 읽을 수 없습니다"
+
+#: src/gtk/Annotator/Transform.zig:621
+msgid "Couldn't paste the annotation"
+msgstr "주석을 붙여넣을 수 없습니다"
+
+#: src/gtk/Annotator.zig:251
+msgid "Couldn't undo"
+msgstr "실행 취소할 수 없습니다"
+
+#: src/gtk/Annotator.zig:266
+msgid "Couldn't redo"
+msgstr "다시 실행할 수 없습니다"
+
+#: src/gtk/Annotator.zig:399 src/gtk/Annotator.zig:666
+msgid "Couldn't change the markup"
+msgstr "마크업을 변경할 수 없습니다"
+
+#: src/gtk/Annotator.zig:425 src/gtk/Annotator.zig:434
+msgid "Couldn't change the overlay text"
+msgstr "오버레이 텍스트를 변경할 수 없습니다"
+
+#: src/gtk/Annotator.zig:570
+msgid "Couldn't restyle the text"
+msgstr "텍스트 스타일을 변경할 수 없습니다"
+
+#: src/gtk/Annotator.zig:577
+msgid "Couldn't restyle the annotation"
+msgstr "주석 스타일을 변경할 수 없습니다"
+
+#: src/gtk/Annotator.zig:589
+msgid "Couldn't delete the annotation"
+msgstr "주석을 삭제할 수 없습니다"
+
+#: src/gtk/Annotator.zig:595
+msgid "A signed field can't be deleted: remove its signature instead"
+msgstr "서명된 필드는 삭제할 수 없습니다. 대신 서명을 제거하세요"
+
+#: src/gtk/Annotator.zig:684
+msgid "Couldn't mark the text"
+msgstr "텍스트에 표시할 수 없습니다"
+
+#: src/gtk/Annotator.zig:712
+msgid "Couldn't add the image"
+msgstr "이미지를 추가할 수 없습니다"
+
+#: src/gtk/Annotator.zig:724
+msgid "Couldn't add the signature"
+msgstr "서명을 추가할 수 없습니다"
+
+#: src/gtk/Annotator.zig:733
+msgid "Change Image"
+msgstr "이미지 변경"
+
+#: src/gtk/Annotator.zig:740
+msgid "Couldn't change the image"
+msgstr "이미지를 변경할 수 없습니다"
+
+#: src/gtk/Annotator.zig:755
+msgid "Couldn't add the note"
+msgstr "메모를 추가할 수 없습니다"
+
+#: src/gtk/Annotator.zig:768 src/gtk/properties.zig:447
+#: src/gtk/Window/ContextActions.zig:305
+msgid "Couldn't read the file"
+msgstr "파일을 읽을 수 없습니다"
+
+#: src/gtk/Annotator.zig:771 src/gtk/properties.zig:449
+msgid "Couldn't attach the file"
+msgstr "파일을 첨부할 수 없습니다"
+
+#: src/gtk/Annotator.zig:789
+msgid "Couldn't add the insertion mark"
+msgstr "삽입 기호를 추가할 수 없습니다"
+
+#: src/gtk/Annotator.zig:814
+msgid "Couldn't save the comments"
+msgstr "댓글을 저장할 수 없습니다"
+
+#: src/gtk/Annotator.zig:844
+msgid "Couldn't mark the text for redaction"
+msgstr "텍스트에 가림 표시를 할 수 없습니다"
+
+#: src/gtk/Annotator.zig:856
+msgid "Couldn't redact the text"
+msgstr "텍스트를 가릴 수 없습니다"
+
+#: src/gtk/Annotator.zig:869
+msgid "Add Link"
+msgstr "링크 추가"
+
+#: src/gtk/Annotator.zig:869
+msgid "Enter a web address, or a page number"
+msgstr "웹 주소나 페이지 번호를 입력하세요"
+
+#: src/gtk/Annotator.zig:869 src/gtk/watermarks.zig:222
+#: src/gtk/Window/ContextActions.zig:332
+msgid "_Add"
+msgstr "추가(_A)"
+
+#: src/gtk/Annotator.zig:878
+msgid "No such page"
+msgstr "해당 페이지가 없습니다"
+
+#: src/gtk/Annotator.zig:879
+msgid "Couldn't add the link"
+msgstr "링크를 추가할 수 없습니다"
+
+#: src/gtk/Annotator.zig:917
+msgid "Couldn't mark the area for redaction"
+msgstr "영역에 가림 표시를 할 수 없습니다"
+
+#: src/gtk/Annotator.zig:929
+msgid "Nothing is marked for redaction"
+msgstr "가림 표시된 항목이 없습니다"
+
+#: src/gtk/Annotator.zig:939
+msgid "Couldn't apply the redactions"
+msgstr "가림 표시를 적용할 수 없습니다"
+
+#: src/gtk/Annotator.zig:945
+#, c-format
+msgid "Redacted %d page"
+msgid_plural "Redacted %d pages"
+msgstr[0] "%d페이지를 가렸습니다"
+
+#: src/gtk/Annotator.zig:1006
+msgid "Couldn't add the field"
+msgstr "필드를 추가할 수 없습니다"
+
+#: src/gtk/Annotator.zig:1049 src/gtk/Annotator.zig:1083
+msgid "Couldn't add the shape"
+msgstr "도형을 추가할 수 없습니다"
+
+#: src/gtk/Annotator.zig:1288 src/gtk/attachments.zig:22
+msgid "Couldn't read the attachment"
+msgstr "첨부 파일을 읽을 수 없습니다"
+
+#: src/gtk/Annotator.zig:1293
+msgid "This attachment has no file"
+msgstr "이 첨부 파일에는 파일이 없습니다"
+
+#: src/gtk/Annotator.zig:1473
+msgid "Couldn't add the drawing"
+msgstr "그림을 추가할 수 없습니다"
+
+#: src/gtk/App.zig:63
+msgid "Search the library for QUERY"
+msgstr "라이브러리에서 검색어로 검색"
+
+#: src/gtk/App.zig:64
+msgid "QUERY"
+msgstr "검색어"
+
+#: src/gtk/attachments.zig:35
+msgid "Save Attachment"
+msgstr "첨부 파일 저장"
+
+#: src/gtk/attachments.zig:47
+msgid "Couldn't save the attachment"
+msgstr "첨부 파일을 저장할 수 없습니다"
+
+#: src/gtk/attachments.zig:49
+msgid "Attachment saved"
+msgstr "첨부 파일을 저장했습니다"
+
+#: src/gtk/attachments.zig:81 src/gtk/properties.zig:393
+msgid "Attach File"
+msgstr "파일 첨부"
+
+#: src/gtk/attachments.zig:82
+msgid "_Attach"
+msgstr "첨부(_A)"
+
+#: src/gtk/batch_edit.zig:48
+msgid "The details of these documents can't be changed"
+msgstr "이 문서들의 세부 정보는 변경할 수 없습니다"
+
+#: src/gtk/batch_edit.zig:64
+#, c-format
+msgid "Change %d Document"
+msgid_plural "Change %d Documents"
+msgstr[0] "문서 %d개 변경"
+
+#: src/gtk/batch_edit.zig:67
+msgid ""
+"Fields left blank keep what each document says. Changes are written into the "
+"files."
+msgstr ""
+"비워 둔 필드는 각 문서의 기존 내용을 유지합니다. 변경 사항은 파일에 직접 저장"
+"됩니다."
+
+#: src/gtk/batch_edit.zig:72
+#, c-format
+msgid "%d document whose details can't be changed is left as it is."
+msgid_plural ""
+"%d documents whose details can't be changed are left as they are."
+msgstr[0] "세부 정보를 변경할 수 없는 문서 %d개는 그대로 유지됩니다."
+
+#: src/gtk/batch_edit.zig:77
+#, c-format
+msgid "%d is signed: its signatures will show the change."
+msgid_plural "%d are signed: their signatures will show the change."
+msgstr[0] "%d개는 서명되어 있어 서명에 변경 사항이 표시됩니다."
+
+#: src/gtk/batch_edit.zig:85
+msgid "Add to Keywords"
+msgstr "키워드에 추가"
+
+#: src/gtk/batch_edit.zig:85
+msgid "Keep each document's own keywords too"
+msgstr "각 문서의 기존 키워드도 함께 유지합니다"
+
+#: src/gtk/batch_edit.zig:92 src/gtk/Window/StartPage/Details.zig:412
+msgid "C_hange"
+msgstr "변경(_H)"
+
+#: src/gtk/crop.zig:55
+msgid "Crop Margins"
+msgstr "여백 자르기"
+
+#: src/gtk/crop.zig:55 src/gtk/crop.zig:103
+msgid "_Crop"
+msgstr "자르기(_C)"
+
+#: src/gtk/crop.zig:58
+msgid "Crop to Content"
+msgstr "내용에 맞게 자르기"
+
+#: src/gtk/crop.zig:59
+msgid "Margin"
+msgstr "여백"
+
+#: src/gtk/crop.zig:64
+msgid "Same Size"
+msgstr "같은 크기"
+
+#: src/gtk/crop.zig:64
+msgid "One crop for all pages"
+msgstr "모든 페이지에 동일한 자르기 적용"
+
+#: src/gtk/crop.zig:103
+msgid "_Restore"
+msgstr "복원(_R)"
+
+#: src/gtk/crop.zig:105
+msgid "Trim to the visible content"
+msgstr "보이는 내용에 맞게 자릅니다"
+
+#: src/gtk/crop.zig:107
+msgid "This PDF has no crops"
+msgstr "이 PDF에는 자른 영역이 없습니다"
+
+#: src/gtk/crop.zig:109
+msgid "These pages aren't cropped"
+msgstr "이 페이지들은 잘려 있지 않습니다"
+
+#: src/gtk/crop.zig:109
+msgid "This page isn't cropped"
+msgstr "이 페이지는 잘려 있지 않습니다"
+
+#: src/gtk/crop.zig:111
+msgid "Show the full pages again"
+msgstr "전체 페이지를 다시 표시합니다"
+
+#: src/gtk/crop.zig:113
+msgid "Trim from the edges of each page"
+msgstr "각 페이지의 가장자리에서 잘라냅니다"
+
+#: src/gtk/crop.zig:115
+msgid "Around the content"
+msgstr "내용 주위"
+
+#: src/gtk/crop.zig:117
+msgid "Off each edge"
+msgstr "각 가장자리에서"
+
+#: src/gtk/dialogs.zig:146 src/gtk/menus.zig:199 src/gtk/Window/Tabs.zig:109
+msgid "_Close"
+msgstr "닫기(_C)"
+
+#: src/gtk/dialogs.zig:158 src/gtk/dialogs.zig:170
+msgid "Password Required"
+msgstr "암호 필요"
+
+#: src/gtk/dialogs.zig:158 src/gtk/dialogs.zig:170
+msgid "_Unlock"
+msgstr "잠금 해제(_U)"
+
+#: src/gtk/dialogs.zig:388
+msgid "Save Changes?"
+msgstr "변경 사항을 저장하시겠습니까?"
+
+#: src/gtk/dialogs.zig:389
+msgid ""
+"Open documents contain unsaved changes. Changes which are not saved will be "
+"permanently lost."
+msgstr ""
+"열린 문서에 저장하지 않은 변경 사항이 있습니다. 저장하지 않은 변경 사항은 영"
+"구적으로 손실됩니다."
+
+#: src/gtk/dialogs.zig:391
+msgid ""
+"The document has unsaved changes. Changes which are not saved will be "
+"permanently lost."
+msgstr ""
+"문서에 저장하지 않은 변경 사항이 있습니다. 저장하지 않은 변경 사항은 영구적으"
+"로 손실됩니다."
+
+#: src/gtk/dialogs.zig:393
+msgid "_Discard All"
+msgstr "모두 버리기(_D)"
+
+#: src/gtk/dialogs.zig:393
+msgid "_Discard"
+msgstr "버리기(_D)"
+
+#: src/gtk/dialogs.zig:394 src/gtk/menus.zig:158 src/gtk/signatures/Pad.zig:66
+msgid "_Save"
+msgstr "저장(_S)"
+
+#: src/gtk/dialogs.zig:445
+msgid "Apply Redactions?"
+msgstr "가림 표시를 적용하시겠습니까?"
+
+#: src/gtk/dialogs.zig:446
+msgid ""
+"Everything under the marks is removed. Once saved, it can't be recovered."
+msgstr ""
+"표시 아래의 모든 내용이 제거됩니다. 저장한 후에는 복구할 수 없습니다."
+
+#: src/gtk/dialogs.zig:535 data/io.arrufat.trapezist.desktop:4
+#: data/io.arrufat.trapezist.metainfo.xml:8
+msgid "Read and edit PDFs and ebooks"
+msgstr "PDF와 전자책을 읽고 편집합니다"
+
+#. Translators: your names, one per line, with an optional email or website, as
+#. "Name <email>" or "Name https://example.org"
+#: src/gtk/dialogs.zig:538
+msgid "translator-credits"
+msgstr "Trapezist 기여자"
+
+#: src/gtk/dialogs.zig:551
+msgid "Built With"
+msgstr "사용된 구성 요소"
+
+#: src/gtk/dialogs.zig:622
+msgid "PDF Documents"
+msgstr "PDF 문서"
+
+#: src/gtk/dialogs.zig:623 src/gtk/tools/compare.zig:53
+#: src/gtk/tools/merge.zig:45 src/gtk/watermarks.zig:294
+#: src/gtk/Window/StartPage/Details.zig:71
+msgid "Documents"
+msgstr "문서"
+
+#: src/gtk/dialogs.zig:624 src/gtk/settings.zig:589
+#: src/gtk/tools/compress.zig:136
+msgid "Images"
+msgstr "이미지"
+
+#: src/gtk/dialogs.zig:625
+msgid "PNG Images"
+msgstr "PNG 이미지"
+
+#: src/gtk/dialogs.zig:626
+msgid "JPEG Images"
+msgstr "JPEG 이미지"
+
+#: src/gtk/dialogs.zig:627
+msgid "Text Files"
+msgstr "텍스트 파일"
+
+#: src/gtk/dialogs.zig:628
+msgid "Word Documents"
+msgstr "Word 문서"
+
+#: src/gtk/dialogs.zig:629
+msgid "OpenDocument Text"
+msgstr "OpenDocument 텍스트"
+
+#: src/gtk/dialogs.zig:630
+msgid "Web Pages"
+msgstr "웹 페이지"
+
+#: src/gtk/dialogs.zig:631
+msgid "Comic Books"
+msgstr "만화책"
+
+#: src/gtk/dialogs.zig:632
+msgid "SVG Images"
+msgstr "SVG 이미지"
+
+#: src/gtk/dialogs.zig:633
+msgid "CSV Files"
+msgstr "CSV 파일"
+
+#: src/gtk/dialogs.zig:634
+msgid "Form Data (FDF, XFDF)"
+msgstr "양식 데이터 (FDF, XFDF)"
+
+#: src/gtk/dialogs.zig:635
+msgid "Certificates (.p12, .pfx)"
+msgstr "인증서 (.p12, .pfx)"
+
+#: src/gtk/dialogs.zig:636
+msgid "PKCS#11 Modules"
+msgstr "PKCS#11 모듈"
+
+#: src/gtk/keymap.zig:373 src/gtk/properties.zig:234
+msgid "Document"
+msgstr "문서"
+
+#: src/gtk/keymap.zig:374
+msgid "Open"
+msgstr "열기"
+
+#: src/gtk/keymap.zig:375
+msgid "Save"
+msgstr "저장"
+
+#: src/gtk/keymap.zig:376
+msgid "Save As"
+msgstr "다른 이름으로 저장"
+
+#: src/gtk/keymap.zig:377
+msgid "Print"
+msgstr "인쇄"
+
+#: src/gtk/keymap.zig:378 src/gtk/properties.zig:262
+msgid "Properties"
+msgstr "속성"
+
+#: src/gtk/keymap.zig:379
+msgid "New Window"
+msgstr "새 창"
+
+#: src/gtk/keymap.zig:380
+msgid "New Tab"
+msgstr "새 탭"
+
+#: src/gtk/keymap.zig:380
+msgid "With the recent documents"
+msgstr "최근 문서 목록 열기"
+
+#: src/gtk/keymap.zig:381 src/gtk/Window/Tabs.zig:70
+msgid "Show All Tabs"
+msgstr "모든 탭 표시"
+
+#: src/gtk/keymap.zig:382
+msgid "Close Document"
+msgstr "문서 닫기"
+
+#: src/gtk/keymap.zig:382
+msgid "The last one goes back to the recent documents"
+msgstr "마지막 탭을 닫으면 최근 문서로 돌아갑니다"
+
+#: src/gtk/keymap.zig:383
+msgid "Next Document"
+msgstr "다음 문서"
+
+#: src/gtk/keymap.zig:384
+msgid "Previous Document"
+msgstr "이전 문서"
+
+#: src/gtk/keymap.zig:385
+msgid "Move Document Left"
+msgstr "문서를 왼쪽으로 이동"
+
+#: src/gtk/keymap.zig:386
+msgid "Move Document Right"
+msgstr "문서를 오른쪽으로 이동"
+
+#: src/gtk/keymap.zig:387
+msgid "Quit"
+msgstr "종료"
+
+#: src/gtk/keymap.zig:388 src/gtk/menus.zig:147 src/gtk/Window.zig:296
+msgid "Main Menu"
+msgstr "주 메뉴"
+
+#: src/gtk/keymap.zig:389 src/gtk/settings.zig:568
+msgid "Preferences"
+msgstr "환경 설정"
+
+#: src/gtk/keymap.zig:390
+msgid "Keyboard Shortcuts"
+msgstr "키보드 단축키"
+
+#: src/gtk/keymap.zig:392
+msgid "Navigation"
+msgstr "탐색"
+
+#: src/gtk/keymap.zig:393
+msgid "Scroll"
+msgstr "스크롤"
+
+#: src/gtk/keymap.zig:393
+msgid "Or h, j, k and l"
+msgstr "또는 h, j, k, l 키"
+
+#: src/gtk/keymap.zig:394
+msgid "Half a Page Down"
+msgstr "반 페이지 아래로"
+
+#: src/gtk/keymap.zig:395
+msgid "Half a Page Up"
+msgstr "반 페이지 위로"
+
+#: src/gtk/keymap.zig:396
+msgid "Screen Down"
+msgstr "한 화면 아래로"
+
+#: src/gtk/keymap.zig:397
+msgid "Screen Up"
+msgstr "한 화면 위로"
+
+#: src/gtk/keymap.zig:398 src/gtk/tools/preview.zig:206
+msgid "Next Page"
+msgstr "다음 페이지"
+
+#: src/gtk/keymap.zig:399 src/gtk/tools/preview.zig:202
+msgid "Previous Page"
+msgstr "이전 페이지"
+
+#: src/gtk/keymap.zig:400
+msgid "First Page"
+msgstr "첫 페이지"
+
+#: src/gtk/keymap.zig:401
+msgid "Last Page"
+msgstr "마지막 페이지"
+
+#: src/gtk/keymap.zig:402 src/gtk/Window.zig:245
+msgid "Go to Page"
+msgstr "페이지로 이동"
+
+#: src/gtk/keymap.zig:403 src/gtk/Window.zig:232
+msgid "Back"
+msgstr "뒤로"
+
+#: src/gtk/keymap.zig:404 src/gtk/Window.zig:236
+msgid "Forward"
+msgstr "앞으로"
+
+#: src/gtk/keymap.zig:406
+msgid "Search"
+msgstr "검색"
+
+#: src/gtk/keymap.zig:407
+msgid "Find"
+msgstr "찾기"
+
+#: src/gtk/keymap.zig:408
+msgid "Search Text in Recent Documents"
+msgstr "최근 문서에서 텍스트 검색"
+
+#: src/gtk/keymap.zig:409
+msgid "Next Match"
+msgstr "다음 일치 항목"
+
+#: src/gtk/keymap.zig:410
+msgid "Previous Match"
+msgstr "이전 일치 항목"
+
+#: src/gtk/keymap.zig:412
+msgid "Comparing Versions"
+msgstr "버전 비교"
+
+#: src/gtk/keymap.zig:413 src/gtk/Window/Comparing.zig:478
+msgid "Next Change"
+msgstr "다음 변경 사항"
+
+#: src/gtk/keymap.zig:414 src/gtk/Window/Comparing.zig:475
+msgid "Previous Change"
+msgstr "이전 변경 사항"
+
+#: src/gtk/keymap.zig:415
+msgid "Mark Change Reviewed"
+msgstr "변경 사항을 검토함으로 표시"
+
+#: src/gtk/keymap.zig:415
+msgid "And go to the next"
+msgstr "표시 후 다음 항목으로 이동"
+
+#: src/gtk/keymap.zig:417
+msgid "View"
+msgstr "보기"
+
+#: src/gtk/keymap.zig:418 src/gtk/menus.zig:175 src/gtk/Window.zig:303
+msgid "Zoom In"
+msgstr "확대"
+
+#: src/gtk/keymap.zig:419 src/gtk/menus.zig:173 src/gtk/Window.zig:304
+msgid "Zoom Out"
+msgstr "축소"
+
+#: src/gtk/keymap.zig:420 src/gtk/menus.zig:174
+msgid "Actual Size"
+msgstr "실제 크기"
+
+#: src/gtk/keymap.zig:421 src/gtk/Window/Viewport.zig:384
+#: src/gtk/Window/Viewport.zig:386
+msgid "Fit Width"
+msgstr "너비에 맞추기"
+
+#: src/gtk/keymap.zig:422 src/gtk/Window/Viewport.zig:384
+#: src/gtk/Window/Viewport.zig:385 src/gtk/Window.zig:301
+msgid "Fit Page"
+msgstr "페이지에 맞추기"
+
+#: src/gtk/keymap.zig:423
+msgid "Continuous Scrolling"
+msgstr "연속 스크롤"
+
+#: src/gtk/keymap.zig:424
+msgid "Dual Page"
+msgstr "두 페이지 보기"
+
+#: src/gtk/keymap.zig:425 src/gtk/keymap.zig:477
+msgid "Dark Reading Mode"
+msgstr "어두운 읽기 모드"
+
+#: src/gtk/keymap.zig:426
+msgid "Highlight Links"
+msgstr "링크 강조 표시"
+
+#: src/gtk/keymap.zig:427 src/gtk/menus.zig:183 src/gtk/menus.zig:612
+#: src/gtk/PageGrid.zig:170
+msgid "Rotate Right"
+msgstr "오른쪽으로 회전"
+
+#: src/gtk/keymap.zig:428 src/gtk/menus.zig:182 src/gtk/menus.zig:611
+#: src/gtk/PageGrid.zig:171
+msgid "Rotate Left"
+msgstr "왼쪽으로 회전"
+
+#: src/gtk/keymap.zig:429 src/gtk/Window.zig:229
+msgid "Toggle Sidebar"
+msgstr "사이드바 전환"
+
+#: src/gtk/keymap.zig:430
+msgid "Toggle Header Bar"
+msgstr "헤더 표시줄 전환"
+
+#: src/gtk/keymap.zig:431
+msgid "Fullscreen"
+msgstr "전체 화면"
+
+#: src/gtk/keymap.zig:432
+msgid "Present"
+msgstr "프레젠테이션"
+
+#: src/gtk/keymap.zig:433 src/gtk/Window/StartPage.zig:363
+msgid "Show List"
+msgstr "목록 보기"
+
+#: src/gtk/keymap.zig:433 src/gtk/keymap.zig:434
+msgid "In the library and recent documents"
+msgstr "라이브러리 및 최근 문서에서"
+
+#: src/gtk/keymap.zig:434 src/gtk/Window/StartPage.zig:363
+msgid "Show Covers"
+msgstr "표지 보기"
+
+#: src/gtk/keymap.zig:436 src/gtk/properties.zig:97 src/gtk/settings.zig:584
+#: src/gtk/Sidebar.zig:135 src/gtk/tools/flatten.zig:42
+msgid "Annotations"
+msgstr "주석"
+
+#: src/gtk/keymap.zig:437
+msgid "Annotation Toolbar"
+msgstr "주석 도구 모음"
+
+#: src/gtk/keymap.zig:440
+msgid "Copy Selected Text or Annotation"
+msgstr "선택한 텍스트 또는 주석 복사"
+
+#: src/gtk/keymap.zig:441
+msgid "Select Text in a Box"
+msgstr "사각형 영역으로 텍스트 선택"
+
+#: src/gtk/keymap.zig:441
+msgid "Drag with Alt held, for a column or part of a table"
+msgstr "열이나 표의 일부를 선택하려면 Alt 키를 누른 채 드래그하세요"
+
+#: src/gtk/keymap.zig:442
+msgid "Cut Selected Annotation"
+msgstr "선택한 주석 잘라내기"
+
+#: src/gtk/keymap.zig:443
+msgid "Paste Annotation"
+msgstr "주석 붙여넣기"
+
+#: src/gtk/keymap.zig:443
+msgid "At the pointer"
+msgstr "포인터 위치에"
+
+#: src/gtk/keymap.zig:444
+msgid "Paste Annotation in Place"
+msgstr "제자리에 주석 붙여넣기"
+
+#: src/gtk/keymap.zig:444
+msgid "On the current page"
+msgstr "현재 페이지에"
+
+#: src/gtk/keymap.zig:445
+msgid "Move Selected Annotation"
+msgstr "선택한 주석 이동"
+
+#: src/gtk/keymap.zig:445
+msgid "Shift moves faster, Ctrl or Alt by a pixel"
+msgstr "Shift 키로 빠르게, Ctrl 또는 Alt 키로 1픽셀씩 이동합니다"
+
+#: src/gtk/keymap.zig:446
+msgid "Move or Resize Without Snapping"
+msgstr "맞춤 없이 이동 또는 크기 조절"
+
+#: src/gtk/keymap.zig:446
+msgid "Hold Ctrl while dragging"
+msgstr "드래그하는 동안 Ctrl 키 누르기"
+
+#: src/gtk/keymap.zig:447
+msgid "Draw a Polygon"
+msgstr "다각형 그리기"
+
+#: src/gtk/keymap.zig:447
+msgid "Click each corner, double-click to close"
+msgstr "각 꼭짓점을 클릭하고 더블 클릭하여 닫습니다"
+
+#: src/gtk/keymap.zig:448
+msgid "Edit Selected Text"
+msgstr "선택한 텍스트 편집"
+
+#: src/gtk/keymap.zig:449
+msgid "Delete Selected Annotation"
+msgstr "선택한 주석 삭제"
+
+#: src/gtk/keymap.zig:450
+msgid "Finish Typing or Drawing"
+msgstr "입력 또는 그리기 마침"
+
+#: src/gtk/keymap.zig:451 src/gtk/keymap.zig:452 src/gtk/keymap.zig:453
+#: src/gtk/keymap.zig:454
+msgid "While editing page text"
+msgstr "페이지 텍스트를 편집하는 동안"
+
+#: src/gtk/keymap.zig:456 src/gtk/keymap.zig:457 src/gtk/PageGrid.zig:152
+msgid "Organize Pages"
+msgstr "페이지 정리"
+
+#: src/gtk/keymap.zig:458
+msgid "Select Pages"
+msgstr "페이지 선택"
+
+#: src/gtk/keymap.zig:458
+msgid "Shift extends the selection, Ctrl or Shift click adds to it"
+msgstr "Shift 키로 선택을 확장하고, Ctrl 또는 Shift 클릭으로 추가합니다"
+
+#: src/gtk/keymap.zig:459
+msgid "Select All Pages"
+msgstr "모든 페이지 선택"
+
+#: src/gtk/keymap.zig:460
+msgid "Move Pages"
+msgstr "페이지 이동"
+
+#: src/gtk/keymap.zig:460
+msgid "Drag them, or drop PDFs between pages to insert them"
+msgstr "페이지를 끌어서 이동하거나 페이지 사이에 PDF를 놓아 삽입합니다"
+
+#: src/gtk/keymap.zig:461
+msgid "Rotate Selected Pages"
+msgstr "선택한 페이지 회전"
+
+#: src/gtk/keymap.zig:462
+msgid "Delete Selected Pages"
+msgstr "선택한 페이지 삭제"
+
+#: src/gtk/keymap.zig:463
+msgid "Thumbnail Size"
+msgstr "미리 보기 크기"
+
+#: src/gtk/keymap.zig:464
+msgid "Open Page"
+msgstr "페이지 열기"
+
+#: src/gtk/keymap.zig:464
+msgid "Or double-click it"
+msgstr "또는 두 번 클릭합니다"
+
+#: src/gtk/keymap.zig:465
+msgid "Back to the Document"
+msgstr "문서로 돌아가기"
+
+#: src/gtk/keymap.zig:467 src/gtk/Presentation/Audience.zig:51
+msgid "Presentation"
+msgstr "프레젠테이션"
+
+#: src/gtk/keymap.zig:468 src/gtk/Presentation/Audience.zig:97
+#: src/gtk/Presentation/Console.zig:77 src/gtk/Presentation/Console.zig:190
+#: src/gtk/Presentation/Console.zig:199 src/gtk/Presentation/Console.zig:305
+msgid "Next Slide"
+msgstr "다음 슬라이드"
+
+#: src/gtk/keymap.zig:469 src/gtk/Presentation/Audience.zig:92
+#: src/gtk/Presentation/Console.zig:68
+msgid "Previous Slide"
+msgstr "이전 슬라이드"
+
+#: src/gtk/keymap.zig:470
+msgid "First / Last Slide"
+msgstr "처음 / 마지막 슬라이드"
+
+#: src/gtk/keymap.zig:471
+msgid "Go to Slide"
+msgstr "슬라이드로 이동"
+
+#: src/gtk/keymap.zig:471
+msgid "Type a slide number and press Enter"
+msgstr "슬라이드 번호를 입력하고 Enter 키를 누릅니다"
+
+#: src/gtk/keymap.zig:472
+msgid "Toggle Laser Pointer"
+msgstr "레이저 포인터 전환"
+
+#: src/gtk/keymap.zig:472 src/gtk/Presentation/Popovers.zig:163
+msgid "Drag left button to draw, right-click to erase"
+msgstr "왼쪽 버튼으로 끌어서 그리고, 오른쪽 클릭으로 지웁니다"
+
+#: src/gtk/keymap.zig:473
+msgid "Undo Stroke"
+msgstr "획 실행 취소"
+
+#: src/gtk/keymap.zig:474
+msgid "Clear Slide Drawings"
+msgstr "슬라이드 그리기 지우기"
+
+#: src/gtk/keymap.zig:475
+msgid "Black Screen"
+msgstr "검은 화면"
+
+#: src/gtk/keymap.zig:476
+msgid "White Screen"
+msgstr "흰 화면"
+
+#: src/gtk/keymap.zig:478
+msgid "Slide Overview"
+msgstr "슬라이드 개요"
+
+#: src/gtk/keymap.zig:479
+msgid "Speaker Notes View"
+msgstr "발표자 노트 보기"
+
+#: src/gtk/keymap.zig:480
+msgid "Swap Screens"
+msgstr "화면 맞바꾸기"
+
+#: src/gtk/keymap.zig:481
+msgid "Pause / Reset Timer"
+msgstr "타이머 일시 정지 / 재설정"
+
+#: src/gtk/keymap.zig:482
+msgid "Exit Presentation"
+msgstr "프레젠테이션 종료"
+
+#: src/gtk/lookup.zig:80
+msgid ""
+"Found in the document. Only it is sent, to Crossref for a DOI or to arXiv."
+msgstr ""
+"문서에서 찾았습니다. 이 식별자만 전송됩니다. DOI는 Crossref로, arXiv 식별자는 "
+"arXiv로 전송됩니다."
+
+#: src/gtk/lookup.zig:82
+msgid ""
+"None was found in the document: type or paste one. Only it is sent, to "
+"Crossref for a DOI or to arXiv."
+msgstr ""
+"문서에서 찾지 못했습니다. 직접 입력하거나 붙여 넣으세요. 이 식별자만 전송됩니다. "
+"DOI는 Crossref로, arXiv 식별자는 arXiv로 전송됩니다."
+
+#: src/gtk/lookup.zig:86
+msgid "DOI or arXiv Identifier"
+msgstr "DOI 또는 arXiv 식별자"
+
+#: src/gtk/lookup.zig:89
+msgid "Look Up Details"
+msgstr "세부 정보 조회"
+
+#: src/gtk/lookup.zig:94
+msgid "_Look Up"
+msgstr "조회(_L)"
+
+#: src/gtk/lookup.zig:129
+msgid "No Details Found"
+msgstr "세부 정보를 찾을 수 없음"
+
+#: src/gtk/lookup.zig:129
+msgid ""
+"Crossref and arXiv know nothing of this identifier. Check that it is the "
+"document's."
+msgstr ""
+"Crossref와 arXiv에 이 식별자 정보가 없습니다. 이 문서의 식별자가 맞는지 확인하세요."
+
+#: src/gtk/lookup.zig:130 src/gtk/lookup.zig:131
+msgid "Couldn't Look Up Details"
+msgstr "세부 정보를 조회할 수 없음"
+
+#: src/gtk/lookup.zig:130
+msgid "The server couldn't be reached. Check the connection and try again."
+msgstr "서버에 연결할 수 없습니다. 연결을 확인하고 다시 시도하세요."
+
+#: src/gtk/lookup.zig:131
+msgid "Not enough memory"
+msgstr "메모리가 부족합니다"
+
+#: src/gtk/lookup.zig:146
+msgid ""
+"These are written into the file. Its signatures stay valid, but they will "
+"show that it was changed after it was signed."
+msgstr ""
+"이 정보가 파일에 기록됩니다. 기존 서명은 유효하게 유지되지만, 서명 후 파일이 "
+"변경되었다고 표시됩니다."
+
+#: src/gtk/lookup.zig:148
+msgid "These are written into the file, in place of what it says."
+msgstr "파일의 기존 내용을 대체하여 이 정보가 기록됩니다."
+
+#: src/gtk/lookup.zig:158 src/gtk/Window/StartPage/Listing.zig:934
+#: src/gtk/Window/StartPage.zig:246
+msgid "Year"
+msgstr "연도"
+
+#: src/gtk/lookup.zig:159
+msgid "Not written: documents have no field for it"
+msgstr "기록되지 않음: 문서에 해당 필드가 없습니다"
+
+#: src/gtk/lookup.zig:162
+msgid "Use These Details?"
+msgstr "이 세부 정보를 사용하시겠습니까?"
+
+#: src/gtk/lookup.zig:167
+msgid "_Write Details"
+msgstr "세부 정보 기록(_W)"
+
+#: src/gtk/menus.zig:137
+msgid "New _Window"
+msgstr "새 창(_W)"
+
+#: src/gtk/menus.zig:138
+msgid "New _Tab"
+msgstr "새 탭(_T)"
+
+#: src/gtk/menus.zig:139
+msgid "Show _All Tabs"
+msgstr "모든 탭 표시(_A)"
+
+#: src/gtk/menus.zig:141
+msgid "_Open…"
+msgstr "열기(_O)…"
+
+#: src/gtk/menus.zig:143
+msgid "_Preferences"
+msgstr "환경 설정(_P)"
+
+#: src/gtk/menus.zig:144
+msgid "_Keyboard Shortcuts"
+msgstr "키보드 단축키(_K)"
+
+#: src/gtk/menus.zig:145
+msgid "_About Trapezist"
+msgstr "Trapezist 정보(_A)"
+
+#: src/gtk/menus.zig:159
+msgid "Save _As…"
+msgstr "다른 이름으로 저장(_A)…"
+
+#: src/gtk/menus.zig:160
+msgid "_Print…"
+msgstr "인쇄(_P)…"
+
+#: src/gtk/menus.zig:161
+msgid "P_roperties"
+msgstr "속성(_R)"
+
+#: src/gtk/menus.zig:169
+msgid "_Export Form Data…"
+msgstr "양식 데이터 내보내기(_E)…"
+
+#: src/gtk/menus.zig:170
+msgid "_Import Form Data…"
+msgstr "양식 데이터 가져오기(_I)…"
+
+#: src/gtk/menus.zig:178
+msgid "Fit _Width"
+msgstr "너비에 맞춤(_W)"
+
+#: src/gtk/menus.zig:179
+msgid "Fit _Page"
+msgstr "페이지에 맞춤(_P)"
+
+#: src/gtk/menus.zig:186
+msgid "_Continuous"
+msgstr "연속 보기(_C)"
+
+#: src/gtk/menus.zig:187
+msgid "_Dual Page"
+msgstr "두 페이지(_D)"
+
+#: src/gtk/menus.zig:188
+msgid "_Odd Pages Left"
+msgstr "홀수 페이지를 왼쪽에(_O)"
+
+#: src/gtk/menus.zig:189
+msgid "Right _to Left"
+msgstr "오른쪽에서 왼쪽으로(_T)"
+
+#: src/gtk/menus.zig:190
+msgid "Dark _Reading Mode"
+msgstr "어두운 읽기 모드(_R)"
+
+#: src/gtk/menus.zig:191
+msgid "Highlight _Links"
+msgstr "링크 강조 표시(_L)"
+
+#: src/gtk/menus.zig:194
+msgid "Hide _Header Bar"
+msgstr "헤더 표시줄 숨기기(_H)"
+
+#: src/gtk/menus.zig:195
+msgid "_Fullscreen"
+msgstr "전체 화면(_F)"
+
+#: src/gtk/menus.zig:196 src/gtk/Window/StartPage.zig:928
+msgid "_Present"
+msgstr "프레젠테이션(_P)"
+
+#: src/gtk/menus.zig:201
+msgid "Document Menu"
+msgstr "문서 메뉴"
+
+#: src/gtk/menus.zig:214 src/gtk/menus.zig:622
+msgid "Or_ganize Pages"
+msgstr "페이지 정리(_G)"
+
+#: src/gtk/menus.zig:239
+msgid "Original"
+msgstr "원본"
+
+#: src/gtk/menus.zig:249 src/gtk/properties.zig:108 src/gtk/tools/poster.zig:69
+#: src/gtk/watermarks.zig:248 src/gtk/Window/StartPage/Details.zig:75
+#: src/gtk/Window/StartPage/Listing.zig:937 src/gtk/Window/StartPage.zig:244
+msgid "Size"
+msgstr "크기"
+
+#: src/gtk/menus.zig:255
+msgid "Smaller Text"
+msgstr "텍스트 작게"
+
+#: src/gtk/menus.zig:261
+msgid "Reset Text Size"
+msgstr "텍스트 크기 재설정"
+
+#: src/gtk/menus.zig:262
+msgid "Larger Text"
+msgstr "텍스트 크게"
+
+#: src/gtk/menus.zig:278
+msgid "_Publisher Styles"
+msgstr "출판사 스타일(_P)"
+
+#: src/gtk/menus.zig:284
+msgid "Use the Book's Own Styles"
+msgstr "책 자체의 스타일 사용"
+
+#. Translators: the books' text size in points
+#: src/gtk/menus.zig:309 src/gtk/Presentation/Console.zig:321
+#, c-format
+msgid "%d pt"
+msgstr "%d pt"
+
+#: src/gtk/menus.zig:384 src/gtk/tools/convert.zig:105
+msgid "_Export…"
+msgstr "내보내기(_E)…"
+
+#: src/gtk/menus.zig:386
+msgid "_Merge PDFs…"
+msgstr "PDF 병합(_M)…"
+
+#: src/gtk/menus.zig:387
+msgid "_Split PDF…"
+msgstr "PDF 분할(_S)…"
+
+#: src/gtk/menus.zig:388
+msgid "Compare F_iles…"
+msgstr "파일 비교(_I)…"
+
+#: src/gtk/menus.zig:391
+msgid "_Crop Margins…"
+msgstr "여백 자르기(_C)…"
+
+#: src/gtk/menus.zig:392
+msgid "Pages per S_heet…"
+msgstr "한 면에 여러 페이지(_H)…"
+
+#: src/gtk/menus.zig:393
+msgid "Cu_t Pages…"
+msgstr "페이지 자르기(_T)…"
+
+#: src/gtk/menus.zig:394
+msgid "P_oster…"
+msgstr "포스터(_O)…"
+
+#: src/gtk/menus.zig:397 src/gtk/PageGrid.zig:684
+msgid "_Number Pages…"
+msgstr "페이지 번호 매기기(_N)…"
+
+#: src/gtk/menus.zig:398
+msgid "Add _Watermark…"
+msgstr "워터마크 추가(_W)…"
+
+#: src/gtk/menus.zig:399
+msgid "Add _Bates Numbers…"
+msgstr "베이츠 번호 추가(_B)…"
+
+#: src/gtk/menus.zig:402
+msgid "Recognize Te_xt…"
+msgstr "텍스트 인식(_X)…"
+
+#: src/gtk/menus.zig:403
+msgid "Remove Reco_gnized Text"
+msgstr "인식된 텍스트 제거(_G)"
+
+#: src/gtk/menus.zig:406
+msgid "Comp_ress…"
+msgstr "압축(_R)…"
+
+#: src/gtk/menus.zig:407 src/gtk/tools/flatten.zig:36
+msgid "_Flatten…"
+msgstr "평탄화(_F)…"
+
+#: src/gtk/menus.zig:408
+msgid "Rep_air…"
+msgstr "복구(_A)…"
+
+#: src/gtk/menus.zig:411
+msgid "_Protect with Password…"
+msgstr "암호로 보호(_P)…"
+
+#: src/gtk/menus.zig:412
+msgid "Remove Passwor_d…"
+msgstr "암호 제거(_D)…"
+
+#: src/gtk/menus.zig:413
+msgid "Sign with Certificate…"
+msgstr "인증서로 서명…"
+
+#: src/gtk/menus.zig:448
+msgid "_Tools"
+msgstr "도구(_T)"
+
+#: src/gtk/menus.zig:511 src/gtk/menus.zig:648
+msgid "_Copy"
+msgstr "복사(_C)"
+
+#: src/gtk/menus.zig:515
+msgid "Add _Link…"
+msgstr "링크 추가(_L)…"
+
+#: src/gtk/menus.zig:516
+msgid "_Redact Selection"
+msgstr "선택 영역 가리기(_R)"
+
+#: src/gtk/menus.zig:521
+msgid "Copy _Area as Image"
+msgstr "영역을 이미지로 복사(_A)"
+
+#: src/gtk/menus.zig:522
+msgid "Sav_e Area as Image…"
+msgstr "영역을 이미지로 저장(_E)…"
+
+#: src/gtk/menus.zig:527
+msgid "Rec_ognize Text in Area"
+msgstr "영역 내 텍스트 인식(_O)"
+
+#: src/gtk/menus.zig:529
+msgid "Remove Recognized Te_xt in Area"
+msgstr "영역 내 인식된 텍스트 제거(_X)"
+
+#: src/gtk/menus.zig:533
+msgid "Copy _Table"
+msgstr "표 복사(_T)"
+
+#: src/gtk/menus.zig:534
+msgid "Save Table as CS_V…"
+msgstr "표를 CSV로 저장(_V)…"
+
+#: src/gtk/menus.zig:537
+msgid "Copy _Image"
+msgstr "이미지 복사(_I)"
+
+#: src/gtk/menus.zig:538
+msgid "_Save Image As…"
+msgstr "이미지를 다른 이름으로 저장(_S)…"
+
+#: src/gtk/menus.zig:544
+msgid "_Paste"
+msgstr "붙여넣기(_P)"
+
+#: src/gtk/menus.zig:546 src/gtk/Window/Comparing.zig:491
+msgid "Add _Note"
+msgstr "메모 추가(_N)"
+
+#: src/gtk/menus.zig:547
+msgid "_Attach File…"
+msgstr "파일 첨부(_A)…"
+
+#: src/gtk/menus.zig:551 src/gtk/signatures/SignWithCertificate.zig:807
+msgid "_Manage Signatures…"
+msgstr "서명 관리(_M)…"
+
+#: src/gtk/menus.zig:552
+msgid "Sign with _Certificate…"
+msgstr "인증서로 서명(_C)…"
+
+#: src/gtk/menus.zig:553
+msgid "Add _Signature"
+msgstr "서명 추가(_S)"
+
+#: src/gtk/menus.zig:558
+msgid "Open _Link"
+msgstr "링크 열기(_L)"
+
+#: src/gtk/menus.zig:559
+msgid "Copy Link _Address"
+msgstr "링크 주소 복사(_A)"
+
+#: src/gtk/menus.zig:561
+msgid "Add _Bookmark…"
+msgstr "책갈피 추가(_B)…"
+
+#: src/gtk/menus.zig:565
+msgid "_Back"
+msgstr "뒤로(_B)"
+
+#: src/gtk/menus.zig:566
+msgid "_Forward"
+msgstr "앞으로(_F)"
+
+#: src/gtk/menus.zig:616
+msgid "_Delete Page"
+msgstr "페이지 삭제(_D)"
+
+#: src/gtk/menus.zig:619
+msgid "_Extract Page…"
+msgstr "페이지 추출(_E)…"
+
+#: src/gtk/menus.zig:620 src/gtk/PageGrid.zig:683
+msgid "_Insert Pages From File…"
+msgstr "파일에서 페이지 삽입(_I)…"
+
+#: src/gtk/menus.zig:647
+msgid "Cu_t"
+msgstr "잘라내기(_T)"
+
+#: src/gtk/menus.zig:651 src/gtk/menus.zig:695
+msgid "Field _Properties…"
+msgstr "필드 속성(_P)…"
+
+#: src/gtk/menus.zig:652 src/gtk/menus.zig:655 src/gtk/menus.zig:689
+msgid "_Delete"
+msgstr "삭제(_D)"
+
+#: src/gtk/menus.zig:654
+msgid "_Reply…"
+msgstr "답글(_R)…"
+
+#: src/gtk/menus.zig:657
+msgid "_Edit Text…"
+msgstr "텍스트 편집(_E)…"
+
+#: src/gtk/menus.zig:658
+msgid "Change _Image…"
+msgstr "이미지 변경(_I)…"
+
+#: src/gtk/menus.zig:659
+msgid "_Edit Note…"
+msgstr "메모 편집(_E)…"
+
+#: src/gtk/menus.zig:660
+msgid "_Edit Insertion Mark…"
+msgstr "삽입 표시 편집(_E)…"
+
+#: src/gtk/menus.zig:663
+msgid "_Save Attachment…"
+msgstr "첨부 파일 저장(_S)…"
+
+#: src/gtk/menus.zig:677
+msgid "_Rename…"
+msgstr "이름 바꾸기(_R)…"
+
+#: src/gtk/menus.zig:683
+msgid "Move _Up"
+msgstr "위로 이동(_U)"
+
+#: src/gtk/menus.zig:684
+msgid "Move _Down"
+msgstr "아래로 이동(_D)"
+
+#: src/gtk/menus.zig:685
+msgid "_Indent"
+msgstr "들여쓰기(_I)"
+
+#: src/gtk/menus.zig:686
+msgid "_Outdent"
+msgstr "내어쓰기(_O)"
+
+#: src/gtk/menus.zig:688 src/gtk/Sidebar/Outline.zig:50
+msgid "_Add Bookmark…"
+msgstr "책갈피 추가(_A)…"
+
+#: src/gtk/menus.zig:696 src/gtk/menus.zig:702
+msgid "_Remove Signature…"
+msgstr "서명 제거(_R)…"
+
+#: src/gtk/numbering.zig:18
+msgid "1, 2, 3"
+msgstr "1, 2, 3"
+
+#: src/gtk/numbering.zig:19
+msgid "i, ii, iii"
+msgstr "i, ii, iii"
+
+#: src/gtk/numbering.zig:20
+msgid "I, II, III"
+msgstr "I, II, III"
+
+#: src/gtk/numbering.zig:21
+msgid "a, b, c"
+msgstr "a, b, c"
+
+#: src/gtk/numbering.zig:22
+msgid "A, B, C"
+msgstr "A, B, C"
+
+#: src/gtk/numbering.zig:23
+msgid "Prefix Only"
+msgstr "접두사만"
+
+#. Translators: the page Number Pages starts at, by its number or printed label
+#: src/gtk/numbering.zig:49
+#, c-format
+msgid "Page %s and the pages after it, up to the next change in numbering"
+msgstr "페이지 %s와 다음 번호 변경 전까지의 이후 페이지"
+
+#: src/gtk/numbering.zig:57
+msgid "Style"
+msgstr "스타일"
+
+#: src/gtk/numbering.zig:58 src/gtk/watermarks.zig:237
+msgid "Prefix"
+msgstr "접두사"
+
+#: src/gtk/numbering.zig:59 src/gtk/watermarks.zig:241
+msgid "Start At"
+msgstr "시작 번호"
+
+#: src/gtk/numbering.zig:63 src/gtk/signatures/remove.zig:45
+msgid "_Remove"
+msgstr "제거(_R)"
+
+#: src/gtk/numbering.zig:64 src/gtk/numbering.zig:68 src/gtk/watermarks.zig:223
+msgid "_Number"
+msgstr "번호 매기기(_N)"
+
+#: src/gtk/numbering.zig:71
+msgid "Number Pages"
+msgstr "페이지 번호 매기기"
+
+#: src/gtk/numbering.zig:84 src/gtk/numbering.zig:90 src/gtk/Window.zig:1690
+msgid "Couldn't number the pages"
+msgstr "페이지 번호를 매길 수 없습니다"
+
+#: src/gtk/PageGrid.zig:161
+msgid "Insert Blank Page"
+msgstr "빈 페이지 삽입"
+
+#: src/gtk/PageGrid.zig:162
+msgid "Insert Pages From File…"
+msgstr "파일에서 페이지 삽입…"
+
+#: src/gtk/PageGrid.zig:167
+msgid "Delete Pages"
+msgstr "페이지 삭제"
+
+#: src/gtk/PageGrid.zig:169
+msgid "Extract Pages…"
+msgstr "페이지 추출…"
+
+#: src/gtk/PageGrid.zig:452 src/gtk/tools/split.zig:63
+#, c-format
+msgid "%d page"
+msgid_plural "%d pages"
+msgstr[0] "%d 페이지"
+
+#: src/gtk/PageGrid.zig:454
+#, c-format
+msgid "%d of %d selected"
+msgid_plural "%d of %d selected"
+msgstr[0] "%d / %d개 선택됨"
+
+#: src/gtk/PageGrid.zig:504
+msgid "Couldn't move the pages"
+msgstr "페이지를 이동할 수 없습니다"
+
+#: src/gtk/PageGrid.zig:536
+msgid "Couldn't insert a page"
+msgstr "페이지를 삽입할 수 없습니다"
+
+#: src/gtk/PageGrid.zig:659 src/gtk/Window/StartPage/Listing.zig:827
+#, c-format
+msgid "Page %d of %d"
+msgstr "%d / %d 페이지"
+
+#: src/gtk/PageGrid.zig:681
+msgid "Rotate _Left"
+msgstr "왼쪽으로 회전(_L)"
+
+#: src/gtk/PageGrid.zig:681
+msgid "Rotate _Right"
+msgstr "오른쪽으로 회전(_R)"
+
+#: src/gtk/PageGrid.zig:682
+msgid "_Extract Pages…"
+msgstr "페이지 추출(_E)…"
+
+#: src/gtk/PageGrid.zig:682
+msgid "_Delete Pages"
+msgstr "페이지 삭제(_D)"
+
+#: src/gtk/PageGrid.zig:683
+msgid "Insert _Blank Page"
+msgstr "빈 페이지 삽입(_B)"
+
+#: src/gtk/PageGrid.zig:685 src/gtk/Window/StartPage/Details.zig:218
+msgid "Select _All"
+msgstr "모두 선택(_A)"
+
+#: src/gtk/PagePicker.zig:61
+msgid "All"
+msgstr "모두"
+
+#: src/gtk/PagePicker.zig:61
+msgid "Current Page"
+msgstr "현재 페이지"
+
+#: src/gtk/PagePicker.zig:61
+msgid "Range"
+msgstr "범위"
+
+#: src/gtk/PagePicker.zig:62 src/gtk/properties.zig:210
+#: src/gtk/Sidebar/Thumbnails.zig:51 src/gtk/Window/StartPage/Listing.zig:936
+#: src/gtk/Window/Viewport.zig:62
+msgid "Pages"
+msgstr "페이지"
+
+#: src/gtk/PagePicker.zig:65 src/gtk/tools/split.zig:78
+msgid "Pages, like 1-3, 7"
+msgstr "페이지 (예: 1-3, 7)"
+
+#: src/gtk/Presentation/Audience.zig:62
+msgid "Slide"
+msgstr "슬라이드"
+
+#: src/gtk/Presentation/Audience.zig:99 src/gtk/Presentation/Console.zig:136
+#: src/gtk/Presentation/Popovers.zig:157
+msgid "Laser Pointer (L)"
+msgstr "레이저 포인터 (L)"
+
+#: src/gtk/Presentation/Audience.zig:105 src/gtk/Presentation/Console.zig:129
+msgid "Clear Slide Drawings (C)"
+msgstr "슬라이드 그리기 지우기 (C)"
+
+#: src/gtk/Presentation/Audience.zig:109 src/gtk/Presentation/Console.zig:83
+msgid "Slide Overview (Tab)"
+msgstr "슬라이드 개요 (Tab)"
+
+#: src/gtk/Presentation/Audience.zig:110
+msgid "Speaker Notes View (S)"
+msgstr "발표자 노트 보기 (S)"
+
+#: src/gtk/Presentation/Audience.zig:111
+msgid "Exit Presentation (Esc)"
+msgstr "프레젠테이션 종료 (Esc)"
+
+#: src/gtk/Presentation/Audience.zig:206
+#, c-format
+msgid "Slide %s"
+msgstr "슬라이드 %s"
+
+#: src/gtk/Presentation/Console.zig:59 src/gtk/Presentation/Console.zig:209
+msgid "Speaker Notes"
+msgstr "발표자 노트"
+
+#: src/gtk/Presentation/Console.zig:73
+msgid "Jump to Slide"
+msgstr "슬라이드로 이동"
+
+#: src/gtk/Presentation/Console.zig:94
+msgid "Set Countdown Timer"
+msgstr "카운트다운 타이머 설정"
+
+#: src/gtk/Presentation/Console.zig:103
+msgid "Start / Pause Timer (T)"
+msgstr "타이머 시작 / 일시 정지 (T)"
+
+#: src/gtk/Presentation/Console.zig:104
+msgid "Reset Timer (R)"
+msgstr "타이머 재설정 (R)"
+
+#: src/gtk/Presentation/Console.zig:114
+msgid "End"
+msgstr "종료"
+
+#: src/gtk/Presentation/Console.zig:116
+msgid "End Presentation (Esc)"
+msgstr "프레젠테이션 종료 (Esc)"
+
+#: src/gtk/Presentation/Console.zig:119
+msgid "Swap Screens (X)"
+msgstr "화면 맞바꾸기 (X)"
+
+#: src/gtk/Presentation/Console.zig:162
+msgid "Current Slide"
+msgstr "현재 슬라이드"
+
+#: src/gtk/Presentation/Console.zig:216
+msgid "Smaller Notes Text"
+msgstr "노트 텍스트 작게"
+
+#: src/gtk/Presentation/Console.zig:222
+msgid "Larger Notes Text"
+msgstr "노트 텍스트 크게"
+
+#: src/gtk/Presentation/Console.zig:305
+msgid "End of Presentation"
+msgstr "프레젠테이션 끝"
+
+#: src/gtk/Presentation/Console.zig:311
+msgid "Audience screen blanked (Black)"
+msgstr "청중 화면 비워짐 (검은 화면)"
+
+#: src/gtk/Presentation/Console.zig:315
+msgid "Audience screen blanked (White)"
+msgstr "청중 화면 비워짐 (흰 화면)"
+
+#: src/gtk/Presentation/Console.zig:365
+msgid "No speaker notes for this slide"
+msgstr "이 슬라이드에는 발표자 노트가 없습니다"
+
+#: src/gtk/Presentation/Console.zig:530
+msgid "Go"
+msgstr "이동"
+
+#: src/gtk/Presentation/Console.zig:564
+msgid "Count Up (No Limit)"
+msgstr "경과 시간 측정 (제한 없음)"
+
+#: src/gtk/Presentation/Console.zig:565
+msgid "5 Minutes"
+msgstr "5분"
+
+#: src/gtk/Presentation/Console.zig:566
+msgid "10 Minutes"
+msgstr "10분"
+
+#: src/gtk/Presentation/Console.zig:567
+msgid "15 Minutes"
+msgstr "15분"
+
+#: src/gtk/Presentation/Console.zig:568
+msgid "20 Minutes"
+msgstr "20분"
+
+#: src/gtk/Presentation/Console.zig:569
+msgid "30 Minutes"
+msgstr "30분"
+
+#: src/gtk/Presentation/Console.zig:570
+msgid "45 Minutes"
+msgstr "45분"
+
+#: src/gtk/Presentation/Console.zig:571
+msgid "60 Minutes"
+msgstr "60분"
+
+#: src/gtk/Presentation/Popovers.zig:110
+msgid "Slide Transitions"
+msgstr "슬라이드 전환"
+
+#: src/gtk/Presentation/Popovers.zig:118
+msgid "Use PDF Transitions"
+msgstr "PDF 전환 효과 사용"
+
+#: src/gtk/Presentation/Popovers.zig:121
+msgid "Default Transition"
+msgstr "기본 전환 효과"
+
+#: src/gtk/Presentation/Popovers.zig:149
+msgid "Pointer & Drawing"
+msgstr "포인터 및 그리기"
+
+#: src/gtk/Presentation/Popovers.zig:158
+msgid "Fading Trail"
+msgstr "사라지는 궤적"
+
+#: src/gtk/Presentation/Popovers.zig:168 src/gtk/signatures.zig:292
+msgid "Red"
+msgstr "빨강"
+
+#: src/gtk/Presentation/Popovers.zig:169 src/gtk/signatures.zig:291
+msgid "Blue"
+msgstr "파랑"
+
+#: src/gtk/Presentation/Popovers.zig:170
+msgid "Green"
+msgstr "초록"
+
+#: src/gtk/Presentation/Popovers.zig:171
+msgid "Amber"
+msgstr "호박색"
+
+#: src/gtk/Presentation/Popovers.zig:195
+msgid "Clear Slide"
+msgstr "슬라이드 지우기"
+
+#: src/gtk/Presentation/Popovers.zig:231
+msgid "Blank Screen"
+msgstr "빈 화면"
+
+#: src/gtk/Presentation/Popovers.zig:240
+msgid "Black Screen (B)"
+msgstr "검은 화면 (B)"
+
+#: src/gtk/Presentation/Popovers.zig:241
+msgid "White Screen (W)"
+msgstr "흰 화면 (W)"
+
+#: src/gtk/Presentation/Popovers.zig:242
+msgid "Show Slide"
+msgstr "슬라이드 표시"
+
+#: src/gtk/Presentation/Transitions.zig:28
+msgid "Fade"
+msgstr "페이드"
+
+#: src/gtk/Presentation/Transitions.zig:29
+msgid "Dissolve"
+msgstr "디졸브"
+
+#: src/gtk/Presentation/Transitions.zig:30
+msgid "Push"
+msgstr "밀어내기"
+
+#: src/gtk/Presentation/Transitions.zig:31
+msgid "Wipe"
+msgstr "닦아내기"
+
+#: src/gtk/Presentation/Transitions.zig:32
+msgid "Cover"
+msgstr "덮기"
+
+#: src/gtk/Presentation/Transitions.zig:33
+msgid "Uncover"
+msgstr "드러내기"
+
+#: src/gtk/Presentation/Transitions.zig:34
+msgid "Split"
+msgstr "분할"
+
+#: src/gtk/Presentation/Transitions.zig:35
+msgid "Box"
+msgstr "상자"
+
+#: src/gtk/Presentation.zig:159
+msgid "Presenting slides"
+msgstr "슬라이드 발표 중"
+
+#: src/gtk/print.zig:136
+msgid "Couldn't create a temporary file"
+msgstr "임시 파일을 만들 수 없습니다"
+
+#: src/gtk/properties.zig:20 src/gtk/Window/StartPage/Listing.zig:932
+#: src/gtk/writeback.zig:24
+msgid "Title"
+msgstr "제목"
+
+#: src/gtk/properties.zig:21 src/gtk/writeback.zig:26
+msgid "Subject"
+msgstr "주제"
+
+#: src/gtk/properties.zig:22 src/gtk/settings.zig:585
+#: src/gtk/Window/StartPage/Listing.zig:933 src/gtk/Window/StartPage.zig:245
+#: src/gtk/writeback.zig:25
+msgid "Author"
+msgstr "작성자"
+
+#: src/gtk/properties.zig:23 src/gtk/writeback.zig:27
+msgid "Keywords"
+msgstr "키워드"
+
+#: src/gtk/properties.zig:24
+msgid "Producer"
+msgstr "생성 프로그램"
+
+#: src/gtk/properties.zig:25
+msgid "Creator"
+msgstr "작성 프로그램"
+
+#: src/gtk/properties.zig:28
+msgid "Created"
+msgstr "만든 날짜"
+
+#: src/gtk/properties.zig:29 src/gtk/Window/StartPage/Listing.zig:938
+msgid "Modified"
+msgstr "수정한 날짜"
+
+#: src/gtk/properties.zig:88 src/gtk/properties.zig:171
+msgid "File"
+msgstr "파일"
+
+#: src/gtk/properties.zig:90 src/gtk/properties.zig:174
+msgid "Open With…"
+msgstr "다른 프로그램으로 열기…"
+
+#: src/gtk/properties.zig:91 src/gtk/properties.zig:186
+#: src/gtk/Window/StartPage/Listing.zig:940
+#: src/gtk/Window/StartPage/Listing.zig:1093
+msgid "Folder"
+msgstr "폴더"
+
+#: src/gtk/properties.zig:91 src/gtk/properties.zig:175
+msgid "Open File Location"
+msgstr "파일 위치 열기"
+
+#: src/gtk/properties.zig:93
+msgid "Last Read"
+msgstr "마지막으로 읽음"
+
+#: src/gtk/properties.zig:104
+msgid "Path"
+msgstr "경로"
+
+#: src/gtk/properties.zig:104
+msgid "Copy Path"
+msgstr "경로 복사"
+
+#: src/gtk/properties.zig:104
+msgid "Path copied"
+msgstr "경로를 복사했습니다"
+
+#: src/gtk/properties.zig:185
+msgid "Copy Name"
+msgstr "이름 복사"
+
+#: src/gtk/properties.zig:185
+msgid "Name copied"
+msgstr "이름을 복사했습니다"
+
+#: src/gtk/properties.zig:186
+msgid "Copy Folder Path"
+msgstr "폴더 경로 복사"
+
+#: src/gtk/properties.zig:186
+msgid "Folder path copied"
+msgstr "폴더 경로를 복사했습니다"
+
+#: src/gtk/properties.zig:189 src/gtk/tools/compress.zig:131
+msgid "Content"
+msgstr "콘텐츠"
+
+#: src/gtk/properties.zig:195
+msgid "Date &amp; Time"
+msgstr "날짜 및 시간"
+
+#: src/gtk/properties.zig:205
+msgid "Yes"
+msgstr "예"
+
+#: src/gtk/properties.zig:206
+msgid "No"
+msgstr "아니요"
+
+#: src/gtk/properties.zig:207 src/gtk/properties.zig:208
+#: src/gtk/tools/convert.zig:112 src/gtk/Window/StartPage/Listing.zig:935
+msgid "Format"
+msgstr "형식"
+
+#: src/gtk/properties.zig:211
+msgid "Optimized"
+msgstr "최적화됨"
+
+#: src/gtk/properties.zig:212
+msgid "Security"
+msgstr "보안"
+
+#: src/gtk/properties.zig:216
+msgid "Paper Size"
+msgstr "용지 크기"
+
+#: src/gtk/properties.zig:218
+msgid "Contains JavaScript"
+msgstr "JavaScript 포함"
+
+#: src/gtk/properties.zig:223
+msgid "Edit Metadata"
+msgstr "메타데이터 편집"
+
+#: src/gtk/properties.zig:239
+msgid "Fonts"
+msgstr "글꼴"
+
+#: src/gtk/properties.zig:242
+msgid "Files carried in this document"
+msgstr "이 문서에 포함된 파일"
+
+#: src/gtk/properties.zig:247
+msgid "Attachments"
+msgstr "첨부 파일"
+
+#: src/gtk/properties.zig:300
+msgid "Couldn't read the fonts"
+msgstr "글꼴을 읽을 수 없습니다"
+
+#: src/gtk/properties.zig:310
+msgid "This document uses no fonts"
+msgstr "이 문서는 글꼴을 사용하지 않습니다"
+
+#: src/gtk/properties.zig:312
+msgid "All fonts are standard or embedded"
+msgstr "모든 글꼴이 표준 글꼴이거나 내장되어 있습니다"
+
+#: src/gtk/properties.zig:314
+msgid "Some fonts aren't embedded and may look different elsewhere"
+msgstr "일부 글꼴이 내장되어 있지 않아 다른 환경에서 다르게 보일 수 있습니다"
+
+#: src/gtk/properties.zig:321
+msgid "Embedded subset"
+msgstr "부분 내장됨"
+
+#: src/gtk/properties.zig:323
+msgid "Embedded"
+msgstr "내장됨"
+
+#: src/gtk/properties.zig:325
+msgid "Not embedded, standard"
+msgstr "내장되지 않음, 표준"
+
+#: src/gtk/properties.zig:327
+msgid "Not embedded"
+msgstr "내장되지 않음"
+
+#. Translators: the font type, as "TrueType", its encoding, and how it is embedded
+#: src/gtk/properties.zig:330
+#, c-format
+msgid ""
+"%s\n"
+"Encoding: %s\n"
+"%s"
+msgstr ""
+"%s\n"
+"인코딩: %s\n"
+"%s"
+
+#: src/gtk/properties.zig:350 src/gtk/settings.zig:608 src/gtk/settings.zig:609
+#: src/gtk/Sidebar/Signatures.zig:60 src/gtk/signatures.zig:234
+msgid "Signatures"
+msgstr "서명"
+
+#: src/gtk/properties.zig:351
+msgid ""
+"Names are as each signature gives them; the certificates are still being "
+"checked"
+msgstr ""
+"이름은 각 서명에 기록된 그대로 표시됩니다. 인증서를 아직 확인하는 중입니다"
+
+#: src/gtk/properties.zig:353
+msgid "Names are as each signature gives them; certificates aren't checked"
+msgstr "이름은 각 서명에 기록된 그대로 표시됩니다. 인증서는 확인하지 않습니다"
+
+#: src/gtk/properties.zig:355
+msgid ""
+"Checked against the system's trusted authorities, asking issuers online when "
+"the file doesn't say"
+msgstr ""
+"시스템의 신뢰할 수 있는 인증 기관을 기준으로 확인하며, 파일에 정보가 없으면 "
+"발급 기관에 온라인으로 조회합니다"
+
+#: src/gtk/properties.zig:357
+msgid ""
+"Checked against the system's trusted authorities; revocation only as the "
+"file says"
+msgstr ""
+"시스템의 신뢰할 수 있는 인증 기관을 기준으로 확인하며, 해지 여부는 파일에 "
+"포함된 정보로만 판단합니다"
+
+#: src/gtk/properties.zig:391
+msgid "No files are attached"
+msgstr "첨부된 파일이 없습니다"
+
+#. Translators: an attached file's size, then the page it is on
+#: src/gtk/properties.zig:407
+#, c-format
+msgid "%s, page %s"
+msgstr "%s, 페이지 %s"
+
+#. Translators: a new bookmark's name, with the page's number or printed label
+#: src/gtk/properties.zig:409 src/gtk/Sidebar/Signatures.zig:184
+#: src/gtk/Sidebar.zig:444 src/gtk/Window/ContextActions.zig:331
+#, c-format
+msgid "Page %s"
+msgstr "페이지 %s"
+
+#: src/gtk/properties.zig:412
+msgid "Save As…"
+msgstr "다른 이름으로 저장…"
+
+#: src/gtk/properties.zig:413 src/gtk/rows.zig:303
+msgid "Remove"
+msgstr "제거"
+
+#: src/gtk/properties.zig:433
+msgid "Couldn't remove the attachment"
+msgstr "첨부 파일을 제거할 수 없습니다"
+
+#: src/gtk/properties.zig:544 src/gtk/settings.zig:687
+msgid "Clear"
+msgstr "지우기"
+
+#: src/gtk/properties.zig:646
+msgid "Hours"
+msgstr "시"
+
+#: src/gtk/properties.zig:646
+msgid "Minutes"
+msgstr "분"
+
+#: src/gtk/properties.zig:646
+msgid "Seconds"
+msgstr "초"
+
+#: src/gtk/properties.zig:654
+msgid "Now"
+msgstr "현재"
+
+#: src/gtk/properties.zig:692
+msgid "Not Set"
+msgstr "설정되지 않음"
+
+#: src/gtk/properties.zig:774
+msgid "Landscape"
+msgstr "가로"
+
+#: src/gtk/properties.zig:774
+msgid "Portrait"
+msgstr "세로"
+
+#. Translators: width × height, the paper's name, as "A4", and its orientation
+#: src/gtk/properties.zig:781
+#, c-format
+msgid "%d × %d mm (%s, %s)"
+msgstr "%d × %d mm (%s, %s)"
+
+#: src/gtk/properties.zig:783
+#, c-format
+msgid "%d × %d mm"
+msgstr "%d × %d mm"
+
+#: src/gtk/recognize.zig:60
+msgid "Arabic"
+msgstr "아랍어"
+
+#: src/gtk/recognize.zig:61
+msgid "Bengali"
+msgstr "벵골어"
+
+#: src/gtk/recognize.zig:62
+msgid "Bulgarian"
+msgstr "불가리아어"
+
+#: src/gtk/recognize.zig:63
+msgid "Catalan"
+msgstr "카탈루냐어"
+
+#: src/gtk/recognize.zig:64
+msgid "Czech"
+msgstr "체코어"
+
+#: src/gtk/recognize.zig:65
+msgid "Chinese (Simplified)"
+msgstr "중국어(간체)"
+
+#: src/gtk/recognize.zig:66
+msgid "Chinese (Traditional)"
+msgstr "중국어(번체)"
+
+#: src/gtk/recognize.zig:67
+msgid "Danish"
+msgstr "덴마크어"
+
+#: src/gtk/recognize.zig:68
+msgid "German"
+msgstr "독일어"
+
+#: src/gtk/recognize.zig:69
+msgid "Greek"
+msgstr "그리스어"
+
+#: src/gtk/recognize.zig:70
+msgid "English"
+msgstr "영어"
+
+#: src/gtk/recognize.zig:71
+msgid "Estonian"
+msgstr "에스토니아어"
+
+#: src/gtk/recognize.zig:72
+msgid "Basque"
+msgstr "바스크어"
+
+#: src/gtk/recognize.zig:73
+msgid "Persian"
+msgstr "페르시아어"
+
+#: src/gtk/recognize.zig:74
+msgid "Finnish"
+msgstr "핀란드어"
+
+#: src/gtk/recognize.zig:75
+msgid "French"
+msgstr "프랑스어"
+
+#: src/gtk/recognize.zig:76
+msgid "Galician"
+msgstr "갈리시아어"
+
+#: src/gtk/recognize.zig:77
+msgid "Hebrew"
+msgstr "히브리어"
+
+#: src/gtk/recognize.zig:78
+msgid "Hindi"
+msgstr "힌디어"
+
+#: src/gtk/recognize.zig:79
+msgid "Croatian"
+msgstr "크로아티아어"
+
+#: src/gtk/recognize.zig:80
+msgid "Hungarian"
+msgstr "헝가리어"
+
+#: src/gtk/recognize.zig:81
+msgid "Indonesian"
+msgstr "인도네시아어"
+
+#: src/gtk/recognize.zig:82
+msgid "Icelandic"
+msgstr "아이슬란드어"
+
+#: src/gtk/recognize.zig:83
+msgid "Italian"
+msgstr "이탈리아어"
+
+#: src/gtk/recognize.zig:84
+msgid "Japanese"
+msgstr "일본어"
+
+#: src/gtk/recognize.zig:85
+msgid "Korean"
+msgstr "한국어"
+
+#: src/gtk/recognize.zig:86
+msgid "Latin"
+msgstr "라틴어"
+
+#: src/gtk/recognize.zig:87
+msgid "Latvian"
+msgstr "라트비아어"
+
+#: src/gtk/recognize.zig:88
+msgid "Lithuanian"
+msgstr "리투아니아어"
+
+#: src/gtk/recognize.zig:89
+msgid "Dutch"
+msgstr "네덜란드어"
+
+#: src/gtk/recognize.zig:90
+msgid "Norwegian"
+msgstr "노르웨이어"
+
+#: src/gtk/recognize.zig:91
+msgid "Polish"
+msgstr "폴란드어"
+
+#: src/gtk/recognize.zig:92
+msgid "Portuguese"
+msgstr "포르투갈어"
+
+#: src/gtk/recognize.zig:93
+msgid "Romanian"
+msgstr "루마니아어"
+
+#: src/gtk/recognize.zig:94
+msgid "Russian"
+msgstr "러시아어"
+
+#: src/gtk/recognize.zig:95
+msgid "Slovak"
+msgstr "슬로바키아어"
+
+#: src/gtk/recognize.zig:96
+msgid "Slovenian"
+msgstr "슬로베니아어"
+
+#: src/gtk/recognize.zig:97
+msgid "Spanish"
+msgstr "스페인어"
+
+#: src/gtk/recognize.zig:98
+msgid "Serbian"
+msgstr "세르비아어"
+
+#: src/gtk/recognize.zig:99
+msgid "Swedish"
+msgstr "스웨덴어"
+
+#: src/gtk/recognize.zig:100
+msgid "Thai"
+msgstr "태국어"
+
+#: src/gtk/recognize.zig:101
+msgid "Turkish"
+msgstr "터키어"
+
+#: src/gtk/recognize.zig:102
+msgid "Ukrainian"
+msgstr "우크라이나어"
+
+#: src/gtk/recognize.zig:103
+msgid "Vietnamese"
+msgstr "베트남어"
+
+#: src/gtk/recognize.zig:165
+#, c-format
+msgid "Downloading %s… (%s / %s)"
+msgstr "%s 다운로드 중… (%s / %s)"
+
+#: src/gtk/recognize.zig:179
+msgid "Could not download language data. Check your connection and try again."
+msgstr "언어 데이터를 다운로드할 수 없습니다. 인터넷 연결을 확인하고 다시 시도하세요."
+
+#: src/gtk/recognize.zig:230
+msgid "download"
+msgstr "다운로드"
+
+#: src/gtk/recognize.zig:236
+msgid "Recognize Text"
+msgstr "텍스트 인식"
+
+#: src/gtk/recognize.zig:236 src/gtk/recognize.zig:281
+msgid "_Recognize"
+msgstr "인식(_R)"
+
+#: src/gtk/recognize.zig:238
+msgid ""
+"Scanned pages get text to search, select and copy, laid over them unseen"
+msgstr "스캔한 페이지에 보이지 않는 텍스트 레이어를 추가하여 검색, 선택, 복사가 가능해집니다"
+
+#: src/gtk/recognize.zig:239
+msgid "Language"
+msgstr "언어"
+
+#: src/gtk/recognize.zig:245
+msgid "Skip Pages with Text"
+msgstr "텍스트가 있는 페이지 건너뛰기"
+
+#: src/gtk/recognize.zig:245
+msgid "Leave pages that can be searched already"
+msgstr "이미 검색할 수 있는 페이지는 그대로 둡니다"
+
+#: src/gtk/recognize.zig:281
+msgid "_Download & Recognize"
+msgstr "다운로드 및 인식(_D)"
+
+#: src/gtk/recognize.zig:326
+#, c-format
+msgid "Downloading %s…"
+msgstr "%s 다운로드 중…"
+
+#: src/gtk/rename.zig:43
+msgid "Kept: it doesn't give a title"
+msgstr "유지됨: 제목 정보가 없습니다"
+
+#: src/gtk/rename.zig:44
+msgid "Reading its details…"
+msgstr "세부 정보 읽는 중…"
+
+#: src/gtk/rename.zig:45
+msgid "Kept: already named so"
+msgstr "유지됨: 이미 같은 이름입니다"
+
+#: src/gtk/rename.zig:46
+msgid "Kept: another file has this name"
+msgstr "유지됨: 같은 이름의 다른 파일이 있습니다"
+
+#: src/gtk/rename.zig:47
+msgid "Kept: open in a tab"
+msgstr "유지됨: 탭에서 열려 있습니다"
+
+#: src/gtk/rename.zig:105
+#, c-format
+msgid "Rename %d Document"
+msgid_plural "Rename %d Documents"
+msgstr[0] "문서 %d개 이름 바꾸기"
+
+#: src/gtk/rename.zig:111
+msgid "Pattern"
+msgstr "패턴"
+
+#: src/gtk/rename.zig:146
+msgid ""
+"Names are made from each document's details: {title}, {author}, {year} and "
+"{subject} stand for them."
+msgstr ""
+"각 문서의 세부 정보로 이름을 만듭니다. {title}, {author}, {year}, {subject}가 "
+"각각 해당 항목을 나타냅니다."
+
+#: src/gtk/rename.zig:150 src/gtk/Window/ContextActions.zig:355
+msgid "_Rename"
+msgstr "이름 바꾸기(_R)"
+
+#. Translators: a file's name before renaming
+#: src/gtk/rename.zig:256
+#, c-format
+msgid "Was %s"
+msgstr "변경 전: %s"
+
+#: src/gtk/rename.zig:294
+#, c-format
+msgid "%d document couldn't be renamed: it may be read-only, or its folder."
+msgid_plural ""
+"%d documents couldn't be renamed: they may be read-only, or their folders."
+msgstr[0] "문서 %d개의 이름을 바꿀 수 없습니다. 파일이나 폴더가 읽기 전용일 수 있습니다."
+
+#: src/gtk/rename.zig:295
+msgid "A Document Couldn't Be Renamed"
+msgid_plural "Some Documents Couldn't Be Renamed"
+msgstr[0] "문서 이름을 바꿀 수 없음"
+
+#: src/gtk/rows.zig:213 src/gtk/tools/compare.zig:57
+#: src/gtk/tools/compare.zig:58
+msgid "Choose…"
+msgstr "선택…"
+
+#: src/gtk/rows.zig:300
+msgid "Move Up"
+msgstr "위로 이동"
+
+#: src/gtk/rows.zig:301
+msgid "Move Down"
+msgstr "아래로 이동"
+
+#: src/gtk/settings.zig:571
+msgid "General"
+msgstr "일반"
+
+#: src/gtk/settings.zig:574
+msgid "Window"
+msgstr "창"
+
+#: src/gtk/settings.zig:575
+msgid "System Title Bar"
+msgstr "시스템 제목 표시줄"
+
+#: src/gtk/settings.zig:575
+msgid "Let the system draw the window frame"
+msgstr "시스템에서 창 테두리를 그리도록 합니다"
+
+#: src/gtk/settings.zig:579
+msgid "Books"
+msgstr "전자책"
+
+#: src/gtk/settings.zig:580
+msgid "For EPUB, MOBI and FB2 books"
+msgstr "EPUB, MOBI 및 FB2 전자책에 적용"
+
+#: src/gtk/settings.zig:590
+msgid "Drag Image Data"
+msgstr "이미지 데이터 끌어다 놓기"
+
+#: src/gtk/settings.zig:590
+msgid "For apps that don't accept files"
+msgstr "파일을 받지 않는 앱용"
+
+#: src/gtk/settings.zig:594 src/gtk/Window/Tab.zig:129 src/gtk/Window.zig:214
+#: src/gtk/Window.zig:1050
+msgid "Collection"
+msgstr "컬렉션"
+
+#: src/gtk/settings.zig:595
+msgid "Folders"
+msgstr "폴더"
+
+#: src/gtk/settings.zig:595
+msgid ""
+"The documents in these folders and in their folders are listed in the "
+"collection"
+msgstr "이 폴더와 하위 폴더에 있는 문서가 컬렉션에 표시됩니다"
+
+#: src/gtk/settings.zig:596
+msgid "Add Folder…"
+msgstr "폴더 추가…"
+
+#: src/gtk/settings.zig:603 src/gtk/Sidebar.zig:127
+#: src/gtk/Window/StartPage/Details.zig:122
+msgid "Details"
+msgstr "세부 정보"
+
+#: src/gtk/settings.zig:604
+msgid "Look Up Details Online"
+msgstr "온라인으로 세부 정보 조회"
+
+#: src/gtk/settings.zig:604
+msgid ""
+"Offer to fill a paper's details from Crossref or arXiv, sending only its DOI "
+"or arXiv identifier"
+msgstr ""
+"DOI 또는 arXiv 식별자만 전송하여 Crossref나 arXiv에서 논문 세부 정보를 "
+"채울 수 있도록 제안합니다"
+
+#: src/gtk/settings.zig:610
+msgid "Handwritten Signatures"
+msgstr "자필 서명"
+
+#: src/gtk/settings.zig:610
+msgid "Draw, import and put them in order"
+msgstr "서명을 그리거나 가져오고 순서를 정리합니다"
+
+#: src/gtk/settings.zig:613
+msgid "Certificate Signatures"
+msgstr "인증서 서명"
+
+#: src/gtk/settings.zig:613
+msgid ""
+"Signing asks the certificate's issuer whether it was revoked, and a "
+"timestamp server when the signature was made, so it can be checked after the "
+"certificate expires. The server gets only a fingerprint of the signature. "
+"Leave the server empty for the default. The smart card module is the library "
+"that reaches the cards, such as OpenSC's or a token maker's."
+msgstr ""
+"서명 시 인증서 발급 기관에 폐기 여부를 확인하고, 인증서 만료 후에도 검증할 수 있도록 "
+"타임스탬프 서버에 서명 시각을 요청합니다. 서버에는 서명의 지문만 전송됩니다. "
+"기본 서버를 사용하려면 비워 두세요. 스마트카드 모듈은 OpenSC나 보안 토큰 제조사의 "
+"라이브러리처럼 카드에 접근하는 라이브러리입니다."
+
+#: src/gtk/settings.zig:614
+msgid "Timestamp Signatures"
+msgstr "서명에 타임스탬프 기록"
+
+#: src/gtk/settings.zig:614
+msgid "Proves when each signature was made"
+msgstr "각 서명이 생성된 시각을 증명합니다"
+
+#: src/gtk/settings.zig:615
+msgid "Timestamp Server"
+msgstr "타임스탬프 서버"
+
+#: src/gtk/settings.zig:620
+msgid "Smart Card Module"
+msgstr "스마트카드 모듈"
+
+#: src/gtk/settings.zig:620
+msgid "Use the System's"
+msgstr "시스템 기본값 사용"
+
+#: src/gtk/settings.zig:624
+msgid "Check Signatures Online"
+msgstr "온라인으로 서명 확인"
+
+#: src/gtk/settings.zig:624
+msgid ""
+"Asks the issuer whether the certificate was revoked, when the signature "
+"doesn't say, and fetches the EU's trusted authorities for its country"
+msgstr ""
+"서명에 폐기 정보가 없을 때 발급 기관에 인증서 폐기 여부를 확인하고, "
+"해당 국가의 EU 신뢰 기관 목록을 가져옵니다"
+
+#: src/gtk/settings.zig:628 src/gtk/settings.zig:629
+msgid "Cache"
+msgstr "캐시"
+
+#: src/gtk/settings.zig:629
+msgid ""
+"Cached files are recreated as needed. Password-protected documents are never "
+"cached."
+msgstr "캐시된 파일은 필요할 때 다시 생성됩니다. 암호로 보호된 문서는 캐시되지 않습니다."
+
+#: src/gtk/settings.zig:630 src/gtk/Sidebar/Thumbnails.zig:48
+msgid "Thumbnails"
+msgstr "미리 보기"
+
+#: src/gtk/settings.zig:631
+msgid "Temporary Images"
+msgstr "임시 이미지"
+
+#: src/gtk/settings.zig:633
+msgid "Downloaded Languages"
+msgstr "다운로드한 언어"
+
+#: src/gtk/settings.zig:633
+msgid ""
+"Text recognition language models downloaded on demand. System-installed "
+"languages are not listed here."
+msgstr ""
+"필요에 따라 다운로드한 텍스트 인식 언어 모델입니다. 시스템에 설치된 언어는 "
+"여기에 표시되지 않습니다."
+
+#: src/gtk/settings.zig:634
+msgid "Clear All"
+msgstr "모두 지우기"
+
+#: src/gtk/settings.zig:676
+msgid "Empty"
+msgstr "비어 있음"
+
+#: src/gtk/settings.zig:736
+msgid "No languages downloaded"
+msgstr "다운로드한 언어가 없습니다"
+
+#: src/gtk/settings.zig:755
+msgid "Update Language"
+msgstr "언어 업데이트"
+
+#: src/gtk/settings.zig:763
+msgid "Remove Language"
+msgstr "언어 제거"
+
+#: src/gtk/settings.zig:806
+#, c-format
+msgid "Updating… %s / %s"
+msgstr "업데이트 중… %s / %s"
+
+#: src/gtk/settings.zig:819
+msgid "Update failed"
+msgstr "업데이트 실패"
+
+#: src/gtk/settings.zig:875
+msgid "Updating…"
+msgstr "업데이트 중…"
+
+#: src/gtk/settings.zig:913
+msgid "Remove Folder"
+msgstr "폴더 제거"
+
+#: src/gtk/settings.zig:933
+msgid "Add a Folder of Documents"
+msgstr "문서 폴더 추가"
+
+#. Translators: the smart card module when none was chosen
+#: src/gtk/settings.zig:978
+msgid "The system's"
+msgstr "시스템 기본값"
+
+#: src/gtk/settings.zig:983
+msgid "Choose Smart Card Module"
+msgstr "스마트카드 모듈 선택"
+
+#: src/gtk/Sidebar/Layers.zig:30
+msgid "Layers"
+msgstr "레이어"
+
+#: src/gtk/Sidebar/Outline.zig:45
+msgid "Outline"
+msgstr "목차"
+
+#: src/gtk/Sidebar/Outline.zig:47
+msgid "No Outline"
+msgstr "목차 없음"
+
+#: src/gtk/Sidebar/Outline.zig:48
+msgid "This document has no table of contents"
+msgstr "이 문서에는 목차가 없습니다"
+
+#: src/gtk/Sidebar/Outline.zig:225 src/gtk/Sidebar/Outline.zig:281
+msgid "Fold"
+msgstr "접기"
+
+#: src/gtk/Sidebar/Outline.zig:225 src/gtk/Sidebar/Outline.zig:281
+msgid "Unfold"
+msgstr "펼치기"
+
+#: src/gtk/Sidebar.zig:107
+msgid "Search Document"
+msgstr "문서 검색"
+
+#: src/gtk/Sidebar.zig:107
+msgid "Search Text in Documents"
+msgstr "문서 내 텍스트 검색"
+
+#: src/gtk/Sidebar.zig:137
+msgid "No Annotations"
+msgstr "주석 없음"
+
+#: src/gtk/Sidebar.zig:138
+msgid "Highlights, notes and drawings appear here"
+msgstr "강조 표시, 메모, 그리기가 여기에 표시됩니다"
+
+#: src/gtk/Sidebar.zig:416 src/gtk/watermarks.zig:237
+msgid "Text"
+msgstr "텍스트"
+
+#: src/gtk/Sidebar.zig:417
+msgid "Note"
+msgstr "메모"
+
+#: src/gtk/Sidebar.zig:419
+msgid "Drawing"
+msgstr "그리기"
+
+#: src/gtk/Sidebar.zig:420
+msgid "Stamp"
+msgstr "스탬프"
+
+#: src/gtk/Sidebar.zig:423
+msgid "Line"
+msgstr "선"
+
+#: src/gtk/Sidebar.zig:425
+msgid "Polyline"
+msgstr "꺾은선"
+
+#: src/gtk/Sidebar.zig:426
+msgid "Attachment"
+msgstr "첨부 파일"
+
+#: src/gtk/Sidebar.zig:427
+msgid "Redaction"
+msgstr "가림 표시"
+
+#: src/gtk/Sidebar.zig:428
+msgid "Annotation"
+msgstr "주석"
+
+#: src/gtk/Sidebar.zig:495
+#, c-format
+msgid "%d reply"
+msgid_plural "%d replies"
+msgstr[0] "답글 %d개"
+
+#: src/gtk/signatures/CardSession.zig:145
+msgid "Wrong PIN"
+msgstr "잘못된 PIN"
+
+#: src/gtk/signatures/CardSession.zig:146
+msgid "The card's PIN is locked"
+msgstr "카드의 PIN이 잠겼습니다"
+
+#: src/gtk/signatures/CardSession.zig:147
+msgid "The card has no key for this certificate"
+msgstr "카드에 이 인증서의 키가 없습니다"
+
+#: src/gtk/signatures/CardSession.zig:148
+msgid "The card can't be read"
+msgstr "카드를 읽을 수 없습니다"
+
+#: src/gtk/signatures/CardSession.zig:180
+#: src/gtk/signatures/SignWithCertificate.zig:264
+msgid "Certificate File"
+msgstr "인증서 파일"
+
+#. Translators: a card certificate for signing documents, then its holder
+#: src/gtk/signatures/CardSession.zig:203
+#, c-format
+msgid "Sign: %s"
+msgstr "서명: %s"
+
+#. Translators: a card certificate for logging in, as a DNIe's, then its holder
+#: src/gtk/signatures/CardSession.zig:206
+#, c-format
+msgid "Auth: %s"
+msgstr "인증: %s"
+
+#: src/gtk/signatures/Pad.zig:52
+msgid "Sign above"
+msgstr "위에 서명하세요"
+
+#: src/gtk/signatures/Pad.zig:54
+msgid "C_lear"
+msgstr "지우기(_L)"
+
+#: src/gtk/signatures/Pad.zig:73
+msgid "Draw Signature"
+msgstr "서명 그리기"
+
+#: src/gtk/signatures/remove.zig:31
+msgid "Can't Remove Signature"
+msgstr "서명을 제거할 수 없음"
+
+#: src/gtk/signatures/remove.zig:32
+msgid ""
+"Only the latest signature can be removed. The signatures made after this one "
+"cover it, and removing it would break them."
+msgstr ""
+"가장 최근 서명만 제거할 수 있습니다. 이후에 추가된 서명이 이 서명을 포함하고 "
+"있으므로 제거하면 해당 서명이 손상됩니다."
+
+#: src/gtk/signatures/remove.zig:34
+msgid ""
+"The document was first saved with this signature, so there's no version "
+"without it to go back to."
+msgstr ""
+"이 문서는 처음부터 이 서명이 포함된 상태로 저장되었으므로 서명 이전 버전으로 "
+"되돌릴 수 없습니다."
+
+#. Translators: who made the signature
+#: src/gtk/signatures/remove.zig:40
+#, c-format
+msgid "The document goes back to how it was before %s signed it."
+msgstr "문서가 %s의 서명 이전 상태로 되돌아갑니다."
+
+#: src/gtk/signatures/remove.zig:41
+msgid "What was added to it after the signature goes too."
+msgstr "서명 이후에 추가된 내용도 함께 사라집니다."
+
+#: src/gtk/signatures/remove.zig:42
+msgid "Unsaved changes are lost."
+msgstr "저장하지 않은 변경 사항은 사라집니다."
+
+#: src/gtk/signatures/remove.zig:43
+msgid "This can't be undone."
+msgstr "이 작업은 되돌릴 수 없습니다."
+
+#: src/gtk/signatures/remove.zig:45
+msgid "Remove Signature?"
+msgstr "서명을 제거하시겠습니까?"
+
+#: src/gtk/signatures/remove.zig:85 src/gtk/signatures/remove.zig:127
+msgid "Couldn't save the document"
+msgstr "문서를 저장할 수 없습니다"
+
+#: src/gtk/signatures/remove.zig:89
+msgid "Removing Signature"
+msgstr "서명 제거 중"
+
+#: src/gtk/signatures/remove.zig:125
+msgid "The version before the signature can't be found in the file"
+msgstr "파일에서 서명 이전 버전을 찾을 수 없습니다"
+
+#: src/gtk/signatures/remove.zig:126
+msgid "The file can't be read"
+msgstr "파일을 읽을 수 없습니다"
+
+#: src/gtk/signatures/remove.zig:131
+msgid "Signature removed"
+msgstr "서명이 제거되었습니다"
+
+#: src/gtk/signatures/Signing.zig:55 src/gtk/signatures/status.zig:93
+msgid "Couldn't sign the document"
+msgstr "문서에 서명할 수 없습니다"
+
+#: src/gtk/signatures/Signing.zig:83
+msgid "Signing"
+msgstr "서명 중"
+
+#: src/gtk/signatures/Signing.zig:157 src/gtk/Window/Tools/Job.zig:41
+msgid "Signing stopped"
+msgstr "서명이 중지되었습니다"
+
+#: src/gtk/signatures/Signing.zig:177 src/gtk/Window/Tools/Runner.zig:316
+msgid "Document signed"
+msgstr "문서에 서명되었습니다"
+
+#: src/gtk/signatures/SignWithCertificate.zig:74
+msgid "Signature and Details"
+msgstr "서명 및 세부 정보"
+
+#: src/gtk/signatures/SignWithCertificate.zig:75
+msgid "Signature Only"
+msgstr "서명만"
+
+#: src/gtk/signatures/SignWithCertificate.zig:76
+msgid "Details Only"
+msgstr "세부 정보만"
+
+#: src/gtk/signatures/SignWithCertificate.zig:77
+msgid "Invisible"
+msgstr "표시 안 함"
+
+#: src/gtk/signatures/SignWithCertificate.zig:238
+msgid ""
+"The signed copy is saved as a new file, with the changes not yet saved here."
+msgstr "서명된 사본은 아직 저장되지 않은 변경 사항을 포함하여 새 파일로 저장됩니다."
+
+#: src/gtk/signatures/SignWithCertificate.zig:240
+#: src/gtk/signatures/SignWithCertificate.zig:241
+msgid "The signed copy is saved as a new file."
+msgstr "서명된 사본은 새 파일로 저장됩니다."
+
+#: src/gtk/signatures/SignWithCertificate.zig:241
+msgid "The signed copies are saved as new files."
+msgstr "서명된 사본은 새 파일로 저장됩니다."
+
+#. Translators: two sentences, the second of which says how the signed copy is saved
+#: src/gtk/signatures/SignWithCertificate.zig:246
+#, c-format
+msgid ""
+"The signature shows on no page; apps list it with the document's signatures. "
+"%s"
+msgstr "서명은 페이지에 표시되지 않으며 앱의 문서 서명 목록에만 나타납니다. %s"
+
+#: src/gtk/signatures/SignWithCertificate.zig:249
+msgid "Sign with Certificate"
+msgstr "인증서로 서명"
+
+#: src/gtk/signatures/SignWithCertificate.zig:251
+msgid "_Sign…"
+msgstr "서명(_S)…"
+
+#: src/gtk/signatures/SignWithCertificate.zig:261
+msgid "Sign With"
+msgstr "서명 수단"
+
+#: src/gtk/signatures/SignWithCertificate.zig:264
+msgid "_Choose…"
+msgstr "선택(_C)…"
+
+#: src/gtk/signatures/SignWithCertificate.zig:267
+#: src/gtk/signatures/SignWithCertificate.zig:566 src/gtk/tools/password.zig:86
+msgid "Password"
+msgstr "암호"
+
+#: src/gtk/signatures/SignWithCertificate.zig:268
+msgid "Unlock"
+msgstr "잠금 해제"
+
+#: src/gtk/signatures/SignWithCertificate.zig:275
+msgid "Lock"
+msgstr "잠금"
+
+#: src/gtk/signatures/SignWithCertificate.zig:308
+msgid "Signature"
+msgstr "서명"
+
+#. Translators: why the document is signed, as "Approval"
+#: src/gtk/signatures/SignWithCertificate.zig:315
+msgid "Reason"
+msgstr "사유"
+
+#. Translators: where the document is signed, as a city
+#: src/gtk/signatures/SignWithCertificate.zig:317
+msgid "Location"
+msgstr "위치"
+
+#: src/gtk/signatures/SignWithCertificate.zig:319
+msgid "Lock Form Fields"
+msgstr "양식 필드 잠금"
+
+#: src/gtk/signatures/SignWithCertificate.zig:319
+msgid "The fields can't be changed after signing"
+msgstr "서명 후에는 필드를 변경할 수 없습니다"
+
+#: src/gtk/signatures/SignWithCertificate.zig:350
+msgid "Appearance"
+msgstr "모양"
+
+#: src/gtk/signatures/SignWithCertificate.zig:404
+msgid "Your Name"
+msgstr "이름"
+
+#: src/gtk/signatures/SignWithCertificate.zig:433
+#: src/gtk/signatures/SignWithCertificate.zig:442
+msgid "The certificate file can't be read"
+msgstr "인증서 파일을 읽을 수 없습니다"
+
+#: src/gtk/signatures/SignWithCertificate.zig:438
+msgid "Wrong password"
+msgstr "잘못된 암호입니다"
+
+#: src/gtk/signatures/SignWithCertificate.zig:439
+msgid "Not a certificate file"
+msgstr "인증서 파일이 아닙니다"
+
+#: src/gtk/signatures/SignWithCertificate.zig:440
+msgid "The file has no private key to sign with"
+msgstr "파일에 서명용 개인 키가 없습니다"
+
+#: src/gtk/signatures/SignWithCertificate.zig:441
+msgid "The file has no certificate"
+msgstr "파일에 인증서가 없습니다"
+
+#: src/gtk/signatures/SignWithCertificate.zig:451
+msgid "The certificate can't be read"
+msgstr "인증서를 읽을 수 없습니다"
+
+#: src/gtk/signatures/SignWithCertificate.zig:469
+msgid "This certificate isn't for signing"
+msgstr "이 인증서는 서명용이 아닙니다"
+
+#: src/gtk/signatures/SignWithCertificate.zig:471
+#, c-format
+msgid "This certificate expired on %s"
+msgstr "이 인증서는 %s에 만료되었습니다"
+
+#: src/gtk/signatures/SignWithCertificate.zig:473
+msgid "This certificate isn't valid yet"
+msgstr "이 인증서는 아직 유효하지 않습니다"
+
+#: src/gtk/signatures/SignWithCertificate.zig:481
+msgid "This certificate is for logging in"
+msgstr "이 인증서는 로그인용입니다"
+
+#: src/gtk/signatures/SignWithCertificate.zig:481
+msgid ""
+"Signatures made with it aren't qualified: choose the signing certificate for "
+"documents"
+msgstr "이 인증서로 만든 서명은 공인 서명이 아닙니다. 문서용 서명 인증서를 선택하세요"
+
+#. Translators: the certificate's issuer, then the date it expires
+#: src/gtk/signatures/SignWithCertificate.zig:486
+#, c-format
+msgid "Issued by %s, valid until %s"
+msgstr "%s 발급, %s까지 유효"
+
+#: src/gtk/signatures/SignWithCertificate.zig:549
+#, c-format
+msgid "Signed %d of the %d PDFs already: it's skipped"
+msgid_plural "Signed %d of the %d PDFs already: they're skipped"
+msgstr[0] "이미 서명된 PDF %d개(전체 %d개 중)는 건너뜁니다"
+
+#. Translators: the date it signed the document
+#: src/gtk/signatures/SignWithCertificate.zig:552
+#, c-format
+msgid "Signed this document already, on %s"
+msgstr "%s에 이미 이 문서에 서명했습니다"
+
+#: src/gtk/signatures/SignWithCertificate.zig:554
+msgid "Signed this document already"
+msgstr "이미 이 문서에 서명했습니다"
+
+#: src/gtk/signatures/SignWithCertificate.zig:566
+msgid "PIN"
+msgstr "PIN"
+
+#: src/gtk/signatures/SignWithCertificate.zig:612
+msgid "Choose Certificate"
+msgstr "인증서 선택"
+
+#. Translators: the signed copy's file name, from the document's
+#: src/gtk/signatures/SignWithCertificate.zig:728
+#, c-format
+msgid "%s-signed.pdf"
+msgstr "%s-서명됨.pdf"
+
+#: src/gtk/signatures/SignWithCertificate.zig:732 src/gtk/Window/Tools.zig:452
+msgid "Save Signed Copy"
+msgstr "서명된 사본 저장"
+
+#: src/gtk/signatures/SignWithCertificate.zig:748
+#, c-format
+msgid "Digitally signed by %s"
+msgstr "%s의 전자 서명"
+
+#. Translators: when the document was signed
+#: src/gtk/signatures/SignWithCertificate.zig:752
+#, c-format
+msgid "Date: %s"
+msgstr "날짜: %s"
+
+#: src/gtk/signatures/SignWithCertificate.zig:757
+#: src/gtk/signatures/status.zig:47
+#, c-format
+msgid "Reason: %s"
+msgstr "사유: %s"
+
+#: src/gtk/signatures/SignWithCertificate.zig:761
+#: src/gtk/signatures/status.zig:48
+#, c-format
+msgid "Location: %s"
+msgstr "위치: %s"
+
+#: src/gtk/signatures/SignWithCertificate.zig:773
+msgid "Handwritten Signature"
+msgstr "자필 서명"
+
+#. Translators: shown for the handwritten signature while none is saved, as the
+#. holder's name is then written in its place
+#: src/gtk/signatures/SignWithCertificate.zig:797
+msgid "Typed Name"
+msgstr "입력한 이름"
+
+#: src/gtk/signatures/status.zig:11
+msgid "Unknown Signer"
+msgstr "알 수 없는 서명자"
+
+#: src/gtk/signatures/status.zig:20
+msgid "Broken: the signed content was altered"
+msgstr "손상됨: 서명된 내용이 변경되었습니다"
+
+#. Translators: %s is when, as "20 May 2025, 13:02"
+#: src/gtk/signatures/status.zig:25
+#, c-format
+msgid "Not valid: the certificate was revoked %s"
+msgstr "유효하지 않음: 인증서가 %s에 폐기되었습니다"
+
+#: src/gtk/signatures/status.zig:26
+msgid "Not valid: the certificate was revoked"
+msgstr "유효하지 않음: 인증서가 폐기되었습니다"
+
+#. Translators: %s is who issued the signer's certificate, as "AC FNMT Usuarios"
+#: src/gtk/signatures/status.zig:29
+#, c-format
+msgid "Valid, certified by %s"
+msgstr "유효함 (%s 인증)"
+
+#. Translators: %s is who issued the signer's certificate, as "AC FNMT Usuarios"
+#: src/gtk/signatures/status.zig:31
+#, c-format
+msgid "Valid, but %s isn't a trusted authority"
+msgstr "유효하지만 %s은(는) 신뢰할 수 있는 기관이 아닙니다"
+
+#: src/gtk/signatures/status.zig:32
+msgid "Valid, but the certificate is self-signed"
+msgstr "유효하지만 자체 서명된 인증서입니다"
+
+#: src/gtk/signatures/status.zig:33
+msgid "Valid, but the certificate has expired"
+msgstr "유효하지만 인증서가 만료되었습니다"
+
+#: src/gtk/signatures/status.zig:34
+msgid "Valid, but the certificate isn't valid yet"
+msgstr "유효하지만 인증서가 아직 유효하지 않습니다"
+
+#: src/gtk/signatures/status.zig:35
+msgid "Valid, but the certificate can't be checked"
+msgstr "유효하지만 인증서를 확인할 수 없습니다"
+
+#: src/gtk/signatures/status.zig:44 src/gtk/Window/Tools/Runner.zig:314
+#, c-format
+msgid "Signed %s"
+msgstr "서명됨: %s"
+
+#: src/gtk/signatures/status.zig:53
+msgid "Its timestamp can't be trusted"
+msgstr "타임스탬프를 신뢰할 수 없습니다"
+
+#: src/gtk/signatures/status.zig:55
+msgid "Timestamped"
+msgstr "타임스탬프 있음"
+
+#. Translators: %s is when, then the timestamp server's name, as "DigiCert Timestamp 2025"
+#: src/gtk/signatures/status.zig:57
+#, c-format
+msgid "Timestamped %s by %s"
+msgstr "타임스탬프: %s (%s)"
+
+#: src/gtk/signatures/status.zig:58
+#, c-format
+msgid "Timestamped %s"
+msgstr "타임스탬프: %s"
+
+#: src/gtk/signatures/status.zig:66
+msgid "The certificate was revoked after this signature"
+msgstr "이 서명 이후에 인증서가 폐기되었습니다"
+
+#. Translators: %s is when, as "20 May 2025, 13:02"
+#: src/gtk/signatures/status.zig:68
+#, c-format
+msgid "The certificate was revoked %s, after this signature"
+msgstr "이 서명 이후인 %s에 인증서가 폐기되었습니다"
+
+#: src/gtk/signatures/status.zig:70
+msgid ""
+"Not revoked when signed; the file keeps its issuer's word, so it can be "
+"checked later"
+msgstr ""
+"서명 당시에는 폐기되지 않았으며, 나중에 확인할 수 있도록 발급 기관의 확인 "
+"내용이 파일에 보관되어 있습니다"
+
+#: src/gtk/signatures/status.zig:71
+msgid "Not revoked, as its issuer says"
+msgstr "발급 기관 확인 결과 폐기되지 않았습니다"
+
+#: src/gtk/signatures/status.zig:72
+msgid "Whether the certificate was revoked couldn't be checked"
+msgstr "인증서 폐기 여부를 확인할 수 없습니다"
+
+#: src/gtk/signatures/status.zig:73
+msgid "Whether the certificate was revoked wasn't checked"
+msgstr "인증서 폐기 여부를 확인하지 않았습니다"
+
+#: src/gtk/signatures/status.zig:79
+msgid ""
+"Signed without the certificate's revocation status, as its issuer couldn't "
+"be reached"
+msgstr "발급 기관에 연결할 수 없어 인증서 폐기 상태 없이 서명되었습니다"
+
+#: src/gtk/signatures/status.zig:84
+msgid "Signed without a timestamp, as the timestamp server couldn't be reached"
+msgstr "타임스탬프 서버에 연결할 수 없어 타임스탬프 없이 서명되었습니다"
+
+#: src/gtk/signatures/status.zig:90
+msgid "This document can only be saved whole, which would break its signatures"
+msgstr "이 문서는 전체 저장만 가능하며, 그렇게 저장하면 서명이 손상됩니다"
+
+#: src/gtk/signatures/status.zig:91
+msgid "Couldn't save the signed copy"
+msgstr "서명된 사본을 저장할 수 없습니다"
+
+#: src/gtk/signatures/status.zig:92
+msgid "The certificate was revoked by its issuer, so it can't sign"
+msgstr "발급 기관에서 인증서를 폐기했으므로 서명할 수 없습니다"
+
+#: src/gtk/signatures/status.zig:99
+msgid "The document was changed after this signature"
+msgstr "이 서명 이후에 문서가 변경되었습니다"
+
+#: src/gtk/signatures/status.zig:101
+msgid "The document is unchanged since this signature"
+msgstr "이 서명 이후 문서가 변경되지 않았습니다"
+
+#: src/gtk/signatures/status.zig:153
+msgid ""
+"Signed, but the signature is broken: the document was altered after signing"
+msgstr "서명되었으나 서명이 손상되었습니다: 서명 후 문서가 변경되었습니다"
+
+#: src/gtk/signatures/status.zig:155
+#, c-format
+msgid ""
+"Signed, but %d signature is broken: the document was altered after signing"
+msgid_plural ""
+"Signed, but %d signatures are broken: the document was altered after signing"
+msgstr[0] "서명되었으나 서명 %d개가 손상되었습니다: 서명 후 문서가 변경되었습니다"
+
+#: src/gtk/signatures/status.zig:157
+msgid "Signed, but the signer's certificate was revoked"
+msgstr "서명되었으나 서명자의 인증서가 폐기되었습니다"
+
+#: src/gtk/signatures/status.zig:159
+#, c-format
+msgid "Signed, but %d signer's certificate was revoked"
+msgid_plural "Signed, but %d signers' certificates were revoked"
+msgstr[0] "서명되었으나 서명자 %d명의 인증서가 폐기되었습니다"
+
+#: src/gtk/signatures/status.zig:161
+msgid "Signed, but the signature can't be checked"
+msgstr "서명되었으나 서명을 확인할 수 없습니다"
+
+#: src/gtk/signatures/status.zig:163
+#, c-format
+msgid "Signed, but %d signature can't be checked"
+msgid_plural "Signed, but %d signatures can't be checked"
+msgstr[0] "서명되었으나 서명 %d개를 확인할 수 없습니다"
+
+#: src/gtk/signatures/status.zig:165
+msgid "Signed, but the signer isn't certified by a trusted authority"
+msgstr "서명되었으나 신뢰할 수 있는 기관에서 인증한 서명자가 아닙니다"
+
+#: src/gtk/signatures/status.zig:167
+#, c-format
+msgid "Signed, but %d signer isn't certified by a trusted authority"
+msgid_plural "Signed, but %d signers aren't certified by a trusted authority"
+msgstr[0] "서명되었으나 서명자 %d명이 신뢰할 수 있는 기관의 인증을 받지 않았습니다"
+
+#: src/gtk/signatures/status.zig:168
+msgid "Signed and valid, but the document was changed after signing"
+msgstr "유효하게 서명되었으나 서명 후 문서가 변경되었습니다"
+
+#: src/gtk/signatures/status.zig:170
+msgid "Signed, and the signature is valid"
+msgstr "서명되었으며 서명이 유효합니다"
+
+#: src/gtk/signatures/status.zig:172
+msgid "Signed, and all signatures are valid"
+msgstr "서명되었으며 모든 서명이 유효합니다"
+
+#: src/gtk/signatures.zig:237
+msgid "Draw a Signature"
+msgstr "서명 그리기"
+
+#: src/gtk/signatures.zig:238
+msgid "Import a Picture"
+msgstr "이미지 가져오기"
+
+#: src/gtk/signatures.zig:243
+msgid "Manage Signatures"
+msgstr "서명 관리"
+
+#: src/gtk/signatures.zig:255
+msgid "Delete Signature"
+msgstr "서명 삭제"
+
+#: src/gtk/signatures.zig:273
+msgid "Draw a signature or import a picture of one"
+msgstr "서명을 직접 그리거나 서명 이미지를 가져오세요"
+
+#: src/gtk/signatures.zig:290
+msgid "Black"
+msgstr "검정"
+
+#: src/gtk/signatures.zig:293
+msgid "Dark Green"
+msgstr "진한 녹색"
+
+#: src/gtk/signatures.zig:329
+msgid "As Drawn"
+msgstr "그린 대로"
+
+#: src/gtk/signatures.zig:408
+msgid "Import Signature"
+msgstr "서명 가져오기"
+
+#: src/gtk/signatures.zig:412
+msgid "Couldn't Import the Picture"
+msgstr "이미지를 가져올 수 없음"
+
+#: src/gtk/signatures.zig:412
+msgid "The picture is unreadable or blank."
+msgstr "이미지를 읽을 수 없거나 비어 있습니다."
+
+#: src/gtk/tools/compare.zig:51
+msgid "Compare Files"
+msgstr "파일 비교"
+
+#: src/gtk/tools/compare.zig:51
+msgid "_Compare"
+msgstr "비교(_C)"
+
+#: src/gtk/tools/compare.zig:53
+msgid "Deletions appear on the left, insertions on the right"
+msgstr "삭제된 내용은 왼쪽에, 추가된 내용은 오른쪽에 표시됩니다"
+
+#: src/gtk/tools/compare.zig:54
+msgid "Swap Old and New"
+msgstr "이전 버전과 새 버전 바꾸기"
+
+#: src/gtk/tools/compare.zig:57
+msgid "Old Version"
+msgstr "이전 버전"
+
+#: src/gtk/tools/compare.zig:58
+msgid "New Version"
+msgstr "새 버전"
+
+#: src/gtk/tools/compare.zig:67
+msgid "Choose Old Version"
+msgstr "이전 버전 선택"
+
+#: src/gtk/tools/compare.zig:68
+msgid "Choose New Version"
+msgstr "새 버전 선택"
+
+#: src/gtk/tools/compare.zig:84
+msgid "No file chosen"
+msgstr "선택한 파일 없음"
+
+#: src/gtk/tools/compress.zig:16
+msgid "Keep every object"
+msgstr "모든 개체 유지"
+
+#: src/gtk/tools/compress.zig:17
+msgid "Remove unused objects"
+msgstr "사용하지 않는 개체 제거"
+
+#: src/gtk/tools/compress.zig:18
+msgid "Remove unused objects and renumber the rest"
+msgstr "사용하지 않는 개체 제거 후 나머지 번호 다시 매기기"
+
+#: src/gtk/tools/compress.zig:19
+msgid "Also merge duplicate objects"
+msgstr "중복된 개체도 병합"
+
+#: src/gtk/tools/compress.zig:20
+msgid "Also merge duplicate streams, slowest"
+msgstr "중복된 스트림도 병합(가장 느림)"
+
+#: src/gtk/tools/compress.zig:32
+msgid "Lossless"
+msgstr "무손실"
+
+#: src/gtk/tools/compress.zig:32
+msgid "Balanced"
+msgstr "균형"
+
+#: src/gtk/tools/compress.zig:32
+msgid "Smallest"
+msgstr "최소 크기"
+
+#. Translators: a position chosen by dragging the mark in the preview
+#: src/gtk/tools/compress.zig:32 src/gtk/watermarks.zig:60
+msgid "Custom"
+msgstr "사용자 지정"
+
+#: src/gtk/tools/compress.zig:36
+msgid "Pages look the same"
+msgstr "페이지 모양을 그대로 유지합니다"
+
+#: src/gtk/tools/compress.zig:37
+msgid "Images at 150 dpi"
+msgstr "150 dpi 이미지"
+
+#: src/gtk/tools/compress.zig:38
+msgid "Images at 100 dpi, in lower quality"
+msgstr "낮은 품질의 100 dpi 이미지"
+
+#: src/gtk/tools/compress.zig:39
+msgid "Choose each step"
+msgstr "각 단계를 직접 선택합니다"
+
+#: src/gtk/tools/compress.zig:108
+msgid "Compress PDF"
+msgstr "PDF 압축"
+
+#: src/gtk/tools/compress.zig:108
+msgid "C_ompress…"
+msgstr "압축(_O)…"
+
+#: src/gtk/tools/compress.zig:111
+msgid "Compression"
+msgstr "압축"
+
+#: src/gtk/tools/compress.zig:112
+msgid "Grayscale"
+msgstr "회색조"
+
+#: src/gtk/tools/compress.zig:112
+msgid "Turn colors gray, for black and white printing"
+msgstr "흑백 인쇄를 위해 색상을 회색조로 변환합니다"
+
+#: src/gtk/tools/compress.zig:114
+msgid "Objects"
+msgstr "개체"
+
+#: src/gtk/tools/compress.zig:115
+msgid "Garbage Collection"
+msgstr "가비지 컬렉션"
+
+#: src/gtk/tools/compress.zig:128
+msgid "Object Streams"
+msgstr "개체 스트림"
+
+#: src/gtk/tools/compress.zig:128
+msgid "Pack objects into compressed streams"
+msgstr "개체를 압축된 스트림으로 묶습니다"
+
+#: src/gtk/tools/compress.zig:129
+msgid "Maximum Effort"
+msgstr "최대 압축"
+
+#: src/gtk/tools/compress.zig:129
+msgid "Slower, slightly smaller"
+msgstr "더 느리지만 크기가 약간 더 작아집니다"
+
+#: src/gtk/tools/compress.zig:132
+msgid "Clean Content Streams"
+msgstr "콘텐츠 스트림 정리"
+
+#: src/gtk/tools/compress.zig:132
+msgid "Rewrite page drawing more compactly"
+msgstr "페이지 그리기를 더 간결하게 다시 작성합니다"
+
+#: src/gtk/tools/compress.zig:133
+msgid "Remove Invisible Content"
+msgstr "보이지 않는 콘텐츠 제거"
+
+#: src/gtk/tools/compress.zig:133
+msgid "Drop drawing that isn't seen"
+msgstr "화면에 보이지 않는 그리기 요소를 제거합니다"
+
+#: src/gtk/tools/compress.zig:134
+msgid "Subset Fonts"
+msgstr "글꼴 서브셋"
+
+#: src/gtk/tools/compress.zig:134
+msgid "Keep only the characters used, experimental"
+msgstr "사용된 문자만 유지합니다(실험적)"
+
+#: src/gtk/tools/compress.zig:136
+msgid "An image is replaced only if the new one is smaller"
+msgstr "새 이미지가 더 작을 때만 교체합니다"
+
+#: src/gtk/tools/compress.zig:137
+msgid "Downsample"
+msgstr "다운샘플링"
+
+#: src/gtk/tools/compress.zig:137
+msgid "Reduce images to a resolution"
+msgstr "이미지를 지정한 해상도로 줄입니다"
+
+#: src/gtk/tools/compress.zig:138 src/gtk/tools/convert.zig:113
+msgid "Resolution"
+msgstr "해상도"
+
+#: src/gtk/tools/compress.zig:138
+msgid "Dots per inch, for images above 1.5× this"
+msgstr "인치당 도트 수(이 값의 1.5배를 초과하는 이미지에 적용)"
+
+#: src/gtk/tools/compress.zig:139
+msgid "Recompress as JPEG"
+msgstr "JPEG로 다시 압축"
+
+#: src/gtk/tools/compress.zig:139
+msgid "Lossy, for color and gray images"
+msgstr "손실 압축(컬러 및 회색조 이미지용)"
+
+#: src/gtk/tools/compress.zig:140
+msgid "Quality"
+msgstr "품질"
+
+#: src/gtk/tools/compress.zig:140
+msgid "1 is the smallest, 100 the best"
+msgstr "1이 가장 작고 100이 가장 높은 품질입니다"
+
+#: src/gtk/tools/convert.zig:21
+msgid "Images (PNG)"
+msgstr "이미지(PNG)"
+
+#: src/gtk/tools/convert.zig:22
+msgid "Vector Images (SVG)"
+msgstr "벡터 이미지(SVG)"
+
+#: src/gtk/tools/convert.zig:23
+msgid "Comic Book (CBZ)"
+msgstr "만화책(CBZ)"
+
+#: src/gtk/tools/convert.zig:24
+msgid "Plain Text"
+msgstr "일반 텍스트"
+
+#: src/gtk/tools/convert.zig:25
+msgid "Web Page (HTML)"
+msgstr "웹 페이지(HTML)"
+
+#: src/gtk/tools/convert.zig:26
+msgid "Word (DOCX)"
+msgstr "Word(DOCX)"
+
+#: src/gtk/tools/convert.zig:27
+msgid "OpenDocument (ODT)"
+msgstr "OpenDocument(ODT)"
+
+#: src/gtk/tools/convert.zig:32
+msgid "Pages as they are, with links, forms and annotations"
+msgstr "링크, 양식 및 주석을 포함한 원본 페이지 그대로"
+
+#: src/gtk/tools/convert.zig:34
+msgid "Pages as laid out now"
+msgstr "현재 배치된 페이지 그대로"
+
+#: src/gtk/tools/convert.zig:35
+msgid "One image per page, in a folder"
+msgstr "페이지당 이미지 하나씩 폴더에 저장"
+
+#: src/gtk/tools/convert.zig:36
+msgid "One scalable image per page, in a folder"
+msgstr "페이지당 벡터 이미지 하나씩 폴더에 저장"
+
+#: src/gtk/tools/convert.zig:37
+msgid "Page images in one file, for comic readers"
+msgstr "만화 뷰어용으로 페이지 이미지를 하나의 파일에 저장"
+
+#: src/gtk/tools/convert.zig:38
+msgid "Text without the layout"
+msgstr "레이아웃 없는 텍스트"
+
+#: src/gtk/tools/convert.zig:39
+msgid "Text and layout, for browsers"
+msgstr "브라우저용 텍스트 및 레이아웃"
+
+#: src/gtk/tools/convert.zig:40
+msgid "Editable, with an approximate layout"
+msgstr "유사한 레이아웃으로 편집 가능"
+
+#: src/gtk/tools/convert.zig:105 src/gtk/Window/Tools.zig:635
+#: src/gtk/Window/Tools.zig:668 src/gtk/Window/Tools.zig:671
+msgid "Export"
+msgstr "내보내기"
+
+#: src/gtk/tools/convert.zig:113
+msgid "Dots per inch"
+msgstr "인치당 도트 수"
+
+#. Translators: how pages are cut: each in two, across its longer side
+#: src/gtk/tools/cut.zig:18
+msgid "In Half"
+msgstr "반으로"
+
+#. Translators: how pages are cut: into the columns and rows chosen
+#: src/gtk/tools/cut.zig:20
+msgid "Into a Grid"
+msgstr "격자로"
+
+#: src/gtk/tools/cut.zig:58
+msgid "Cut Pages"
+msgstr "페이지 자르기"
+
+#: src/gtk/tools/cut.zig:58
+msgid "_Cut…"
+msgstr "자르기(_C)…"
+
+#: src/gtk/tools/cut.zig:61
+msgid ""
+"Each piece becomes a page of its own. In half cuts wide pages down the "
+"middle and tall ones across."
+msgstr ""
+"각 조각이 별도의 페이지가 됩니다. 반으로 자르기는 가로가 긴 페이지를 세로 중앙으로, "
+"세로가 긴 페이지를 가로 중앙으로 자릅니다."
+
+#: src/gtk/tools/cut.zig:62
+msgid "Cut"
+msgstr "자르기 방식"
+
+#: src/gtk/tools/cut.zig:63
+msgid "Columns"
+msgstr "열"
+
+#: src/gtk/tools/cut.zig:64
+msgid "Rows"
+msgstr "행"
+
+#: src/gtk/tools/cut.zig:65 src/gtk/tools/poster.zig:75
+msgid "Overlap"
+msgstr "겹침 영역"
+
+#: src/gtk/tools/cut.zig:65
+msgid "Kept on both sides of each cut"
+msgstr "각 절단면 양쪽에 유지됩니다"
+
+#: src/gtk/tools/cut.zig:67
+msgid "Right to Left"
+msgstr "오른쪽에서 왼쪽으로"
+
+#: src/gtk/tools/cut.zig:67
+msgid "The right piece first, as for books read right to left"
+msgstr "오른쪽에서 왼쪽으로 읽는 책처럼 오른쪽 조각을 먼저 배치합니다"
+
+#: src/gtk/tools/flatten.zig:36
+msgid "Flatten PDF"
+msgstr "PDF 평탄화"
+
+#: src/gtk/tools/flatten.zig:37
+msgid "Flattened items look the same but can't be edited"
+msgstr "평탄화된 항목은 그대로 보이지만 편집할 수 없습니다"
+
+#: src/gtk/tools/flatten.zig:42
+msgid "Highlights, notes, drawings, pictures and signatures"
+msgstr "강조 표시, 메모, 그리기, 그림 및 서명"
+
+#: src/gtk/tools/flatten.zig:43
+msgid "Form Fields"
+msgstr "양식 필드"
+
+#: src/gtk/tools/flatten.zig:43
+msgid "With their values"
+msgstr "입력된 값 포함"
+
+#: src/gtk/tools/merge.zig:37
+msgid "Merge PDFs"
+msgstr "PDF 병합"
+
+#: src/gtk/tools/merge.zig:37
+msgid "_Merge…"
+msgstr "병합(_M)…"
+
+#: src/gtk/tools/merge.zig:45
+msgid "Merged in the order shown below"
+msgstr "아래 표시된 순서대로 병합합니다"
+
+#: src/gtk/tools/merge.zig:46
+msgid "Add PDFs to Merge"
+msgstr "병합할 PDF 추가"
+
+#: src/gtk/tools/merge.zig:46
+msgid "Add at least two PDFs to merge"
+msgstr "병합할 PDF를 두 개 이상 추가하세요"
+
+#. Translators: the sheets are as large as the pages put on them
+#: src/gtk/tools/n_up.zig:21
+msgid "Same as the Pages"
+msgstr "페이지와 동일"
+
+#: src/gtk/tools/n_up.zig:58 src/gtk/tools/n_up.zig:62
+msgid "Pages per Sheet"
+msgstr "한 면당 페이지 수"
+
+#: src/gtk/tools/n_up.zig:58
+msgid "_Arrange…"
+msgstr "배치(_A)…"
+
+#: src/gtk/tools/n_up.zig:61
+msgid "Each page is scaled to fit, in rows from the top left"
+msgstr "각 페이지를 왼쪽 위부터 가로 방향으로 크기에 맞게 배치합니다"
+
+#: src/gtk/tools/n_up.zig:63 src/gtk/tools/poster.zig:68
+msgid "Sheet Size"
+msgstr "용지 크기"
+
+#: src/gtk/tools/n_up.zig:64 src/gtk/tools/poster.zig:73
+msgid "Margins"
+msgstr "여백"
+
+#: src/gtk/tools/n_up.zig:64
+msgid "Around and between the pages"
+msgstr "페이지 바깥쪽 및 사이 여백"
+
+#: src/gtk/tools/n_up.zig:66
+msgid "Borders"
+msgstr "테두리"
+
+#: src/gtk/tools/n_up.zig:66
+msgid "A thin line around each page"
+msgstr "각 페이지 둘레에 얇은 선을 그립니다"
+
+#: src/gtk/tools/n_up.zig:115
+#, c-format
+msgid "Sheet %d"
+msgstr "용지 %d"
+
+#: src/gtk/tools/password.zig:81
+msgid "Protect PDF"
+msgstr "PDF 보호"
+
+#: src/gtk/tools/password.zig:81
+msgid "_Protect…"
+msgstr "보호(_P)…"
+
+#: src/gtk/tools/password.zig:83
+msgid "Opening"
+msgstr "열기"
+
+#: src/gtk/tools/password.zig:84
+msgid "Require a Password"
+msgstr "비밀번호 필요"
+
+#: src/gtk/tools/password.zig:84
+msgid "Needed to open the PDF"
+msgstr "PDF를 열 때 필요합니다"
+
+#: src/gtk/tools/password.zig:87
+msgid "Confirm Password"
+msgstr "비밀번호 확인"
+
+#: src/gtk/tools/password.zig:89
+msgid "Restrictions"
+msgstr "제한"
+
+#: src/gtk/tools/password.zig:89
+msgid "Some apps ignore them"
+msgstr "일부 앱에서는 무시할 수 있습니다"
+
+#: src/gtk/tools/password.zig:90
+msgid "Restrict Permissions"
+msgstr "권한 제한"
+
+#: src/gtk/tools/password.zig:90
+msgid "A password lifts them"
+msgstr "비밀번호로 제한을 해제할 수 있습니다"
+
+#: src/gtk/tools/password.zig:92
+msgid "Allow Printing"
+msgstr "인쇄 허용"
+
+#: src/gtk/tools/password.zig:93
+msgid "Allow Copying"
+msgstr "복사 허용"
+
+#: src/gtk/tools/password.zig:93
+msgid "Text and images"
+msgstr "텍스트 및 이미지"
+
+#: src/gtk/tools/password.zig:94
+msgid "Allow Editing"
+msgstr "편집 허용"
+
+#: src/gtk/tools/password.zig:94
+msgid "Annotations, forms and pages"
+msgstr "주석, 양식 및 페이지"
+
+#: src/gtk/tools/password.zig:95
+msgid "Permissions Password"
+msgstr "권한 비밀번호"
+
+#. Translators: how large a poster is: by a percentage of the page
+#: src/gtk/tools/poster.zig:19
+msgid "By Scale"
+msgstr "배율 기준"
+
+#. Translators: how large a poster is: as many sheets across as chosen
+#: src/gtk/tools/poster.zig:21
+msgid "By Sheets Across"
+msgstr "가로 용지 수 기준"
+
+#. Translators: how large a poster is: as many sheets down as chosen
+#: src/gtk/tools/poster.zig:23
+msgid "By Sheets Down"
+msgstr "세로 용지 수 기준"
+
+#: src/gtk/tools/poster.zig:64
+msgid "Poster"
+msgstr "포스터"
+
+#: src/gtk/tools/poster.zig:64
+msgid "_Make…"
+msgstr "만들기(_M)…"
+
+#: src/gtk/tools/poster.zig:67
+msgid ""
+"Each page is printed larger, over as few sheets as fit, to trim and glue "
+"together"
+msgstr ""
+"각 페이지를 최소한의 용지에 걸쳐 크게 인쇄한 뒤 잘라 이어 붙입니다"
+
+#: src/gtk/tools/poster.zig:70
+msgid "Scale"
+msgstr "배율"
+
+#: src/gtk/tools/poster.zig:72 src/gtk/tools/poster.zig:157
+msgid "Sheets Across"
+msgstr "가로 용지 수"
+
+#: src/gtk/tools/poster.zig:73
+msgid "Left blank, where most printers can't print"
+msgstr "대부분의 프린터가 인쇄할 수 없는 빈 여백"
+
+#: src/gtk/tools/poster.zig:75
+msgid "Printed on both neighboring sheets, to glue one over the other"
+msgstr "서로 겹쳐 붙일 수 있도록 인접한 양쪽 용지에 함께 인쇄합니다"
+
+#: src/gtk/tools/poster.zig:77
+msgid "Cut Marks and Labels"
+msgstr "재단선 및 라벨"
+
+#: src/gtk/tools/poster.zig:77
+msgid "Where to trim, and each sheet's place, in the margins"
+msgstr "여백에 재단 위치와 각 용지의 순서를 표시합니다"
+
+#. Translators: the poster's scale, its size, and how many sheets it takes
+#: src/gtk/tools/poster.zig:147
+#, c-format
+msgid "%d%%, %d × %d mm, on %d sheet"
+msgid_plural "%d%%, %d × %d mm, on %d sheets"
+msgstr[0] "%d%%, %d × %d mm, 용지 %d장"
+
+#: src/gtk/tools/poster.zig:149
+#, c-format
+msgid "%d × %d mm, on %d sheet"
+msgid_plural "%d × %d mm, on %d sheets"
+msgstr[0] "%d × %d mm, 용지 %d장"
+
+#: src/gtk/tools/poster.zig:157
+msgid "Sheets Down"
+msgstr "세로 용지 수"
+
+#: src/gtk/tools/preview.zig:95 src/gtk/watermarks.zig:485
+#, c-format
+msgid "Page %d"
+msgstr "%d페이지"
+
+#: src/gtk/tools/preview.zig:193
+msgid "Previewed Page"
+msgstr "미리 보기 페이지"
+
+#: src/gtk/tools/repair.zig:38
+msgid "Repair PDF"
+msgstr "PDF 복구"
+
+#: src/gtk/tools/repair.zig:38
+msgid "_Repair…"
+msgstr "복구(_R)…"
+
+#: src/gtk/tools/repair.zig:42
+msgid "File Is Damaged"
+msgstr "파일이 손상됨"
+
+#: src/gtk/tools/repair.zig:42
+msgid "No Damage Found"
+msgstr "손상이 발견되지 않음"
+
+#: src/gtk/tools/repair.zig:42
+msgid "The repaired copy opens in other apps too"
+msgstr "복구된 사본은 다른 앱에서도 열립니다"
+
+#: src/gtk/tools/repair.zig:42
+msgid "The file is intact"
+msgstr "파일이 온전합니다"
+
+#: src/gtk/tools/repair.zig:48
+msgid "Forms"
+msgstr "양식"
+
+#: src/gtk/tools/repair.zig:49
+msgid "Redraw Form Fields"
+msgstr "양식 필드 다시 그리기"
+
+#: src/gtk/tools/repair.zig:49
+msgid "For apps that show fields blank"
+msgstr "필드가 비어 보이는 앱을 위한 옵션"
+
+#: src/gtk/tools/split.zig:59
+msgid "Split PDF"
+msgstr "PDF 분할"
+
+#: src/gtk/tools/split.zig:59
+msgid "_Split…"
+msgstr "분할(_S)…"
+
+#: src/gtk/tools/split.zig:67
+msgid "Extract Page Range"
+msgstr "페이지 범위 추출"
+
+#: src/gtk/tools/split.zig:68
+msgid "Split Every Few Pages"
+msgstr "일정 페이지마다 분할"
+
+#: src/gtk/tools/split.zig:69
+msgid "One PDF per Page"
+msgstr "페이지당 PDF 하나"
+
+#: src/gtk/tools/split.zig:71
+msgid "Method"
+msgstr "방식"
+
+#: src/gtk/tools/split.zig:82
+msgid "Pages per File"
+msgstr "파일당 페이지 수"
+
+#: src/gtk/tools/split.zig:82
+msgid "Written into a chosen folder"
+msgstr "선택한 폴더에 저장합니다"
+
+#. Translators: US Letter paper
+#: src/gtk/tools.zig:26
+msgid "Letter"
+msgstr "레터"
+
+#. Translators: US Legal paper
+#: src/gtk/tools.zig:28
+msgid "Legal"
+msgstr "리걸"
+
+#: src/gtk/tools.zig:63
+msgid "Unsaved changes will be saved first"
+msgstr "저장하지 않은 변경 사항을 먼저 저장합니다"
+
+#. Translators: a date and time as g_date_time_format() takes it, here "20 May 2025, 13:02"
+#: src/gtk/ui.zig:680
+msgid "%-e %B %Y, %H:%M"
+msgstr "%Y년 %-m월 %-e일 %H:%M"
+
+#: src/gtk/watermarks.zig:51
+msgid "Across the Page"
+msgstr "페이지 대각선"
+
+#: src/gtk/watermarks.zig:53
+msgid "Top Left"
+msgstr "왼쪽 위"
+
+#: src/gtk/watermarks.zig:54
+msgid "Top Center"
+msgstr "가운데 위"
+
+#: src/gtk/watermarks.zig:55
+msgid "Top Right"
+msgstr "오른쪽 위"
+
+#: src/gtk/watermarks.zig:56
+msgid "Bottom Left"
+msgstr "왼쪽 아래"
+
+#: src/gtk/watermarks.zig:57
+msgid "Bottom Center"
+msgstr "가운데 아래"
+
+#: src/gtk/watermarks.zig:58
+msgid "Bottom Right"
+msgstr "오른쪽 아래"
+
+#: src/gtk/watermarks.zig:222
+msgid "Add Watermark"
+msgstr "워터마크 추가"
+
+#: src/gtk/watermarks.zig:223
+msgid "Add Bates Numbers"
+msgstr "베이츠 번호 추가"
+
+#: src/gtk/watermarks.zig:236
+msgid "DRAFT"
+msgstr "초안"
+
+#: src/gtk/watermarks.zig:242
+msgid "Digits"
+msgstr "자릿수"
+
+#: src/gtk/watermarks.zig:242
+msgid "Zeros fill in before the number"
+msgstr "번호 앞자리를 0으로 채웁니다"
+
+#: src/gtk/watermarks.zig:247
+msgid "Position"
+msgstr "위치"
+
+#: src/gtk/watermarks.zig:250
+msgid "Color"
+msgstr "색상"
+
+#: src/gtk/watermarks.zig:251
+msgid "Opacity"
+msgstr "불투명도"
+
+#: src/gtk/watermarks.zig:279
+msgid "Drag to Place the Mark"
+msgstr "드래그하여 위치 지정"
+
+#: src/gtk/watermarks.zig:294
+msgid "Numbered in the order shown below, running on from one to the next"
+msgstr "아래 표시된 순서대로 다음 파일까지 이어서 번호를 매깁니다"
+
+#: src/gtk/watermarks.zig:295
+msgid "Add PDFs"
+msgstr "PDF 추가"
+
+#: src/gtk/watermarks.zig:295
+msgid "Add PDFs to mark"
+msgstr "적용할 PDF를 추가하세요"
+
+#. Translators: the first Bates number, e.g. "ABC000001", numbering files one after another
+#: src/gtk/watermarks.zig:331
+#, c-format
+msgid "%s on, through the files in turn"
+msgstr "%s부터 파일 순서대로 이어서 번호 매기기"
+
+#. Translators: the first and last Bates numbers, e.g. "ABC000001 to ABC000012"
+#: src/gtk/watermarks.zig:340
+#, c-format
+msgid "%s to %s"
+msgstr "%s ~ %s"
+
+#: src/gtk/Window/Comparing.zig:220
+msgid "Comparing…"
+msgstr "비교 중…"
+
+#: src/gtk/Window/Comparing.zig:235 src/gtk/Window/Comparing.zig:262
+msgid "Couldn't compare the PDFs"
+msgstr "PDF를 비교할 수 없습니다"
+
+#. Translators: the old file's name, then the new one's
+#: src/gtk/Window/Comparing.zig:247
+#, c-format
+msgid "The text of “%s” and “%s” is the same."
+msgstr "“%s” 및 “%s”의 텍스트가 동일합니다."
+
+#: src/gtk/Window/Comparing.zig:249 src/gtk/Window/Tools/Runner.zig:280
+msgid "No Differences"
+msgstr "차이 없음"
+
+#. Translators: over the old version's pages while comparing; %s is its file name
+#: src/gtk/Window/Comparing.zig:346
+#, c-format
+msgid "Old · %s"
+msgstr "이전 · %s"
+
+#. Translators: over the new version's pages while comparing; %s is its file name
+#: src/gtk/Window/Comparing.zig:350
+#, c-format
+msgid "New · %s"
+msgstr "새 버전 · %s"
+
+#: src/gtk/Window/Comparing.zig:486
+msgid "All Changes"
+msgstr "모든 변경 사항"
+
+#: src/gtk/Window/Comparing.zig:486
+msgid "Insertions"
+msgstr "삽입"
+
+#: src/gtk/Window/Comparing.zig:486
+msgid "Deletions"
+msgstr "삭제"
+
+#: src/gtk/Window/Comparing.zig:486
+msgid "Replacements"
+msgstr "대체"
+
+#: src/gtk/Window/Comparing.zig:486
+msgid "Not Reviewed"
+msgstr "미검토"
+
+#: src/gtk/Window/Comparing.zig:492
+msgid "Comment on the selected change in this document"
+msgstr "이 문서에서 선택한 변경 사항에 메모를 추가합니다"
+
+#: src/gtk/Window/Comparing.zig:495
+msgid "Save Comparison Report"
+msgstr "비교 보고서 저장"
+
+#: src/gtk/Window/Comparing.zig:512
+msgid "Changes"
+msgstr "변경 사항"
+
+#: src/gtk/Window/Comparing.zig:535
+msgid "Reviewed"
+msgstr "검토됨"
+
+#: src/gtk/Window/Comparing.zig:557
+#, c-format
+msgid "%d change, %d reviewed"
+msgid_plural "%d changes, %d reviewed"
+msgstr[0] "변경 %d건, %d건 검토됨"
+
+#: src/gtk/Window/Comparing.zig:658
+msgid "Select a change first"
+msgstr "먼저 변경 사항을 선택하세요"
+
+#: src/gtk/Window/ContextActions.zig:73
+msgid "Couldn't copy the area"
+msgstr "영역을 복사할 수 없습니다"
+
+#: src/gtk/Window/ContextActions.zig:76 src/gtk/Window/ContextActions.zig:114
+msgid "Image copied"
+msgstr "이미지를 복사했습니다"
+
+#: src/gtk/Window/ContextActions.zig:84
+msgid "Save Area as Image"
+msgstr "영역을 이미지로 저장"
+
+#: src/gtk/Window/ContextActions.zig:88 src/gtk/Window/ContextActions.zig:90
+msgid "Couldn't save the area"
+msgstr "영역을 저장할 수 없습니다"
+
+#: src/gtk/Window/ContextActions.zig:91 src/gtk/Window/ContextActions.zig:139
+msgid "Image saved"
+msgstr "이미지를 저장했습니다"
+
+#: src/gtk/Window/ContextActions.zig:98
+msgid "Couldn't extract the image"
+msgstr "이미지를 추출할 수 없습니다"
+
+#: src/gtk/Window/ContextActions.zig:109
+msgid "Couldn't read the image"
+msgstr "이미지를 읽을 수 없습니다"
+
+#: src/gtk/Window/ContextActions.zig:124
+msgid "Save Image As"
+msgstr "이미지를 다른 이름으로 저장"
+
+#: src/gtk/Window/ContextActions.zig:139
+msgid "Couldn't save the image"
+msgstr "이미지를 저장할 수 없습니다"
+
+#: src/gtk/Window/ContextActions.zig:246 src/gtk/Window/ContextActions.zig:248
+msgid "Couldn't copy the table"
+msgstr "표를 복사할 수 없습니다"
+
+#: src/gtk/Window/ContextActions.zig:259
+msgid "Table copied"
+msgstr "표를 복사했습니다"
+
+#: src/gtk/Window/ContextActions.zig:267
+msgid "Save Table as CSV"
+msgstr "표를 CSV로 저장"
+
+#: src/gtk/Window/ContextActions.zig:273 src/gtk/Window/ContextActions.zig:275
+msgid "Couldn't save the table"
+msgstr "표를 저장할 수 없습니다"
+
+#: src/gtk/Window/ContextActions.zig:275
+msgid "Table saved"
+msgstr "표를 저장했습니다"
+
+#: src/gtk/Window/ContextActions.zig:285
+msgid "Export Form Data"
+msgstr "양식 데이터 내보내기"
+
+#: src/gtk/Window/ContextActions.zig:293 src/gtk/Window/ContextActions.zig:295
+msgid "Couldn't export the form data"
+msgstr "양식 데이터를 내보낼 수 없습니다"
+
+#: src/gtk/Window/ContextActions.zig:295
+msgid "Form data exported"
+msgstr "양식 데이터를 내보냈습니다"
+
+#: src/gtk/Window/ContextActions.zig:300
+msgid "Import Form Data"
+msgstr "양식 데이터 가져오기"
+
+#: src/gtk/Window/ContextActions.zig:307
+msgid "Couldn't import the form data"
+msgstr "양식 데이터를 가져올 수 없습니다"
+
+#: src/gtk/Window/ContextActions.zig:308
+msgid "No values in the file match this form's fields"
+msgstr "파일에서 이 양식의 필드와 일치하는 값이 없습니다"
+
+#: src/gtk/Window/ContextActions.zig:312
+#, c-format
+msgid "Filled %d field"
+msgid_plural "Filled %d fields"
+msgstr[0] "필드 %d개를 채웠습니다"
+
+#: src/gtk/Window/ContextActions.zig:314
+#, c-format
+msgid "Filled %d field; some values match no field in this form"
+msgid_plural "Filled %d fields; some values match no field in this form"
+msgstr[0] "필드 %d개를 채웠습니다. 일부 값은 이 양식의 필드와 일치하지 않습니다"
+
+#: src/gtk/Window/ContextActions.zig:332
+msgid "Add Bookmark"
+msgstr "책갈피 추가"
+
+#: src/gtk/Window/ContextActions.zig:346 src/gtk/Window/ContextActions.zig:364
+msgid "Couldn't edit the bookmarks"
+msgstr "책갈피를 편집할 수 없습니다"
+
+#: src/gtk/Window/ContextActions.zig:355
+msgid "Rename Bookmark"
+msgstr "책갈피 이름 바꾸기"
+
+#: src/gtk/Window/Cropping.zig:33 src/gtk/Window/Cropping.zig:37
+#: src/gtk/Window/Cropping.zig:84 src/gtk/Window/Cropping.zig:101
+msgid "Couldn't crop the pages"
+msgstr "페이지를 자를 수 없습니다"
+
+#: src/gtk/Window/Cropping.zig:47
+msgid "Cropping…"
+msgstr "자르는 중…"
+
+#: src/gtk/Window/Cropping.zig:55
+msgid "Stopped cropping"
+msgstr "자르기를 중지했습니다"
+
+#: src/gtk/Window/Cropping.zig:77 src/gtk/Window/Cropping.zig:99
+msgid "Pages changed. Crop again."
+msgstr "페이지가 변경되었습니다. 다시 자르세요."
+
+#: src/gtk/Window/Cropping.zig:92
+#, c-format
+msgid "Cropping page %d of %d…"
+msgstr "%d/%d페이지 자르는 중…"
+
+#: src/gtk/Window/Progress.zig:51
+msgid "Work in Progress"
+msgstr "작업 진행 중"
+
+#: src/gtk/Window/Progress.zig:112
+msgid "Stop"
+msgstr "중지"
+
+#: src/gtk/Window/Recognizing.zig:102 src/gtk/Window/Recognizing.zig:109
+#: src/gtk/Window/Recognizing.zig:146 src/gtk/Window/Recognizing.zig:150
+msgid "Couldn't recognize the text"
+msgstr "텍스트를 인식할 수 없습니다"
+
+#: src/gtk/Window/Recognizing.zig:104 src/gtk/Window/Tools/Runner.zig:147
+msgid "Recognizing text…"
+msgstr "텍스트 인식 중…"
+
+#: src/gtk/Window/Recognizing.zig:120 src/gtk/Window/Tools/Job.zig:39
+msgid "Stopped recognizing text"
+msgstr "텍스트 인식을 중지했습니다"
+
+#: src/gtk/Window/Recognizing.zig:127 src/gtk/Window/Recognizing.zig:148
+msgid "Pages changed. Recognize the text again."
+msgstr "페이지가 변경되었습니다. 텍스트를 다시 인식하세요."
+
+#: src/gtk/Window/Recognizing.zig:136
+#, c-format
+msgid "Recognizing page %d of %d…"
+msgstr "%d/%d페이지 인식 중…"
+
+#: src/gtk/Window/Recognizing.zig:155
+msgid "No text found"
+msgstr "텍스트를 찾을 수 없습니다"
+
+#: src/gtk/Window/Recognizing.zig:155
+msgid "This page has text already"
+msgstr "이 페이지에는 이미 텍스트가 있습니다"
+
+#: src/gtk/Window/Recognizing.zig:155
+msgid "These pages have text already"
+msgstr "이 페이지들에는 이미 텍스트가 있습니다"
+
+#: src/gtk/Window/Recognizing.zig:156
+msgid "Couldn't add the text"
+msgstr "텍스트를 추가할 수 없습니다"
+
+#: src/gtk/Window/Recognizing.zig:157
+msgid "Text recognized in the area"
+msgstr "영역에서 텍스트를 인식했습니다"
+
+#: src/gtk/Window/Recognizing.zig:160
+#, c-format
+msgid "Text recognized on %d page"
+msgid_plural "Text recognized on %d pages"
+msgstr[0] "%d페이지에서 텍스트를 인식했습니다"
+
+#: src/gtk/Window/Search.zig:17
+msgid "_Case Sensitive"
+msgstr "대소문자 구분(_C)"
+
+#: src/gtk/Window/Search.zig:18
+msgid "_Whole Words Only"
+msgstr "단어 단위(_W)"
+
+#: src/gtk/Window/Search.zig:19
+msgid "Ignore _Accents"
+msgstr "발음 구별 기호 무시(_A)"
+
+#: src/gtk/Window/Search.zig:20
+msgid "_Regular Expression"
+msgstr "정규 표현식(_R)"
+
+#: src/gtk/Window/Search.zig:77
+msgid "Search Options"
+msgstr "검색 옵션"
+
+#: src/gtk/Window/Search.zig:163
+msgid "Search document…"
+msgstr "문서 검색…"
+
+#: src/gtk/Window/Search.zig:199
+msgid "Searching…"
+msgstr "검색 중…"
+
+#: src/gtk/Window/Search.zig:199
+msgid "No matches"
+msgstr "일치하는 항목 없음"
+
+#. Translators: the match shown and how many; "+" while more are being searched for
+#: src/gtk/Window/Search.zig:205
+#, c-format
+msgid "%d of %d+"
+msgstr "%d/%d+"
+
+#: src/gtk/Window/Search.zig:205
+#, c-format
+msgid "%d of %d"
+msgstr "%d/%d"
+
+#: src/gtk/Window/Search.zig:225 src/gtk/Window/StartPage.zig:635
+msgid "Invalid pattern"
+msgstr "잘못된 패턴"
+
+#: src/gtk/Window/Session.zig:125
+msgid "Incorrect password. Try again."
+msgstr "비밀번호가 올바르지 않습니다. 다시 시도하세요."
+
+#: src/gtk/Window/Session.zig:127
+msgid "Enter the password to open this document."
+msgstr "이 문서를 열려면 비밀번호를 입력하세요."
+
+#: src/gtk/Window/Session.zig:138 src/gtk/Window.zig:485 src/gtk/Window.zig:498
+msgid "Couldn't open the document"
+msgstr "문서를 열 수 없습니다"
+
+#: src/gtk/Window/Session.zig:336
+msgid "File changed on disk. Your edits are kept."
+msgstr "디스크의 파일이 변경되었습니다. 편집 내용은 유지됩니다."
+
+#: src/gtk/Window/Session.zig:390
+msgid "Only PDFs can be saved"
+msgstr "PDF만 저장할 수 있습니다"
+
+#: src/gtk/Window/Session.zig:413 src/gtk/Window/Session.zig:426
+#: src/gtk/Window/Session.zig:456
+msgid "Couldn't save the PDF"
+msgstr "PDF를 저장할 수 없습니다"
+
+#: src/gtk/Window/Session.zig:445
+msgid "Save PDF As"
+msgstr "PDF를 다른 이름으로 저장"
+
+#: src/gtk/Window/StartPage/Details.zig:72 src/gtk/Window/StartPage.zig:254
+msgid "PDFs"
+msgstr "PDF"
+
+#: src/gtk/Window/StartPage/Details.zig:73 src/gtk/Window/StartPage.zig:255
+msgid "Books & Comics"
+msgstr "도서 및 만화"
+
+#: src/gtk/Window/StartPage/Details.zig:74 src/gtk/Window/StartPage.zig:257
+msgid "In Progress"
+msgstr "읽는 중"
+
+#: src/gtk/Window/StartPage/Details.zig:115
+#: src/gtk/Window/StartPage/Details.zig:159 src/gtk/Window/StartPage.zig:927
+#: src/gtk/Window/StartPage.zig:931 src/gtk/Window.zig:841
+msgid "_Open"
+msgstr "열기(_O)"
+
+#: src/gtk/Window/StartPage/Details.zig:123
+msgid "Written into the file"
+msgstr "파일에 직접 기록됩니다"
+
+#: src/gtk/Window/StartPage/Details.zig:132
+msgid "_Look Up Details…"
+msgstr "세부 정보 조회(_L)…"
+
+#: src/gtk/Window/StartPage/Details.zig:132
+msgid "From its DOI or arXiv identifier"
+msgstr "DOI 또는 arXiv 식별자 기준"
+
+#: src/gtk/Window/StartPage/Details.zig:165
+msgid "Contents"
+msgstr "내용"
+
+#: src/gtk/Window/StartPage/Details.zig:181 src/gtk/Window/StartPage.zig:933
+msgid "Open in File _Manager"
+msgstr "파일 관리자에서 열기(_M)"
+
+#: src/gtk/Window/StartPage/Details.zig:231 src/gtk/Window/StartPage.zig:939
+msgid "_Edit Details…"
+msgstr "세부 정보 편집(_E)…"
+
+#: src/gtk/Window/StartPage/Details.zig:261
+msgid "No Recent Documents"
+msgstr "최근 문서 없음"
+
+#: src/gtk/Window/StartPage/Details.zig:262
+msgid "Documents you open show here"
+msgstr "열었던 문서가 여기에 표시됩니다"
+
+#: src/gtk/Window/StartPage/Details.zig:266
+msgid "No Document Selected"
+msgstr "선택한 문서 없음"
+
+#: src/gtk/Window/StartPage/Details.zig:267
+msgid "Select one to preview it, or several to work on them all"
+msgstr "미리 보려면 하나를, 일괄 작업하려면 여러 문서를 선택하세요"
+
+#: src/gtk/Window/StartPage/Details.zig:408
+msgid "Change a Signed Document?"
+msgstr "서명된 문서를 변경할까요?"
+
+#: src/gtk/Window/StartPage/Details.zig:409
+msgid ""
+"Its signatures stay valid, but they will show that the file was changed "
+"after it was signed."
+msgstr ""
+"서명은 유효하게 유지되지만, 서명 이후에 파일이 변경되었다고 표시됩니다."
+
+#. Translators: the reading position, then how far through in percent
+#: src/gtk/Window/StartPage/Details.zig:480
+#, c-format
+msgid "Page %d of %d · %d%%"
+msgstr "%d/%d페이지 · %d%%"
+
+#: src/gtk/Window/StartPage/Details.zig:526
+#, c-format
+msgid "For Its %d Document"
+msgid_plural "For Its %d Documents"
+msgstr[0] "포함된 문서 %d개에 적용"
+
+#: src/gtk/Window/StartPage/Details.zig:563
+#, c-format
+msgid "%d Document Selected"
+msgid_plural "%d Documents Selected"
+msgstr[0] "문서 %d개 선택됨"
+
+#: src/gtk/Window/StartPage/Details.zig:569
+#, c-format
+msgid "%d PDF"
+msgid_plural "%d PDFs"
+msgstr[0] "PDF %d개"
+
+#: src/gtk/Window/StartPage/Details.zig:571
+msgid "PDF tools need a PDF"
+msgstr "PDF 도구에는 PDF가 필요합니다"
+
+#. Translators: how many of the documents selected are PDFs, then how many aren't
+#: src/gtk/Window/StartPage/Details.zig:574
+#, c-format
+msgid "%d PDF · %d other"
+msgid_plural "%d PDFs · %d other"
+msgstr[0] "PDF %d개 · 기타 %d개"
+
+#. Translators: a time today, as strftime's %R
+#: src/gtk/Window/StartPage/Details.zig:611
+msgid "Today, %R"
+msgstr "오늘, %R"
+
+#. Translators: a time yesterday, as strftime's %R
+#: src/gtk/Window/StartPage/Details.zig:613
+msgid "Yesterday, %R"
+msgstr "어제, %R"
+
+#. Translators: a date this year and its time, in g_date_time_format's codes
+#: src/gtk/Window/StartPage/Details.zig:616
+msgid "%-e %B, %R"
+msgstr "%-m월 %-e일, %R"
+
+#. Translators: a date in another year, in g_date_time_format's codes
+#: src/gtk/Window/StartPage/Details.zig:619
+msgid "%-e %B %Y"
+msgstr "%Y년 %-m월 %-e일"
+
+#: src/gtk/Window/StartPage/Folders.zig:211
+msgid "Library"
+msgstr "라이브러리"
+
+#: src/gtk/Window/StartPage/Listing.zig:128
+msgid "No Matching Documents"
+msgstr "일치하는 문서 없음"
+
+#: src/gtk/Window/StartPage/Listing.zig:129
+msgid "Try a different search or filter"
+msgstr "다른 검색어나 필터를 사용해 보세요"
+
+#: src/gtk/Window/StartPage/Listing.zig:130
+msgid "_Reset Filters"
+msgstr "필터 초기화(_R)"
+
+#: src/gtk/Window/StartPage/Listing.zig:132
+msgid "Search _Content"
+msgstr "내용 검색(_C)"
+
+#: src/gtk/Window/StartPage/Listing.zig:157
+msgid "No Documents"
+msgstr "문서 없음"
+
+#: src/gtk/Window/StartPage/Listing.zig:158
+msgid "_Choose Folder…"
+msgstr "폴더 선택(_C)…"
+
+#: src/gtk/Window/StartPage/Listing.zig:506
+#, c-format
+msgid "Documents in %s show here, with those in its folders"
+msgstr "%s 및 하위 폴더의 문서가 여기에 표시됩니다"
+
+#: src/gtk/Window/StartPage/Listing.zig:514
+#, c-format
+msgid "Changing details: %d of %d"
+msgstr "세부 정보 변경 중: %d/%d"
+
+#: src/gtk/Window/StartPage/Listing.zig:518
+#, c-format
+msgid "Reading documents: %d of %d"
+msgstr "문서 읽는 중: %d/%d"
+
+#: src/gtk/Window/StartPage/Listing.zig:522
+msgid "Looking for documents…"
+msgstr "문서 찾는 중…"
+
+#: src/gtk/Window/StartPage/Listing.zig:825
+#, c-format
+msgid "%d match"
+msgid_plural "%d matches"
+msgstr[0] "%d개 일치"
+
+#: src/gtk/Window/StartPage/Listing.zig:858
+#: src/gtk/Window/StartPage/Listing.zig:1094
+#, c-format
+msgid "%d document"
+msgid_plural "%d documents"
+msgstr[0] "문서 %d개"
+
+#: src/gtk/Window/StartPage/Listing.zig:939 src/gtk/Window/StartPage.zig:241
+msgid "Last Opened"
+msgstr "최근 열람"
+
+#. Translators: a file's date in the start page's list, as strftime writes it
+#: src/gtk/Window/StartPage/Listing.zig:1128
+msgid "%-d %b %Y"
+msgstr "%Y.%m.%d"
+
+#: src/gtk/Window/StartPage/Listing.zig:1374
+msgid "Choose a Folder of Documents"
+msgstr "문서 폴더 선택"
+
+#: src/gtk/Window/StartPage.zig:145
+msgid "Open a Document"
+msgstr "문서 열기"
+
+#: src/gtk/Window/StartPage.zig:146
+msgid "Drop a PDF, ebook or comic here"
+msgstr "PDF, 전자책 또는 만화 파일을 여기에 끌어다 놓으세요"
+
+#: src/gtk/Window/StartPage.zig:165
+msgid "Search In"
+msgstr "검색 범위"
+
+#: src/gtk/Window/StartPage.zig:171
+msgid "_Names"
+msgstr "이름(_N)"
+
+#: src/gtk/Window/StartPage.zig:172
+msgid "C_ontent"
+msgstr "내용(_O)"
+
+#: src/gtk/Window/StartPage.zig:182
+msgid "View Options"
+msgstr "보기 옵션"
+
+#: src/gtk/Window/StartPage.zig:188
+msgid "Smaller Covers"
+msgstr "표지 작게"
+
+#: src/gtk/Window/StartPage.zig:189
+msgid "Larger Covers"
+msgstr "표지 크게"
+
+#: src/gtk/Window/StartPage.zig:234
+msgid "Cover Size"
+msgstr "표지 크기"
+
+#: src/gtk/Window/StartPage.zig:239
+msgid "A–Z"
+msgstr "오름차순 (A–Z)"
+
+#: src/gtk/Window/StartPage.zig:240
+msgid "Z–A"
+msgstr "내림차순 (Z–A)"
+
+#: src/gtk/Window/StartPage.zig:242
+msgid "Last Modified"
+msgstr "최근 수정"
+
+#: src/gtk/Window/StartPage.zig:243
+msgid "First Modified"
+msgstr "오래된 수정"
+
+#: src/gtk/Window/StartPage.zig:248
+msgid "Sort"
+msgstr "정렬"
+
+#: src/gtk/Window/StartPage.zig:253
+msgid "All Documents"
+msgstr "모든 문서"
+
+#: src/gtk/Window/StartPage.zig:256
+msgid "Annotated"
+msgstr "주석 있음"
+
+#: src/gtk/Window/StartPage.zig:259
+msgid "Show"
+msgstr "표시"
+
+#: src/gtk/Window/StartPage.zig:264
+msgid "_Open Document…"
+msgstr "문서 열기(_O)…"
+
+#: src/gtk/Window/StartPage.zig:496
+msgid "Search document content…"
+msgstr "문서 내용 검색…"
+
+#: src/gtk/Window/StartPage.zig:496
+msgid "Search document names…"
+msgstr "문서 이름 검색…"
+
+#: src/gtk/Window/StartPage.zig:638
+#, c-format
+msgid "Searching %d of %d…"
+msgstr "%d/%d 검색 중…"
+
+#: src/gtk/Window/StartPage.zig:641
+#, c-format
+msgid "%d document couldn't be searched"
+msgid_plural "%d documents couldn't be searched"
+msgstr[0] "문서 %d개를 검색할 수 없습니다"
+
+#: src/gtk/Window/StartPage.zig:939 src/gtk/Window/StartPage.zig:940
+msgid "Re_name From Details…"
+msgstr "세부 정보로 이름 바꾸기(_N)…"
+
+#: src/gtk/Window/StartPage.zig:941
+msgid "Open File _Location"
+msgstr "파일 위치 열기(_L)"
+
+#: src/gtk/Window/StartPage.zig:942
+msgid "_Remove From Recent"
+msgstr "최근 항목에서 제거(_R)"
+
+#: src/gtk/Window/Tabs.zig:103
+msgid "Move _Left"
+msgstr "왼쪽으로 이동(_L)"
+
+#: src/gtk/Window/Tabs.zig:104
+msgid "Move _Right"
+msgstr "오른쪽으로 이동(_R)"
+
+#: src/gtk/Window/Tabs.zig:105
+msgid "Move to New _Window"
+msgstr "새 창으로 이동(_W)"
+
+#: src/gtk/Window/Tabs.zig:226
+msgid "Already open in a tab"
+msgstr "이미 탭에서 열려 있습니다"
+
+#: src/gtk/Window/Tabs.zig:248
+msgid "Open Document"
+msgstr "문서 열기"
+
+#: src/gtk/Window/Tabs.zig:785
+msgid "There are unsaved changes"
+msgstr "저장하지 않은 변경 사항이 있습니다"
+
+#: src/gtk/Window/Tab.zig:123
+msgid "The document"
+msgstr "문서"
+
+#: src/gtk/Window/Tab.zig:130 src/gtk/Window.zig:1051
+msgid "Recent Documents"
+msgstr "최근 문서"
+
+#: src/gtk/Window/Tools/Export.zig:47 src/gtk/Window/Tools/Export.zig:121
+#: src/gtk/Window/Tools.zig:714
+msgid "Couldn't export"
+msgstr "내보낼 수 없습니다"
+
+#: src/gtk/Window/Tools/Export.zig:57 src/gtk/Window/Tools/Runner.zig:159
+msgid "Exporting…"
+msgstr "내보내는 중…"
+
+#: src/gtk/Window/Tools/Export.zig:66
+msgid "Stopped exporting"
+msgstr "내보내기를 중지했습니다"
+
+#: src/gtk/Window/Tools/Export.zig:102
+#, c-format
+msgid "Exporting page %d of %d…"
+msgstr "페이지 %d/%d 내보내는 중…"
+
+#: src/gtk/Window/Tools/Job.zig:40
+msgid "Stopped comparing"
+msgstr "비교를 중지했습니다"
+
+#: src/gtk/Window/Tools/Runner.zig:60
+#, c-format
+msgid "Enter the password to open %s."
+msgstr "%s을(를) 열려면 암호를 입력하세요."
+
+#: src/gtk/Window/Tools/Runner.zig:80
+msgid "Incorrect password"
+msgstr "암호가 올바르지 않습니다"
+
+#: src/gtk/Window/Tools/Runner.zig:89
+msgid "Choose Output Folder"
+msgstr "출력 폴더 선택"
+
+#: src/gtk/Window/Tools/Runner.zig:117
+msgid "Couldn't run the tool"
+msgstr "도구를 실행할 수 없습니다"
+
+#: src/gtk/Window/Tools/Runner.zig:143
+msgid "Merging PDFs…"
+msgstr "PDF 병합 중…"
+
+#: src/gtk/Window/Tools/Runner.zig:144
+msgid "Splitting PDF…"
+msgstr "PDF 분할 중…"
+
+#: src/gtk/Window/Tools/Runner.zig:145
+msgid "Comparing PDFs…"
+msgstr "PDF 비교 중…"
+
+#: src/gtk/Window/Tools/Runner.zig:149
+#, c-format
+msgid "Recognizing text in %d PDF…"
+msgid_plural "Recognizing text in %d PDFs…"
+msgstr[0] "PDF %d개에서 텍스트 인식 중…"
+
+#: src/gtk/Window/Tools/Runner.zig:151
+msgid "Removing recognized text…"
+msgstr "인식된 텍스트 제거 중…"
+
+#: src/gtk/Window/Tools/Runner.zig:153
+#, c-format
+msgid "Removing recognized text from %d PDF…"
+msgid_plural "Removing recognized text from %d PDFs…"
+msgstr[0] "PDF %d개에서 인식된 텍스트 제거 중…"
+
+#: src/gtk/Window/Tools/Runner.zig:155
+msgid "Signing…"
+msgstr "서명 중…"
+
+#: src/gtk/Window/Tools/Runner.zig:157
+#, c-format
+msgid "Signing %d PDF…"
+msgid_plural "Signing %d PDFs…"
+msgstr[0] "PDF %d개 서명 중…"
+
+#: src/gtk/Window/Tools/Runner.zig:161
+#, c-format
+msgid "Exporting %d document…"
+msgid_plural "Exporting %d documents…"
+msgstr[0] "문서 %d개 내보내는 중…"
+
+#: src/gtk/Window/Tools/Runner.zig:213
+#, c-format
+msgid "Recognizing text in PDF %d of %d…"
+msgstr "PDF %d/%d 텍스트 인식 중…"
+
+#: src/gtk/Window/Tools/Runner.zig:242
+msgid "Couldn't write the file"
+msgstr "파일을 쓸 수 없습니다"
+
+#: src/gtk/Window/Tools/Runner.zig:269
+#, c-format
+msgid "Merged %d PDF into %s"
+msgid_plural "Merged %d PDFs into %s"
+msgstr[0] "PDF %d개를 %s에 병합했습니다"
+
+#: src/gtk/Window/Tools/Runner.zig:271 src/gtk/Window/Tools/Runner.zig:275
+#: src/gtk/Window/Tools/Runner.zig:296 src/gtk/Window/Tools/Runner.zig:302
+#, c-format
+msgid "Saved %s"
+msgstr "%s에 저장했습니다"
+
+#: src/gtk/Window/Tools/Runner.zig:273
+#, c-format
+msgid "Created %d PDF in %s"
+msgid_plural "Created %d PDFs in %s"
+msgstr[0] "PDF %d개를 %s에 만들었습니다"
+
+#. Translators: the old file's name, then the new one's
+#: src/gtk/Window/Tools/Runner.zig:279
+#, c-format
+msgid "The text of “%s” and “%s” is the same. No report was saved."
+msgstr "“%s” 및 “%s”의 텍스트가 같습니다. 보고서를 저장하지 않았습니다."
+
+#: src/gtk/Window/Tools/Runner.zig:288
+msgid "No differences in the text"
+msgstr "텍스트에 차이가 없습니다"
+
+#: src/gtk/Window/Tools/Runner.zig:290
+#, c-format
+msgid "Found %d change"
+msgid_plural "Found %d changes"
+msgstr[0] "변경 사항 %d개를 찾았습니다"
+
+#: src/gtk/Window/Tools/Runner.zig:294
+#, c-format
+msgid "Recognized text in %d of %d PDF"
+msgid_plural "Recognized text in %d of %d PDFs"
+msgstr[0] "PDF %d/%d개의 텍스트를 인식했습니다"
+
+#: src/gtk/Window/Tools/Runner.zig:298
+#, c-format
+msgid "Recognized text in %d PDF in %s"
+msgid_plural "Recognized text in %d PDFs in %s"
+msgstr[0] "PDF %d개의 텍스트를 인식했습니다(%s)"
+
+#: src/gtk/Window/Tools/Runner.zig:300
+#, c-format
+msgid "Removed recognized text from %d of %d PDF"
+msgid_plural "Removed recognized text from %d of %d PDFs"
+msgstr[0] "PDF %d/%d개에서 인식된 텍스트를 제거했습니다"
+
+#: src/gtk/Window/Tools/Runner.zig:304
+#, c-format
+msgid "Removed recognized text from %d PDF in %s"
+msgid_plural "Removed recognized text from %d PDFs in %s"
+msgstr[0] "PDF %d개에서 인식된 텍스트를 제거했습니다(%s)"
+
+#: src/gtk/Window/Tools/Runner.zig:310
+#, c-format
+msgid "Skipped %d PDF signed with this certificate already"
+msgid_plural "Skipped %d PDFs signed with this certificate already"
+msgstr[0] "이 인증서로 이미 서명된 PDF %d개를 건너뛰었습니다"
+
+#: src/gtk/Window/Tools/Runner.zig:312
+#, c-format
+msgid "Signed %d of %d PDF"
+msgid_plural "Signed %d of %d PDFs"
+msgstr[0] "PDF %d/%d개에 서명했습니다"
+
+#: src/gtk/Window/Tools/Runner.zig:313
+#, c-format
+msgid "Signed %d PDF in %s"
+msgid_plural "Signed %d PDFs in %s"
+msgstr[0] "PDF %d개에 서명했습니다(%s)"
+
+#: src/gtk/Window/Tools/Runner.zig:319 src/gtk/Window/Tools.zig:682
+#: src/gtk/Window/Tools.zig:703
+#, c-format
+msgid "Exported %s"
+msgstr "%s(으)로 내보냈습니다"
+
+#: src/gtk/Window/Tools/Runner.zig:322
+#, c-format
+msgid "Exported %d of %d document"
+msgid_plural "Exported %d of %d documents"
+msgstr[0] "문서 %d/%d개를 내보냈습니다"
+
+#: src/gtk/Window/Tools/Runner.zig:324
+#, c-format
+msgid "Exported images to %s"
+msgstr "이미지를 %s에 내보냈습니다"
+
+#: src/gtk/Window/Tools/Runner.zig:326
+#, c-format
+msgid "Exported %d document to %s"
+msgid_plural "Exported %d documents to %s"
+msgstr[0] "문서 %d개를 %s에 내보냈습니다"
+
+#: src/gtk/Window/Tools/Runner.zig:341 src/gtk/Window/Tools.zig:52
+msgid "Compressed PDF"
+msgstr "PDF를 압축했습니다"
+
+#. Translators: the sizes before and after, then how much smaller in percent
+#: src/gtk/Window/Tools/Runner.zig:350
+#, c-format
+msgid "Compressed from %s to %s, %d%% smaller"
+msgstr "%s에서 %s로 압축했습니다(%d%% 감소)"
+
+#: src/gtk/Window/Tools/Runner.zig:352
+msgid "Couldn't make it smaller"
+msgstr "파일 크기를 줄일 수 없습니다"
+
+#: src/gtk/Window/Tools/Runner.zig:354
+#, c-format
+msgid "Compressed to %s"
+msgstr "%s로 압축했습니다"
+
+#: src/gtk/Window/Tools.zig:51
+msgid "Compressing…"
+msgstr "압축 중…"
+
+#: src/gtk/Window/Tools.zig:53
+#, c-format
+msgid "Compressing %d PDF…"
+msgid_plural "Compressing %d PDFs…"
+msgstr[0] "PDF %d개 압축 중…"
+
+#: src/gtk/Window/Tools.zig:54
+#, c-format
+msgid "Compressed %d of %d PDF"
+msgid_plural "Compressed %d of %d PDFs"
+msgstr[0] "PDF %d/%d개를 압축했습니다"
+
+#: src/gtk/Window/Tools.zig:55
+#, c-format
+msgid "Compressed %d PDF in %s"
+msgid_plural "Compressed %d PDFs in %s"
+msgstr[0] "PDF %d개를 압축했습니다(%s)"
+
+#: src/gtk/Window/Tools.zig:56
+msgid "Save Compressed PDF"
+msgstr "압축된 PDF 저장"
+
+#: src/gtk/Window/Tools.zig:60
+msgid "Flattening…"
+msgstr "평탄화 중…"
+
+#: src/gtk/Window/Tools.zig:61
+msgid "Flattened PDF"
+msgstr "PDF를 평탄화했습니다"
+
+#: src/gtk/Window/Tools.zig:62
+#, c-format
+msgid "Flattening %d PDF…"
+msgid_plural "Flattening %d PDFs…"
+msgstr[0] "PDF %d개 평탄화 중…"
+
+#: src/gtk/Window/Tools.zig:63
+#, c-format
+msgid "Flattened %d of %d PDF"
+msgid_plural "Flattened %d of %d PDFs"
+msgstr[0] "PDF %d/%d개를 평탄화했습니다"
+
+#: src/gtk/Window/Tools.zig:64
+#, c-format
+msgid "Flattened %d PDF in %s"
+msgid_plural "Flattened %d PDFs in %s"
+msgstr[0] "PDF %d개를 평탄화했습니다(%s)"
+
+#: src/gtk/Window/Tools.zig:65
+msgid "Save Flattened PDF"
+msgstr "평탄화된 PDF 저장"
+
+#: src/gtk/Window/Tools.zig:69
+msgid "Repairing…"
+msgstr "복구 중…"
+
+#: src/gtk/Window/Tools.zig:70
+msgid "Repaired PDF"
+msgstr "PDF를 복구했습니다"
+
+#: src/gtk/Window/Tools.zig:71
+#, c-format
+msgid "Repairing %d PDF…"
+msgid_plural "Repairing %d PDFs…"
+msgstr[0] "PDF %d개 복구 중…"
+
+#: src/gtk/Window/Tools.zig:72
+#, c-format
+msgid "Repaired %d of %d PDF"
+msgid_plural "Repaired %d of %d PDFs"
+msgstr[0] "PDF %d/%d개를 복구했습니다"
+
+#: src/gtk/Window/Tools.zig:73
+#, c-format
+msgid "Repaired %d PDF in %s"
+msgid_plural "Repaired %d PDFs in %s"
+msgstr[0] "PDF %d개를 복구했습니다(%s)"
+
+#: src/gtk/Window/Tools.zig:74
+msgid "Save Repaired PDF"
+msgstr "복구된 PDF 저장"
+
+#: src/gtk/Window/Tools.zig:78
+msgid "Protecting…"
+msgstr "보호 설정 중…"
+
+#: src/gtk/Window/Tools.zig:79
+msgid "Protected PDF"
+msgstr "PDF를 보호했습니다"
+
+#: src/gtk/Window/Tools.zig:80
+#, c-format
+msgid "Protecting %d PDF…"
+msgid_plural "Protecting %d PDFs…"
+msgstr[0] "PDF %d개 보호 설정 중…"
+
+#: src/gtk/Window/Tools.zig:81
+#, c-format
+msgid "Protected %d of %d PDF"
+msgid_plural "Protected %d of %d PDFs"
+msgstr[0] "PDF %d/%d개를 보호했습니다"
+
+#: src/gtk/Window/Tools.zig:82
+#, c-format
+msgid "Protected %d PDF in %s"
+msgid_plural "Protected %d PDFs in %s"
+msgstr[0] "PDF %d개를 보호했습니다(%s)"
+
+#: src/gtk/Window/Tools.zig:83
+msgid "Save Protected PDF"
+msgstr "보호된 PDF 저장"
+
+#: src/gtk/Window/Tools.zig:87
+msgid "Removing the password…"
+msgstr "암호 제거 중…"
+
+#: src/gtk/Window/Tools.zig:88
+msgid "Removed the password"
+msgstr "암호를 제거했습니다"
+
+#: src/gtk/Window/Tools.zig:89
+#, c-format
+msgid "Removing the password from %d PDF…"
+msgid_plural "Removing the password from %d PDFs…"
+msgstr[0] "PDF %d개에서 암호 제거 중…"
+
+#: src/gtk/Window/Tools.zig:90
+#, c-format
+msgid "Unlocked %d of %d PDF"
+msgid_plural "Unlocked %d of %d PDFs"
+msgstr[0] "PDF %d/%d개의 잠금을 해제했습니다"
+
+#: src/gtk/Window/Tools.zig:91
+#, c-format
+msgid "Unlocked %d PDF in %s"
+msgid_plural "Unlocked %d PDFs in %s"
+msgstr[0] "PDF %d개의 잠금을 해제했습니다(%s)"
+
+#: src/gtk/Window/Tools.zig:92
+msgid "Save PDF Without Password"
+msgstr "암호 없는 PDF 저장"
+
+#: src/gtk/Window/Tools.zig:96
+msgid "Adding the watermark…"
+msgstr "워터마크 추가 중…"
+
+#: src/gtk/Window/Tools.zig:97
+msgid "Added the watermark"
+msgstr "워터마크를 추가했습니다"
+
+#: src/gtk/Window/Tools.zig:98
+#, c-format
+msgid "Adding the watermark to %d PDF…"
+msgid_plural "Adding the watermark to %d PDFs…"
+msgstr[0] "PDF %d개에 워터마크 추가 중…"
+
+#: src/gtk/Window/Tools.zig:99
+#, c-format
+msgid "Watermarked %d of %d PDF"
+msgid_plural "Watermarked %d of %d PDFs"
+msgstr[0] "PDF %d/%d개에 워터마크를 추가했습니다"
+
+#: src/gtk/Window/Tools.zig:100
+#, c-format
+msgid "Watermarked %d PDF in %s"
+msgid_plural "Watermarked %d PDFs in %s"
+msgstr[0] "PDF %d개에 워터마크를 추가했습니다(%s)"
+
+#: src/gtk/Window/Tools.zig:101
+msgid "Save Watermarked PDF"
+msgstr "워터마크가 추가된 PDF 저장"
+
+#: src/gtk/Window/Tools.zig:105
+msgid "Adding Bates numbers…"
+msgstr "베이츠 번호 추가 중…"
+
+#: src/gtk/Window/Tools.zig:106
+msgid "Added Bates numbers"
+msgstr "베이츠 번호를 추가했습니다"
+
+#: src/gtk/Window/Tools.zig:107
+#, c-format
+msgid "Numbering %d PDF…"
+msgid_plural "Numbering %d PDFs…"
+msgstr[0] "PDF %d개에 번호 매기는 중…"
+
+#: src/gtk/Window/Tools.zig:108
+#, c-format
+msgid "Numbered %d of %d PDF"
+msgid_plural "Numbered %d of %d PDFs"
+msgstr[0] "PDF %d/%d개에 번호를 매겼습니다"
+
+#: src/gtk/Window/Tools.zig:109
+#, c-format
+msgid "Numbered %d PDF in %s"
+msgid_plural "Numbered %d PDFs in %s"
+msgstr[0] "PDF %d개에 번호를 매겼습니다(%s)"
+
+#: src/gtk/Window/Tools.zig:110
+msgid "Save Numbered PDF"
+msgstr "번호가 매겨진 PDF 저장"
+
+#: src/gtk/Window/Tools.zig:114
+msgid "Arranging the pages…"
+msgstr "페이지 배치 중…"
+
+#: src/gtk/Window/Tools.zig:115
+msgid "Arranged the pages"
+msgstr "페이지를 배치했습니다"
+
+#: src/gtk/Window/Tools.zig:116
+#, c-format
+msgid "Arranging %d PDF…"
+msgid_plural "Arranging %d PDFs…"
+msgstr[0] "PDF %d개 배치 중…"
+
+#: src/gtk/Window/Tools.zig:117
+#, c-format
+msgid "Arranged %d of %d PDF"
+msgid_plural "Arranged %d of %d PDFs"
+msgstr[0] "PDF %d/%d개를 배치했습니다"
+
+#: src/gtk/Window/Tools.zig:118
+#, c-format
+msgid "Arranged %d PDF in %s"
+msgid_plural "Arranged %d PDFs in %s"
+msgstr[0] "PDF %d개를 배치했습니다(%s)"
+
+#: src/gtk/Window/Tools.zig:119
+msgid "Save Arranged PDF"
+msgstr "배치된 PDF 저장"
+
+#: src/gtk/Window/Tools.zig:123
+msgid "Cutting the pages…"
+msgstr "페이지 나누는 중…"
+
+#: src/gtk/Window/Tools.zig:124
+msgid "Cut the pages"
+msgstr "페이지를 나누었습니다"
+
+#: src/gtk/Window/Tools.zig:125
+#, c-format
+msgid "Cutting %d PDF…"
+msgid_plural "Cutting %d PDFs…"
+msgstr[0] "PDF %d개 페이지 나누는 중…"
+
+#: src/gtk/Window/Tools.zig:126
+#, c-format
+msgid "Cut %d of %d PDF"
+msgid_plural "Cut %d of %d PDFs"
+msgstr[0] "PDF %d/%d개의 페이지를 나누었습니다"
+
+#: src/gtk/Window/Tools.zig:127
+#, c-format
+msgid "Cut %d PDF in %s"
+msgid_plural "Cut %d PDFs in %s"
+msgstr[0] "PDF %d개의 페이지를 나누었습니다(%s)"
+
+#: src/gtk/Window/Tools.zig:128
+msgid "Save Cut PDF"
+msgstr "나눈 PDF 저장"
+
+#: src/gtk/Window/Tools.zig:132
+msgid "Making the poster…"
+msgstr "포스터 만드는 중…"
+
+#: src/gtk/Window/Tools.zig:133
+msgid "Made the poster"
+msgstr "포스터를 만들었습니다"
+
+#: src/gtk/Window/Tools.zig:134
+#, c-format
+msgid "Making %d poster…"
+msgid_plural "Making %d posters…"
+msgstr[0] "포스터 %d개 만드는 중…"
+
+#: src/gtk/Window/Tools.zig:135
+#, c-format
+msgid "Made %d of %d poster"
+msgid_plural "Made %d of %d posters"
+msgstr[0] "포스터 %d/%d개를 만들었습니다"
+
+#: src/gtk/Window/Tools.zig:136
+#, c-format
+msgid "Made %d poster in %s"
+msgid_plural "Made %d posters in %s"
+msgstr[0] "포스터 %d개를 만들었습니다(%s)"
+
+#: src/gtk/Window/Tools.zig:137
+msgid "Save Poster"
+msgstr "포스터 저장"
+
+#: src/gtk/Window/Tools.zig:306
+msgid "Couldn't read the PDF"
+msgstr "PDF를 읽을 수 없습니다"
+
+#: src/gtk/Window/Tools.zig:361
+msgid "Enter the permissions password to change the protection."
+msgstr "보호 설정을 변경하려면 권한 암호를 입력하세요."
+
+#: src/gtk/Window/Tools.zig:369
+msgid "Incorrect permissions password"
+msgstr "권한 암호가 올바르지 않습니다"
+
+#: src/gtk/Window/Tools.zig:418
+msgid "Save Searchable PDF"
+msgstr "검색 가능한 PDF 저장"
+
+#: src/gtk/Window/Tools.zig:429
+msgid "Save PDF Without Recognized Text"
+msgstr "인식된 텍스트 없는 PDF 저장"
+
+#: src/gtk/Window/Tools.zig:474
+msgid "Save Merged PDF"
+msgstr "병합된 PDF 저장"
+
+#: src/gtk/Window/Tools.zig:494 src/gtk/Window/Tools.zig:564
+#: src/gtk/Window/Tools.zig:584
+msgid "Couldn't open the PDF"
+msgstr "PDF를 열 수 없습니다"
+
+#: src/gtk/Window/Tools.zig:499
+msgid "Couldn't read the PDF. It may be password protected."
+msgstr "PDF를 읽을 수 없습니다. 암호로 보호되어 있을 수 있습니다."
+
+#: src/gtk/Window/Tools.zig:503
+msgid "The PDF has no pages"
+msgstr "PDF에 페이지가 없습니다"
+
+#: src/gtk/Window/Tools.zig:512
+msgid "Save Extracted Pages"
+msgstr "추출한 페이지 저장"
+
+#: src/gtk/Window/Tools.zig:578
+msgid "Save Comparison"
+msgstr "비교 결과 저장"
+
+#: src/gtk/Window/Tools.zig:585
+msgid "One of the PDFs has no text to compare. Recognize Text first."
+msgstr "PDF 중 하나에 비교할 텍스트가 없습니다. 먼저 텍스트 인식을 실행하세요."
+
+#: src/gtk/Window/Tools.zig:586
+msgid "These PDFs are too different to compare"
+msgstr "두 PDF의 차이가 너무 커서 비교할 수 없습니다"
+
+#. Translators: %s is words quoted from the document
+#: src/gtk/Window/Tools.zig:595
+#, c-format
+msgid "Deleted: \"%s\""
+msgstr "삭제됨: “%s”"
+
+#. Translators: %s is words quoted from the document
+#: src/gtk/Window/Tools.zig:597
+#, c-format
+msgid "Inserted: \"%s\""
+msgstr "추가됨: “%s”"
+
+#. Translators: the old words, then the new
+#: src/gtk/Window/Tools.zig:599
+#, c-format
+msgid "Replaced \"%s\" with \"%s\""
+msgstr "“%s”을(를) “%s”(으)로 변경함"
+
+#. Translators: the old page's number, then the new one's
+#: src/gtk/Window/Tools.zig:601
+#, c-format
+msgid "Page %d → %d"
+msgstr "페이지 %d → %d"
+
+#. Translators: a page of the old version, missing from the new
+#: src/gtk/Window/Tools.zig:603
+#, c-format
+msgid "Page %d (removed)"
+msgstr "페이지 %d (삭제됨)"
+
+#. Translators: a page of the new version, not in the old
+#: src/gtk/Window/Tools.zig:605
+#, c-format
+msgid "Page %d (added)"
+msgstr "페이지 %d (추가됨)"
+
+#. Translators: the comparison's title; the old file's name, then the new one's
+#: src/gtk/Window/Tools.zig:607
+#, c-format
+msgid "Comparison of %s and %s"
+msgstr "%s 및 %s 비교"
+
+#: src/gtk/Window/Tools.zig:679
+msgid "Choose a file other than the open one"
+msgstr "열려 있는 파일이 아닌 다른 파일을 선택하세요"
+
+#: src/gtk/Window/Tools.zig:680
+msgid "Couldn't export the pages"
+msgstr "페이지를 내보낼 수 없습니다"
+
+#: src/gtk/Window/Tools.zig:694 src/gtk/Window.zig:1615 src/gtk/Window.zig:1632
+#: src/gtk/Window.zig:1684
+msgid "Pages no longer exist"
+msgstr "페이지가 더 이상 존재하지 않습니다"
+
+#: src/gtk/Window/Tools.zig:720
+#, c-format
+msgid "Exported %d image to %s"
+msgid_plural "Exported %d images to %s"
+msgstr[0] "이미지 %d개를 %s에 내보냈습니다"
+
+#: src/gtk/Window/Viewport.zig:386
+msgid "Zoom"
+msgstr "확대/축소"
+
+#. Translators: the zoom button's tooltip, e.g. "Fit Width 85%, Next: Fit Page"
+#: src/gtk/Window/Viewport.zig:389
+#, c-format
+msgid "%s %d%%, Next: %s"
+msgstr "%s %d%%, 다음: %s"
+
+#: src/gtk/Window.zig:214
+msgid "Recents"
+msgstr "최근 항목"
+
+#: src/gtk/Window.zig:262
+msgid "Present (F5)"
+msgstr "프레젠테이션 (F5)"
+
+#: src/gtk/Window.zig:267 src/gtk/Window.zig:272
+msgid "_Done"
+msgstr "완료(_D)"
+
+#: src/gtk/Window.zig:276
+msgid "Sync Views"
+msgstr "보기 동기화"
+
+#: src/gtk/Window.zig:580
+msgid "Couldn't start presentation"
+msgstr "프레젠테이션을 시작할 수 없습니다"
+
+#: src/gtk/Window.zig:842
+msgid "_Open Folder"
+msgstr "폴더 열기(_O)"
+
+#: src/gtk/Window.zig:868
+msgid "_Undo"
+msgstr "실행 취소(_U)"
+
+#. Translators: the page number beside its printed label, as in "iv (4 of 120)"
+#: src/gtk/Window.zig:993
+#, c-format
+msgid "(%d of %d)"
+msgstr "(%d/%d)"
+
+#: src/gtk/Window.zig:1192
+msgid "Couldn't show the changed pages"
+msgstr "변경된 페이지를 표시할 수 없습니다"
+
+#: src/gtk/Window.zig:1307
+msgid "Text copied"
+msgstr "텍스트를 복사했습니다"
+
+#: src/gtk/Window.zig:1461
+msgid "Press Ctrl+H to show the header bar"
+msgstr "헤더 표시줄을 표시하려면 Ctrl+H를 누르세요"
+
+#: src/gtk/Window.zig:1481
+msgid "Dual-page view"
+msgstr "두 페이지 보기"
+
+#: src/gtk/Window.zig:1481
+msgid "Single-page view"
+msgstr "한 페이지 보기"
+
+#: src/gtk/Window.zig:1482
+msgid "Continuous scrolling"
+msgstr "연속 스크롤"
+
+#: src/gtk/Window.zig:1482
+msgid "One page at a time"
+msgstr "한 번에 한 페이지"
+
+#: src/gtk/Window.zig:1483
+msgid "Odd pages on the left"
+msgstr "홀수 페이지를 왼쪽에 배치"
+
+#: src/gtk/Window.zig:1483
+msgid "Odd pages on the right"
+msgstr "홀수 페이지를 오른쪽에 배치"
+
+#: src/gtk/Window.zig:1484
+msgid "Right to left"
+msgstr "오른쪽에서 왼쪽으로"
+
+#: src/gtk/Window.zig:1484
+msgid "Left to right"
+msgstr "왼쪽에서 오른쪽으로"
+
+#: src/gtk/Window.zig:1546
+msgid "Link copied"
+msgstr "링크를 복사했습니다"
+
+#: src/gtk/Window.zig:1587 src/gtk/Window.zig:1594
+msgid "Couldn't print the document"
+msgstr "문서를 인쇄할 수 없습니다"
+
+#: src/gtk/Window.zig:1652 src/gtk/Window.zig:1666
+msgid "Couldn't remove the text"
+msgstr "텍스트를 제거할 수 없습니다"
+
+#: src/gtk/Window.zig:1653
+msgid "No recognized text in the area"
+msgstr "해당 영역에 인식된 텍스트가 없습니다"
+
+#: src/gtk/Window.zig:1654
+msgid "Removed recognized text from the area"
+msgstr "해당 영역에서 인식된 텍스트를 제거했습니다"
+
+#: src/gtk/Window.zig:1667
+msgid "No recognized text on this page"
+msgstr "이 페이지에 인식된 텍스트가 없습니다"
+
+#: src/gtk/Window.zig:1667
+msgid "No recognized text"
+msgstr "인식된 텍스트가 없습니다"
+
+#: src/gtk/Window.zig:1669
+#, c-format
+msgid "Removed recognized text from %d page"
+msgid_plural "Removed recognized text from %d pages"
+msgstr[0] "%d페이지에서 인식된 텍스트를 제거했습니다"
+
+#: src/gtk/Window.zig:1689
+msgid "Couldn't add the watermark"
+msgstr "워터마크를 추가할 수 없습니다"
+
+#: src/gtk/Window.zig:1697
+msgid "Couldn't rotate the pages"
+msgstr "페이지를 회전할 수 없습니다"
+
+#: src/gtk/Window.zig:1704
+msgid "A document needs at least one page"
+msgstr "문서에는 최소한 한 페이지가 필요합니다"
+
+#: src/gtk/Window.zig:1708
+msgid "Couldn't delete the pages"
+msgstr "페이지를 삭제할 수 없습니다"
+
+#: src/gtk/Window.zig:1719
+msgid "Insert Pages From"
+msgstr "페이지 삽입할 파일 선택"
+
+#: src/gtk/Window.zig:1737
+msgid "Couldn't insert the PDFs"
+msgstr "PDF를 삽입할 수 없습니다"
+
+#: src/gtk/Window.zig:1756
+#, c-format
+msgid "Page %d deleted"
+msgstr "%d페이지를 삭제했습니다"
+
+#: src/gtk/Window.zig:1990
+msgid "_Show Signatures"
+msgstr "서명 표시(_S)"
+
+#: src/gtk/writeback.zig:164
+msgid "Details couldn't be changed in an open document"
+msgstr "열려 있는 문서의 세부 정보는 변경할 수 없습니다"
+
+#: src/gtk/writeback.zig:201
+#, c-format
+msgid "And %d more"
+msgid_plural "And %d more"
+msgstr[0] "외 %d개 더 있음"
+
+#: src/gtk/writeback.zig:208
+msgid "A Document Couldn't Be Changed"
+msgid_plural "Some Documents Couldn't Be Changed"
+msgstr[0] "일부 문서를 변경할 수 없습니다"
+
+#: src/gtk/writeback.zig:214
+msgid "its format's details can't be changed"
+msgstr "이 형식은 세부 정보를 변경할 수 없습니다"
+
+#: src/gtk/writeback.zig:215
+msgid "it is signed, and can't be changed without breaking its signatures"
+msgstr "서명이 되어 있어 서명을 손상하지 않고는 변경할 수 없습니다"
+
+#: src/gtk/writeback.zig:216
+msgid "it is protected by a password"
+msgstr "암호로 보호되어 있습니다"
+
+#: src/gtk/writeback.zig:217
+msgid "it couldn't be opened"
+msgstr "열 수 없습니다"
+
+#: src/gtk/writeback.zig:218
+msgid "it couldn't be saved"
+msgstr "저장할 수 없습니다"
+
+#: src/gtk/writeback.zig:219
+msgid "not enough memory"
+msgstr "메모리가 부족합니다"
+
+#: data/io.arrufat.trapezist.desktop:2 data/io.arrufat.trapezist.metainfo.xml:7
+msgid "Trapezist"
+msgstr "Trapezist"
+
+#: data/io.arrufat.trapezist.desktop:3
+msgid "Document Viewer"
+msgstr "문서 뷰어"
+
+#: data/io.arrufat.trapezist.desktop:10
+msgid "pdf;epub;ebook;xps;cbz;comic;document;viewer;reader;mupdf;tpz;"
+msgstr "pdf;epub;ebook;전자책;xps;cbz;comic;만화;document;문서;viewer;뷰어;reader;리더;mupdf;tpz;"
+
+#: data/io.arrufat.trapezist.metainfo.xml:10
+msgid "Adrià Arrufat"
+msgstr "Adrià Arrufat"
+
+#: data/io.arrufat.trapezist.metainfo.xml:14
+msgid ""
+"Trapezist is a fast viewer for PDF, EPUB, MOBI, FB2, XPS and CBZ files, "
+"built on MuPDF. Besides reading and annotating, it edits PDFs:"
+msgstr ""
+"Trapezist는 MuPDF를 기반으로 제작된 빠르고 가벼운 PDF, EPUB, MOBI, FB2, XPS "
+"및 CBZ 파일 뷰어입니다. 문서 열람과 주석 달기뿐만 아니라 다양한 PDF 편집 "
+"기능을 제공합니다:"
+
+#: data/io.arrufat.trapezist.metainfo.xml:19
+msgid "Redaction that deletes the text, images and drawings under a mark"
+msgstr "가림 표시 아래의 텍스트, 이미지 및 그림을 완전히 삭제하는 가리기 기능"
+
+#: data/io.arrufat.trapezist.metainfo.xml:20
+msgid "Reordering, rotating, deleting, extracting and inserting pages"
+msgstr "페이지 순서 변경, 회전, 삭제, 추출 및 삽입"
+
+#: data/io.arrufat.trapezist.metainfo.xml:21
+msgid "Cropping pages to their content or edges, and removing crops"
+msgstr "내용이나 가장자리에 맞춘 페이지 자르기 및 자르기 해제"
+
+#: data/io.arrufat.trapezist.metainfo.xml:22
+msgid "Compressing, repairing and password protecting files"
+msgstr "파일 압축, 복구 및 암호 보호"
+
+#: data/io.arrufat.trapezist.metainfo.xml:23
+msgid "Flattening annotations and form fields into the page"
+msgstr "주석과 양식 필드를 페이지에 평탄화"
+
+#: data/io.arrufat.trapezist.metainfo.xml:24
+msgid "Editing bookmarks and document properties"
+msgstr "책갈피 및 문서 속성 편집"
+
+#: data/io.arrufat.trapezist.metainfo.xml:25
+msgid "Exporting to Word, OpenDocument, HTML, text or images"
+msgstr "Word, OpenDocument, HTML, 텍스트 또는 이미지로 내보내기"
+
+#: data/io.arrufat.trapezist.metainfo.xml:27
+msgid ""
+"It highlights and comments, fills in forms, places saved signatures, and has "
+"a dark mode that keeps colors recognizable."
+msgstr ""
+"형광펜 강조와 메모 작성, 양식 입력, 저장된 서명 배치를 지원하며, 색상을 "
+"자연스럽게 유지하는 다크 모드도 제공합니다."
+
+#: data/io.arrufat.trapezist.metainfo.xml:35
+msgid "A document, with its pages in the sidebar"
+msgstr "사이드바에 페이지 목록이 표시된 문서"
+
+#: data/io.arrufat.trapezist.metainfo.xml:39
+msgid "Organizing the pages of a PDF"
+msgstr "PDF 페이지 구성 화면"
+
+#: data/io.arrufat.trapezist.metainfo.xml:71
+msgid ""
+"Sign with certificates and smart cards, open documents in tabs, and keep a "
+"library of your documents."
+msgstr ""
+"인증서와 스마트 카드로 서명하고, 탭에서 문서를 열며, 문서 라이브러리를 "
+"관리할 수 있습니다."
+
+#: data/io.arrufat.trapezist.metainfo.xml:73
+msgid ""
+"Sign PDFs with certificate files or smart cards, with timestamps and long-"
+"term validation"
+msgstr ""
+"타임스탬프와 장기 유효성 검증을 지원하여 인증서 파일 또는 스마트 카드로 PDF "
+"서명"
+
+#: data/io.arrufat.trapezist.metainfo.xml:74
+msgid ""
+"Check signatures against the EU Trusted Lists, and remove the latest "
+"signature"
+msgstr "EU 신뢰 목록을 기준으로 서명 확인 및 마지막 서명 제거"
+
+#: data/io.arrufat.trapezist.metainfo.xml:75
+msgid ""
+"Place handwritten and certificate signatures on the page, and manage them in "
+"Preferences"
+msgstr "페이지에 자필 및 인증서 서명 배치 및 기본 설정에서 서명 관리"
+
+#: data/io.arrufat.trapezist.metainfo.xml:76
+msgid "Open documents in tabs, and move a tab to a window of its own"
+msgstr "탭에서 문서 열기 및 탭을 새 창으로 분리"
+
+#: data/io.arrufat.trapezist.metainfo.xml:77
+msgid ""
+"A collection of every document in your library folders, browsed folder by "
+"folder"
+msgstr "라이브러리 폴더의 모든 문서를 폴더별로 탐색할 수 있는 컬렉션"
+
+#: data/io.arrufat.trapezist.metainfo.xml:78
+msgid ""
+"Edit documents' details, fill them from a DOI or arXiv identifier, and "
+"rename files from them"
+msgstr ""
+"문서 세부 정보 편집, DOI 또는 arXiv 식별자로 자동 채우기 및 세부 정보 기반 "
+"파일 이름 변경"
+
+#: data/io.arrufat.trapezist.metainfo.xml:79
+msgid "Download OCR languages when needed, also in the Flatpak"
+msgstr "Flatpak 환경을 포함하여 필요 시 OCR 언어 데이터 다운로드"
+
+#: data/io.arrufat.trapezist.metainfo.xml:80
+msgid "Uses much less memory with several documents and tabs open"
+msgstr "여러 문서와 탭을 동시에 열었을 때 메모리 사용량 대폭 절감"
+
+#: data/io.arrufat.trapezist.metainfo.xml:86
+msgid ""
+"Compare PDFs, recognize text on scanned pages, and build and fill forms."
+msgstr ""
+"PDF를 비교하고, 스캔한 페이지의 텍스트를 인식하며, 양식을 작성하고 입력할 "
+"수 있습니다."
+
+#: data/io.arrufat.trapezist.metainfo.xml:88
+msgid ""
+"Compare two versions of a PDF side by side, with a Changes tab and saved "
+"report"
+msgstr "변경 사항 탭과 저장 가능한 보고서로 두 버전의 PDF를 나란히 비교"
+
+#: data/io.arrufat.trapezist.metainfo.xml:89
+msgid "Recognize, edit and remove OCR text on scanned pages and selected areas"
+msgstr "스캔한 페이지와 선택 영역의 OCR 텍스트 인식, 편집 및 제거"
+
+#: data/io.arrufat.trapezist.metainfo.xml:90
+msgid ""
+"Create text fields, checkboxes, radio buttons and drop-downs, and copy/paste "
+"form fields"
+msgstr ""
+"텍스트 필드, 확인란, 라디오 버튼, 드롭다운 생성 및 양식 필드 복사/붙여넣기"
+
+#: data/io.arrufat.trapezist.metainfo.xml:91
+msgid "Export and import form data (FDF, XFDF)"
+msgstr "양식 데이터 내보내기 및 가져오기 (FDF, XFDF)"
+
+#: data/io.arrufat.trapezist.metainfo.xml:92
+msgid "Run every document tool from the start page on multiple files"
+msgstr "시작 페이지에서 여러 파일에 모든 문서 도구 일괄 실행"
+
+#: data/io.arrufat.trapezist.metainfo.xml:93
+msgid "Snap and align annotations while moving and resizing"
+msgstr "주석 이동 및 크기 조절 시 자동 맞춤 및 정렬"
+
+#: data/io.arrufat.trapezist.metainfo.xml:94
+msgid "Microsoft Store MSIX packaging for Windows"
+msgstr "Windows용 Microsoft Store MSIX 패키징 지원"
+
+#: data/io.arrufat.trapezist.metainfo.xml:100
+msgid ""
+"Edit the text already on a page, and new tools for laying out, marking and "
+"redacting pages."
+msgstr ""
+"페이지에 이미 있는 텍스트를 직접 편집할 수 있으며, 페이지 배치, 표시 및 "
+"가리기를 위한 새 도구가 추가되었습니다."
+
+#: data/io.arrufat.trapezist.metainfo.xml:102
+msgid ""
+"Retype lines and whole paragraphs in their own fonts, re-wrapped as you type"
+msgstr "원래 글꼴을 유지하면서 줄과 단락 전체를 다시 입력하고 자동으로 줄 바꿈"
+
+#: data/io.arrufat.trapezist.metainfo.xml:103
+msgid ""
+"Watermarks and Bates numbers, placed by dragging them in a preview, on one "
+"document or several from the start page"
+msgstr ""
+"미리 보기에서 끌어다 놓아 단일 문서 또는 시작 페이지의 여러 문서에 워터마크 "
+"및 베이츠 번호 추가"
+
+#: data/io.arrufat.trapezist.metainfo.xml:104
+msgid ""
+"Several pages on each sheet, and pages cut into pieces to print as posters"
+msgstr "한 면에 여러 페이지 배치 및 포스터로 인쇄하기 위한 페이지 조각 나누기"
+
+#: data/io.arrufat.trapezist.metainfo.xml:105
+msgid ""
+"Redactions in a color of your choice, with overlay text such as \"REDACTED\""
+msgstr "원하는 색상의 가림 표시 및 “비공개” 같은 덧씌우기 텍스트 지정"
+
+#: data/io.arrufat.trapezist.metainfo.xml:106
+msgid ""
+"Copy tables from a page or save them as CSV, and copy or save any area as an "
+"image"
+msgstr ""
+"페이지에서 표를 복사하거나 CSV로 저장하고, 원하는 영역을 이미지로 복사 "
+"또는 저장"
+
+#: data/io.arrufat.trapezist.metainfo.xml:107
+msgid "Attach files to a PDF, and save the files it carries"
+msgstr "PDF에 파일 첨부 및 포함된 첨부 파일 저장"
+
+#: data/io.arrufat.trapezist.metainfo.xml:108
+msgid "Who signed a PDF, and whether it changed since, in Properties"
+msgstr "속성에서 PDF 서명자 및 서명 이후 변경 여부 확인"
+
+#: data/io.arrufat.trapezist.metainfo.xml:109
+msgid ""
+"Page numbering as i, ii, iii or with a prefix, links on selected text, and "
+"export as SVG"
+msgstr ""
+"i, ii, iii 형식 또는 접두사가 붙은 페이지 번호, 선택한 텍스트에 링크 추가 및 "
+"SVG 내보내기"
+
+#: data/io.arrufat.trapezist.metainfo.xml:110
+msgid "Drop-down and list form fields"
+msgstr "드롭다운 및 목록 양식 필드"
+
+#: data/io.arrufat.trapezist.metainfo.xml:111
+msgid ""
+"Annotations move and change only in edit mode, so reading can't change a "
+"document by mistake"
+msgstr ""
+"편집 모드에서만 주석을 이동하고 변경할 수 있어 읽는 중 실수로 문서가 "
+"수정되는 것을 방지"
+
+#: data/io.arrufat.trapezist.metainfo.xml:112
+msgid ""
+"Context menus by long press, the Menu key or Shift+F10, and better screen "
+"reader support"
+msgstr ""
+"길게 누르기, Menu 키 또는 Shift+F10으로 상황에 맞는 메뉴 열기 및 화면 읽기 "
+"프로그램 지원 개선"
+
+#: data/io.arrufat.trapezist.metainfo.xml:118
+msgid "A start page with your recent documents, and two new PDF tools."
+msgstr "최근 문서를 표시하는 시작 페이지와 두 가지 새 PDF 도구가 추가되었습니다."
+
+#: data/io.arrufat.trapezist.metainfo.xml:120
+msgid "Recent documents as cards, reopened where you stopped reading"
+msgstr "최근 문서를 카드로 표시하고 마지막으로 읽던 위치에서 다시 열기"
+
+#: data/io.arrufat.trapezist.metainfo.xml:121
+msgid "Search recent documents by name or by their text, filter and sort them"
+msgstr "최근 문서를 이름이나 본문 텍스트로 검색, 필터링 및 정렬"
+
+#: data/io.arrufat.trapezist.metainfo.xml:122
+msgid ""
+"Merge PDFs, and split a PDF by range, every few pages or into single pages"
+msgstr "PDF 병합 및 범위, 일정 페이지 간격 또는 개별 페이지로 PDF 분할"
+
+#: data/io.arrufat.trapezist.metainfo.xml:123
+msgid "Tools that work on several documents selected on the start page"
+msgstr "시작 페이지에서 선택한 여러 문서에 한 번에 적용되는 도구"
+
+#: data/io.arrufat.trapezist.metainfo.xml:124
+msgid "Compression by level, reporting how much smaller the file got"
+msgstr "수준별 압축 및 파일 크기 감소량 표시"
+
+#: data/io.arrufat.trapezist.metainfo.xml:125
+msgid "Printing that sends a PDF's own pages rather than pictures of them"
+msgstr "이미지로 변환하지 않고 PDF 페이지 원본을 그대로 전송하는 인쇄"
+
+#: data/io.arrufat.trapezist.metainfo.xml:126
+msgid "Interface text ready for translation"
+msgstr "번역을 위한 인터페이스 텍스트 준비 완료"
+
+#: data/io.arrufat.trapezist.metainfo.xml:132
+msgid "First release."
+msgstr "첫 번째 릴리스입니다."
+
+#: data/io.arrufat.trapezist.metainfo.xml:142
+msgid "PDF"
+msgstr "PDF"
+
+#: data/io.arrufat.trapezist.metainfo.xml:143
+msgid "EPUB"
+msgstr "EPUB"
+
+#: data/io.arrufat.trapezist.metainfo.xml:144
+msgid "ebook"
+msgstr "전자책"
+
+#: data/io.arrufat.trapezist.metainfo.xml:145
+msgid "comic"
+msgstr "만화"
+
+#: data/io.arrufat.trapezist.metainfo.xml:146
+msgid "annotate"
+msgstr "주석"
+
+#: data/io.arrufat.trapezist.metainfo.xml:147
+msgid "redact"
+msgstr "가리기"

@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Annotation Tools (GTK 4 groups) -->
+    <string name="select_tool">선택</string>
+    <string name="select_area_tool">영역 선택</string>
+    <string name="caret_tool">삽입 표시</string>
+    <string name="form_field_tool">양식 필드 추가</string>
+    <string name="edit_text_tool">텍스트 편집</string>
+    <string name="polygon">다각형</string>
+
+    <!-- Polygon Draft Controls -->
+    <string name="undo_corner">꼭짓점 실행 취소</string>
+    <string name="close_polygon">다각형 닫기</string>
+
+    <!-- Form Field Kinds -->
+    <string name="field_kind_text">텍스트 필드</string>
+    <string name="field_kind_checkbox">확인란</string>
+    <string name="field_kind_radio">라디오 버튼</string>
+    <string name="field_kind_dropdown">드롭다운 목록</string>
+    <string name="field_kind_signature">서명 필드</string>
+
+    <!-- Field Properties & Drop-Down Picker -->
+    <string name="field_properties">필드 속성</string>
+    <string name="field_properties_action">필드 속성…</string>
+    <string name="field_name">이름</string>
+    <string name="field_group_name">그룹 이름</string>
+    <string name="field_tooltip">도구 설명</string>
+    <string name="field_required">필수</string>
+    <string name="field_required_detail">양식을 보내기 전에 반드시 입력해야 합니다</string>
+    <string name="field_read_only">읽기 전용</string>
+    <string name="field_read_only_detail">양식을 작성할 때 변경할 수 없습니다</string>
+    <string name="field_multiline">여러 줄</string>
+    <string name="field_multiline_detail">텍스트가 여러 줄로 자동 줄바꿈됩니다</string>
+    <string name="field_radio_value">버튼 값</string>
+    <string name="field_entries">항목</string>
+    <string name="field_entry">항목</string>
+    <string name="field_add_entry">항목 추가</string>
+    <string name="field_remove_entry">항목 제거</string>
+    <string name="field_choose_option">옵션을 선택하세요</string>
+    <string name="field_no_options">이 드롭다운에는 옵션이 없습니다</string>
+
+    <!-- Redact Options -->
+    <string name="overlay_text">오버레이 텍스트</string>
+    <string name="overlay_text_hint">가린 영역에 표시할 텍스트</string>
+    <string name="repeat_overlay_text">영역을 채우도록 텍스트 반복</string>
+    <string name="redact_selection">가리기</string>
+
+    <!-- Stamp / Image & Clipboard Actions -->
+    <string name="change_image">이미지 변경…</string>
+    <string name="cut">잘라내기</string>
+    <string name="paste">붙여넣기</string>
+    <string name="annot_copied">주석을 복사했습니다</string>
+    <string name="annot_cut">주석을 잘라냈습니다</string>
+    <string name="annot_pasted">주석을 붙여넣었습니다</string>
+
+    <!-- Select Area & Table Extraction -->
+    <string name="copy_text">텍스트 복사</string>
+    <string name="copy_image">이미지 복사</string>
+    <string name="save_image">이미지 저장…</string>
+    <string name="redact_area">가리기</string>
+    <string name="copy_table">표 복사</string>
+    <string name="save_csv">CSV 저장…</string>
+    <string name="image_copied">이미지를 복사했습니다</string>
+    <string name="image_saved">이미지를 저장했습니다</string>
+    <string name="table_copied">표를 복사했습니다</string>
+    <string name="table_saved">표를 저장했습니다</string>
+    <string name="no_text_in_area">선택한 영역에 텍스트가 없습니다</string>
+    <string name="copy_image_unsupported">이 플랫폼에서는 이미지 복사가 지원되지 않습니다</string>
+
+    <!-- Add Link Dialog -->
+    <string name="add_link">링크 추가…</string>
+    <string name="add_link_title">링크 추가</string>
+    <string name="link_url_label">URL</string>
+    <string name="link_url_placeholder">https://example.com</string>
+    <string name="link_added">링크를 추가했습니다</string>
+
+    <!-- Edit Text on Page -->
+    <string name="edit_text_title">페이지의 텍스트 편집</string>
+    <string name="edit_text_recognized_hint">보이지 않는 인식 텍스트 레이어를 편집 중입니다</string>
+    <string name="edit_text_none_here">여기에 편집할 수 있는 텍스트가 없습니다</string>
+    <string name="edit_text_overflows">텍스트가 더 이상 페이지에 맞지 않습니다</string>
+    <string name="add_whole_font_title">전체 글꼴을 추가하시겠습니까?</string>
+    <string name="add_whole_font_body">“%1$s” 글꼴은 사용한 글자만으로 축소할 수 없으므로 전체 글꼴(약 %2$s)이 문서에 추가됩니다.</string>
+    <string name="add_font">글꼴 추가</string>
+    <string name="bold">굵게</string>
+    <string name="italic">기울임꼴</string>
+    <string name="strikethrough">취소선</string>
+    <string name="font">글꼴</string>
+    <string name="fonts_in_text">이 텍스트에서 사용 중</string>
+    <string name="fonts_in_document">이 문서에서 사용 중</string>
+    <string name="fonts_installed">설치됨</string>
+    <string name="search_fonts">글꼴 검색</string>
+    <string name="no_highlight">없음</string>
+    <string name="align_left">왼쪽 맞춤</string>
+    <string name="align_center">가운데 맞춤</string>
+    <string name="align_right">오른쪽 맞춤</string>
+    <string name="justify">양쪽 맞춤</string>
+    <string name="line_spacing">줄 간격</string>
+    <string name="bulleted_list">글머리 기호 목록</string>
+    <string name="numbered_list">번호 매기기 목록</string>
+
+    <!-- Caret / Notes Enhancements -->
+    <string name="new_caret">삽입 표시</string>
+    <string name="caret_hint">여기에 삽입할 텍스트</string>
+    <plurals name="reply_count">
+        <item quantity="other">답글 %1$d개</item>
+    </plurals>
+
+    <!-- Page-Level Attachment Annotation -->
+    <string name="attachment">첨부 파일</string>
+    <string name="save_attachment">첨부 파일 저장…</string>
+    <string name="attach_file">파일 첨부…</string>
+
+    <!-- Font size controls -->
+    <string name="decrease_font_size">글꼴 크기 줄이기</string>
+    <string name="increase_font_size">글꼴 크기 키우기</string>
+</resources>

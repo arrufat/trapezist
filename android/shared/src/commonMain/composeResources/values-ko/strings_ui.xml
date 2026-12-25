@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Reader Chrome & Form Data -->
+    <string name="actual_size">실제 크기 (100%)</string>
+    <string name="zoom_percent">%1$d%%</string>
+    <string name="forward">앞으로</string>
+    <string name="forward_to">앞으로 이동: %1$s</string>
+    <string name="fullscreen">전체 화면</string>
+    <string name="keyboard_shortcuts">키보드 단축키</string>
+    <string name="about_trapezist">Trapezist 정보</string>
+    <string name="export_form_data">양식 데이터 내보내기…</string>
+    <string name="import_form_data">양식 데이터 가져오기…</string>
+    <string name="export_form_data_title">양식 데이터 내보내기</string>
+    <string name="export_form_data_prompt">내보낼 양식 값의 파일 형식을 선택하세요.</string>
+    <string name="form_format_fdf">FDF (양식 데이터 형식)</string>
+    <string name="form_format_xfdf">XFDF (XML 양식 데이터)</string>
+
+    <!-- Search -->
+    <string name="regular_expression">정규 표현식</string>
+    <string name="invalid_regex">잘못된 정규 표현식</string>
+
+    <!-- Sidebar Signatures & Thumbnail Context Menu -->
+    <string name="no_signatures_doc">이 문서에는 인증서 서명이 없습니다</string>
+    <string name="remove_latest_signature">최근 서명 제거…</string>
+    <string name="remove_signature_title">최근 서명을 제거하시겠습니까?</string>
+    <string name="remove_signature_body">가장 최근 서명 수정본을 제거한 서명 없는 사본을 만듭니다.</string>
+    <string name="sig_status_valid">유효한 서명</string>
+    <string name="sig_status_warning">유효함 (경고 있음)</string>
+    <string name="sig_status_invalid">유효하지 않음</string>
+    <string name="sig_status_unchecked">확인되지 않음</string>
+    <string name="sig_status_checking">확인 중…</string>
+    <string name="sig_unknown_signer">알 수 없는 서명자</string>
+    <string name="sig_signed_on">서명 일시: %1$s</string>
+    <string name="sig_reason">사유: %1$s</string>
+    <string name="sig_location">위치: %1$s</string>
+    <string name="sig_verdict_broken">손상됨: 서명된 내용이 변경되었습니다</string>
+    <string name="sig_verdict_revoked">유효하지 않음: 인증서가 폐지되었습니다</string>
+    <string name="sig_verdict_revoked_on">유효하지 않음: 인증서가 %1$s에 폐지되었습니다</string>
+    <string name="sig_verdict_trusted">유효함, %1$s에서 인증됨</string>
+    <string name="sig_verdict_untrusted">유효하지만 %1$s은(는) 신뢰할 수 있는 인증 기관이 아닙니다</string>
+    <string name="sig_verdict_self_signed">유효하지만 자체 서명된 인증서입니다</string>
+    <string name="sig_verdict_expired">유효하지만 인증서가 만료되었습니다</string>
+    <string name="sig_verdict_not_yet_valid">유효하지만 인증서가 아직 유효하지 않습니다</string>
+    <string name="sig_verdict_invalid_chain">유효하지만 인증서를 확인할 수 없습니다</string>
+    <string name="sig_timestamp_untrusted">타임스탬프를 신뢰할 수 없습니다</string>
+    <string name="sig_timestamped_bare">타임스탬프 있음</string>
+    <string name="sig_timestamped">타임스탬프: %1$s</string>
+    <string name="sig_timestamped_by">타임스탬프: %1$s (%2$s)</string>
+    <string name="sig_revoked_after">이 서명 이후에 인증서가 폐지되었습니다</string>
+    <string name="sig_revoked_after_on">이 서명 이후인 %1$s에 인증서가 폐지되었습니다</string>
+    <string name="sig_not_revoked_stored">서명 시 폐지되지 않았으며, 나중에 확인할 수 있도록 발급 기관의 확인 정보가 파일에 저장되어 있습니다</string>
+    <string name="sig_not_revoked">발급 기관 확인 결과 폐지되지 않았습니다</string>
+    <string name="sig_revocation_unknown">인증서의 폐지 여부를 확인할 수 없었습니다</string>
+    <string name="sig_revocation_unchecked">인증서의 폐지 여부를 확인하지 않았습니다</string>
+    <string name="sig_changed_after">이 서명 이후에 문서가 변경되었습니다</string>
+    <string name="sig_unchanged_since">이 서명 이후로 문서가 변경되지 않았습니다</string>
+    <string name="delete_page">페이지 삭제</string>
+    <string name="crop_page">페이지 자르기…</string>
+    <string name="number_from_here">여기서부터 번호 매기기…</string>
+    <string name="extract_page">페이지 추출…</string>
+    <string name="insert_pages_here">여기에 페이지 삽입…</string>
+    <string name="page_options">페이지 옵션</string>
+
+    <!-- Properties (3 tabs: Details, Fonts, Attachments) -->
+    <string name="prop_tab_details">세부 정보</string>
+    <string name="prop_tab_fonts">글꼴</string>
+    <string name="prop_tab_attachments">첨부 파일</string>
+    <string name="orientation_portrait">세로</string>
+    <string name="orientation_landscape">가로</string>
+    <string name="orientation_square">정사각형</string>
+    <string name="size_mm_named">%1$d × %2$d mm (%3$s, %4$s)</string>
+    <string name="size_mm_oriented">%1$d × %2$d mm (%3$s)</string>
+    <string name="date_hint">YYYY-MM-DD (비워 두면 지워집니다)</string>
+    <string name="date_invalid">YYYY-MM-DD 형식을 사용하세요</string>
+    <string name="no_fonts">이 문서에 나열된 글꼴이 없습니다</string>
+    <string name="font_embedded">포함됨</string>
+    <string name="font_subset">서브셋</string>
+    <string name="font_not_embedded">포함되지 않음</string>
+    <string name="no_attachments">첨부된 파일이 없습니다</string>
+    <string name="attachment_document">문서 첨부 파일</string>
+    <string name="attachment_page">%1$d페이지 첨부 파일</string>
+    <string name="remove_attachment">첨부 파일 제거</string>
+    <string name="attachment_added">파일을 첨부했습니다</string>
+    <string name="attachment_removed">첨부 파일을 제거했습니다</string>
+
+    <!-- Organize -->
+    <string name="insert_blank_page">빈 페이지 삽입</string>
+
+    <!-- Keyboard Shortcuts & About Dialogs -->
+    <string name="shortcuts_nav">탐색</string>
+    <string name="shortcuts_view">보기 및 확대/축소</string>
+    <string name="shortcuts_search">검색</string>
+    <string name="shortcuts_annotate">편집 및 주석</string>
+    <string name="shortcuts_document">문서 및 창</string>
+    <string name="shortcut_scroll">위로 / 아래로 스크롤</string>
+    <string name="shortcut_page_turn">이전 / 다음 페이지 또는 화면</string>
+    <string name="shortcut_first_last">첫 / 마지막 페이지</string>
+    <string name="shortcut_go_to">페이지로 이동</string>
+    <string name="shortcut_history">이동 기록 뒤로 / 앞으로</string>
+    <string name="shortcut_zoom">확대 / 축소</string>
+    <string name="shortcut_actual_size">실제 크기 (100%)</string>
+    <string name="shortcut_rotate">보기 시계 방향 / 반시계 방향 회전</string>
+    <string name="shortcut_links">링크 강조 표시 전환</string>
+    <string name="shortcut_chrome">상단 표시줄 표시 전환</string>
+    <string name="shortcut_fullscreen">전체 화면 전환</string>
+    <string name="shortcut_find">문서에서 검색</string>
+    <string name="shortcut_find_next">다음 / 이전 일치 항목</string>
+    <string name="shortcut_toggle_annotate">주석 모드 전환</string>
+    <string name="shortcut_undo_redo">실행 취소 / 다시 실행</string>
+    <string name="shortcut_clipboard">주석 복사 / 잘라내기 / 붙여넣기</string>
+    <string name="shortcut_text_style">편집 중인 텍스트 굵게 / 기울임꼴 / 밑줄 / 취소선</string>
+    <string name="shortcut_delete_annot">선택한 주석 삭제</string>
+    <string name="shortcut_open">문서 열기</string>
+    <string name="shortcut_save">변경 사항 저장</string>
+    <string name="shortcut_organize">페이지 정리</string>
+    <string name="shortcut_close">문서 닫기</string>
+    <string name="shortcut_dismiss">활성 모드 또는 대화 상자 닫기</string>
+    <string name="shortcut_help">키보드 단축키 표시</string>
+    <string name="about_description">MuPDF 기반의 빠르고 깔끔한 문서 뷰어 및 PDF 편집기입니다.</string>
+    <string name="about_version">버전 %1$s</string>
+    <string name="about_license_label">라이선스</string>
+    <string name="about_license_value">GNU Affero 일반 공중 사용 허가서 v3.0 (AGPL-3.0)</string>
+    <string name="about_engine_label">렌더링 엔진</string>
+    <string name="about_engine_value">Artifex Software의 MuPDF</string>
+
+    <!-- Home Screen Layout, Filters, Cover Size & Sort -->
+    <string name="home_layout">레이아웃</string>
+    <string name="home_layout_covers">표지</string>
+    <string name="home_layout_list">목록</string>
+    <string name="home_cover_size">표지 크기</string>
+    <string name="cover_size_small">작게</string>
+    <string name="cover_size_medium">보통</string>
+    <string name="cover_size_large">크게</string>
+    <string name="sort_name_asc">이름 (오름차순)</string>
+    <string name="sort_name_desc">이름 (내림차순)</string>
+    <string name="filter_all">전체</string>
+    <string name="filter_pdfs">PDF</string>
+    <string name="filter_books">도서</string>
+    <string name="filter_in_progress">읽는 중</string>
+    <string name="no_filter_matches">이 카테고리에 최근 문서가 없습니다</string>
+
+    <!-- Preferences -->
+    <string name="signature_ink">서명 잉크 색상</string>
+    <string name="signature_ink_as_drawn">그린 대로</string>
+    <string name="signature_ink_black">검정</string>
+    <string name="signature_ink_blue">파랑</string>
+    <string name="signature_ink_dark_blue">진한 파랑</string>
+    <string name="ocr_heading">텍스트 인식</string>
+    <string name="ocr_default_language">기본 OCR 언어</string>
+    <string name="about_heading">정보</string>
+
+    <!-- Desktop File Dialogs & Notifications -->
+    <string name="dialog_open_document">문서 열기</string>
+    <string name="dialog_open_documents">문서 열기</string>
+    <string name="dialog_save_file">파일 저장</string>
+    <string name="dialog_choose_file">파일 선택</string>
+    <string name="dialog_choose_image">이미지 선택</string>
+    <string name="print_failed">인쇄에 실패했습니다</string>
+    <string name="copied_to_clipboard">클립보드에 복사했습니다</string>
+</resources>
