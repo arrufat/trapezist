@@ -31,6 +31,9 @@ blank_btn: *c.GtkWidget,
 jump_badge: *c.GtkLabel,
 surface_scale: f64 = 1.0,
 syncing_ui: bool = false,
+/// Last rendered slide texture & box, held so uncached slides never flash white.
+last_tex: ?*c.GdkTexture = null,
+last_box: SlideBox = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
 
 pub fn create(p: *Presentation, app: *c.GtkApplication) Audience {
     const win = cast(*c.GtkWindow, c.gtk_application_window_new(app));
@@ -143,7 +146,22 @@ pub fn create(p: *Presentation, app: *c.GtkApplication) Audience {
 
 pub fn deinit(self: *Audience) void {
     ui.removeSource(&self.hud_hide_timer);
+    if (self.last_tex) |t| c.g_object_unref(t);
+    self.last_tex = null;
     c.gtk_window_destroy(self.window);
+}
+
+pub fn rememberTexture(self: *Audience, tex: *c.GdkTexture, box: SlideBox) void {
+    if (self.last_tex != tex) {
+        if (self.last_tex) |old| c.g_object_unref(old);
+        self.last_tex = cast(*c.GdkTexture, c.g_object_ref(tex));
+    }
+    self.last_box = box;
+}
+
+pub fn hasAllocation(self: *const Audience) bool {
+    const vp = Canvas.getViewport(self.canvas);
+    return vp.w > 1 and vp.h > 1;
 }
 
 pub fn queueDraw(self: *Audience) void {
@@ -269,9 +287,19 @@ fn onSnapshot(userdata: ?*anyopaque, snap: draw.Snapshot, width: c_int, height: 
     if (p.transitions.active()) {
         p.transitions.render(snap, w, h);
     } else {
-        draw.rect(snap, box.x, box.y, box.w, box.h, draw.paperColor(p.dark_mode));
         const eff = p.effectiveScale(p.current_slide, w, h, p.audience.surface_scale);
-        ui.drawCached(snap, &p.cache, p.cacheKey(p.current_slide, eff), box.x, box.y, box.w, box.h, false);
+        const key = p.cacheKey(p.current_slide, eff);
+        if (p.cache.get(key)) |tex| {
+            p.audience.rememberTexture(tex, box);
+            draw.texture(snap, tex, box.x, box.y, box.w, box.h, false);
+        } else if (p.cache.getBestFallback(key)) |fb| {
+            p.audience.rememberTexture(fb.handle, box);
+            draw.texture(snap, fb.handle, box.x, box.y, box.w, box.h, true);
+        } else if (p.audience.last_tex) |prev_tex| {
+            // Keep showing the previous slide while the target rasterizes — no white flash
+            const pb = p.audience.last_box;
+            draw.texture(snap, prev_tex, pb.x, pb.y, pb.w, pb.h, true);
+        }
     }
 
     p.drawing.render(snap, p.current_slide, box);

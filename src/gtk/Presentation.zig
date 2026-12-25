@@ -32,7 +32,19 @@ pub const SlideBox = Transitions.SlideBox;
 
 pub const Blank = enum(u8) { none, black, white };
 
-const CACHE_BYTES: usize = 64 * 1024 * 1024;
+const PendingTransition = struct {
+    target_slide: usize,
+    spec: Document.PageTransition,
+    from_tex: *c.GdkTexture,
+    from_box: SlideBox,
+
+    fn deinit(self: PendingTransition) void {
+        c.g_object_unref(self.from_tex);
+    }
+};
+
+const MIN_CACHE_BYTES: usize = 128 * 1024 * 1024;
+const MAX_CACHE_BYTES: usize = 512 * 1024 * 1024;
 const IDLE_HIDE_MS: c.guint = 2500;
 const JUMP_TIMEOUT_MS: c.guint = 2000;
 const SCROLL_DEBOUNCE_US: i64 = 220_000;
@@ -55,6 +67,7 @@ blank: Blank = .none,
 default_transition: Transitions.DefaultKind,
 use_pdf_transitions: bool,
 transitions: Transitions = .{},
+pending_transition: ?PendingTransition = null,
 laser: Laser = .{},
 drawing: Drawing,
 timer: Timer = .{},
@@ -107,7 +120,7 @@ pub fn start(owner: *Window) !*Presentation {
         .owner = owner,
         .doc = doc,
         .renderer = renderer,
-        .cache = ui.TextureCache.init(owner.allocator, CACHE_BYTES),
+        .cache = ui.TextureCache.init(owner.allocator, MIN_CACHE_BYTES),
         .page_count = n,
         .current_slide = @min(owner.currentPage(), n - 1),
         .rotation_deg = owner.layout.rotation_deg,
@@ -201,6 +214,7 @@ pub fn destroy(self: *Presentation) void {
         self.monitors_model = null;
     }
 
+    self.clearPendingTransition();
     self.transitions.deinit();
     if (self.console) |con| {
         self.console = null;
@@ -225,6 +239,7 @@ pub fn documentChanged(self: *Presentation) void {
     if (new_count == 0) return self.requestExit();
     self.page_count = new_count;
     if (self.current_slide >= new_count) self.current_slide = new_count - 1;
+    self.clearPendingTransition();
     self.transitions.stop();
     self.cache.invalidateAll();
     self.renderer.invalidateContent();
@@ -255,26 +270,43 @@ pub fn goTo(self: *Presentation, target: usize, animate: bool) void {
 
     self.drawing.endStroke();
     self.drag_drawing = false;
+    self.clearPendingTransition();
+
+    // Snapshot the currently displayed texture before cancelling any active transition
+    const vp = self.audience.viewport();
+    const from_eff = self.effectiveScale(prev, vp.w, vp.h, self.audience.surface_scale);
+    const from_box = self.slideRect(prev, vp.w, vp.h);
+    const from_tex = self.bestTexture(prev, from_eff) orelse self.audience.last_tex;
+    const from_ref: ?*c.GdkTexture = if (from_tex) |t| cast(*c.GdkTexture, c.g_object_ref(t)) else null;
+    defer if (from_ref) |r| c.g_object_unref(r);
 
     if (animate and self.blank == .none) {
         const pdf_trans = self.doc.pageTransition(if (going_back) prev else target);
         if (Transitions.resolve(pdf_trans, self.default_transition, self.use_pdf_transitions, going_back)) |spec| {
-            const vp = self.audience.viewport();
-            const from_eff = self.effectiveScale(prev, vp.w, vp.h, self.audience.surface_scale);
             const to_eff = self.effectiveScale(target, vp.w, vp.h, self.audience.surface_scale);
-            const from_tex = self.bestTexture(prev, from_eff);
             const to_tex = self.bestTexture(target, to_eff);
-            if (from_tex != null and to_tex != null) {
+            const to_box = self.slideRect(target, vp.w, vp.h);
+            if (from_ref != null and to_tex != null) {
+                self.audience.rememberTexture(to_tex.?, to_box);
                 self.transitions.start(
                     self.audience.canvas,
                     spec,
-                    from_tex.?,
-                    self.slideRect(prev, vp.w, vp.h),
+                    from_ref.?,
+                    from_box,
                     to_tex.?,
-                    self.slideRect(target, vp.w, vp.h),
+                    to_box,
                     onTransitionTick,
                     self,
                 );
+            } else if (from_ref != null) {
+                // Target isn't rendered yet: hold previous slide and start transition once ready
+                self.transitions.stop();
+                self.pending_transition = .{
+                    .target_slide = target,
+                    .spec = spec,
+                    .from_tex = cast(*c.GdkTexture, c.g_object_ref(from_ref.?)),
+                    .from_box = from_box,
+                };
             } else {
                 self.transitions.stop();
             }
@@ -297,6 +329,40 @@ pub fn goTo(self: *Presentation, target: usize, animate: bool) void {
     self.queueDrawAll();
 }
 
+fn clearPendingTransition(self: *Presentation) void {
+    if (self.pending_transition) |pt| {
+        pt.deinit();
+        self.pending_transition = null;
+    }
+}
+
+fn maybeStartPendingTransition(self: *Presentation) void {
+    const pt = self.pending_transition orelse return;
+    if (pt.target_slide != self.current_slide or self.blank != .none) {
+        self.clearPendingTransition();
+        return;
+    }
+    const vp = self.audience.viewport();
+    const to_eff = self.effectiveScale(self.current_slide, vp.w, vp.h, self.audience.surface_scale);
+    const to_tex = self.bestTexture(self.current_slide, to_eff) orelse return;
+    const to_box = self.slideRect(self.current_slide, vp.w, vp.h);
+
+    self.pending_transition = null;
+    defer pt.deinit();
+
+    self.audience.rememberTexture(to_tex, to_box);
+    self.transitions.start(
+        self.audience.canvas,
+        pt.spec,
+        pt.from_tex,
+        pt.from_box,
+        to_tex,
+        to_box,
+        onTransitionTick,
+        self,
+    );
+}
+
 fn onTransitionTick(userdata: ?*anyopaque) void {
     const self = cast(*Presentation, userdata orelse return);
     self.audience.queueDraw();
@@ -306,6 +372,7 @@ fn onTransitionTick(userdata: ?*anyopaque) void {
 
 pub fn toggleBlank(self: *Presentation, target: Blank) void {
     self.blank = if (self.blank == target) .none else target;
+    self.clearPendingTransition();
     self.transitions.stop();
     self.audience.syncUi(self);
     if (self.console) |con| con.syncUi(self);
@@ -476,38 +543,58 @@ pub fn cacheKey(self: *const Presentation, page: usize, eff_scale: f32) CacheKey
 fn bestTexture(self: *Presentation, page: usize, eff_scale: f32) ?*c.GdkTexture {
     const key = self.cacheKey(page, eff_scale);
     if (self.cache.get(key)) |t| return t;
-    if (self.cache.getBestFallback(key)) |fb| return fb.handle;
+    if (self.cache.getBestFallback(key)) |fb| {
+        // Avoid using tiny filmstrip thumbnails as full-screen transition frames
+        if (fb.scale_key * 2 >= key.scale_key) return fb.handle;
+    }
     return null;
 }
 
 pub fn queueRenders(self: *Presentation) void {
-    const vp = self.audience.viewport();
     var q = self.renderer.queue(.view, &self.cache, self.current_slide, 0);
     defer q.end();
 
-    // Audience: current + prefetch neighbors
-    const targets = [_]?usize{
-        self.current_slide,
-        if (self.current_slide + 1 < self.page_count) self.current_slide + 1 else null,
-        if (self.current_slide > 0) self.current_slide - 1 else null,
-        if (self.current_slide + 2 < self.page_count) self.current_slide + 2 else null,
-    };
-    for (targets) |opt| {
-        const p = opt orelse continue;
-        const eff = self.effectiveScale(p, vp.w, vp.h, self.audience.surface_scale);
-        q.page(p, self.cacheKey(p, eff), eff, null);
+    // Audience: skip until allocated (avoids caching junk 1×1 white textures before fullscreen layout)
+    if (self.audience.hasAllocation()) {
+        const vp = self.audience.viewport();
+        // Size cache to hold at least 8 full-res audience slides (important for 4K / HiDPI)
+        const s: f64 = @max(1.0, self.audience.surface_scale);
+        const px_w: usize = @intFromFloat(@ceil(@as(f64, vp.w) * s));
+        const px_h: usize = @intFromFloat(@ceil(@as(f64, vp.h) * s));
+        const slide_bytes: usize = px_w *| px_h *| 4;
+        self.cache.max_bytes = std.math.clamp(slide_bytes *| 8, MIN_CACHE_BYTES, MAX_CACHE_BYTES);
+
+        const targets = [_]?usize{
+            self.current_slide,
+            if (self.current_slide + 1 < self.page_count) self.current_slide + 1 else null,
+            if (self.current_slide > 0) self.current_slide - 1 else null,
+            if (self.current_slide + 2 < self.page_count) self.current_slide + 2 else null,
+        };
+        for (targets) |opt| {
+            const p = opt orelse continue;
+            const eff = self.effectiveScale(p, vp.w, vp.h, self.audience.surface_scale);
+            q.page(p, self.cacheKey(p, eff), eff, null);
+        }
     }
 
-    // Console current & next previews
+    // Console current & next previews (also skip until allocated)
     if (self.console) |con| {
-        const cvp = con.currentViewport();
-        const ceff = self.effectiveScale(self.current_slide, @max(1.0, cvp.w - 24.0), @max(1.0, cvp.h - 24.0), con.surface_scale);
-        q.page(self.current_slide, self.cacheKey(self.current_slide, ceff), ceff, null);
+        const cvp = Canvas.getViewport(con.current_canvas);
+        if (cvp.w > 24 and cvp.h > 24) {
+            const cw: f32 = @floatFromInt(cvp.w - 24);
+            const ch: f32 = @floatFromInt(cvp.h - 24);
+            const ceff = self.effectiveScale(self.current_slide, cw, ch, con.surface_scale);
+            q.page(self.current_slide, self.cacheKey(self.current_slide, ceff), ceff, null);
+        }
 
         if (self.current_slide + 1 < self.page_count) {
-            const nvp = con.nextViewport();
-            const neff = self.effectiveScale(self.current_slide + 1, @max(1.0, nvp.w - 12.0), @max(1.0, nvp.h - 12.0), con.surface_scale);
-            q.page(self.current_slide + 1, self.cacheKey(self.current_slide + 1, neff), neff, null);
+            const nvp = Canvas.getViewport(con.next_canvas);
+            if (nvp.w > 12 and nvp.h > 12) {
+                const nw: f32 = @floatFromInt(nvp.w - 12);
+                const nh: f32 = @floatFromInt(nvp.h - 12);
+                const neff = self.effectiveScale(self.current_slide + 1, nw, nh, con.surface_scale);
+                q.page(self.current_slide + 1, self.cacheKey(self.current_slide + 1, neff), neff, null);
+            }
         }
     }
 }
@@ -528,6 +615,7 @@ fn onRenderedIdle(userdata: ?*anyopaque) callconv(.c) void {
     if (self.closing) return;
     const res = PagePane.drainCompleted(self.renderer, &self.completed, &self.cache, &self.cache, {}, null);
     if (res.dropped_stale) self.queueRenders();
+    if (res.view) self.maybeStartPendingTransition();
     if (res.view or res.thumbs) self.queueDrawAll();
 }
 
