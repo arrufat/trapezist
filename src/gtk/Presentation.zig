@@ -76,7 +76,6 @@ overview: Overview = .{},
 audience: Audience,
 console: ?*Console = null,
 monitors_model: ?*c.GListModel = null,
-audience_monitor_idx: usize = 0,
 inhibit_cookie: c.guint = 0,
 
 /// Timers & animation hooks; the clock runs while there's a console
@@ -144,42 +143,21 @@ pub fn start(owner: *Window) !*Presentation {
     self.audience = Audience.create(self, app);
 
     // Monitor discovery & placement
-    var monitors: [16]*c.GdkMonitor = undefined;
-    var mon_count: usize = 0;
     if (c.gdk_display_get_default()) |display| {
         if (c.gdk_display_get_monitors(display)) |model| {
             self.monitors_model = cast(*c.GListModel, c.g_object_ref(model));
             connect(model, "items-changed", &onMonitorsChanged, self);
-            mon_count = listMonitors(model, &monitors);
         }
-        if (mon_count >= 2) {
-            const owner_mon = blk: {
-                const native = c.gtk_widget_get_native(cast(*c.GtkWidget, owner.window)) orelse break :blk null;
-                const surf = c.gtk_native_get_surface(native) orelse break :blk null;
-                break :blk c.gdk_display_get_monitor_at_surface(display, surf);
-            };
-            self.audience_monitor_idx = 0;
-            for (monitors[0..mon_count], 0..) |m, idx| {
-                if (m != owner_mon) {
-                    self.audience_monitor_idx = idx;
-                    break;
-                }
-            }
-            c.gtk_window_fullscreen_on_monitor(self.audience.window, monitors[self.audience_monitor_idx]);
-        } else {
-            c.gtk_window_fullscreen(self.audience.window);
-        }
-        for (monitors[0..mon_count]) |m| c.g_object_unref(m);
-    } else {
-        c.gtk_window_fullscreen(self.audience.window);
     }
+    const several = self.monitorCount() >= 2;
+    if (several) self.fullscreenBeside(cast(*c.GtkWindow, owner.window)) else c.gtk_window_fullscreen(self.audience.window);
 
     c.gtk_window_present(self.audience.window);
     // Start with cursor & laser hidden until the user actually moves the mouse
     ui.setCursor(self.audience.canvas, "none");
 
     // Automatically open Speaker Console when 2+ monitors are available
-    if (mon_count >= 2) self.openConsole(app);
+    if (several) self.openConsole(app);
 
     // Inhibit screensaver/idle suspend during the presentation
     self.inhibit_cookie = c.gtk_application_inhibit(
@@ -480,34 +458,35 @@ pub fn monitorCount(self: *const Presentation) usize {
 }
 
 pub fn swapScreens(self: *Presentation) void {
-    const model = self.monitors_model orelse return;
-    const count = self.monitorCount();
-    if (count < 2) return;
-
-    const next = (self.audience_monitor_idx + 1) % count;
-    const monitor = c.g_list_model_get_item(model, @intCast(next)) orelse return;
-    defer c.g_object_unref(monitor);
-    self.audience_monitor_idx = next;
-    c.gtk_window_unfullscreen(self.audience.window);
-    c.gtk_window_fullscreen_on_monitor(self.audience.window, cast(*c.GdkMonitor, monitor));
+    if (self.monitorCount() < 2) return;
+    self.fullscreenBeside(self.audience.window);
     if (self.console) |con| c.gtk_window_present(cast(*c.GtkWindow, con.window));
 }
 
-fn listMonitors(model: *c.GListModel, out: *[16]*c.GdkMonitor) usize {
-    const n: usize = @intCast(c.g_list_model_get_n_items(model));
-    var count: usize = 0;
-    for (0..@min(n, out.len)) |i| {
-        const item = c.g_list_model_get_item(model, @intCast(i)) orelse continue;
-        out[count] = cast(*c.GdkMonitor, item);
-        count += 1;
+/// Move the audience window to the monitor after the one `window` is on
+fn fullscreenBeside(self: *Presentation, window: *c.GtkWindow) void {
+    const model = self.monitors_model orelse return;
+    const count = self.monitorCount();
+    const current = monitorOf(window);
+    var next: usize = 0;
+    for (0..count) |i| {
+        const monitor = c.g_list_model_get_item(model, @intCast(i)) orelse continue;
+        defer c.g_object_unref(monitor);
+        if (cast(*c.GdkMonitor, monitor) == current) next = (i + 1) % count;
     }
-    return count;
+    const monitor = c.g_list_model_get_item(model, @intCast(next)) orelse return;
+    defer c.g_object_unref(monitor);
+    if (c.gtk_window_is_fullscreen(self.audience.window) != 0) c.gtk_window_unfullscreen(self.audience.window);
+    c.gtk_window_fullscreen_on_monitor(self.audience.window, cast(*c.GdkMonitor, monitor));
+}
+
+fn monitorOf(window: *c.GtkWindow) ?*c.GdkMonitor {
+    const surface = c.gtk_native_get_surface(cast(*c.GtkNative, window)) orelse return null;
+    return c.gdk_display_get_monitor_at_surface(c.gdk_surface_get_display(surface), surface);
 }
 
 fn onMonitorsChanged(_: *c.GListModel, _: c.guint, _: c.guint, _: c.guint, userdata: ?*anyopaque) callconv(.c) void {
     const self = cast(*Presentation, userdata orelse return);
-    const count = self.monitorCount();
-    if (count > 0 and self.audience_monitor_idx >= count) self.audience_monitor_idx = 0;
     if (self.console) |con| con.syncUi(self);
 }
 
