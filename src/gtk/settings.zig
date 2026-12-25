@@ -18,6 +18,7 @@ const async = @import("async.zig");
 const collection = @import("collection.zig");
 const recognize = @import("recognize.zig");
 const ocr = @import("core").ocr;
+const Transitions = @import("Presentation/Transitions.zig");
 
 pub const Settings = struct {
     /// Image drags also offer the image data, which apps like Files then save as a PNG
@@ -61,6 +62,14 @@ pub const Settings = struct {
     start_layout: StartLayout = .covers,
     /// Index into `cover_sizes`
     cover_size: u8 = default_cover_size,
+    /// Fallback slide transition in presentation mode
+    presentation_transition: Transitions.DefaultKind = .fade,
+    /// Honor PDF `/Trans` page transitions when present
+    presentation_use_pdf_transitions: bool = true,
+    /// Fading trail behind the laser pointer
+    presentation_laser_trail: bool = true,
+    /// Speaker notes font size in points
+    presentation_notes_size: u8 = 16,
 };
 
 pub const StartView = enum { recents, collection };
@@ -92,6 +101,27 @@ pub fn setCoverSize(level: u8) void {
     if (l == current.cover_size) return;
     current.cover_size = l;
     write("cover-size", c.g_variant_new_int32(l));
+}
+
+pub fn setPresentationTransition(kind: Transitions.DefaultKind) void {
+    if (kind == current.presentation_transition) return;
+    current.presentation_transition = kind;
+    write("presentation-transition", c.g_variant_new_string(@tagName(kind)));
+}
+
+pub fn setPresentationUsePdfTransitions(on: bool) void {
+    writeBool("presentation-use-pdf-transitions", &current.presentation_use_pdf_transitions, on);
+}
+
+pub fn setPresentationLaserTrail(on: bool) void {
+    writeBool("presentation-laser-trail", &current.presentation_laser_trail, on);
+}
+
+pub fn setPresentationNotesSize(size: u8) void {
+    const s = std.math.clamp(size, 10, 36);
+    if (s == current.presentation_notes_size) return;
+    current.presentation_notes_size = s;
+    write("presentation-notes-size", c.g_variant_new_int32(s));
 }
 
 /// How documents renamed from their details are named, owned
@@ -412,6 +442,10 @@ const keys = [_][:0]const u8{
     "start-view",
     "start-layout",
     "cover-size",
+    "presentation-transition",
+    "presentation-use-pdf-transitions",
+    "presentation-laser-trail",
+    "presentation-notes-size",
 };
 
 fn read(s: *c.GSettings, key: [:0]const u8) void {
@@ -479,6 +513,16 @@ fn read(s: *c.GSettings, key: [:0]const u8) void {
         current.start_layout = std.meta.stringToEnum(StartLayout, std.mem.span(name)) orelse .covers;
     } else if (eql(u8, k, "cover-size")) {
         current.cover_size = @intCast(std.math.clamp(c.g_settings_get_int(s, key.ptr), 0, cover_sizes.len - 1));
+    } else if (eql(u8, k, "presentation-transition")) {
+        const name = c.g_settings_get_string(s, key.ptr);
+        defer c.g_free(name);
+        current.presentation_transition = Transitions.DefaultKind.fromName(std.mem.span(name));
+    } else if (eql(u8, k, "presentation-use-pdf-transitions")) {
+        current.presentation_use_pdf_transitions = c.g_settings_get_boolean(s, key.ptr) != 0;
+    } else if (eql(u8, k, "presentation-laser-trail")) {
+        current.presentation_laser_trail = c.g_settings_get_boolean(s, key.ptr) != 0;
+    } else if (eql(u8, k, "presentation-notes-size")) {
+        current.presentation_notes_size = @intCast(std.math.clamp(c.g_settings_get_int(s, key.ptr), 10, 36));
     }
 }
 

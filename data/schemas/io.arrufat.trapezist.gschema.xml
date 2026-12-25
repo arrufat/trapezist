@@ -123,5 +123,37 @@
       <summary>Rename pattern</summary>
       <description>How documents renamed from their details are named: {title}, {author}, {year} and {subject} stand for them</description>
     </key>
+    <key name="presentation-transition" type="s">
+      <choices>
+        <choice value="none"/>
+        <choice value="fade"/>
+        <choice value="dissolve"/>
+        <choice value="push"/>
+        <choice value="wipe"/>
+        <choice value="cover"/>
+        <choice value="uncover"/>
+        <choice value="split"/>
+        <choice value="box"/>
+      </choices>
+      <default>"fade"</default>
+      <summary>Default slide transition</summary>
+      <description>Transition effect used in presentation mode when a page has no PDF transition or PDF transitions are overridden</description>
+    </key>
+    <key name="presentation-use-pdf-transitions" type="b">
+      <default>true</default>
+      <summary>Use PDF transitions</summary>
+      <description>Honor transition effects defined in the PDF's /Trans dictionaries during presentation</description>
+    </key>
+    <key name="presentation-laser-trail" type="b">
+      <default>true</default>
+      <summary>Laser pointer trail</summary>
+      <description>Show a fading trail behind the laser pointer during presentation</description>
+    </key>
+    <key name="presentation-notes-size" type="i">
+      <range min="10" max="36"/>
+      <default>16</default>
+      <summary>Speaker notes text size</summary>
+      <description>Font size in points for speaker notes in the presenter console</description>
+    </key>
   </schema>
 </schemalist>

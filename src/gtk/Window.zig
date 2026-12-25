@@ -53,6 +53,7 @@ const menus = @import("menus.zig");
 const print = @import("print.zig");
 const PageGrid = @import("PageGrid.zig");
 const PagePicker = @import("PagePicker.zig");
+const Presentation = @import("Presentation.zig");
 const numbering = @import("numbering.zig");
 const watermarks = @import("watermarks.zig");
 const cast = ui.cast;
@@ -116,6 +117,8 @@ page_zoom: PageZoom,
 sidebar: *Sidebar,
 /// Organize Pages view, created on demand.
 page_grid: ?*PageGrid = null,
+/// Active presentation mode session, created on demand.
+presentation: ?*Presentation = null,
 
 /// Shown tab's document.
 doc: ?*Document = null,
@@ -535,6 +538,7 @@ pub fn showDocument(self: *Window, new_doc: *Document, how: Shown) void {
 
 /// Close and free the active tab's document and session state.
 pub fn closeDocument(self: *Window, update_ui: bool) void {
+    self.stopPresentation();
     self.tools.exporting.stop(update_ui);
     self.cropping.stop(false);
     self.recognizing.stop(false);
@@ -554,8 +558,34 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
 
 /// Close modal/overlay modes bound to the currently shown document.
 pub fn leaveDocumentModes(self: *Window) void {
+    self.stopPresentation();
     self.closeProperties();
     self.leaveOrganize(null);
+}
+
+pub fn startPresentation(self: *Window) void {
+    if (self.presentation != null or self.doc == null) return;
+    if (self.organizing()) self.leaveOrganize(null);
+    self.presentation = Presentation.start(self) catch |err| {
+        std.log.err("Couldn't start presentation: {}", .{err});
+        self.showToast(tr("Couldn't start presentation"));
+        return;
+    };
+}
+
+pub fn stopPresentation(self: *Window) void {
+    const p = self.presentation orelse return;
+    const ended_on = p.current_slide;
+    self.presentation = null;
+    p.destroy();
+    if (self.doc != null and c.gtk_widget_in_destruction(cast(*c.GtkWidget, self.window)) == 0 and ended_on < self.layout.pageCount()) {
+        Viewport.jumpToPage(self, ended_on);
+        _ = c.gtk_widget_grab_focus(self.canvas);
+    }
+}
+
+pub fn togglePresentation(self: *Window) void {
+    if (self.presentation != null) self.stopPresentation() else self.startPresentation();
 }
 
 fn closeProperties(self: *Window) void {
@@ -1092,10 +1122,23 @@ fn onDocChanged(context: *anyopaque, change: Document.Change) void {
     const self: *Window = cast(*Window, context);
     const doc = self.doc orelse return;
     switch (change) {
-        .pages => |pages| self.invalidateAndRerenderPages(pages),
-        .all_pages => self.invalidateAndRerenderAll(),
-        .drawing => |pages| return self.rerenderPages(pages),
-        .layout => self.pagesChanged(),
+        .pages => |pages| {
+            self.invalidateAndRerenderPages(pages);
+            if (self.presentation) |p| p.documentChanged();
+        },
+        .all_pages => {
+            self.invalidateAndRerenderAll();
+            if (self.presentation) |p| p.documentChanged();
+        },
+        .drawing => |pages| {
+            self.rerenderPages(pages);
+            if (self.presentation) |p| p.documentChanged();
+            return;
+        },
+        .layout => {
+            self.pagesChanged();
+            if (self.presentation) |p| p.documentChanged();
+        },
         .metadata => self.updateWindowTitle(),
         .outline => self.outlineChanged(),
         .labels => self.labelsChanged(),
@@ -1376,6 +1419,7 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
             const win = cast(*c.GtkWindow, self.window);
             if (c.gtk_window_is_fullscreen(win) != 0) c.gtk_window_unfullscreen(win) else c.gtk_window_fullscreen(win);
         },
+        .start_presentation => self.togglePresentation(),
         .toggle_chrome => {
             const next = !self.chrome_visible;
             self.setChromeVisible(next);
@@ -2031,6 +2075,7 @@ pub fn showContextMenu(self: *Window, x: f64, y: f64) void {
 fn onWindowDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Window = cast(*Window, userdata orelse return);
     c.g_object_set_data(cast(*c.GObject, self.window), WINDOW_KEY, null);
+    self.stopPresentation();
     self.comparing.stop();
     self.page_zoom.deinit();
     self.viewport.deinit();

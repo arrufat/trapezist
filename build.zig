@@ -279,6 +279,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "annotator-tests", .path = "src/gtk/Annotator.zig" },
         .{ .name = "signatures-tests", .path = "src/gtk/signatures.zig" },
         .{ .name = "page-picker-tests", .path = "src/gtk/PagePicker.zig" },
+        .{ .name = "presentation-tests", .path = "src/gtk/Presentation.zig" },
         .{ .name = "settings-tests", .path = "src/gtk/settings.zig" },
         .{ .name = "search-provider-tests", .path = "src/gtk/search_provider.zig" },
     };

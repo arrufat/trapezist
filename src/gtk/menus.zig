@@ -193,6 +193,7 @@ pub fn documentMenuButton() *c.GtkWidget {
     appendSection(root, &.{
         .{ i18n.mark("Hide _Header Bar"), "win.toggle-chrome" },
         .{ i18n.mark("_Fullscreen"), "win.fullscreen" },
+        .{ i18n.mark("_Present"), "win.present" },
     });
     appendSection(root, &.{
         .{ i18n.mark("_Close"), "win.close-document" },

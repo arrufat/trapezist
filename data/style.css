@@ -39,6 +39,7 @@ window.tpz-ssd { border-radius: 0; box-shadow: none; outline: none; }
 .tpz-ink-blue, .tpz-ink-blue:checked { background: #1a3c8c; }
 .tpz-ink-red, .tpz-ink-red:checked { background: #a51d2d; }
 .tpz-ink-green, .tpz-ink-green:checked { background: #1d5e36; }
+.tpz-ink-amber, .tpz-ink-amber:checked { background: #e58e0c; }
 .tpz-cover { border-radius: 6px; box-shadow: 0 1px 3px alpha(black, 0.3); }
 image.tpz-cover { background-color: alpha(currentColor, 0.08); box-shadow: none; }
 textview.tpz-inline-text, textview.tpz-inline-text > text { background: none; }
@@ -70,3 +71,22 @@ columnview.data-table > listview > row > cell { padding-top: 4px; padding-bottom
 columnview.data-table > listview > row:hover { background-color: alpha(currentColor, 0.06); }
 columnview.data-table > listview > row:selected { background-color: alpha(@accent_bg_color, 0.2); }
 columnview.data-table > listview > row:selected:hover { background-color: alpha(@accent_bg_color, 0.28); }
+/* Presentation mode */
+window.tpz-present-audience { background-color: black; }
+.tpz-present-hud { border-radius: 9999px; padding: 6px 10px; }
+.tpz-present-timer { font-weight: bold; font-size: 1.05em; }
+.tpz-present-blank-badge { border-radius: 9999px; padding: 5px 14px; font-weight: bold; font-size: smaller; }
+.tpz-present-note {
+  background-color: alpha(currentColor, 0.06);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.tpz-present-note-reply {
+  background-color: alpha(currentColor, 0.04);
+  border-left: 3px solid alpha(@accent_bg_color, 0.7);
+  border-radius: 0 8px 8px 0;
+  margin-left: 14px;
+  padding: 8px 12px;
+}
+button.tpz-present-strip-item { padding: 4px; border-radius: 8px; }
+button.tpz-present-strip-active { outline: 2px solid @accent_bg_color; outline-offset: -2px; }
