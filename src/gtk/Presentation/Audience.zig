@@ -7,6 +7,7 @@ const c = @import("c");
 const ui = @import("../ui.zig");
 const draw = @import("../draw.zig");
 const Canvas = @import("../Canvas.zig");
+const AutoHide = @import("../AutoHide.zig");
 const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
 const cast = ui.cast;
@@ -23,9 +24,7 @@ const HUD_HIDE_MS: c.guint = 1500;
 window: *c.GtkWindow,
 canvas: *c.GtkWidget,
 overview_canvas: *c.GtkWidget,
-hud: *c.GtkWidget,
-hud_shown: bool = false,
-hud_hide_timer: c.guint = 0,
+hud: AutoHide,
 hud_last_x: f64 = 0,
 hud_last_y: f64 = 0,
 hud_has_pos: bool = false,
@@ -146,7 +145,7 @@ pub fn create(p: *Presentation, app: *c.GtkApplication) Audience {
         .window = win,
         .canvas = canvas,
         .overview_canvas = overview_canvas,
-        .hud = hud,
+        .hud = .{ .widget = hud, .in_use = &hasPopoverOpen, .shown = false },
         .slide_label = slide_label,
         .laser_btn = laser_btn,
         .clear_btn = clear_btn,
@@ -160,7 +159,7 @@ pub fn deinit(self: *Audience) void {
     self.last_tex = null;
     c.gtk_window_destroy(self.window);
     // Last, as signals fired while destroying may start it
-    ui.removeSource(&self.hud_hide_timer);
+    self.hud.deinit();
 }
 
 pub fn rememberTexture(self: *Audience, tex: *c.GdkTexture, box: SlideBox) void {
@@ -201,42 +200,14 @@ pub fn showJumpDigits(self: *Audience, digits: []const u8) void {
     c.gtk_widget_set_visible(w, 1);
 }
 
-fn showHud(self: *Audience) void {
-    ui.removeSource(&self.hud_hide_timer);
-    if (self.hud_shown) return;
-    self.hud_shown = true;
-    c.gtk_widget_remove_css_class(self.hud, "tpz-hidden");
-    c.gtk_widget_set_can_target(self.hud, 1);
-}
-
-pub fn hideHudNow(self: *Audience) void {
-    ui.removeSource(&self.hud_hide_timer);
-    if (!self.hud_shown) return;
-    self.hud_shown = false;
-    c.gtk_widget_add_css_class(self.hud, "tpz-hidden");
-    c.gtk_widget_set_can_target(self.hud, 0);
-}
-
-fn hideHudLater(self: *Audience) void {
-    ui.removeSource(&self.hud_hide_timer);
-    self.hud_hide_timer = c.g_timeout_add(HUD_HIDE_MS, &onHudHideTimeout, self);
-}
-
-fn hudHasPopoverOpen(self: *Audience) bool {
-    var child = c.gtk_widget_get_first_child(self.hud);
+fn hasPopoverOpen(hud: *c.GtkWidget) bool {
+    var child = c.gtk_widget_get_first_child(hud);
     while (child) |ch| : (child = c.gtk_widget_get_next_sibling(ch)) {
         if (ui.isA(ch, c.gtk_menu_button_get_type())) {
             if (c.gtk_menu_button_get_active(cast(*c.GtkMenuButton, ch)) != 0) return true;
         }
     }
     return false;
-}
-
-fn onHudHideTimeout(userdata: ?*anyopaque) callconv(.c) c.gboolean {
-    const self = cast(*Audience, userdata orelse return c.G_SOURCE_REMOVE);
-    self.hud_hide_timer = 0;
-    if (!self.hudHasPopoverOpen()) self.hideHudNow();
-    return c.G_SOURCE_REMOVE;
 }
 
 fn onOverlayMotion(_: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
@@ -254,12 +225,11 @@ fn onOverlayMotion(_: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*a
     a.hud_last_y = y;
 
     const h: f64 = @floatFromInt(@max(c.gtk_widget_get_height(a.canvas), 1));
-    if (y >= h - HUD_TRIGGER_PX) {
-        a.showHud();
+    const near = y >= h - HUD_TRIGGER_PX;
+    a.hud.pointerMoved(near, HUD_HIDE_MS);
+    if (near) {
         p.laser.hide();
         ui.setCursor(a.canvas, null);
-    } else if (a.hud_shown and a.hud_hide_timer == 0) {
-        a.hideHudLater();
     }
 }
 
@@ -267,7 +237,7 @@ fn onOverlayLeave(_: *c.GtkEventControllerMotion, userdata: ?*anyopaque) callcon
     const p = cast(*Presentation, userdata orelse return);
     if (p.closing) return;
     p.audience.hud_has_pos = false;
-    if (p.audience.hud_shown) p.audience.hideHudLater();
+    p.audience.hud.hideLater(HUD_HIDE_MS);
 }
 
 fn onResize(userdata: ?*anyopaque, _: c_int, _: c_int) void {

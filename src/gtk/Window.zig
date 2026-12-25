@@ -52,6 +52,7 @@ const decorations = @import("decorations.zig");
 const menus = @import("menus.zig");
 const print = @import("print.zig");
 const PageGrid = @import("PageGrid.zig");
+const AutoHide = @import("AutoHide.zig");
 const PagePicker = @import("PagePicker.zig");
 const Presentation = @import("Presentation.zig");
 const numbering = @import("numbering.zig");
@@ -103,9 +104,7 @@ main_menu_btn: *c.GtkMenuButton,
 start_menu_btn: *c.GtkMenuButton,
 zoom_button: *c.GtkButton,
 /// Auto-hiding floating zoom controls over the bottom-right of the viewport.
-floating: *c.GtkWidget,
-floating_shown: bool = true,
-floating_hide_timer: c.guint = 0,
+floating: AutoHide,
 annot_bar: *Annotator.Bar,
 progress: Progress,
 doc_menu_btn: *c.GtkWidget,
@@ -384,7 +383,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .main_menu_btn = cast(*c.GtkMenuButton, main_menu_btn),
         .start_menu_btn = start_menu_btn,
         .zoom_button = zoom_button,
-        .floating = cast(*c.GtkWidget, floating),
+        .floating = .{ .widget = cast(*c.GtkWidget, floating), .in_use = &hasFocusInside, .shown = true },
         .annot_bar = annot_bar,
         .progress = progress,
         .doc_menu_btn = doc_menu_btn,
@@ -513,8 +512,8 @@ pub fn showDocument(self: *Window, new_doc: *Document, how: Shown) void {
         .reloaded => |pos| Viewport.scrollToView(self, pos.x, pos.y, null),
         .opened => {
             Viewport.scrollToView(self, 0.0, 0.0, 0);
-            self.showFloating();
-            self.hideFloatingLater(2000);
+            self.floating.show();
+            self.floating.hideLater(2000);
         },
         .switched => |pos| if (pos) |p| Viewport.showReadingPosition(self, p) else Viewport.scrollToView(self, 0.0, 0.0, 0),
     }
@@ -876,7 +875,7 @@ pub fn setChromeVisible(self: *Window, visible: bool) void {
     self.chrome_visible = visible;
     c.adw_toolbar_view_set_reveal_top_bars(self.toolbar_view, @intFromBool(visible));
     c.adw_toolbar_view_set_reveal_bottom_bars(self.toolbar_view, @intFromBool(visible));
-    c.gtk_widget_set_visible(self.floating, @intFromBool(visible));
+    c.gtk_widget_set_visible(self.floating.widget, @intFromBool(visible));
     self.annot_bar.setChrome(visible);
 }
 
@@ -1762,54 +1761,27 @@ fn onAnnotToggleChanged(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv
     Canvas.queueDraw(self.canvas);
 }
 
-fn showFloating(self: *Window) void {
-    ui.removeSource(&self.floating_hide_timer);
-    if (self.floating_shown) return;
-    self.floating_shown = true;
-    c.gtk_widget_remove_css_class(self.floating, "tpz-hidden");
-    c.gtk_widget_set_can_target(self.floating, 1);
-}
-
-fn hideFloatingLater(self: *Window, delay_ms: c.guint) void {
-    ui.removeSource(&self.floating_hide_timer);
-    self.floating_hide_timer = c.g_timeout_add(delay_ms, &onFloatingHideTimeout, self);
-}
-
-fn floatingInUse(self: *Window) bool {
-    const focused = c.gtk_root_get_focus(cast(*c.GtkRoot, self.window)) orelse return false;
-    return c.gtk_widget_is_ancestor(focused, self.floating) != 0;
-}
-
-fn onFloatingHideTimeout(userdata: ?*anyopaque) callconv(.c) c.gboolean {
-    const self: *Window = cast(*Window, userdata orelse return c.G_SOURCE_REMOVE);
-    self.floating_hide_timer = 0;
-    if (self.floating_shown and !self.floatingInUse()) {
-        self.floating_shown = false;
-        c.gtk_widget_add_css_class(self.floating, "tpz-hidden");
-        c.gtk_widget_set_can_target(self.floating, 0);
-    }
-    return c.G_SOURCE_REMOVE;
+fn hasFocusInside(widget: *c.GtkWidget) bool {
+    const root = c.gtk_widget_get_root(widget) orelse return false;
+    const focused = c.gtk_root_get_focus(root) orelse return false;
+    return c.gtk_widget_is_ancestor(focused, widget) != 0;
 }
 
 fn onOverlayMotion(ctrl: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Window = cast(*Window, userdata orelse return);
     const overlay = c.gtk_event_controller_get_widget(cast(*c.GtkEventController, ctrl));
     var bounds: c.graphene_rect_t = undefined;
-    if (c.gtk_widget_compute_bounds(self.floating, overlay, &bounds) == 0) return;
+    if (c.gtk_widget_compute_bounds(self.floating.widget, overlay, &bounds) == 0) return;
     const near = x >= bounds.origin.x - FLOATING_REACH and
         x <= bounds.origin.x + bounds.size.width + FLOATING_REACH and
         y >= bounds.origin.y - FLOATING_REACH and
         y <= bounds.origin.y + bounds.size.height + FLOATING_REACH;
-    if (near) {
-        self.showFloating();
-    } else if (self.floating_shown and self.floating_hide_timer == 0) {
-        self.hideFloatingLater(FLOATING_HIDE_MS);
-    }
+    self.floating.pointerMoved(near, FLOATING_HIDE_MS);
 }
 
 fn onOverlayLeave(_: *c.GtkEventControllerMotion, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Window = cast(*Window, userdata orelse return);
-    if (self.floating_shown) self.hideFloatingLater(FLOATING_HIDE_MS);
+    self.floating.hideLater(FLOATING_HIDE_MS);
 }
 
 fn onAnnotBarEvent(userdata: ?*anyopaque, event: Annotator.Bar.Event) void {
@@ -2073,7 +2045,7 @@ fn onWindowDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     self.comparing.stop();
     self.page_zoom.deinit();
     self.viewport.deinit();
-    ui.removeSource(&self.floating_hide_timer);
+    self.floating.deinit();
     self.progress.deinit();
     self.tools.deinit();
     self.closeDocument(false);

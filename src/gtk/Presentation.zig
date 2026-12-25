@@ -429,7 +429,7 @@ pub fn toggleOverview(self: *Presentation) void {
 
 pub fn openOverview(self: *Presentation) void {
     self.hidePointer();
-    self.audience.hideHudNow();
+    self.audience.hud.hide();
     self.transitions.stop();
     self.clearPendingTransition();
     // Dual-monitor (Console open): keep Audience untouched and open overview in Console
