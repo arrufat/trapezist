@@ -157,6 +157,10 @@ scroll_y: f32 = 0.0,
 surface_scale: f64 = 1.0,
 /// Slide numbers, laid out for `host`
 labels: ?Labels = null,
+/// Last pointer position so a stationary mouse never steals keyboard focus while scrolling.
+last_mouse_x: f64 = 0,
+last_mouse_y: f64 = 0,
+has_mouse_pos: bool = false,
 
 pub fn isOpen(self: *const Overview) bool {
     return self.state != .closed;
@@ -173,6 +177,7 @@ pub fn stop(self: *Overview) void {
     }
     self.host = null;
     self.hovered = null;
+    self.has_mouse_pos = false;
     self.state = .closed;
     self.progress = 0.0;
 }
@@ -210,6 +215,7 @@ pub fn open(self: *Overview, p: *Presentation, host_canvas: *c.GtkWidget, hero_b
     self.hero_slide = p.current_slide;
     self.focused = p.current_slide;
     self.hovered = null;
+    self.has_mouse_pos = false;
     self.hero_box = hero_box;
     self.surface_scale = Canvas.getSurfaceScale(host_canvas);
 
@@ -261,6 +267,7 @@ pub fn handleKey(self: *Overview, p: *Presentation, keyval: c.guint) bool {
 /// Past the last slide means the last
 fn setFocused(self: *Overview, p: *Presentation, idx: usize) void {
     self.focused = @min(idx, p.page_count - 1);
+    self.hovered = null;
     self.ensureVisible(p, self.focused);
     self.queueVisibleThumbs(p);
     self.queueDraw();
@@ -367,19 +374,31 @@ fn onScaleChanged(userdata: ?*anyopaque, scale: f64) void {
 fn onMotion(_: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const p = cast(*Presentation, userdata orelse return);
     if (p.closing or !p.overview.isOpen()) return;
-    const g = p.overview.layoutFor(p);
-    const hit = g.hitTest(@floatCast(x), @floatCast(y), p.overview.scroll_y, p.page_count);
-    if (hit != p.overview.hovered) {
-        p.overview.hovered = hit;
-        if (hit) |h| p.overview.focused = h;
-        if (p.overview.host) |host| ui.setCursor(host, if (hit != null) "pointer" else null);
-        p.overview.queueDraw();
+    const ov = &p.overview;
+    if (!ov.has_mouse_pos) {
+        ov.last_mouse_x = x;
+        ov.last_mouse_y = y;
+        ov.has_mouse_pos = true;
+        return;
+    }
+    if (@abs(x - ov.last_mouse_x) < 0.5 and @abs(y - ov.last_mouse_y) < 0.5) return;
+    ov.last_mouse_x = x;
+    ov.last_mouse_y = y;
+
+    const g = ov.layoutFor(p);
+    const hit = g.hitTest(@floatCast(x), @floatCast(y), ov.scroll_y, p.page_count);
+    if (hit != ov.hovered) {
+        ov.hovered = hit;
+        if (hit) |h| ov.focused = h;
+        if (ov.host) |host| ui.setCursor(host, if (hit != null) "pointer" else null);
+        ov.queueDraw();
     }
 }
 
 fn onLeave(_: *c.GtkEventControllerMotion, userdata: ?*anyopaque) callconv(.c) void {
     const p = cast(*Presentation, userdata orelse return);
     if (p.closing or !p.overview.isOpen()) return;
+    p.overview.has_mouse_pos = false;
     if (p.overview.hovered != null) {
         p.overview.hovered = null;
         if (p.overview.host) |host| ui.setCursor(host, null);

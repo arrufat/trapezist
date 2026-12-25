@@ -13,49 +13,69 @@ pub const Item = struct {
 };
 
 /// Collect all non-empty `.note` annotations from `annots`, placing each top-level note
-/// in page order followed immediately by any direct replies (`in_reply_to == parent.obj_num`).
+/// in page order followed immediately by its reply thread (including replies to replies).
 /// Returned slices borrow strings owned by `annots`; caller frees the returned slice.
 pub fn collect(allocator: Allocator, annots: []const PageAnnot) Allocator.Error![]Item {
     var out: std.ArrayList(Item) = .empty;
     errdefer out.deinit(allocator);
 
-    // Track which reply annotations were attached to a visible parent.
-    var attached: std.AutoHashMapUnmanaged(i32, void) = .empty;
-    defer attached.deinit(allocator);
+    // Track visited annotations to avoid duplicates and guard against cyclic /IRT chains.
+    var visited: std.AutoHashMapUnmanaged(i32, void) = .empty;
+    defer visited.deinit(allocator);
 
     for (annots) |a| {
         if (a.annot_type != .note or a.in_reply_to != 0) continue;
-        const body = trimmed(a.contents) orelse continue;
-        try out.append(allocator, .{
-            .author = trimmed(a.author),
-            .text = body,
-            .is_reply = false,
-        });
-        for (annots) |r| {
-            if (r.annot_type != .note or r.in_reply_to != a.obj_num) continue;
-            const rbody = trimmed(r.contents) orelse continue;
-            try attached.put(allocator, r.obj_num, {});
+        try visited.put(allocator, a.obj_num, {});
+        if (trimmed(a.contents)) |body| {
             try out.append(allocator, .{
-                .author = trimmed(r.author),
-                .text = rbody,
+                .author = trimmed(a.author),
+                .text = body,
+                .is_reply = false,
+            });
+        }
+        try appendReplies(allocator, annots, a.obj_num, &visited, &out, 0);
+    }
+
+    // Include orphaned replies whose parent is missing or cyclic.
+    for (annots) |a| {
+        if (a.annot_type != .note or a.in_reply_to == 0) continue;
+        if (visited.contains(a.obj_num)) continue;
+        try visited.put(allocator, a.obj_num, {});
+        if (trimmed(a.contents)) |body| {
+            try out.append(allocator, .{
+                .author = trimmed(a.author),
+                .text = body,
                 .is_reply = true,
             });
         }
-    }
-
-    // Include orphaned replies whose parent had no body text.
-    for (annots) |a| {
-        if (a.annot_type != .note or a.in_reply_to == 0) continue;
-        if (attached.contains(a.obj_num)) continue;
-        const body = trimmed(a.contents) orelse continue;
-        try out.append(allocator, .{
-            .author = trimmed(a.author),
-            .text = body,
-            .is_reply = true,
-        });
+        try appendReplies(allocator, annots, a.obj_num, &visited, &out, 0);
     }
 
     return out.toOwnedSlice(allocator);
+}
+
+fn appendReplies(
+    allocator: Allocator,
+    annots: []const PageAnnot,
+    parent_obj: i32,
+    visited: *std.AutoHashMapUnmanaged(i32, void),
+    out: *std.ArrayList(Item),
+    depth: usize,
+) Allocator.Error!void {
+    if (depth >= 32) return;
+    for (annots) |r| {
+        if (r.annot_type != .note or r.in_reply_to != parent_obj) continue;
+        if (visited.contains(r.obj_num)) continue;
+        try visited.put(allocator, r.obj_num, {});
+        if (trimmed(r.contents)) |body| {
+            try out.append(allocator, .{
+                .author = trimmed(r.author),
+                .text = body,
+                .is_reply = true,
+            });
+        }
+        try appendReplies(allocator, annots, r.obj_num, visited, out, depth + 1);
+    }
 }
 
 fn trimmed(opt: ?[:0]const u8) ?[]const u8 {
@@ -120,12 +140,23 @@ test "collect filters sticky notes, skips empty bodies, and groups replies" {
             .contents = @constCast("Mention 60fps GSK"),
             .in_reply_to = 12,
         },
+        .{
+            .obj_num = 15,
+            .annot_type = .note,
+            .widget_type = .none,
+            .is_readonly = false,
+            .rect = dummy_rect,
+            .color = .{ 1, 1, 0 },
+            .font_size = 12,
+            .contents = @constCast("And pure 2D clips"),
+            .in_reply_to = 14,
+        },
     };
 
     const items = try collect(alloc, &annots);
     defer alloc.free(items);
 
-    try std.testing.expectEqual(@as(usize, 3), items.len);
+    try std.testing.expectEqual(@as(usize, 4), items.len);
     try std.testing.expectEqualStrings("Introduce architecture", items[0].text);
     try std.testing.expectEqualStrings("Adria", items[0].author.?);
     try std.testing.expect(!items[0].is_reply);
@@ -133,7 +164,10 @@ test "collect filters sticky notes, skips empty bodies, and groups replies" {
     try std.testing.expectEqualStrings("Mention 60fps GSK", items[1].text);
     try std.testing.expect(items[1].is_reply);
 
-    try std.testing.expectEqualStrings("Second talking point", items[2].text);
-    try std.testing.expectEqual(@as(?[]const u8, null), items[2].author);
-    try std.testing.expect(!items[2].is_reply);
+    try std.testing.expectEqualStrings("And pure 2D clips", items[2].text);
+    try std.testing.expect(items[2].is_reply);
+
+    try std.testing.expectEqualStrings("Second talking point", items[3].text);
+    try std.testing.expectEqual(@as(?[]const u8, null), items[3].author);
+    try std.testing.expect(!items[3].is_reply);
 }

@@ -200,8 +200,10 @@ pub fn showJumpDigits(self: *Audience, digits: []const u8) void {
         c.gtk_widget_set_visible(w, 0);
         return;
     }
+    var digits_buf: [16]u8 = undefined;
+    const digits_z = ui.copyZ(&digits_buf, digits) orelse return;
     var buf: [64]u8 = undefined;
-    const text = std.fmt.bufPrintSentinel(&buf, "{s} {s}", .{ std.mem.span(tr("Slide")), digits }, 0) catch return;
+    const text = i18n.print(&buf, tr("Slide %s"), .{digits_z.ptr});
     c.gtk_label_set_text(self.jump_badge, text.ptr);
     c.gtk_widget_set_visible(w, 1);
 }
