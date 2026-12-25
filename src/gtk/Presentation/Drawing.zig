@@ -37,8 +37,8 @@ const SlideStrokes = std.ArrayList(Stroke);
 
 /// Minimum normalized distance between consecutive stroke points.
 const MIN_STEP_SQ: f32 = 0.002 * 0.002;
-/// Default normalized hit-erase radius (relative to slide diagonal ≈ 1.0).
-pub const ERASE_RADIUS: f32 = 0.018;
+/// Normalized hit-erase radius (relative to slide diagonal ≈ 1.0).
+const ERASE_RADIUS: f32 = 0.018;
 
 allocator: Allocator,
 color: Color = .red,
@@ -64,11 +64,6 @@ pub fn deinit(self: *Drawing) void {
 pub fn hasStrokes(self: *const Drawing, slide: usize) bool {
     const list = self.slides.getPtr(slide) orelse return false;
     return list.items.len > 0;
-}
-
-pub fn strokeCount(self: *const Drawing, slide: usize) usize {
-    const list = self.slides.getPtr(slide) orelse return 0;
-    return list.items.len;
 }
 
 pub fn beginStroke(self: *Drawing, slide: usize, nx: f32, ny: f32) void {
@@ -128,11 +123,11 @@ pub fn clearSlide(self: *Drawing, slide: usize) bool {
     return true;
 }
 
-/// Remove every stroke on `slide` passing within `radius` (normalized) of `(nx, ny)`.
+/// Remove every stroke on `slide` passing within `ERASE_RADIUS` of `(nx, ny)`.
 /// Returns true if at least one stroke was erased.
-pub fn hitErase(self: *Drawing, slide: usize, nx: f32, ny: f32, radius: f32) bool {
+pub fn hitErase(self: *Drawing, slide: usize, nx: f32, ny: f32) bool {
     const list = self.slides.getPtr(slide) orelse return false;
-    const r_sq = radius * radius;
+    const r_sq = ERASE_RADIUS * ERASE_RADIUS;
     var erased = false;
     var i: usize = 0;
     while (i < list.items.len) {
@@ -215,13 +210,13 @@ test "per-slide stroke lifecycle, decimation, hit-erase, undo and clear" {
     d.beginStroke(5, 0.5, 0.5);
     d.endStroke();
 
-    try std.testing.expectEqual(@as(usize, 2), d.strokeCount(2));
-    try std.testing.expectEqual(@as(usize, 1), d.strokeCount(5));
+    try std.testing.expectEqual(@as(usize, 2), d.slides.get(2).?.items.len);
+    try std.testing.expectEqual(@as(usize, 1), d.slides.get(5).?.items.len);
 
     // Hit-erase middle of horizontal line removes only stroke 0
-    try std.testing.expect(d.hitErase(2, 0.5, 0.505, ERASE_RADIUS));
-    try std.testing.expectEqual(@as(usize, 1), d.strokeCount(2));
-    try std.testing.expect(!d.hitErase(2, 0.8, 0.8, ERASE_RADIUS));
+    try std.testing.expect(d.hitErase(2, 0.5, 0.505));
+    try std.testing.expectEqual(@as(usize, 1), d.slides.get(2).?.items.len);
+    try std.testing.expect(!d.hitErase(2, 0.8, 0.8));
 
     // Undo removes remaining stroke on slide 2
     try std.testing.expect(d.undo(2));

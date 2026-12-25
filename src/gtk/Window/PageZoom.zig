@@ -108,13 +108,18 @@ pub fn fromGrid(self: *PageZoom, texture: *c.GdkTexture, from: c.graphene_rect_t
 fn play(self: *PageZoom) void {
     self.progress = 0.0;
     c.gtk_widget_set_visible(self.widget, 1);
-    const animation_target = c.adw_callback_animation_target_new(&onValue, self, null);
     const is_grid = self.direction == .to_grid or self.direction == .from_grid;
-    const animation = c.adw_timed_animation_new(self.widget, 0.0, 1.0, if (is_grid) grid_zoom_ms else zoom_ms, animation_target);
-    c.adw_timed_animation_set_easing(cast(*c.AdwTimedAnimation, animation), if (is_grid) c.ADW_EASE_IN_OUT_CUBIC else c.ADW_EASE_OUT_CUBIC);
-    ui.connect(animation, "done", &onDone, self);
-    self.animation = animation;
-    c.adw_animation_play(animation);
+    ui.playAnimation(
+        &self.animation,
+        self.widget,
+        0.0,
+        1.0,
+        if (is_grid) grid_zoom_ms else zoom_ms,
+        if (is_grid) c.ADW_EASE_IN_OUT_CUBIC else c.ADW_EASE_OUT_CUBIC,
+        &onValue,
+        &onDone,
+        self,
+    );
 }
 
 /// Back to showing nothing
@@ -144,12 +149,7 @@ fn onHoldTimeout(userdata: ?*anyopaque) callconv(.c) c.gboolean {
 
 fn release(self: *PageZoom) void {
     ui.removeSource(&self.hold_timeout);
-    if (self.animation) |a| {
-        self.animation = null;
-        _ = c.g_signal_handlers_disconnect_matched(a, c.G_SIGNAL_MATCH_DATA, 0, 0, null, null, self);
-        c.adw_animation_reset(a);
-        c.g_object_unref(a);
-    }
+    ui.stopAnimation(&self.animation, self);
     if (self.texture) |t| c.g_object_unref(t);
     self.texture = null;
     if (self.path) |p| self.window().allocator.free(p);

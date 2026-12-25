@@ -44,9 +44,7 @@ pub fn reset(self: *Timer) void {
 
 /// Start automatically on the first slide advance unless already started or paused by the user.
 pub fn onSlideAdvanced(self: *Timer, now_us: i64) void {
-    if (!self.auto_started and !self.running and self.accumulated_us == 0) {
-        self.start(now_us);
-    }
+    if (!self.auto_started) self.start(now_us);
 }
 
 pub fn elapsedSeconds(self: *const Timer, now_us: i64) u64 {

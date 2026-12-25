@@ -1316,6 +1316,14 @@ pub fn getPageLinks(self: *Document, page_index: usize) []const PageLink {
     return links;
 }
 
+/// Link under an unrotated page point
+pub fn linkAt(self: *Document, page_index: usize, x_pt: f32, y_pt: f32) ?PageLink {
+    for (self.getPageLinks(page_index)) |link| {
+        if (link.rect.contains(x_pt, y_pt, 0.0)) return link;
+    }
+    return null;
+}
+
 /// False if the regexp doesn't compile
 pub fn searchNeedleValid(self: *Document, needle_z: [:0]const u8, options: SearchOptions) bool {
     const fz = mupdf.context(self.root_ctx);

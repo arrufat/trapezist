@@ -619,10 +619,7 @@ pub fn linkAtViewport(w: *Window, vx: f64, vy: f64) ?PageLink {
 
 fn linkAt(w: *Window, hit: Layout.HitResult) ?PageLink {
     const doc = w.doc orelse return null;
-    for (doc.getPageLinks(hit.page_index)) |lnk| {
-        if (lnk.rect.contains(hit.x_pt, hit.y_pt, 0.0)) return lnk;
-    }
-    return null;
+    return doc.linkAt(hit.page_index, hit.x_pt, hit.y_pt);
 }
 
 fn onCanvasTooltip(_: *c.GtkWidget, x: c_int, y: c_int, keyboard: c.gboolean, tooltip: *c.GtkTooltip, userdata: ?*anyopaque) callconv(.c) c.gboolean {

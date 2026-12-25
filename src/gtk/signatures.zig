@@ -370,9 +370,7 @@ fn inkedTexture(path: [:0]const u8, ink: [3]u8) ?*c.GdkTexture {
 /// Path attached to a `pickerButtons` button, after popping down any ancestor popover.
 pub fn pickedPath(btn: *c.GtkButton) ?[:0]const u8 {
     const ptr: [*:0]const u8 = @ptrCast(c.g_object_get_data(ui.cast(*c.GObject, btn), PATH_KEY) orelse return null);
-    if (c.gtk_widget_get_ancestor(ui.cast(*c.GtkWidget, btn), c.gtk_popover_get_type())) |popover| {
-        c.gtk_popover_popdown(ui.cast(*c.GtkPopover, popover));
-    }
+    ui.popdownAncestor(btn);
     return std.mem.span(ptr);
 }
 

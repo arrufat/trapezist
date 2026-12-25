@@ -9,10 +9,12 @@ const c = @import("c");
 
 const Document = @import("core").Document;
 const CacheKey = @import("core").cache.CacheKey;
+const geometry = @import("core").geometry;
 const Window = @import("Window.zig");
 const Renderer = @import("Renderer.zig");
 const PagePane = @import("PagePane.zig");
 const Canvas = @import("Canvas.zig");
+const draw = @import("draw.zig");
 const ui = @import("ui.zig");
 const i18n = @import("i18n.zig");
 const tr = i18n.tr;
@@ -34,7 +36,6 @@ pub const SlideBox = Transitions.SlideBox;
 pub const Blank = enum(u8) { none, black, white };
 
 const PendingTransition = struct {
-    target_slide: usize,
     spec: Document.PageTransition,
     from_tex: *c.GdkTexture,
     from_box: SlideBox,
@@ -65,8 +66,6 @@ rotation_deg: i32,
 dark_mode: bool,
 blank: Blank = .none,
 
-default_transition: Transitions.DefaultKind,
-use_pdf_transitions: bool,
 transitions: Transitions = .{},
 pending_transition: ?PendingTransition = null,
 laser: Laser = .{},
@@ -80,7 +79,7 @@ monitors_model: ?*c.GListModel = null,
 audience_monitor_idx: usize = 0,
 inhibit_cookie: c.guint = 0,
 
-/// Timers & animation hooks
+/// Timers & animation hooks; the clock runs while there's a console
 clock_timer: c.guint = 0,
 idle_hide_timer: c.guint = 0,
 laser_tick_id: c.guint = 0,
@@ -91,7 +90,6 @@ last_scroll_us: i64 = 0,
 
 /// Gesture state for unified modeless left-drag draw / click link and right-click/drag erase
 drag_canvas: ?*c.GtkWidget = null,
-drag_win: ?*c.GtkWindow = null,
 drag_start_x: f64 = 0,
 drag_start_y: f64 = 0,
 drag_drawing: bool = false,
@@ -102,7 +100,6 @@ right_erased_any: bool = false,
 last_pointer_canvas: ?*c.GtkWidget = null,
 last_pointer_x: f64 = 0,
 last_pointer_y: f64 = 0,
-has_last_pointer: bool = false,
 
 closing: bool = false,
 
@@ -132,8 +129,6 @@ pub fn start(owner: *Window) !*Presentation {
         .current_slide = @min(owner.currentPage(), n - 1),
         .rotation_deg = owner.layout.rotation_deg,
         .dark_mode = owner.dark_mode,
-        .default_transition = settings.current.presentation_transition,
-        .use_pdf_transitions = settings.current.presentation_use_pdf_transitions,
         .laser = .{
             .enabled = true,
             .trail_enabled = settings.current.presentation_laser_trail,
@@ -184,9 +179,7 @@ pub fn start(owner: *Window) !*Presentation {
     ui.setCursor(self.audience.canvas, "none");
 
     // Automatically open Speaker Console when 2+ monitors are available
-    if (mon_count >= 2) {
-        self.console = Console.create(self, app) catch null;
-    }
+    if (mon_count >= 2) self.openConsole(app);
 
     // Inhibit screensaver/idle suspend during the presentation
     self.inhibit_cookie = c.gtk_application_inhibit(
@@ -196,7 +189,6 @@ pub fn start(owner: *Window) !*Presentation {
         tr("Presenting slides"),
     );
 
-    self.clock_timer = c.g_timeout_add_seconds(1, &onClockTick, self);
     self.audience.syncUi(self);
     self.queueRenders();
     return self;
@@ -204,9 +196,6 @@ pub fn start(owner: *Window) !*Presentation {
 
 pub fn destroy(self: *Presentation) void {
     self.closing = true;
-    ui.removeSource(&self.clock_timer);
-    ui.removeSource(&self.idle_hide_timer);
-    ui.removeSource(&self.jump_timer);
     if (self.laser_tick_id != 0) {
         c.gtk_widget_remove_tick_callback(self.audience.canvas, self.laser_tick_id);
         self.laser_tick_id = 0;
@@ -223,17 +212,13 @@ pub fn destroy(self: *Presentation) void {
         self.monitors_model = null;
     }
 
-    self.overview.deinit();
+    self.overview.stop();
     self.clearPendingTransition();
-    self.transitions.deinit();
-    if (self.console) |con| {
-        self.console = null;
-        con.destroy(self.allocator);
-    }
+    self.transitions.stop();
+    self.closeConsole();
     self.audience.deinit();
 
-    // Ensure no GLib timeout could have been re-armed during window teardown
-    ui.removeSource(&self.clock_timer);
+    // After the windows, as signals fired while destroying them may start these
     ui.removeSource(&self.idle_hide_timer);
     ui.removeSource(&self.jump_timer);
 
@@ -259,12 +244,8 @@ pub fn documentChanged(self: *Presentation) void {
     self.transitions.stop();
     self.cache.invalidateAll();
     self.renderer.invalidateContent();
-    self.audience.syncUi(self);
-    if (self.console) |con| {
-        con.resetStrip(self.allocator, self);
-        con.syncUi(self);
-        con.refreshNotes(self);
-    }
+    self.syncUi();
+    if (self.console) |con| con.refreshNotes(self);
     self.queueRenders();
     self.queueDrawAll();
 }
@@ -288,56 +269,32 @@ pub fn goTo(self: *Presentation, target: usize, animate: bool) void {
     self.drag_drawing = false;
     self.clearPendingTransition();
 
-    // Snapshot the currently displayed texture before cancelling any active transition
-    const vp = self.audience.viewport();
-    const from_eff = self.effectiveScale(prev, vp.w, vp.h, self.audience.surface_scale);
-    const from_box = self.slideRect(prev, vp.w, vp.h);
-    const from_tex = self.bestTexture(prev, from_eff) orelse self.audience.last_tex;
-    const from_ref: ?*c.GdkTexture = if (from_tex) |t| cast(*c.GdkTexture, c.g_object_ref(t)) else null;
-    defer if (from_ref) |r| c.g_object_unref(r);
-
     if (animate and self.blank == .none) {
-        const pdf_trans = self.doc.pageTransition(if (going_back) prev else target);
-        if (Transitions.resolve(pdf_trans, self.default_transition, self.use_pdf_transitions, going_back)) |spec| {
-            const to_eff = self.effectiveScale(target, vp.w, vp.h, self.audience.surface_scale);
-            const to_tex = self.bestTexture(target, to_eff);
-            const to_box = self.slideRect(target, vp.w, vp.h);
-            if (from_ref != null and to_tex != null) {
-                self.audience.rememberTexture(to_tex.?, to_box);
-                self.transitions.start(
-                    self.audience.canvas,
-                    spec,
-                    from_ref.?,
-                    from_box,
-                    to_tex.?,
-                    to_box,
-                    onTransitionTick,
-                    self,
-                );
-            } else if (from_ref != null) {
-                // Target isn't rendered yet: hold previous slide and start transition once ready
-                self.transitions.stop();
+        const pdf_trans = if (settings.current.presentation_use_pdf_transitions)
+            self.doc.pageTransition(if (going_back) prev else target)
+        else
+            null;
+        if (Transitions.resolve(pdf_trans, settings.current.presentation_transition, going_back)) |spec| {
+            const vp = self.audience.viewport();
+            const from_eff = self.effectiveScale(prev, vp.w, vp.h, self.audience.surface_scale);
+            if (self.bestTexture(prev, from_eff) orelse self.audience.last_tex) |from_tex| {
                 self.pending_transition = .{
-                    .target_slide = target,
                     .spec = spec,
-                    .from_tex = cast(*c.GdkTexture, c.g_object_ref(from_ref.?)),
-                    .from_box = from_box,
+                    .from_tex = cast(*c.GdkTexture, c.g_object_ref(from_tex)),
+                    .from_box = self.fitSlide(prev, vp),
                 };
-            } else {
-                self.transitions.stop();
             }
-        } else {
-            self.transitions.stop();
         }
-    } else {
-        self.transitions.stop();
     }
 
+    self.transitions.stop();
     self.current_slide = target;
+    // Now if the target is rendered, or once it is, holding the previous slide until then
+    self.maybeStartPendingTransition();
+
     self.timer.onSlideAdvanced(c.g_get_monotonic_time());
-    self.audience.syncUi(self);
+    self.syncUi();
     if (self.console) |con| {
-        con.syncUi(self);
         con.refreshNotes(self);
         con.updateClockAndTimer(self);
     }
@@ -354,14 +311,10 @@ fn clearPendingTransition(self: *Presentation) void {
 
 fn maybeStartPendingTransition(self: *Presentation) void {
     const pt = self.pending_transition orelse return;
-    if (pt.target_slide != self.current_slide or self.blank != .none) {
-        self.clearPendingTransition();
-        return;
-    }
     const vp = self.audience.viewport();
     const to_eff = self.effectiveScale(self.current_slide, vp.w, vp.h, self.audience.surface_scale);
     const to_tex = self.bestTexture(self.current_slide, to_eff) orelse return;
-    const to_box = self.slideRect(self.current_slide, vp.w, vp.h);
+    const to_box = self.fitSlide(self.current_slide, vp);
 
     self.pending_transition = null;
     defer pt.deinit();
@@ -374,14 +327,7 @@ fn maybeStartPendingTransition(self: *Presentation) void {
         pt.from_box,
         to_tex,
         to_box,
-        onTransitionTick,
-        self,
     );
-}
-
-fn onTransitionTick(userdata: ?*anyopaque) void {
-    const self = cast(*Presentation, userdata orelse return);
-    self.audience.queueDraw();
 }
 
 // ---- Controls & Settings ----
@@ -390,8 +336,7 @@ pub fn toggleBlank(self: *Presentation, target: Blank) void {
     self.blank = if (self.blank == target) .none else target;
     self.clearPendingTransition();
     self.transitions.stop();
-    self.audience.syncUi(self);
-    if (self.console) |con| con.syncUi(self);
+    self.syncUi();
     self.queueDrawAll();
 }
 
@@ -404,8 +349,7 @@ pub fn setLaserEnabled(self: *Presentation, on: bool) void {
         ui.setCursor(self.audience.canvas, null);
         if (self.console) |con| ui.setCursor(con.current_canvas, null);
     }
-    self.audience.syncUi(self);
-    if (self.console) |con| con.syncUi(self);
+    self.syncUi();
     self.queueDrawAll();
 }
 
@@ -416,29 +360,19 @@ pub fn setLaserTrail(self: *Presentation, on: bool) void {
     self.queueDrawAll();
 }
 
-pub fn setDefaultTransition(self: *Presentation, kind: Transitions.DefaultKind) void {
-    self.default_transition = kind;
-    settings.setPresentationTransition(kind);
-}
-
-pub fn setUsePdfTransitions(self: *Presentation, on: bool) void {
-    self.use_pdf_transitions = on;
-    settings.setPresentationUsePdfTransitions(on);
-}
-
 pub fn undoDrawing(self: *Presentation) void {
     if (!self.drawing.undo(self.current_slide)) return;
-    self.syncDrawUi();
+    self.syncUi();
     self.queueDrawAll();
 }
 
 pub fn clearDrawings(self: *Presentation) void {
     if (!self.drawing.clearSlide(self.current_slide)) return;
-    self.syncDrawUi();
+    self.syncUi();
     self.queueDrawAll();
 }
 
-pub fn syncDrawUi(self: *Presentation) void {
+pub fn syncUi(self: *Presentation) void {
     self.audience.syncUi(self);
     if (self.console) |con| con.syncUi(self);
 }
@@ -454,9 +388,7 @@ pub fn resetTimer(self: *Presentation) void {
 }
 
 pub fn adjustNotesSize(self: *Presentation, delta: i8) void {
-    const cur: i16 = settings.current.presentation_notes_size;
-    const next: u8 = @intCast(std.math.clamp(cur + delta, 10, 36));
-    settings.setPresentationNotesSize(next);
+    settings.setPresentationNotesSize(@as(i32, settings.current.presentation_notes_size) + delta);
     if (self.console) |con| {
         con.syncUi(self);
         con.refreshNotes(self);
@@ -468,14 +400,20 @@ pub fn toggleConsole(self: *Presentation) void {
         self.closeConsole();
     } else {
         const app = c.gtk_window_get_application(self.audience.window) orelse return;
-        self.console = Console.create(self, app) catch return;
+        self.openConsole(app);
         self.queueRenders();
     }
+}
+
+fn openConsole(self: *Presentation, app: *c.GtkApplication) void {
+    self.console = Console.create(self, app) catch return;
+    self.clock_timer = c.g_timeout_add_seconds(1, &onClockTick, self);
 }
 
 pub fn closeConsole(self: *Presentation) void {
     if (self.console) |con| {
         if (self.overview.host == con.overview_canvas) self.overview.stop();
+        ui.removeSource(&self.clock_timer);
         self.console = null;
         con.destroy(self.allocator);
     }
@@ -499,20 +437,17 @@ pub fn openOverview(self: *Presentation) void {
         const hero = con.heroBoxInOverview(self);
         self.overview.open(self, con.overview_canvas, hero);
     } else {
-        const vp = self.audience.viewport();
-        const hero = self.slideRect(self.current_slide, vp.w, vp.h);
+        const hero = self.fitSlide(self.current_slide, self.audience.viewport());
         self.overview.open(self, self.audience.overview_canvas, hero);
     }
 }
 
 pub fn closeOverview(self: *Presentation, target: usize, commit: bool) void {
-    const hero: SlideBox = if (self.console) |con| blk: {
-        if (self.overview.host == con.overview_canvas) break :blk con.heroBoxInOverview(self);
-        const vp = self.audience.viewport();
-        break :blk self.slideRect(target, vp.w, vp.h);
-    } else blk: {
-        const vp = self.audience.viewport();
-        break :blk self.slideRect(target, vp.w, vp.h);
+    const hero = blk: {
+        if (self.console) |con| {
+            if (self.overview.host == con.overview_canvas) break :blk con.heroBoxInOverview(self);
+        }
+        break :blk self.fitSlide(target, self.audience.viewport());
     };
     self.overview.close(self, target, commit, hero);
 }
@@ -524,14 +459,15 @@ pub fn monitorCount(self: *const Presentation) usize {
 
 pub fn swapScreens(self: *Presentation) void {
     const model = self.monitors_model orelse return;
-    var monitors: [16]*c.GdkMonitor = undefined;
-    const count = listMonitors(model, &monitors);
-    defer for (monitors[0..count]) |m| c.g_object_unref(m);
+    const count = self.monitorCount();
     if (count < 2) return;
 
-    self.audience_monitor_idx = (self.audience_monitor_idx + 1) % count;
+    const next = (self.audience_monitor_idx + 1) % count;
+    const monitor = c.g_list_model_get_item(model, @intCast(next)) orelse return;
+    defer c.g_object_unref(monitor);
+    self.audience_monitor_idx = next;
     c.gtk_window_unfullscreen(self.audience.window);
-    c.gtk_window_fullscreen_on_monitor(self.audience.window, monitors[self.audience_monitor_idx]);
+    c.gtk_window_fullscreen_on_monitor(self.audience.window, cast(*c.GdkMonitor, monitor));
     if (self.console) |con| c.gtk_window_present(cast(*c.GtkWindow, con.window));
 }
 
@@ -556,12 +492,29 @@ fn onMonitorsChanged(_: *c.GListModel, _: c.guint, _: c.guint, _: c.guint, userd
 // ---- Geometry & Rendering ----
 
 pub fn pageSizeRotated(self: *const Presentation, page: usize) struct { w: f32, h: f32 } {
-    const sz = self.doc.page_sizes[@min(page, self.doc.page_sizes.len - 1)];
-    const swapped = self.rotation_deg == 90 or self.rotation_deg == 270;
-    return .{
-        .w = @max(1.0, if (swapped) sz.height else sz.width),
-        .h = @max(1.0, if (swapped) sz.width else sz.height),
-    };
+    const sz = geometry.rotatedSize(self.doc.page_sizes[@min(page, self.doc.page_sizes.len - 1)], self.rotation_deg);
+    return .{ .w = @max(1.0, sz.width), .h = @max(1.0, sz.height) };
+}
+
+/// All of `canvas`, at least 1×1
+pub fn canvasBox(canvas: *c.GtkWidget) SlideBox {
+    const vp = Canvas.getViewport(canvas);
+    return .{ .x = 0, .y = 0, .w = @floatFromInt(@max(vp.w, 1)), .h = @floatFromInt(@max(vp.h, 1)) };
+}
+
+/// Where `page` goes centered in `slot`
+pub fn fitSlide(self: *const Presentation, page: usize, slot: SlideBox) SlideBox {
+    const box = self.slideRect(page, slot.w, slot.h);
+    return .{ .x = slot.x + box.x, .y = slot.y + box.y, .w = box.w, .h = box.h };
+}
+
+/// Draw `page` on paper centered in `slot`, returning where it went. `eff_scale` is the scale it was
+/// queued at; `scaled` when drawn at another.
+pub fn drawSlide(self: *Presentation, snap: draw.Snapshot, page: usize, slot: SlideBox, eff_scale: f32, scaled: bool) SlideBox {
+    const box = self.fitSlide(page, slot);
+    draw.paper(snap, box.x, box.y, box.w, box.h, draw.paperColor(self.dark_mode));
+    ui.drawCached(snap, &self.cache, self.cacheKey(page, eff_scale), box.x, box.y, box.w, box.h, scaled);
+    return box;
 }
 
 pub fn slideRect(self: *const Presentation, page: usize, vp_w: f32, vp_h: f32) SlideBox {
@@ -632,34 +585,17 @@ pub fn queueRenders(self: *Presentation) void {
 
     // Console current & next previews (also skip until allocated)
     if (self.console) |con| {
-        const cvp = Canvas.getViewport(con.current_canvas);
-        if (cvp.w > 24 and cvp.h > 24) {
-            const cw: f32 = @floatFromInt(cvp.w - 24);
-            const ch: f32 = @floatFromInt(cvp.h - 24);
-            const ceff = self.effectiveScale(self.current_slide, cw, ch, con.surface_scale);
-            q.page(self.current_slide, self.cacheKey(self.current_slide, ceff), ceff, null);
+        const previews = [_]struct { *c.GtkWidget, usize, f32 }{
+            .{ con.current_canvas, self.current_slide, Console.CURRENT_PAD },
+            .{ con.next_canvas, self.current_slide + 1, Console.NEXT_PAD },
+        };
+        for (previews) |preview| {
+            const canvas, const page, const pad = preview;
+            const vp = canvasBox(canvas);
+            if (page >= self.page_count or vp.w <= 2.0 * pad or vp.h <= 2.0 * pad) continue;
+            const eff = self.effectiveScale(page, vp.w - 2.0 * pad, vp.h - 2.0 * pad, con.surface_scale);
+            q.page(page, self.cacheKey(page, eff), eff, null);
         }
-
-        if (self.current_slide + 1 < self.page_count) {
-            const nvp = Canvas.getViewport(con.next_canvas);
-            if (nvp.w > 12 and nvp.h > 12) {
-                const nw: f32 = @floatFromInt(nvp.w - 12);
-                const nh: f32 = @floatFromInt(nvp.h - 12);
-                const neff = self.effectiveScale(self.current_slide + 1, nw, nh, con.surface_scale);
-                q.page(self.current_slide + 1, self.cacheKey(self.current_slide + 1, neff), neff, null);
-            }
-        }
-    }
-}
-
-pub fn queueStripThumbs(self: *Presentation) void {
-    const con = self.console orelse return;
-    var q = self.renderer.queue(.thumb, &self.cache, self.current_slide, 20);
-    defer q.end();
-    const limit = @min(self.page_count, 60);
-    for (0..limit) |p| {
-        const eff = self.effectiveScale(p, 112.0, 68.0, con.surface_scale);
-        q.page(p, self.cacheKey(p, eff), eff, null);
     }
 }
 
@@ -680,6 +616,12 @@ pub fn queueDrawAll(self: *Presentation) void {
     if (self.console) |con| con.queueDraw();
 }
 
+/// Redraw where the laser and strokes show: not the next slide's preview
+fn queueDrawPointer(self: *Presentation) void {
+    self.audience.queueDraw();
+    if (self.console) |con| Canvas.queueDraw(con.current_canvas);
+}
+
 // ---- Laser Trail Tick & Idle Hide ----
 
 pub fn ensureLaserTick(self: *Presentation) void {
@@ -690,7 +632,7 @@ pub fn ensureLaserTick(self: *Presentation) void {
 fn onLaserTick(_: ?*c.GtkWidget, _: ?*c.GdkFrameClock, userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const self = cast(*Presentation, userdata orelse return c.G_SOURCE_REMOVE);
     const keep = self.laser.enabled and self.laser.trail_enabled and self.laser.prune(c.g_get_monotonic_time());
-    self.queueDrawAll();
+    self.queueDrawPointer();
     if (!keep) {
         self.laser_tick_id = 0;
         return c.G_SOURCE_REMOVE;
@@ -709,7 +651,7 @@ fn onIdleHideTimeout(userdata: ?*anyopaque) callconv(.c) c.gboolean {
     if (self.drawing.isDrawing()) return c.G_SOURCE_REMOVE;
     self.laser.hide();
     ui.setCursor(self.audience.canvas, "none");
-    self.queueDrawAll();
+    self.queueDrawPointer();
     return c.G_SOURCE_REMOVE;
 }
 
@@ -721,9 +663,7 @@ fn onClockTick(userdata: ?*anyopaque) callconv(.c) c.gboolean {
 
 // ---- Unified Slide Pointer / Draw / Erase / Link / Scroll Controllers ----
 
-pub fn attachSlideControllers(self: *Presentation, canvas: *c.GtkWidget, win: *c.GtkWindow) void {
-    c.g_object_set_data(cast(*c.GObject, canvas), "tpz-win", win);
-
+pub fn attachSlideControllers(self: *Presentation, canvas: *c.GtkWidget) void {
     const motion = c.gtk_event_controller_motion_new().?;
     connect(motion, "motion", &onSlideMotion, self);
     connect(motion, "enter", &onSlideEnter, self);
@@ -739,13 +679,10 @@ pub fn attachSlideControllers(self: *Presentation, canvas: *c.GtkWidget, win: *c
 }
 
 fn canvasSlideBox(self: *const Presentation, canvas: *c.GtkWidget) SlideBox {
-    const vp = Canvas.getViewport(canvas);
-    const w: f32 = @floatFromInt(@max(vp.w, 1));
-    const h: f32 = @floatFromInt(@max(vp.h, 1));
     if (self.console) |con| {
-        if (canvas == con.current_canvas) return Console.currentSlideBox(self, w, h);
+        if (canvas == con.current_canvas) return con.currentSlideBox(self);
     }
-    return self.slideRect(self.current_slide, w, h);
+    return self.fitSlide(self.current_slide, canvasBox(canvas));
 }
 
 fn hidePointer(self: *Presentation) void {
@@ -754,7 +691,7 @@ fn hidePointer(self: *Presentation) void {
     self.laser.hide();
     self.laser.clearTrail();
     ui.setCursor(self.audience.canvas, "none");
-    if (was_visible) self.queueDrawAll();
+    if (was_visible) self.queueDrawPointer();
 }
 
 fn onSlideEnter(ctrl: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
@@ -765,7 +702,6 @@ fn onSlideEnter(ctrl: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*a
     self.last_pointer_canvas = canvas;
     self.last_pointer_x = x;
     self.last_pointer_y = y;
-    self.has_last_pointer = true;
 }
 
 fn onSlideMotion(ctrl: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
@@ -775,7 +711,7 @@ fn onSlideMotion(ctrl: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*
     if (canvas == self.audience.canvas and self.blank != .none) return;
 
     // Ignore synthetic zero-delta motion events emitted on focus/layout/redraw changes
-    if (self.has_last_pointer and self.last_pointer_canvas == canvas and
+    if (self.last_pointer_canvas == canvas and
         @abs(x - self.last_pointer_x) < 0.5 and @abs(y - self.last_pointer_y) < 0.5)
     {
         return;
@@ -783,7 +719,6 @@ fn onSlideMotion(ctrl: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*
     self.last_pointer_canvas = canvas;
     self.last_pointer_x = x;
     self.last_pointer_y = y;
-    self.has_last_pointer = true;
 
     const box = self.canvasSlideBox(canvas);
 
@@ -793,24 +728,23 @@ fn onSlideMotion(ctrl: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*
         if (self.laser.enabled) {
             ui.setCursor(canvas, "none");
             if (self.laser.trail_enabled) self.ensureLaserTick();
+            self.queueDrawPointer();
         } else {
             ui.setCursor(canvas, if (self.linkAt(n[0], n[1]) != null) "pointer" else null);
         }
-        self.queueDrawAll();
     } else {
+        if (self.laser.active) self.queueDrawPointer();
         self.laser.hide();
         ui.setCursor(canvas, null);
-        self.queueDrawAll();
     }
 }
 
 fn onSlideLeave(_: *c.GtkEventControllerMotion, userdata: ?*anyopaque) callconv(.c) void {
     const self = cast(*Presentation, userdata orelse return);
     if (self.closing) return;
-    self.has_last_pointer = false;
     self.last_pointer_canvas = null;
     self.laser.hide();
-    self.queueDrawAll();
+    self.queueDrawPointer();
 }
 
 fn onLeftBegin(gesture: *c.GtkGestureDrag, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
@@ -819,7 +753,6 @@ fn onLeftBegin(gesture: *c.GtkGestureDrag, x: f64, y: f64, userdata: ?*anyopaque
     const canvas = c.gtk_event_controller_get_widget(cast(*c.GtkEventController, gesture)) orelse return;
     if (canvas == self.audience.canvas and self.blank != .none) return;
     self.drag_canvas = canvas;
-    self.drag_win = if (c.g_object_get_data(cast(*c.GObject, canvas), "tpz-win")) |w| cast(*c.GtkWindow, w) else null;
     self.drag_start_x = x;
     self.drag_start_y = y;
     self.drag_drawing = false;
@@ -834,7 +767,7 @@ fn onLeftUpdate(_: *c.GtkGestureDrag, off_x: f64, off_y: f64, userdata: ?*anyopa
         if (Laser.toNormalized(self.drag_start_x, self.drag_start_y, box)) |start_n| {
             self.drag_drawing = true;
             self.drawing.beginStroke(self.current_slide, start_n[0], start_n[1]);
-            self.syncDrawUi();
+            self.syncUi();
         }
     }
     if (self.drag_drawing) {
@@ -844,22 +777,20 @@ fn onLeftUpdate(_: *c.GtkGestureDrag, off_x: f64, off_y: f64, userdata: ?*anyopa
         const ny = std.math.clamp((@as(f32, @floatCast(py)) - box.y) / @max(1.0, box.h), 0.0, 1.0);
         _ = self.drawing.appendPoint(nx, ny);
         self.laser.move(nx, ny, c.g_get_monotonic_time());
-        self.queueDrawAll();
+        self.queueDrawPointer();
     }
 }
 
 fn onLeftEnd(_: *c.GtkGestureDrag, _: f64, _: f64, userdata: ?*anyopaque) callconv(.c) void {
     const self = cast(*Presentation, userdata orelse return);
     const canvas = self.drag_canvas;
-    const win = self.drag_win;
     self.drag_canvas = null;
-    self.drag_win = null;
 
     if (self.drag_drawing) {
         self.drawing.endStroke();
         self.drag_drawing = false;
-        self.syncDrawUi();
-        self.queueDrawAll();
+        self.syncUi();
+        self.queueDrawPointer();
         return;
     }
 
@@ -870,7 +801,7 @@ fn onLeftEnd(_: *c.GtkGestureDrag, _: f64, _: f64, userdata: ?*anyopaque) callco
             if (self.linkAt(n[0], n[1])) |lnk| {
                 switch (lnk.target) {
                     .internal => |dest| self.goTo(dest.page, true),
-                    .external => |uri| ui.launchUri(win, uri.ptr),
+                    .external => |uri| ui.launchUri(ui.rootWindow(cv), uri.ptr),
                 }
             }
         }
@@ -885,27 +816,21 @@ fn onRightBegin(gesture: *c.GtkGestureDrag, x: f64, y: f64, userdata: ?*anyopaqu
     self.right_start_x = x;
     self.right_start_y = y;
     self.right_erased_any = false;
-    const box = self.canvasSlideBox(canvas);
-    if (Laser.toNormalized(x, y, box)) |n| {
-        if (self.drawing.hitErase(self.current_slide, n[0], n[1], Drawing.ERASE_RADIUS)) {
-            self.right_erased_any = true;
-            self.syncDrawUi();
-            self.queueDrawAll();
-        }
-    }
+    self.eraseAt(canvas, x, y);
+}
+
+fn eraseAt(self: *Presentation, canvas: *c.GtkWidget, x: f64, y: f64) void {
+    const n = Laser.toNormalized(x, y, self.canvasSlideBox(canvas)) orelse return;
+    if (!self.drawing.hitErase(self.current_slide, n[0], n[1])) return;
+    self.right_erased_any = true;
+    self.syncUi();
+    self.queueDrawPointer();
 }
 
 fn onRightUpdate(gesture: *c.GtkGestureDrag, off_x: f64, off_y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const self = cast(*Presentation, userdata orelse return);
     const canvas = c.gtk_event_controller_get_widget(cast(*c.GtkEventController, gesture)) orelse return;
-    const box = self.canvasSlideBox(canvas);
-    if (Laser.toNormalized(self.right_start_x + off_x, self.right_start_y + off_y, box)) |n| {
-        if (self.drawing.hitErase(self.current_slide, n[0], n[1], Drawing.ERASE_RADIUS)) {
-            self.right_erased_any = true;
-            self.syncDrawUi();
-            self.queueDrawAll();
-        }
-    }
+    self.eraseAt(canvas, self.right_start_x + off_x, self.right_start_y + off_y);
 }
 
 fn onRightEnd(_: *c.GtkGestureDrag, off_x: f64, off_y: f64, userdata: ?*anyopaque) callconv(.c) void {
@@ -929,20 +854,10 @@ fn onSlideScroll(_: *c.GtkEventControllerScroll, _: f64, dy: f64, userdata: ?*an
 
 /// Hit-test PDF links on `current_slide` at normalized slide coordinate `(nx, ny)`.
 fn linkAt(self: *const Presentation, nx: f32, ny: f32) ?Document.PageLink {
-    const sz = self.doc.page_sizes[@min(self.current_slide, self.doc.page_sizes.len - 1)];
-    const rot = @mod(self.rotation_deg, 360);
-    const pt: [2]f32 = switch (rot) {
-        90 => .{ ny * sz.width, (1.0 - nx) * sz.height },
-        180 => .{ (1.0 - nx) * sz.width, (1.0 - ny) * sz.height },
-        270 => .{ (1.0 - ny) * sz.width, nx * sz.height },
-        else => .{ nx * sz.width, ny * sz.height },
-    };
-    for (self.doc.getPageLinks(self.current_slide)) |lnk| {
-        if (pt[0] >= lnk.rect.x0 and pt[0] <= lnk.rect.x1 and pt[1] >= lnk.rect.y0 and pt[1] <= lnk.rect.y1) {
-            return lnk;
-        }
-    }
-    return null;
+    const sz = self.pageSizeRotated(self.current_slide);
+    const page_size = self.doc.page_sizes[self.current_slide];
+    const pt = geometry.viewToPagePt(page_size, self.rotation_deg, nx * sz.w, ny * sz.h);
+    return self.doc.linkAt(self.current_slide, pt.x, pt.y);
 }
 
 // ---- Shared Keyboard Dispatch (both Audience & Console) ----
@@ -1000,75 +915,41 @@ pub fn onKeyPressed(
     }
 
     switch (keyval) {
-        c.GDK_KEY_Tab, c.GDK_KEY_ISO_Left_Tab => {
-            self.toggleOverview();
-            return 1;
-        },
-        c.GDK_KEY_Escape, c.GDK_KEY_F5, c.GDK_KEY_q, c.GDK_KEY_Q => {
-            self.requestExit();
-            return 1;
-        },
+        c.GDK_KEY_Tab, c.GDK_KEY_ISO_Left_Tab => self.toggleOverview(),
+        c.GDK_KEY_Escape, c.GDK_KEY_F5, c.GDK_KEY_q, c.GDK_KEY_Q => self.requestExit(),
         c.GDK_KEY_Right, c.GDK_KEY_Down, c.GDK_KEY_Page_Down, c.GDK_KEY_space, c.GDK_KEY_Return, c.GDK_KEY_KP_Enter, c.GDK_KEY_n, c.GDK_KEY_N => {
             self.hidePointer();
             self.step(1);
-            return 1;
         },
         c.GDK_KEY_Left, c.GDK_KEY_Up, c.GDK_KEY_Page_Up, c.GDK_KEY_BackSpace, c.GDK_KEY_p, c.GDK_KEY_P => {
             self.hidePointer();
             self.step(-1);
-            return 1;
         },
         c.GDK_KEY_Home => {
             self.hidePointer();
             self.goTo(0, true);
-            return 1;
         },
         c.GDK_KEY_End => {
             self.hidePointer();
             self.goTo(self.page_count - 1, true);
-            return 1;
         },
-        c.GDK_KEY_l, c.GDK_KEY_L => {
-            self.setLaserEnabled(!self.laser.enabled);
-            return 1;
-        },
-        c.GDK_KEY_c, c.GDK_KEY_C => {
-            self.clearDrawings();
-            return 1;
-        },
-        c.GDK_KEY_b, c.GDK_KEY_B, c.GDK_KEY_period => {
-            self.toggleBlank(.black);
-            return 1;
-        },
-        c.GDK_KEY_w, c.GDK_KEY_W, c.GDK_KEY_comma => {
-            self.toggleBlank(.white);
-            return 1;
-        },
-        c.GDK_KEY_s, c.GDK_KEY_S => {
-            self.toggleConsole();
-            return 1;
-        },
-        c.GDK_KEY_x, c.GDK_KEY_X => {
-            self.swapScreens();
-            return 1;
-        },
-        c.GDK_KEY_t, c.GDK_KEY_T => {
-            self.toggleTimer();
-            return 1;
-        },
-        c.GDK_KEY_r, c.GDK_KEY_R => {
-            self.resetTimer();
-            return 1;
-        },
+        c.GDK_KEY_l, c.GDK_KEY_L => self.setLaserEnabled(!self.laser.enabled),
+        c.GDK_KEY_c, c.GDK_KEY_C => self.clearDrawings(),
+        c.GDK_KEY_b, c.GDK_KEY_B, c.GDK_KEY_period => self.toggleBlank(.black),
+        c.GDK_KEY_w, c.GDK_KEY_W, c.GDK_KEY_comma => self.toggleBlank(.white),
+        c.GDK_KEY_s, c.GDK_KEY_S => self.toggleConsole(),
+        c.GDK_KEY_x, c.GDK_KEY_X => self.swapScreens(),
+        c.GDK_KEY_t, c.GDK_KEY_T => self.toggleTimer(),
+        c.GDK_KEY_r, c.GDK_KEY_R => self.resetTimer(),
         c.GDK_KEY_i, c.GDK_KEY_I => {
             self.dark_mode = !self.dark_mode;
             self.transitions.stop();
             self.queueRenders();
             self.queueDrawAll();
-            return 1;
         },
         else => return 0,
     }
+    return 1;
 }
 
 fn pushJumpDigit(self: *Presentation, ch: u8) void {

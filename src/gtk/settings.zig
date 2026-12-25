@@ -117,8 +117,10 @@ pub fn setPresentationLaserTrail(on: bool) void {
     writeBool("presentation-laser-trail", &current.presentation_laser_trail, on);
 }
 
-pub fn setPresentationNotesSize(size: u8) void {
-    const s = std.math.clamp(size, 10, 36);
+pub const presentation_notes_sizes = .{ .min = 10, .max = 36 };
+
+pub fn setPresentationNotesSize(size: i32) void {
+    const s: u8 = @intCast(std.math.clamp(size, presentation_notes_sizes.min, presentation_notes_sizes.max));
     if (s == current.presentation_notes_size) return;
     current.presentation_notes_size = s;
     write("presentation-notes-size", c.g_variant_new_int32(s));
@@ -516,13 +518,13 @@ fn read(s: *c.GSettings, key: [:0]const u8) void {
     } else if (eql(u8, k, "presentation-transition")) {
         const name = c.g_settings_get_string(s, key.ptr);
         defer c.g_free(name);
-        current.presentation_transition = Transitions.DefaultKind.fromName(std.mem.span(name));
+        current.presentation_transition = std.meta.stringToEnum(Transitions.DefaultKind, std.mem.span(name)) orelse .fade;
     } else if (eql(u8, k, "presentation-use-pdf-transitions")) {
         current.presentation_use_pdf_transitions = c.g_settings_get_boolean(s, key.ptr) != 0;
     } else if (eql(u8, k, "presentation-laser-trail")) {
         current.presentation_laser_trail = c.g_settings_get_boolean(s, key.ptr) != 0;
     } else if (eql(u8, k, "presentation-notes-size")) {
-        current.presentation_notes_size = @intCast(std.math.clamp(c.g_settings_get_int(s, key.ptr), 10, 36));
+        current.presentation_notes_size = @intCast(std.math.clamp(c.g_settings_get_int(s, key.ptr), presentation_notes_sizes.min, presentation_notes_sizes.max));
     }
 }
 

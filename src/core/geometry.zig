@@ -11,6 +11,21 @@ pub const PageSizePt = struct {
     height: f32,
 };
 
+/// Size of a page of `size` turned clockwise by `rotation_deg`, one of 0, 90, 180 and 270
+pub fn rotatedSize(size: PageSizePt, rotation_deg: i32) PageSizePt {
+    return if (rotation_deg == 90 or rotation_deg == 270) .{ .width = size.height, .height = size.width } else size;
+}
+
+/// Unrotated page point at (vx, vy) of a page of `size` turned by `rotation_deg`
+pub fn viewToPagePt(size: PageSizePt, rotation_deg: i32, vx: f32, vy: f32) PointPt {
+    return switch (rotation_deg) {
+        90 => .{ .x = vy, .y = size.height - vx },
+        180 => .{ .x = size.width - vx, .y = size.height - vy },
+        270 => .{ .x = size.width - vy, .y = vx },
+        else => .{ .x = vx, .y = vy },
+    };
+}
+
 pub const PageRect = struct {
     x: f64,
     y: f64,

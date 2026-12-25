@@ -88,5 +88,3 @@ window.tpz-present-audience { background-color: black; }
   margin-left: 14px;
   padding: 8px 12px;
 }
-button.tpz-present-strip-item { padding: 4px; border-radius: 8px; }
-button.tpz-present-strip-active { outline: 2px solid @accent_bg_color; outline-offset: -2px; }

@@ -4,6 +4,7 @@ const Transitions = @This();
 const std = @import("std");
 const c = @import("c");
 const Document = @import("core").Document;
+const Canvas = @import("../Canvas.zig");
 const PageTransition = Document.PageTransition;
 const draw = @import("../draw.zig");
 const ui = @import("../ui.zig");
@@ -21,13 +22,6 @@ pub const DefaultKind = enum {
     split,
     box,
 
-    pub fn fromName(name: []const u8) DefaultKind {
-        inline for (std.enums.values(DefaultKind)) |k| {
-            if (std.mem.eql(u8, name, @tagName(k))) return k;
-        }
-        return .fade;
-    }
-
     pub fn label(self: DefaultKind) [*:0]const u8 {
         return switch (self) {
             .none => i18n.tr("None"),
@@ -43,16 +37,14 @@ pub const DefaultKind = enum {
     }
 };
 
-/// Resolve the effective transition between slides given the target page's PDF `/Trans`,
-/// the user's fallback preference, whether PDF transitions are honored, and navigation direction.
+/// Resolve the effective transition between slides given the PDF `/Trans` to honor, if any,
+/// the user's fallback preference, and navigation direction.
 pub fn resolve(
     pdf_trans: ?PageTransition,
     default_kind: DefaultKind,
-    use_pdf: bool,
     going_back: bool,
 ) ?PageTransition {
-    var trans: PageTransition = if (use_pdf and pdf_trans != null) blk: {
-        const pt = pdf_trans.?;
+    var trans: PageTransition = if (pdf_trans) |pt| blk: {
         if (pt.style == .replace) return null;
         break :blk pt;
     } else switch (default_kind) {
@@ -67,7 +59,6 @@ pub fn resolve(
         .box => .{ .style = .box, .duration_s = 0.32, .motion = .outward },
     };
 
-    trans.duration_s = std.math.clamp(trans.duration_s, 0.05, 5.0);
     if (going_back) {
         trans.direction_deg = @intCast((@as(u32, trans.direction_deg) + 180) % 360);
         trans.motion = if (trans.motion == .inward) .outward else .inward;
@@ -96,9 +87,7 @@ pub fn dissolveThreshold(col: usize, row: usize) f32 {
     return unit * 0.72;
 }
 
-pub const SlideBox = struct { x: f32, y: f32, w: f32, h: f32 };
-
-pub const UpdateFn = *const fn (?*anyopaque) void;
+pub const SlideBox = @import("core").geometry.ViewRect;
 
 from_tex: ?*c.GdkTexture = null,
 to_tex: ?*c.GdkTexture = null,
@@ -107,20 +96,15 @@ to_box: SlideBox = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
 spec: PageTransition = .{},
 progress: f64 = 0.0,
 animation: ?*c.AdwAnimation = null,
-on_update: ?UpdateFn = null,
-userdata: ?*anyopaque = null,
+/// Canvas being animated
+canvas: ?*c.GtkWidget = null,
 
 pub fn active(self: *const Transitions) bool {
     return self.animation != null and self.from_tex != null and self.to_tex != null;
 }
 
 pub fn stop(self: *Transitions) void {
-    if (self.animation) |a| {
-        self.animation = null;
-        _ = c.g_signal_handlers_disconnect_matched(a, c.G_SIGNAL_MATCH_DATA, 0, 0, null, null, self);
-        c.adw_animation_reset(a);
-        c.g_object_unref(a);
-    }
+    ui.stopAnimation(&self.animation, self);
     if (self.from_tex) |t| c.g_object_unref(t);
     if (self.to_tex) |t| c.g_object_unref(t);
     self.from_tex = null;
@@ -128,59 +112,61 @@ pub fn stop(self: *Transitions) void {
     self.progress = 0.0;
 }
 
-pub fn deinit(self: *Transitions) void {
-    self.stop();
-}
-
-/// Start an animated transition between `from` and `to` on `widget`. Retains both textures.
+/// Start an animated transition between `from` and `to` on `canvas`. Retains both textures.
 pub fn start(
     self: *Transitions,
-    widget: *c.GtkWidget,
+    canvas: *c.GtkWidget,
     spec: PageTransition,
     from: *c.GdkTexture,
     from_box: SlideBox,
     to: *c.GdkTexture,
     to_box: SlideBox,
-    on_update: UpdateFn,
-    userdata: ?*anyopaque,
 ) void {
     self.stop();
-    if (spec.style == .replace) return;
-
     self.from_tex = cast(*c.GdkTexture, c.g_object_ref(from));
     self.to_tex = cast(*c.GdkTexture, c.g_object_ref(to));
     self.from_box = from_box;
     self.to_box = to_box;
     self.spec = spec;
     self.progress = 0.0;
-    self.on_update = on_update;
-    self.userdata = userdata;
+    self.canvas = canvas;
 
-    const target = c.adw_callback_animation_target_new(&onAnimValue, self, null);
-    const ms: c_uint = @intFromFloat(@round(std.math.clamp(spec.duration_s, 0.05, 5.0) * 1000.0));
-    const anim = c.adw_timed_animation_new(widget, 0.0, 1.0, ms, target);
-    const easing: c.AdwEasing = switch (spec.style) {
-        .push, .split, .box => c.ADW_EASE_IN_OUT_CUBIC,
-        else => c.ADW_EASE_OUT_CUBIC,
-    };
-    c.adw_timed_animation_set_easing(cast(*c.AdwTimedAnimation, anim), easing);
-    ui.connect(anim, "done", &onAnimDone, self);
-    self.animation = anim;
-    c.adw_animation_play(anim);
+    ui.playAnimation(
+        &self.animation,
+        canvas,
+        0.0,
+        1.0,
+        @intFromFloat(@round(spec.duration_s * 1000.0)),
+        switch (spec.style) {
+            .push, .split, .box => c.ADW_EASE_IN_OUT_CUBIC,
+            else => c.ADW_EASE_OUT_CUBIC,
+        },
+        &onAnimValue,
+        &onAnimDone,
+        self,
+    );
 }
 
 fn onAnimValue(value: f64, userdata: ?*anyopaque) callconv(.c) void {
     const self = cast(*Transitions, userdata orelse return);
     self.progress = std.math.clamp(value, 0.0, 1.0);
-    if (self.on_update) |cb| cb(self.userdata);
+    if (self.canvas) |canvas| Canvas.queueDraw(canvas);
 }
 
 fn onAnimDone(_: *c.AdwAnimation, userdata: ?*anyopaque) callconv(.c) void {
     const self = cast(*Transitions, userdata orelse return);
-    const cb = self.on_update;
-    const data = self.userdata;
     self.stop();
-    if (cb) |f| f(data);
+    if (self.canvas) |canvas| Canvas.queueDraw(canvas);
+}
+
+fn drawSlide(snap: draw.Snapshot, tex: draw.Texture, box: SlideBox, dx: f32, dy: f32) void {
+    draw.texture(snap, tex, box.x + dx, box.y + dy, box.w, box.h, false);
+}
+
+fn drawClipped(snap: draw.Snapshot, tex: draw.Texture, box: SlideBox, clip: c.graphene_rect_t) void {
+    c.gtk_snapshot_push_clip(snap, &clip);
+    drawSlide(snap, tex, box, 0, 0);
+    c.gtk_snapshot_pop(snap);
 }
 
 /// Composite the active transition frame into `snap` within viewport `(vp_w, vp_h)`.
@@ -199,190 +185,127 @@ pub fn render(self: *const Transitions, snap: draw.Snapshot, vp_w: f32, vp_h: f3
     const uw = @max(1.0, ux1 - ux0);
     const uh = @max(1.0, uy1 - uy0);
 
-    const vp_clip: c.graphene_rect_t = .{
-        .origin = .{ .x = 0, .y = 0 },
-        .size = .{ .width = vp_w, .height = vp_h },
-    };
-    c.gtk_snapshot_push_clip(snap, &vp_clip);
+    const dir = directionVector(self.spec.direction_deg);
+    const dx = dir[0] * vp_w;
+    const dy = dir[1] * vp_h;
+
+    c.gtk_snapshot_push_clip(snap, &draw.bounds(0, 0, vp_w, vp_h));
     defer c.gtk_snapshot_pop(snap);
 
     switch (self.spec.style) {
-        .replace => draw.texture(snap, to, tb.x, tb.y, tb.w, tb.h, false),
+        .replace => drawSlide(snap, to, tb, 0, 0),
 
         .fade => {
-            draw.texture(snap, from, fb.x, fb.y, fb.w, fb.h, false);
+            drawSlide(snap, from, fb, 0, 0);
             c.gtk_snapshot_push_opacity(snap, t);
-            draw.texture(snap, to, tb.x, tb.y, tb.w, tb.h, false);
+            drawSlide(snap, to, tb, 0, 0);
             c.gtk_snapshot_pop(snap);
         },
 
         .dissolve => {
-            draw.texture(snap, from, fb.x, fb.y, fb.w, fb.h, false);
+            drawSlide(snap, from, fb, 0, 0);
             const cols: usize = 16;
             const rows: usize = 12;
             const cw = uw / @as(f32, @floatFromInt(cols));
             const ch = uh / @as(f32, @floatFromInt(rows));
             for (0..rows) |r| {
                 for (0..cols) |col| {
-                    const threshold = dissolveThreshold(col, r);
-                    const alpha = std.math.clamp((t - threshold) / 0.28, 0.0, 1.0);
+                    const alpha = std.math.clamp((t - dissolveThreshold(col, r)) / 0.28, 0.0, 1.0);
                     if (alpha <= 0.001) continue;
-                    const cell: c.graphene_rect_t = .{
-                        .origin = .{
-                            .x = ux0 + @as(f32, @floatFromInt(col)) * cw - 0.5,
-                            .y = uy0 + @as(f32, @floatFromInt(r)) * ch - 0.5,
-                        },
-                        .size = .{ .width = cw + 1.0, .height = ch + 1.0 },
-                    };
-                    c.gtk_snapshot_push_clip(snap, &cell);
-                    if (alpha < 0.999) {
-                        c.gtk_snapshot_push_opacity(snap, alpha);
-                        draw.texture(snap, to, tb.x, tb.y, tb.w, tb.h, false);
-                        c.gtk_snapshot_pop(snap);
-                    } else {
-                        draw.texture(snap, to, tb.x, tb.y, tb.w, tb.h, false);
-                    }
-                    c.gtk_snapshot_pop(snap);
+                    const x = ux0 + @as(f32, @floatFromInt(col)) * cw - 0.5;
+                    const y = uy0 + @as(f32, @floatFromInt(r)) * ch - 0.5;
+                    const fading = alpha < 0.999;
+                    if (fading) c.gtk_snapshot_push_opacity(snap, alpha);
+                    drawClipped(snap, to, tb, draw.bounds(x, y, cw + 1.0, ch + 1.0));
+                    if (fading) c.gtk_snapshot_pop(snap);
                 }
             }
         },
 
         .push => {
-            const dir = directionVector(self.spec.direction_deg);
-            const dx = dir[0] * vp_w;
-            const dy = dir[1] * vp_h;
-            draw.texture(snap, from, fb.x + dx * t, fb.y + dy * t, fb.w, fb.h, false);
-            draw.texture(snap, to, tb.x - dx * (1.0 - t), tb.y - dy * (1.0 - t), tb.w, tb.h, false);
+            drawSlide(snap, from, fb, dx * t, dy * t);
+            drawSlide(snap, to, tb, -dx * (1.0 - t), -dy * (1.0 - t));
         },
 
         .cover => {
-            const dir = directionVector(self.spec.direction_deg);
-            const dx = dir[0] * vp_w;
-            const dy = dir[1] * vp_h;
-            draw.texture(snap, from, fb.x, fb.y, fb.w, fb.h, false);
-            draw.texture(snap, to, tb.x - dx * (1.0 - t), tb.y - dy * (1.0 - t), tb.w, tb.h, false);
+            drawSlide(snap, from, fb, 0, 0);
+            drawSlide(snap, to, tb, -dx * (1.0 - t), -dy * (1.0 - t));
         },
 
         .uncover => {
-            const dir = directionVector(self.spec.direction_deg);
-            const dx = dir[0] * vp_w;
-            const dy = dir[1] * vp_h;
-            draw.texture(snap, to, tb.x, tb.y, tb.w, tb.h, false);
-            draw.texture(snap, from, fb.x + dx * t, fb.y + dy * t, fb.w, fb.h, false);
+            drawSlide(snap, to, tb, 0, 0);
+            drawSlide(snap, from, fb, dx * t, dy * t);
         },
 
         .wipe => {
-            draw.texture(snap, from, fb.x, fb.y, fb.w, fb.h, false);
-            const clip: c.graphene_rect_t = switch ((self.spec.direction_deg + 45) % 360 / 90) {
-                0 => .{ .origin = .{ .x = ux0, .y = uy0 }, .size = .{ .width = uw * t, .height = uh } }, // L → R
-                1 => .{ .origin = .{ .x = ux0, .y = uy0 + uh * (1.0 - t) }, .size = .{ .width = uw, .height = uh * t } }, // B → T
-                2 => .{ .origin = .{ .x = ux0 + uw * (1.0 - t), .y = uy0 }, .size = .{ .width = uw * t, .height = uh } }, // R → L
-                else => .{ .origin = .{ .x = ux0, .y = uy0 }, .size = .{ .width = uw, .height = uh * t } }, // T → B
-            };
-            c.gtk_snapshot_push_clip(snap, &clip);
-            draw.texture(snap, to, tb.x, tb.y, tb.w, tb.h, false);
-            c.gtk_snapshot_pop(snap);
+            drawSlide(snap, from, fb, 0, 0);
+            // The revealed part grows from the edge the wipe starts at
+            const w = if (dir[0] != 0) uw * t else uw;
+            const h = if (dir[1] != 0) uh * t else uh;
+            const x = if (dir[0] < 0) ux1 - w else ux0;
+            const y = if (dir[1] < 0) uy1 - h else uy0;
+            drawClipped(snap, to, tb, draw.bounds(x, y, w, h));
         },
 
-        .split => {
+        .split, .box => {
             const outward = self.spec.motion == .outward;
             const frac = if (outward) t else 1.0 - t;
-            const bg = if (outward) from else to;
-            const bg_b = if (outward) fb else tb;
-            const fg = if (outward) to else from;
-            const fg_b = if (outward) tb else fb;
-
-            draw.texture(snap, bg, bg_b.x, bg_b.y, bg_b.w, bg_b.h, false);
-            const clip: c.graphene_rect_t = if (self.spec.dimension == .vertical) .{
-                .origin = .{ .x = ux0 + uw * (1.0 - frac) * 0.5, .y = uy0 },
-                .size = .{ .width = uw * frac, .height = uh },
-            } else .{
-                .origin = .{ .x = ux0, .y = uy0 + uh * (1.0 - frac) * 0.5 },
-                .size = .{ .width = uw, .height = uh * frac },
-            };
-            c.gtk_snapshot_push_clip(snap, &clip);
-            draw.texture(snap, fg, fg_b.x, fg_b.y, fg_b.w, fg_b.h, false);
-            c.gtk_snapshot_pop(snap);
-        },
-
-        .blinds => {
-            draw.texture(snap, from, fb.x, fb.y, fb.w, fb.h, false);
-            const strips: usize = 8;
-            if (self.spec.dimension == .vertical) {
-                const sw = uw / @as(f32, @floatFromInt(strips));
-                for (0..strips) |i| {
-                    const clip: c.graphene_rect_t = .{
-                        .origin = .{ .x = ux0 + @as(f32, @floatFromInt(i)) * sw, .y = uy0 },
-                        .size = .{ .width = sw * t + 0.5, .height = uh },
-                    };
-                    c.gtk_snapshot_push_clip(snap, &clip);
-                    draw.texture(snap, to, tb.x, tb.y, tb.w, tb.h, false);
-                    c.gtk_snapshot_pop(snap);
-                }
+            const both = self.spec.style == .box;
+            const w = if (both or self.spec.dimension == .vertical) uw * frac else uw;
+            const h = if (both or self.spec.dimension == .horizontal) uh * frac else uh;
+            const clip = draw.bounds(ux0 + (uw - w) * 0.5, uy0 + (uh - h) * 0.5, w, h);
+            if (outward) {
+                drawSlide(snap, from, fb, 0, 0);
+                drawClipped(snap, to, tb, clip);
             } else {
-                const sh = uh / @as(f32, @floatFromInt(strips));
-                for (0..strips) |i| {
-                    const clip: c.graphene_rect_t = .{
-                        .origin = .{ .x = ux0, .y = uy0 + @as(f32, @floatFromInt(i)) * sh },
-                        .size = .{ .width = uw, .height = sh * t + 0.5 },
-                    };
-                    c.gtk_snapshot_push_clip(snap, &clip);
-                    draw.texture(snap, to, tb.x, tb.y, tb.w, tb.h, false);
-                    c.gtk_snapshot_pop(snap);
-                }
+                drawSlide(snap, to, tb, 0, 0);
+                drawClipped(snap, from, fb, clip);
             }
         },
 
-        .box => {
-            const outward = self.spec.motion == .outward;
-            const frac = if (outward) t else 1.0 - t;
-            const bg = if (outward) from else to;
-            const bg_b = if (outward) fb else tb;
-            const fg = if (outward) to else from;
-            const fg_b = if (outward) tb else fb;
-
-            draw.texture(snap, bg, bg_b.x, bg_b.y, bg_b.w, bg_b.h, false);
-            const clip: c.graphene_rect_t = .{
-                .origin = .{
-                    .x = ux0 + uw * (1.0 - frac) * 0.5,
-                    .y = uy0 + uh * (1.0 - frac) * 0.5,
-                },
-                .size = .{ .width = uw * frac, .height = uh * frac },
-            };
-            c.gtk_snapshot_push_clip(snap, &clip);
-            draw.texture(snap, fg, fg_b.x, fg_b.y, fg_b.w, fg_b.h, false);
-            c.gtk_snapshot_pop(snap);
+        .blinds => {
+            drawSlide(snap, from, fb, 0, 0);
+            const strips: usize = 8;
+            const vertical = self.spec.dimension == .vertical;
+            const step = (if (vertical) uw else uh) / @as(f32, @floatFromInt(strips));
+            for (0..strips) |i| {
+                const at = @as(f32, @floatFromInt(i)) * step;
+                const len = step * t + 0.5;
+                drawClipped(snap, to, tb, if (vertical)
+                    draw.bounds(ux0 + at, uy0, len, uh)
+                else
+                    draw.bounds(ux0, uy0 + at, uw, len));
+            }
         },
     }
 }
 
-test "resolve honors PDF /Trans when enabled and falls back to default otherwise" {
+test "resolve honors PDF /Trans when given and falls back to default otherwise" {
     const pdf_wipe: PageTransition = .{ .style = .wipe, .duration_s = 0.6, .direction_deg = 90 };
 
     // Honored forward
-    const fwd = resolve(pdf_wipe, .fade, true, false).?;
+    const fwd = resolve(pdf_wipe, .fade, false).?;
     try std.testing.expectEqual(Document.TransitionStyle.wipe, fwd.style);
     try std.testing.expectEqual(@as(u16, 90), fwd.direction_deg);
 
     // Honored backward flips direction 180°
-    const back = resolve(pdf_wipe, .fade, true, true).?;
+    const back = resolve(pdf_wipe, .fade, true).?;
     try std.testing.expectEqual(@as(u16, 270), back.direction_deg);
 
-    // Overridden when use_pdf == false
-    const forced = resolve(pdf_wipe, .push, false, false).?;
+    const forced = resolve(null, .push, false).?;
     try std.testing.expectEqual(Document.TransitionStyle.push, forced.style);
     try std.testing.expectEqual(@as(u16, 180), forced.direction_deg);
 
     // Backward reverses push direction and box motion
-    const push_back = resolve(null, .push, true, true).?;
+    const push_back = resolve(null, .push, true).?;
     try std.testing.expectEqual(@as(u16, 0), push_back.direction_deg);
-    const box_back = resolve(null, .box, true, true).?;
+    const box_back = resolve(null, .box, true).?;
     try std.testing.expectEqual(Document.TransitionMotion.inward, box_back.motion);
 
     // Explicit /R (replace) cancels transition when PDF transitions are honored
     const replace: PageTransition = .{ .style = .replace };
-    try std.testing.expectEqual(@as(?PageTransition, null), resolve(replace, .fade, true, false));
-    try std.testing.expectEqual(@as(?PageTransition, null), resolve(null, .none, true, false));
+    try std.testing.expectEqual(@as(?PageTransition, null), resolve(replace, .fade, false));
+    try std.testing.expectEqual(@as(?PageTransition, null), resolve(null, .none, false));
 }
 
 test "dissolve thresholds stay within [0, 0.72]" {

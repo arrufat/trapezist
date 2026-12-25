@@ -243,10 +243,7 @@ const BookFont = struct {
 
     fn create() *c.GtkWidget {
         const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 12);
-        for ([_]*const fn (?*c.GtkWidget, c_int) callconv(.c) void{
-            c.gtk_widget_set_margin_top,   c.gtk_widget_set_margin_bottom,
-            c.gtk_widget_set_margin_start, c.gtk_widget_set_margin_end,
-        }) |set| set(box, 6);
+        ui.setMargins(box, 6);
 
         const size_box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 12);
         const size_title = c.gtk_label_new(tr("Size"));

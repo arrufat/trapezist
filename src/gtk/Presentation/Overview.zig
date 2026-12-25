@@ -11,6 +11,7 @@ const cast = ui.cast;
 const connect = ui.connect;
 
 const Presentation = @import("../Presentation.zig");
+const Labels = @import("../PageGrid.zig").Labels;
 const SlideBox = @import("Transitions.zig").SlideBox;
 
 const ANIM_MS: c_uint = 240;
@@ -31,7 +32,6 @@ pub const GridLayout = struct {
     slide_h: f32,
     origin_x: f32,
     origin_y: f32,
-    total_h: f32,
     max_scroll: f32,
 
     /// Cell bounding box (including label area) in scrolled viewport coordinates.
@@ -96,9 +96,9 @@ pub fn computeLayout(vp_w: f32, vp_h: f32, count: usize, aspect: f32) GridLayout
     const max_cols_fit: usize = @intFromFloat(std.math.clamp(raw_cols, 1.0, @as(f32, @floatFromInt(MAX_COLS))));
     const max_cols: usize = @min(max_cols_fit, n);
 
+    // The most columns, scrolling, unless some number of them fits without
     var best_cols: usize = max_cols;
-    var best_area: f32 = -1.0;
-    var found_no_scroll = false;
+    var best_w: f32 = 0.0;
 
     for (1..max_cols + 1) |cols| {
         const rows = (n + cols - 1) / cols;
@@ -108,12 +108,9 @@ pub fn computeLayout(vp_w: f32, vp_h: f32, count: usize, aspect: f32) GridLayout
         if (max_slide_h < MIN_CARD_H - LABEL_H) continue;
 
         const slide_w = @min(max_w, max_slide_h * safe_aspect);
-        const slide_h = slide_w / safe_aspect;
-        const area = slide_w * slide_h;
-        if (area > best_area) {
-            best_area = area;
+        if (slide_w > best_w) {
+            best_w = slide_w;
             best_cols = cols;
-            found_no_scroll = true;
         }
     }
 
@@ -121,18 +118,8 @@ pub fn computeLayout(vp_w: f32, vp_h: f32, count: usize, aspect: f32) GridLayout
     const rows = (n + cols - 1) / cols;
     const col_w = (avail_w - GAP * @as(f32, @floatFromInt(cols - 1))) / @as(f32, @floatFromInt(cols));
 
-    var card_w: f32 = undefined;
-    var slide_h: f32 = undefined;
-    if (found_no_scroll) {
-        const max_card_h = (avail_h - GAP * @as(f32, @floatFromInt(rows - 1))) / @as(f32, @floatFromInt(rows));
-        const max_slide_h = @max(40.0, max_card_h - LABEL_H);
-        card_w = @min(col_w, max_slide_h * safe_aspect);
-        slide_h = card_w / safe_aspect;
-    } else {
-        card_w = col_w;
-        slide_h = card_w / safe_aspect;
-    }
-
+    const card_w = if (best_w > 0.0) best_w else col_w;
+    const slide_h = card_w / safe_aspect;
     const card_h = slide_h + LABEL_H;
     const grid_w = @as(f32, @floatFromInt(cols)) * card_w + @as(f32, @floatFromInt(cols - 1)) * GAP;
     const grid_h = @as(f32, @floatFromInt(rows)) * card_h + @as(f32, @floatFromInt(rows - 1)) * GAP;
@@ -149,7 +136,6 @@ pub fn computeLayout(vp_w: f32, vp_h: f32, count: usize, aspect: f32) GridLayout
         .slide_h = slide_h,
         .origin_x = origin_x,
         .origin_y = origin_y,
-        .total_h = total_h,
         .max_scroll = max_scroll,
     };
 }
@@ -169,20 +155,18 @@ hero_box: SlideBox = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
 scroll_y: f32 = 0.0,
 /// Surface scale of the active host canvas.
 surface_scale: f64 = 1.0,
-/// True when closing after confirming a new slide choice.
-commit_on_close: bool = false,
+/// Slide numbers, laid out for `host`
+labels: ?Labels = null,
 
 pub fn isOpen(self: *const Overview) bool {
     return self.state != .closed;
 }
 
-pub fn deinit(self: *Overview) void {
-    self.stop();
-}
-
 /// Immediately tear down any active overview animation and hide its host canvas.
 pub fn stop(self: *Overview) void {
     self.cancelAnim();
+    if (self.labels) |*l| l.deinit();
+    self.labels = null;
     if (self.host) |h| {
         c.gtk_widget_set_visible(h, 0);
         c.gtk_widget_set_can_target(h, 0);
@@ -191,7 +175,6 @@ pub fn stop(self: *Overview) void {
     self.hovered = null;
     self.state = .closed;
     self.progress = 0.0;
-    self.commit_on_close = false;
 }
 
 /// Create an overlay canvas wired to `Overview` callbacks for either `Audience` or `Console`.
@@ -223,11 +206,11 @@ pub fn open(self: *Overview, p: *Presentation, host_canvas: *c.GtkWidget, hero_b
     self.cancelAnim();
 
     self.host = host_canvas;
+    if (self.labels == null) self.labels = .init(p.allocator, host_canvas);
     self.hero_slide = p.current_slide;
     self.focused = p.current_slide;
     self.hovered = null;
     self.hero_box = hero_box;
-    self.commit_on_close = false;
     self.surface_scale = Canvas.getSurfaceScale(host_canvas);
 
     c.gtk_widget_set_visible(host_canvas, 1);
@@ -250,7 +233,6 @@ pub fn close(self: *Overview, p: *Presentation, target_slide: usize, commit: boo
     self.hero_slide = target_slide;
     self.focused = target_slide;
     self.hero_box = target_hero_box;
-    self.commit_on_close = commit;
     if (commit) p.goTo(target_slide, false);
     self.ensureVisible(p, target_slide);
     self.state = .closing;
@@ -260,55 +242,23 @@ pub fn close(self: *Overview, p: *Presentation, target_slide: usize, commit: boo
 pub fn handleKey(self: *Overview, p: *Presentation, keyval: c.guint) bool {
     if (!self.isOpen()) return false;
     const g = self.layoutFor(p);
-    const n = p.page_count;
-    if (n == 0) return true;
-
     switch (keyval) {
-        c.GDK_KEY_Tab, c.GDK_KEY_ISO_Left_Tab, c.GDK_KEY_Escape => {
-            p.closeOverview(p.current_slide, false);
-            return true;
-        },
-        c.GDK_KEY_Return, c.GDK_KEY_KP_Enter, c.GDK_KEY_space => {
-            p.closeOverview(self.focused, true);
-            return true;
-        },
-        c.GDK_KEY_Left, c.GDK_KEY_h => {
-            if (self.focused > 0) self.setFocused(p, self.focused - 1);
-            return true;
-        },
-        c.GDK_KEY_Right, c.GDK_KEY_l => {
-            if (self.focused + 1 < n) self.setFocused(p, self.focused + 1);
-            return true;
-        },
-        c.GDK_KEY_Up, c.GDK_KEY_k => {
-            if (self.focused >= g.cols) self.setFocused(p, self.focused - g.cols) else self.setFocused(p, 0);
-            return true;
-        },
-        c.GDK_KEY_Down, c.GDK_KEY_j => {
-            self.setFocused(p, @min(n - 1, self.focused + g.cols));
-            return true;
-        },
-        c.GDK_KEY_Home => {
-            self.setFocused(p, 0);
-            return true;
-        },
-        c.GDK_KEY_End => {
-            self.setFocused(p, n - 1);
-            return true;
-        },
-        c.GDK_KEY_Page_Up => {
-            const jump = g.cols * 2;
-            self.setFocused(p, if (self.focused > jump) self.focused - jump else 0);
-            return true;
-        },
-        c.GDK_KEY_Page_Down => {
-            self.setFocused(p, @min(n - 1, self.focused + g.cols * 2));
-            return true;
-        },
+        c.GDK_KEY_Tab, c.GDK_KEY_ISO_Left_Tab, c.GDK_KEY_Escape => p.closeOverview(p.current_slide, false),
+        c.GDK_KEY_Return, c.GDK_KEY_KP_Enter, c.GDK_KEY_space => p.closeOverview(self.focused, true),
+        c.GDK_KEY_Left, c.GDK_KEY_h => self.setFocused(p, self.focused -| 1),
+        c.GDK_KEY_Right, c.GDK_KEY_l => self.setFocused(p, self.focused + 1),
+        c.GDK_KEY_Up, c.GDK_KEY_k => self.setFocused(p, self.focused -| g.cols),
+        c.GDK_KEY_Down, c.GDK_KEY_j => self.setFocused(p, self.focused + g.cols),
+        c.GDK_KEY_Home => self.setFocused(p, 0),
+        c.GDK_KEY_End => self.setFocused(p, p.page_count - 1),
+        c.GDK_KEY_Page_Up => self.setFocused(p, self.focused -| g.cols * 2),
+        c.GDK_KEY_Page_Down => self.setFocused(p, self.focused + g.cols * 2),
         else => return false,
     }
+    return true;
 }
 
+/// Past the last slide means the last
 fn setFocused(self: *Overview, p: *Presentation, idx: usize) void {
     self.focused = @min(idx, p.page_count - 1);
     self.ensureVisible(p, self.focused);
@@ -369,21 +319,11 @@ fn ensureVisible(self: *Overview, p: *const Presentation, idx: usize) void {
 }
 
 fn cancelAnim(self: *Overview) void {
-    if (self.animation) |a| {
-        self.animation = null;
-        _ = c.g_signal_handlers_disconnect_matched(a, c.G_SIGNAL_MATCH_DATA, 0, 0, null, null, self);
-        c.adw_animation_reset(a);
-        c.g_object_unref(a);
-    }
+    ui.stopAnimation(&self.animation, self);
 }
 
 fn playAnim(self: *Overview, widget: *c.GtkWidget, from: f64, to: f64) void {
-    const target = c.adw_callback_animation_target_new(&onAnimValue, self, null);
-    const anim = c.adw_timed_animation_new(widget, from, to, ANIM_MS, target);
-    c.adw_timed_animation_set_easing(cast(*c.AdwTimedAnimation, anim), c.ADW_EASE_OUT_CUBIC);
-    ui.connect(anim, "done", &onAnimDone, self);
-    self.animation = anim;
-    c.adw_animation_play(anim);
+    ui.playAnimation(&self.animation, widget, from, to, ANIM_MS, c.ADW_EASE_OUT_CUBIC, &onAnimValue, &onAnimDone, self);
 }
 
 fn onAnimValue(value: f64, userdata: ?*anyopaque) callconv(.c) void {
@@ -478,7 +418,6 @@ fn onSnapshot(userdata: ?*anyopaque, snap: draw.Snapshot, width: c_int, height: 
     const p = cast(*Presentation, userdata orelse return);
     const self = &p.overview;
     if (p.closing or !self.isOpen()) return;
-    const host = self.host orelse return;
 
     const w: f32 = @floatFromInt(width);
     const h: f32 = @floatFromInt(height);
@@ -490,7 +429,6 @@ fn onSnapshot(userdata: ?*anyopaque, snap: draw.Snapshot, width: c_int, height: 
     draw.rect(snap, 0, 0, w, h, .{ 0.07, 0.07, 0.09, 0.94 * t });
 
     const vis = g.visibleRange(self.scroll_y, h, p.page_count);
-    const pango_ctx = c.gtk_widget_get_pango_context(host);
 
     // Draw all non-hero tiles with gentle scale-and-fade entrance
     if (t > 0.01) {
@@ -503,7 +441,8 @@ fn onSnapshot(userdata: ?*anyopaque, snap: draw.Snapshot, width: c_int, height: 
 
         for (vis.start..vis.end) |idx| {
             if (idx == self.hero_slide and t < 0.999) continue;
-            drawTile(snap, p, self, g, idx, pango_ctx, 1.0);
+            const box = drawTile(snap, p, self, g, idx, g.slideRect(idx, self.scroll_y));
+            drawTileChrome(snap, p, self, idx, box, 1.0);
         }
 
         c.gtk_snapshot_pop(snap);
@@ -514,51 +453,27 @@ fn onSnapshot(userdata: ?*anyopaque, snap: draw.Snapshot, width: c_int, height: 
     if (t < 0.999 and self.hero_slide < p.page_count) {
         const dst = g.slideRect(self.hero_slide, self.scroll_y);
         const src = self.hero_box;
-        const hx = src.x + (dst.x - src.x) * t;
-        const hy = src.y + (dst.y - src.y) * t;
-        const hw = src.w + (dst.w - src.w) * t;
-        const hh = src.h + (dst.h - src.h) * t;
-
-        const inner = p.slideRect(self.hero_slide, hw, hh);
-        const bx = hx + inner.x;
-        const by = hy + inner.y;
-
-        draw.paper(snap, bx, by, inner.w, inner.h, draw.paperColor(p.dark_mode));
-        const eff = p.effectiveScale(self.hero_slide, g.card_w, g.slide_h, self.surface_scale);
-        ui.drawCached(snap, &p.cache, p.cacheKey(self.hero_slide, eff), bx, by, inner.w, inner.h, true);
-        if (t > 0.25) {
-            drawTileChrome(snap, p, self, self.hero_slide, .{ .x = bx, .y = by, .w = inner.w, .h = inner.h }, pango_ctx, t);
-        }
+        const box = drawTile(snap, p, self, g, self.hero_slide, .{
+            .x = src.x + (dst.x - src.x) * t,
+            .y = src.y + (dst.y - src.y) * t,
+            .w = src.w + (dst.w - src.w) * t,
+            .h = src.h + (dst.h - src.h) * t,
+        });
+        if (t > 0.25) drawTileChrome(snap, p, self, self.hero_slide, box, t);
     }
 }
 
-fn drawTile(
-    snap: draw.Snapshot,
-    p: *Presentation,
-    self: *const Overview,
-    g: GridLayout,
-    idx: usize,
-    pango_ctx: ?*c.PangoContext,
-    chrome_alpha: f32,
-) void {
-    const slot = g.slideRect(idx, self.scroll_y);
-    const inner = p.slideRect(idx, slot.w, slot.h);
-    const bx = slot.x + inner.x;
-    const by = slot.y + inner.y;
-
-    draw.paper(snap, bx, by, inner.w, inner.h, draw.paperColor(p.dark_mode));
-    const eff = p.effectiveScale(idx, g.card_w, g.slide_h, self.surface_scale);
-    ui.drawCached(snap, &p.cache, p.cacheKey(idx, eff), bx, by, inner.w, inner.h, true);
-    drawTileChrome(snap, p, self, idx, .{ .x = bx, .y = by, .w = inner.w, .h = inner.h }, pango_ctx, chrome_alpha);
+/// Draw the grid's rendering of slide `idx` fitted in `slot`, returning where it went.
+fn drawTile(snap: draw.Snapshot, p: *Presentation, self: *const Overview, g: GridLayout, idx: usize, slot: SlideBox) SlideBox {
+    return p.drawSlide(snap, idx, slot, p.effectiveScale(idx, g.card_w, g.slide_h, self.surface_scale), true);
 }
 
 fn drawTileChrome(
     snap: draw.Snapshot,
     p: *const Presentation,
-    self: *const Overview,
+    self: *Overview,
     idx: usize,
     box: SlideBox,
-    pango_ctx: ?*c.PangoContext,
     alpha: f32,
 ) void {
     const is_focused = idx == self.focused;
@@ -566,8 +481,7 @@ fn drawTileChrome(
     const is_hovered = self.hovered == idx;
 
     if (is_focused) {
-        const accent = ui.accentColor();
-        draw.border(snap, box.x - 3, box.y - 3, box.w + 6, box.h + 6, 3.0, .{ accent.red, accent.green, accent.blue, alpha });
+        draw.border(snap, box.x - 3, box.y - 3, box.w + 6, box.h + 6, 3.0, draw.withAlpha(ui.accentColor(), alpha));
     } else if (is_current) {
         draw.border(snap, box.x - 2, box.y - 2, box.w + 4, box.h + 4, 2.0, .{ 1.0, 1.0, 1.0, 0.75 * alpha });
     } else if (is_hovered) {
@@ -575,20 +489,10 @@ fn drawTileChrome(
     }
 
     // Slide number caption below the tile
-    if (pango_ctx) |ctx| {
-        const layout = c.pango_layout_new(ctx) orelse return;
-        defer c.g_object_unref(layout);
-        var buf: [16]u8 = undefined;
-        const txt = std.fmt.bufPrintSentinel(&buf, "{d}", .{idx + 1}, 0) catch return;
-        c.pango_layout_set_text(layout, txt.ptr, @intCast(txt.len));
-        var lw: c_int = 0;
-        var lh: c_int = 0;
-        c.pango_layout_get_pixel_size(layout, &lw, &lh);
-        const tx = box.x + (box.w - @as(f32, @floatFromInt(lw))) * 0.5;
-        const ty = box.y + box.h + 4.0;
-        const text_alpha: f32 = (if (is_focused or is_current) @as(f32, 0.96) else @as(f32, 0.65)) * alpha;
-        draw.layout(snap, layout, tx, ty, .{ 1.0, 1.0, 1.0, text_alpha });
-    }
+    const labels = if (self.labels) |*l| l else return;
+    const label = labels.get(null, idx) orelse return;
+    const text_alpha: f32 = (if (is_focused or is_current) @as(f32, 0.96) else @as(f32, 0.65)) * alpha;
+    draw.layout(snap, label.layout, box.x + (box.w - label.w) * 0.5, box.y + box.h + 4.0, .{ 1.0, 1.0, 1.0, text_alpha });
 }
 
 test "computeLayout fits small decks without scrolling and scrolls large decks cleanly" {

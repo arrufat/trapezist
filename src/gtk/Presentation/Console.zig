@@ -1,5 +1,5 @@
 //! Speaker Notes View (Presenter Console) window: interactive current slide preview,
-//! next slide preview, PDF sticky-note speaker notes, wall clock + talk timer, and slide strip.
+//! next slide preview, PDF sticky-note speaker notes, wall clock and talk timer.
 const Console = @This();
 
 const std = @import("std");
@@ -20,13 +20,9 @@ const Notes = @import("Notes.zig");
 const Timer = @import("Timer.zig");
 const SlideBox = @import("Transitions.zig").SlideBox;
 
-const THUMB_W: c_int = 112;
-const THUMB_H: c_int = 68;
-
-const StripThumb = struct {
-    pres: *Presentation,
-    slide: usize,
-};
+/// Space around the slides in their canvases
+pub const CURRENT_PAD: f32 = 12.0;
+pub const NEXT_PAD: f32 = 6.0;
 
 window: *c.AdwWindow,
 overview_canvas: *c.GtkWidget,
@@ -45,12 +41,7 @@ swap_btn: *c.GtkWidget,
 notes_box: *c.GtkBox,
 notes_scroll: *c.GtkScrolledWindow,
 notes_size_label: *c.GtkLabel,
-strip_revealer: *c.GtkRevealer,
-strip_box: *c.GtkBox,
-strip_thumbs: []StripThumb = &.{},
-strip_built: bool = false,
 surface_scale: f64 = 1.0,
-syncing_ui: bool = false,
 
 pub fn create(p: *Presentation, app: *c.GtkApplication) !*Console {
     const self = try p.allocator.create(Console);
@@ -151,7 +142,7 @@ pub fn create(p: *Presentation, app: *c.GtkApplication) !*Console {
     c.gtk_paned_set_resize_end_child(hpaned, 1);
     c.gtk_paned_set_shrink_end_child(hpaned, 0);
 
-    // Left: Current slide canvas + blanked badge + collapsible slide strip
+    // Left: Current slide canvas + blanked badge
     const left_box = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0));
     const cur_overlay = cast(*c.GtkOverlay, c.gtk_overlay_new());
     c.gtk_widget_set_vexpand(cast(*c.GtkWidget, cur_overlay), 1);
@@ -176,23 +167,6 @@ pub fn create(p: *Presentation, app: *c.GtkApplication) !*Console {
     c.gtk_overlay_add_overlay(cur_overlay, blank_w);
     c.gtk_box_append(left_box, cast(*c.GtkWidget, cur_overlay));
 
-    // Collapsible horizontal thumbnail filmstrip
-    const strip_revealer = cast(*c.GtkRevealer, c.gtk_revealer_new());
-    c.gtk_revealer_set_transition_type(strip_revealer, c.GTK_REVEALER_TRANSITION_TYPE_SLIDE_UP);
-    c.gtk_revealer_set_reveal_child(strip_revealer, 0);
-    const strip_box = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 8));
-    for ([_]*const fn (?*c.GtkWidget, c_int) callconv(.c) void{
-        c.gtk_widget_set_margin_top,   c.gtk_widget_set_margin_bottom,
-        c.gtk_widget_set_margin_start, c.gtk_widget_set_margin_end,
-    }) |set| set(cast(*c.GtkWidget, strip_box), 8);
-    const strip_scroll = ui.scrolledFor(cast(*c.GtkWidget, strip_box), .{
-        .hpolicy = c.GTK_POLICY_AUTOMATIC,
-        .vpolicy = c.GTK_POLICY_NEVER,
-        .propagate_natural_height = true,
-    });
-    c.gtk_revealer_set_child(strip_revealer, cast(*c.GtkWidget, strip_scroll));
-    c.gtk_box_append(left_box, cast(*c.GtkWidget, strip_revealer));
-
     c.gtk_paned_set_start_child(hpaned, cast(*c.GtkWidget, left_box));
 
     // Right vertical paned: Next slide (top) | Speaker notes (bottom)
@@ -205,10 +179,7 @@ pub fn create(p: *Presentation, app: *c.GtkApplication) !*Console {
 
     // Top-right: Next slide preview
     const next_box = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 6));
-    for ([_]*const fn (?*c.GtkWidget, c_int) callconv(.c) void{
-        c.gtk_widget_set_margin_top,   c.gtk_widget_set_margin_bottom,
-        c.gtk_widget_set_margin_start, c.gtk_widget_set_margin_end,
-    }) |set| set(cast(*c.GtkWidget, next_box), 12);
+    ui.setMargins(next_box, 12);
 
     const next_title = cast(*c.GtkLabel, c.gtk_label_new(tr("Next Slide")));
     c.gtk_label_set_xalign(next_title, 0.0);
@@ -226,10 +197,7 @@ pub fn create(p: *Presentation, app: *c.GtkApplication) !*Console {
 
     // Bottom-right: Speaker notes header + font size stepper + scrollable notes
     const notes_pane = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 8));
-    for ([_]*const fn (?*c.GtkWidget, c_int) callconv(.c) void{
-        c.gtk_widget_set_margin_top,   c.gtk_widget_set_margin_bottom,
-        c.gtk_widget_set_margin_start, c.gtk_widget_set_margin_end,
-    }) |set| set(cast(*c.GtkWidget, notes_pane), 12);
+    ui.setMargins(notes_pane, 12);
 
     const notes_hdr = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 8));
     const notes_title = c.gtk_label_new(tr("Speaker Notes"));
@@ -240,7 +208,7 @@ pub fn create(p: *Presentation, app: *c.GtkApplication) !*Console {
     const size_box = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0));
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, size_box), "linked");
     const smaller_btn = ui.iconButton("list-remove-symbolic", tr("Smaller Notes Text"), &.{});
-    const notes_size_label = cast(*c.GtkLabel, c.gtk_label_new("16 pt"));
+    const notes_size_label = cast(*c.GtkLabel, c.gtk_label_new(""));
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, notes_size_label), "numeric");
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, notes_size_label), "dim-label");
     c.gtk_widget_set_margin_start(cast(*c.GtkWidget, notes_size_label), 6);
@@ -286,26 +254,24 @@ pub fn create(p: *Presentation, app: *c.GtkApplication) !*Console {
         .notes_box = notes_box,
         .notes_scroll = notes_scroll,
         .notes_size_label = notes_size_label,
-        .strip_revealer = strip_revealer,
-        .strip_box = strip_box,
     };
 
-    connect(prev_btn, "clicked", &onPrevClicked, p);
-    connect(next_btn, "clicked", &onNextClicked, p);
-    connect(overview_btn, "clicked", &onOverviewClicked, p);
+    connect(prev_btn, "clicked", &Popovers.onPrevClicked, p);
+    connect(next_btn, "clicked", &Popovers.onNextClicked, p);
+    connect(overview_btn, "clicked", &Popovers.onOverviewClicked, p);
     connect(timer_toggle_btn, "clicked", &onTimerToggleClicked, p);
     connect(timer_reset_btn, "clicked", &onTimerResetClicked, p);
-    connect(laser_btn, "toggled", &onLaserToggled, p);
-    connect(clear_btn, "clicked", &onClearClicked, p);
+    connect(laser_btn, "toggled", &Popovers.onLaserToggled, p);
+    connect(clear_btn, "clicked", &Popovers.onClearClicked, p);
     connect(swap_btn, "clicked", &onSwapClicked, p);
-    connect(end_btn, "clicked", &onEndClicked, p);
+    connect(end_btn, "clicked", &Popovers.onExitClicked, p);
     connect(smaller_btn, "clicked", &onNotesSmaller, p);
     connect(larger_btn, "clicked", &onNotesLarger, p);
     connect(win, "close-request", &onCloseRequest, p);
 
     // Shared keyboard + unified pointer/draw/erase/link/scroll controllers on Current Slide canvas
     ui.onKey(win, true, &Presentation.onKeyPressed, p);
-    p.attachSlideControllers(current_canvas, cast(*c.GtkWindow, win));
+    p.attachSlideControllers(current_canvas);
 
     self.syncUi(p);
     self.refreshNotes(p);
@@ -316,35 +282,17 @@ pub fn create(p: *Presentation, app: *c.GtkApplication) !*Console {
 
 pub fn destroy(self: *Console, allocator: std.mem.Allocator) void {
     c.gtk_window_destroy(cast(*c.GtkWindow, self.window));
-    if (self.strip_thumbs.len > 0) allocator.free(self.strip_thumbs);
     allocator.destroy(self);
 }
 
 pub fn queueDraw(self: *Console) void {
     Canvas.queueDraw(self.current_canvas);
     Canvas.queueDraw(self.next_canvas);
-    if (c.gtk_revealer_get_reveal_child(self.strip_revealer) != 0) {
-        var ch = c.gtk_widget_get_first_child(cast(*c.GtkWidget, self.strip_box));
-        while (ch) |item| : (ch = c.gtk_widget_get_next_sibling(item)) {
-            c.gtk_widget_queue_draw(item);
-        }
-    }
-}
-
-pub fn currentViewport(self: *const Console) struct { w: f32, h: f32 } {
-    const vp = Canvas.getViewport(self.current_canvas);
-    return .{ .w = @floatFromInt(@max(vp.w, 1)), .h = @floatFromInt(@max(vp.h, 1)) };
-}
-
-pub fn nextViewport(self: *const Console) struct { w: f32, h: f32 } {
-    const vp = Canvas.getViewport(self.next_canvas);
-    return .{ .w = @floatFromInt(@max(vp.w, 1)), .h = @floatFromInt(@max(vp.h, 1)) };
 }
 
 pub fn syncUi(self: *Console, p: *const Presentation) void {
-    var buf: [48]u8 = undefined;
-    const text = std.fmt.bufPrintSentinel(&buf, "{d} / {d}", .{ p.current_slide + 1, p.page_count }, 0) catch "";
-    c.gtk_label_set_text(self.slide_btn_label, text.ptr);
+    Popovers.sync(p, self.slide_btn_label, self.laser_btn, self.clear_btn, self.blank_btn);
+    c.gtk_widget_set_visible(self.swap_btn, @intFromBool(p.monitorCount() >= 2));
 
     const has_next = p.current_slide + 1 < p.page_count;
     c.gtk_label_set_text(self.next_title, if (has_next) tr("Next Slide") else tr("End of Presentation"));
@@ -362,23 +310,9 @@ pub fn syncUi(self: *Console, p: *const Presentation) void {
         },
     }
 
-    self.syncing_ui = true;
-    defer self.syncing_ui = false;
-    c.gtk_toggle_button_set_active(self.laser_btn, @intFromBool(p.laser.enabled));
-    c.gtk_widget_set_sensitive(self.clear_btn, @intFromBool(p.drawing.hasStrokes(p.current_slide)));
-    c.gtk_widget_set_visible(self.swap_btn, @intFromBool(p.monitorCount() >= 2));
-
-    if (p.blank != .none) {
-        c.gtk_widget_add_css_class(self.blank_btn, "suggested-action");
-    } else {
-        c.gtk_widget_remove_css_class(self.blank_btn, "suggested-action");
-    }
-
-    var sz_buf: [16]u8 = undefined;
-    const sz_txt = std.fmt.bufPrintSentinel(&sz_buf, "{d} pt", .{settings.current.presentation_notes_size}, 0) catch "16 pt";
+    var sz_buf: [32]u8 = undefined;
+    const sz_txt = i18n.print(&sz_buf, tr("%d pt"), .{@as(c_int, settings.current.presentation_notes_size)});
     c.gtk_label_set_text(self.notes_size_label, sz_txt.ptr);
-
-    self.highlightStripSlide(p.current_slide);
 }
 
 pub fn updateClockAndTimer(self: *Console, p: *const Presentation) void {
@@ -468,78 +402,6 @@ pub fn refreshNotes(self: *Console, p: *Presentation) void {
     }
 }
 
-fn ensureStripBuilt(self: *Console, p: *Presentation) void {
-    if (self.strip_built) return;
-    self.strip_built = true;
-    self.strip_thumbs = p.allocator.alloc(StripThumb, p.page_count) catch return;
-    for (0..p.page_count) |idx| {
-        self.strip_thumbs[idx] = .{ .pres = p, .slide = idx };
-        const btn = c.gtk_button_new();
-        c.gtk_widget_add_css_class(btn, "flat");
-        c.gtk_widget_add_css_class(btn, "tpz-present-strip-item");
-        const col = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 2));
-
-        const thumb = Canvas.create(.{ .on_snapshot = onStripThumbSnapshot }, &self.strip_thumbs[idx]);
-        c.gtk_widget_set_size_request(thumb, THUMB_W, THUMB_H);
-        c.gtk_widget_set_can_focus(thumb, 0);
-
-        var num_buf: [16]u8 = undefined;
-        const num_txt = std.fmt.bufPrintSentinel(&num_buf, "{d}", .{idx + 1}, 0) catch "";
-        const lbl = c.gtk_label_new(num_txt.ptr);
-        c.gtk_widget_add_css_class(lbl, "caption");
-        c.gtk_widget_add_css_class(lbl, "numeric");
-
-        c.gtk_box_append(col, thumb);
-        c.gtk_box_append(col, lbl);
-        c.gtk_button_set_child(cast(*c.GtkButton, btn), cast(*c.GtkWidget, col));
-        c.g_object_set_data(cast(*c.GObject, btn), "tpz-slide", @ptrFromInt(idx));
-        connect(btn, "clicked", &onStripSlideClicked, p);
-        c.gtk_box_append(self.strip_box, btn);
-    }
-    self.highlightStripSlide(p.current_slide);
-}
-
-fn highlightStripSlide(self: *Console, active: usize) void {
-    if (!self.strip_built) return;
-    var ch = c.gtk_widget_get_first_child(cast(*c.GtkWidget, self.strip_box));
-    while (ch) |item| : (ch = c.gtk_widget_get_next_sibling(item)) {
-        const idx = @intFromPtr(c.g_object_get_data(cast(*c.GObject, item), "tpz-slide"));
-        if (idx == active) {
-            c.gtk_widget_add_css_class(item, "tpz-present-strip-active");
-        } else {
-            c.gtk_widget_remove_css_class(item, "tpz-present-strip-active");
-        }
-    }
-}
-
-pub fn resetStrip(self: *Console, allocator: std.mem.Allocator, p: *Presentation) void {
-    if (!self.strip_built) return;
-    ui.clearBox(self.strip_box);
-    if (self.strip_thumbs.len > 0) {
-        allocator.free(self.strip_thumbs);
-        self.strip_thumbs = &.{};
-    }
-    self.strip_built = false;
-    if (c.gtk_revealer_get_reveal_child(self.strip_revealer) != 0) {
-        self.ensureStripBuilt(p);
-        p.queueStripThumbs();
-    }
-}
-
-fn onStripThumbSnapshot(userdata: ?*anyopaque, snap: draw.Snapshot, width: c_int, height: c_int) void {
-    const item = cast(*const StripThumb, userdata orelse return);
-    const p = item.pres;
-    if (p.closing) return;
-    const con = p.console orelse return;
-    if (item.slide >= p.page_count) return;
-    const w: f32 = @floatFromInt(width);
-    const h: f32 = @floatFromInt(height);
-    const box = p.slideRect(item.slide, w, h);
-    draw.paper(snap, box.x, box.y, box.w, box.h, draw.paperColor(p.dark_mode));
-    const eff = p.effectiveScale(item.slide, w, h, con.surface_scale);
-    ui.drawCached(snap, &p.cache, p.cacheKey(item.slide, eff), box.x, box.y, box.w, box.h, true);
-}
-
 fn onCanvasResize(userdata: ?*anyopaque, _: c_int, _: c_int) void {
     const p = cast(*Presentation, userdata orelse return);
     if (p.closing) return;
@@ -564,31 +426,32 @@ fn onCurrentSnapshot(userdata: ?*anyopaque, snap: draw.Snapshot, width: c_int, h
 
     draw.rect(snap, 0, 0, w, h, .{ 0.10, 0.10, 0.12, 1.0 });
 
-    const pad: f32 = 12.0;
-    const inner = p.slideRect(p.current_slide, @max(1.0, w - 2.0 * pad), @max(1.0, h - 2.0 * pad));
-    const box: SlideBox = .{ .x = inner.x + pad, .y = inner.y + pad, .w = inner.w, .h = inner.h };
-
-    draw.paper(snap, box.x, box.y, box.w, box.h, draw.paperColor(p.dark_mode));
-    const eff = p.effectiveScale(p.current_slide, @max(1.0, w - 2.0 * pad), @max(1.0, h - 2.0 * pad), con.surface_scale);
-    ui.drawCached(snap, &p.cache, p.cacheKey(p.current_slide, eff), box.x, box.y, box.w, box.h, false);
-
+    const box = drawPreview(p, con, snap, p.current_slide, w, h, CURRENT_PAD);
     p.drawing.render(snap, p.current_slide, box);
 
     const needs_trail = p.laser.render(snap, box, c.g_get_monotonic_time());
     if (needs_trail) p.ensureLaserTick();
 }
 
-/// Slide box inside the Console's current-slide canvas (matches `onCurrentSnapshot` padding).
-pub fn currentSlideBox(p: *const Presentation, w: f32, h: f32) SlideBox {
-    const pad: f32 = 12.0;
-    const inner = p.slideRect(p.current_slide, @max(1.0, w - 2.0 * pad), @max(1.0, h - 2.0 * pad));
-    return .{ .x = inner.x + pad, .y = inner.y + pad, .w = inner.w, .h = inner.h };
+fn drawPreview(p: *Presentation, con: *const Console, snap: draw.Snapshot, page: usize, w: f32, h: f32, pad: f32) SlideBox {
+    const slot = padded(w, h, pad);
+    return p.drawSlide(snap, page, slot, p.effectiveScale(page, slot.w, slot.h, con.surface_scale), false);
+}
+
+/// Room for a slide in a (w, h) canvas
+fn padded(w: f32, h: f32, pad: f32) SlideBox {
+    return .{ .x = pad, .y = pad, .w = @max(1.0, w - 2.0 * pad), .h = @max(1.0, h - 2.0 * pad) };
+}
+
+/// Where the current slide is in its canvas
+pub fn currentSlideBox(self: *const Console, p: *const Presentation) SlideBox {
+    const vp = Presentation.canvasBox(self.current_canvas);
+    return p.fitSlide(p.current_slide, padded(vp.w, vp.h, CURRENT_PAD));
 }
 
 /// Current slide preview bounds expressed in `overview_canvas`'s coordinates for zoom animation.
 pub fn heroBoxInOverview(self: *const Console, p: *const Presentation) SlideBox {
-    const vp = self.currentViewport();
-    const local = currentSlideBox(p, vp.w, vp.h);
+    const local = self.currentSlideBox(p);
     const origin: c.graphene_point_t = .{ .x = local.x, .y = local.y };
     var mapped: c.graphene_point_t = .{ .x = local.x, .y = local.y };
     _ = c.gtk_widget_compute_point(self.current_canvas, self.overview_canvas, &origin, &mapped);
@@ -605,35 +468,11 @@ fn onNextSnapshot(userdata: ?*anyopaque, snap: draw.Snapshot, width: c_int, heig
     draw.rect(snap, 0, 0, w, h, .{ 0.10, 0.10, 0.12, 1.0 });
     if (p.current_slide + 1 >= p.page_count) return;
 
-    const next_page = p.current_slide + 1;
-    const pad: f32 = 6.0;
-    const inner = p.slideRect(next_page, @max(1.0, w - 2.0 * pad), @max(1.0, h - 2.0 * pad));
-    const box: SlideBox = .{ .x = inner.x + pad, .y = inner.y + pad, .w = inner.w, .h = inner.h };
-    draw.paper(snap, box.x, box.y, box.w, box.h, draw.paperColor(p.dark_mode));
-    const eff = p.effectiveScale(next_page, @max(1.0, w - 2.0 * pad), @max(1.0, h - 2.0 * pad), con.surface_scale);
-    ui.drawCached(snap, &p.cache, p.cacheKey(next_page, eff), box.x, box.y, box.w, box.h, false);
+    _ = drawPreview(p, con, snap, p.current_slide + 1, w, h, NEXT_PAD);
 }
 
 fn onNextCanvasClicked(_: *c.GtkGestureClick, _: c_int, _: f64, _: f64, userdata: ?*anyopaque) callconv(.c) void {
     cast(*Presentation, userdata orelse return).step(1);
-}
-
-fn onPrevClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Presentation, userdata orelse return).step(-1);
-}
-
-fn onNextClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Presentation, userdata orelse return).step(1);
-}
-
-fn onOverviewClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Presentation, userdata orelse return).toggleOverview();
-}
-
-fn onStripSlideClicked(btn: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
-    const p = cast(*Presentation, userdata orelse return);
-    const idx = @intFromPtr(c.g_object_get_data(cast(*c.GObject, btn), "tpz-slide"));
-    p.goTo(idx, true);
 }
 
 fn onTimerToggleClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
@@ -644,23 +483,8 @@ fn onTimerResetClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void
     cast(*Presentation, userdata orelse return).resetTimer();
 }
 
-fn onLaserToggled(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv(.c) void {
-    const p = cast(*Presentation, userdata orelse return);
-    const con = p.console orelse return;
-    if (con.syncing_ui) return;
-    p.setLaserEnabled(c.gtk_toggle_button_get_active(btn) != 0);
-}
-
-fn onClearClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Presentation, userdata orelse return).clearDrawings();
-}
-
 fn onSwapClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
     cast(*Presentation, userdata orelse return).swapScreens();
-}
-
-fn onEndClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Presentation, userdata orelse return).requestExit();
 }
 
 fn onNotesSmaller(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
@@ -674,10 +498,7 @@ fn onNotesLarger(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
 fn onJumpPopoverShow(pop: *c.GtkPopover, userdata: ?*anyopaque) callconv(.c) void {
     const p = cast(*Presentation, userdata orelse return);
     const box = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6));
-    for ([_]*const fn (?*c.GtkWidget, c_int) callconv(.c) void{
-        c.gtk_widget_set_margin_top,   c.gtk_widget_set_margin_bottom,
-        c.gtk_widget_set_margin_start, c.gtk_widget_set_margin_end,
-    }) |set| set(cast(*c.GtkWidget, box), 8);
+    ui.setMargins(box, 8);
 
     const entry = c.gtk_entry_new();
     c.gtk_editable_set_width_chars(cast(*c.GtkEditable, entry), 6);
@@ -685,13 +506,11 @@ fn onJumpPopoverShow(pop: *c.GtkPopover, userdata: ?*anyopaque) callconv(.c) voi
     const cur = std.fmt.bufPrintSentinel(&buf, "{d}", .{p.current_slide + 1}, 0) catch "1";
     c.gtk_editable_set_text(cast(*c.GtkEditable, entry), cur.ptr);
     c.gtk_editable_select_region(cast(*c.GtkEditable, entry), 0, -1);
-    c.g_object_set_data(cast(*c.GObject, entry), "tpz-pop", pop);
     connect(entry, "activate", &onJumpActivate, p);
 
     const go = c.gtk_button_new_with_label(tr("Go"));
     c.gtk_widget_add_css_class(go, "suggested-action");
     c.g_object_set_data(cast(*c.GObject, go), "tpz-entry", entry);
-    c.g_object_set_data(cast(*c.GObject, go), "tpz-pop", pop);
     connect(go, "clicked", &onJumpButtonClicked, p);
 
     c.gtk_box_append(box, entry);
@@ -700,32 +519,27 @@ fn onJumpPopoverShow(pop: *c.GtkPopover, userdata: ?*anyopaque) callconv(.c) voi
     _ = c.gtk_widget_grab_focus(entry);
 }
 
-fn jumpFromEntry(p: *Presentation, entry: *c.GtkEditable, pop: ?*anyopaque) void {
+fn jumpFromEntry(p: *Presentation, entry: *c.GtkEditable) void {
     const txt = std.mem.trim(u8, ui.textOf(entry), " \t");
     if (std.fmt.parseInt(usize, txt, 10)) |num| {
         if (num >= 1 and num <= p.page_count) p.goTo(num - 1, true);
     } else |_| {}
-    if (pop) |pp| c.gtk_popover_popdown(cast(*c.GtkPopover, pp));
+    ui.popdownAncestor(entry);
 }
 
 fn onJumpActivate(entry: *c.GtkEntry, userdata: ?*anyopaque) callconv(.c) void {
-    const p = cast(*Presentation, userdata orelse return);
-    jumpFromEntry(p, cast(*c.GtkEditable, entry), c.g_object_get_data(cast(*c.GObject, entry), "tpz-pop"));
+    jumpFromEntry(cast(*Presentation, userdata orelse return), cast(*c.GtkEditable, entry));
 }
 
 fn onJumpButtonClicked(btn: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
-    const p = cast(*Presentation, userdata orelse return);
-    const entry = cast(*c.GtkEditable, c.g_object_get_data(cast(*c.GObject, btn), "tpz-entry") orelse return);
-    jumpFromEntry(p, entry, c.g_object_get_data(cast(*c.GObject, btn), "tpz-pop"));
+    const entry = c.g_object_get_data(cast(*c.GObject, btn), "tpz-entry") orelse return;
+    jumpFromEntry(cast(*Presentation, userdata orelse return), cast(*c.GtkEditable, entry));
 }
 
 fn onTimerPopoverShow(pop: *c.GtkPopover, userdata: ?*anyopaque) callconv(.c) void {
     const p = cast(*Presentation, userdata orelse return);
     const box = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 4));
-    for ([_]*const fn (?*c.GtkWidget, c_int) callconv(.c) void{
-        c.gtk_widget_set_margin_top,   c.gtk_widget_set_margin_bottom,
-        c.gtk_widget_set_margin_start, c.gtk_widget_set_margin_end,
-    }) |set| set(cast(*c.GtkWidget, box), 6);
+    ui.setMargins(box, 6);
 
     const presets = [_]struct { mins: u32, label: [*:0]const u8 }{
         .{ .mins = 0, .label = tr("Count Up (No Limit)") },
@@ -743,7 +557,6 @@ fn onTimerPopoverShow(pop: *c.GtkPopover, userdata: ?*anyopaque) callconv(.c) vo
         const active = if (pr.mins == 0) p.timer.target_seconds == null else p.timer.target_seconds == pr.mins * 60;
         if (active) c.gtk_widget_add_css_class(b, "suggested-action");
         c.g_object_set_data(cast(*c.GObject, b), "tpz-mins", @ptrFromInt(pr.mins));
-        c.g_object_set_data(cast(*c.GObject, b), "tpz-pop", pop);
         connect(b, "clicked", &onTimerPresetClicked, p);
         c.gtk_box_append(box, b);
     }
@@ -755,7 +568,7 @@ fn onTimerPresetClicked(btn: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) v
     const mins: u32 = @intCast(@intFromPtr(c.g_object_get_data(cast(*c.GObject, btn), "tpz-mins")));
     p.timer.target_seconds = if (mins == 0) null else mins * 60;
     if (p.console) |con| con.updateClockAndTimer(p);
-    if (c.g_object_get_data(cast(*c.GObject, btn), "tpz-pop")) |pop| c.gtk_popover_popdown(cast(*c.GtkPopover, pop));
+    ui.popdownAncestor(btn);
 }
 
 fn onCloseRequest(_: *c.GtkWindow, userdata: ?*anyopaque) callconv(.c) c.gboolean {

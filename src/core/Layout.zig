@@ -146,10 +146,7 @@ pub fn rotateBy(self: *Layout, delta_deg: i32) void {
 }
 
 fn rotatedSizePt(self: *const Layout, sz: PageSizePt) PageSizePt {
-    if (self.rotation_deg == 90 or self.rotation_deg == 270) {
-        return .{ .width = sz.height, .height = sz.width };
-    }
-    return sz;
+    return geometry.rotatedSize(sz, self.rotation_deg);
 }
 
 /// Size of `page_index` rendered at the current zoom and rotation, in physical pixels.
@@ -439,13 +436,7 @@ pub fn docToClampedPagePt(self: *const Layout, page: usize, doc_x: f64, doc_y: f
 /// into unrotated MuPDF doc-space page points.
 pub fn viewPtToPagePt(self: *const Layout, page_index: usize, vx: f32, vy: f32) PointPt {
     if (page_index >= self.page_sizes_pt.len) return .{ .x = vx, .y = vy };
-    const sz = self.page_sizes_pt[page_index];
-    return switch (self.rotation_deg) {
-        90 => .{ .x = vy, .y = sz.height - vx },
-        180 => .{ .x = sz.width - vx, .y = sz.height - vy },
-        270 => .{ .x = sz.width - vy, .y = vx },
-        else => .{ .x = vx, .y = vy },
-    };
+    return geometry.viewToPagePt(self.page_sizes_pt[page_index], self.rotation_deg, vx, vy);
 }
 
 /// Convert an unrotated MuPDF doc-space page point into view-space points

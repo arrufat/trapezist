@@ -75,6 +75,51 @@ pub fn findDescendant(comptime T: type, widget: *c.GtkWidget, gtype: c.GType) ?*
     return null;
 }
 
+/// The same margin on all four sides
+pub fn setMargins(widget: anytype, px: c_int) void {
+    const w = cast(*c.GtkWidget, widget);
+    c.gtk_widget_set_margin_top(w, px);
+    c.gtk_widget_set_margin_bottom(w, px);
+    c.gtk_widget_set_margin_start(w, px);
+    c.gtk_widget_set_margin_end(w, px);
+}
+
+/// Close the popover holding `widget`, if any
+pub fn popdownAncestor(widget: anytype) void {
+    const popover = c.gtk_widget_get_ancestor(cast(*c.GtkWidget, widget), c.gtk_popover_get_type()) orelse return;
+    c.gtk_popover_popdown(cast(*c.GtkPopover, popover));
+}
+
+/// Play an animation from `from` to `to`, held in `slot` until `stopAnimation` with the same `data`
+pub fn playAnimation(
+    slot: *?*c.AdwAnimation,
+    widget: *c.GtkWidget,
+    from: f64,
+    to: f64,
+    ms: c_uint,
+    easing: c.AdwEasing,
+    on_value: *const fn (f64, ?*anyopaque) callconv(.c) void,
+    on_done: *const fn (*c.AdwAnimation, ?*anyopaque) callconv(.c) void,
+    data: *anyopaque,
+) void {
+    const target = c.adw_callback_animation_target_new(on_value, data, null);
+    const animation = c.adw_timed_animation_new(widget, from, to, ms, target).?;
+    c.adw_timed_animation_set_easing(cast(*c.AdwTimedAnimation, animation), easing);
+    connect(animation, "done", on_done, data);
+    // Held first: with animations off it's done before `play` returns
+    slot.* = animation;
+    c.adw_animation_play(animation);
+}
+
+/// Stop without calling back
+pub fn stopAnimation(animation: *?*c.AdwAnimation, data: *anyopaque) void {
+    const a = animation.* orelse return;
+    animation.* = null;
+    _ = c.g_signal_handlers_disconnect_matched(a, c.G_SIGNAL_MATCH_DATA, 0, 0, null, null, data);
+    c.adw_animation_reset(a);
+    c.g_object_unref(a);
+}
+
 pub fn clearBox(box: *c.GtkBox) void {
     while (c.gtk_widget_get_first_child(cast(*c.GtkWidget, box))) |child| c.gtk_box_remove(box, child);
 }

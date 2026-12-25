@@ -35,7 +35,6 @@ clear_btn: *c.GtkWidget,
 blank_btn: *c.GtkWidget,
 jump_badge: *c.GtkLabel,
 surface_scale: f64 = 1.0,
-syncing_ui: bool = false,
 /// Last rendered slide texture & box, held so uncached slides never flash white.
 last_tex: ?*c.GdkTexture = null,
 last_box: SlideBox = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
@@ -124,13 +123,13 @@ pub fn create(p: *Presentation, app: *c.GtkApplication) Audience {
 
     c.gtk_window_set_child(win, cast(*c.GtkWidget, overlay));
 
-    connect(prev_btn, "clicked", &onPrevClicked, p);
-    connect(next_btn, "clicked", &onNextClicked, p);
-    connect(laser_btn, "toggled", &onLaserToggled, p);
-    connect(clear_btn, "clicked", &onClearClicked, p);
-    connect(overview_btn, "clicked", &onOverviewClicked, p);
+    connect(prev_btn, "clicked", &Popovers.onPrevClicked, p);
+    connect(next_btn, "clicked", &Popovers.onNextClicked, p);
+    connect(laser_btn, "toggled", &Popovers.onLaserToggled, p);
+    connect(clear_btn, "clicked", &Popovers.onClearClicked, p);
+    connect(overview_btn, "clicked", &Popovers.onOverviewClicked, p);
     connect(console_btn, "clicked", &onConsoleClicked, p);
-    connect(exit_btn, "clicked", &onExitClicked, p);
+    connect(exit_btn, "clicked", &Popovers.onExitClicked, p);
     connect(win, "close-request", &onCloseRequest, p);
 
     // Overlay motion controller drives auto-hiding HUD visibility
@@ -141,7 +140,7 @@ pub fn create(p: *Presentation, app: *c.GtkApplication) Audience {
 
     // Shared keyboard + slide pointer/draw/erase/scroll controllers
     ui.onKey(win, true, &Presentation.onKeyPressed, p);
-    p.attachSlideControllers(canvas, win);
+    p.attachSlideControllers(canvas);
 
     return .{
         .window = win,
@@ -157,11 +156,10 @@ pub fn create(p: *Presentation, app: *c.GtkApplication) Audience {
 }
 
 pub fn deinit(self: *Audience) void {
-    ui.removeSource(&self.hud_hide_timer);
     if (self.last_tex) |t| c.g_object_unref(t);
     self.last_tex = null;
     c.gtk_window_destroy(self.window);
-    // Re-clear in case any GTK teardown signal fired during destroy
+    // Last, as signals fired while destroying may start it
     ui.removeSource(&self.hud_hide_timer);
 }
 
@@ -182,29 +180,13 @@ pub fn queueDraw(self: *Audience) void {
     Canvas.queueDraw(self.canvas);
 }
 
-pub fn viewport(self: *const Audience) struct { w: f32, h: f32 } {
-    const vp = Canvas.getViewport(self.canvas);
-    return .{
-        .w = @floatFromInt(@max(vp.w, 1)),
-        .h = @floatFromInt(@max(vp.h, 1)),
-    };
+/// The whole canvas
+pub fn viewport(self: *const Audience) SlideBox {
+    return Presentation.canvasBox(self.canvas);
 }
 
 pub fn syncUi(self: *Audience, p: *const Presentation) void {
-    var buf: [48]u8 = undefined;
-    const text = std.fmt.bufPrintSentinel(&buf, "{d} / {d}", .{ p.current_slide + 1, p.page_count }, 0) catch "";
-    c.gtk_label_set_text(self.slide_label, text.ptr);
-
-    self.syncing_ui = true;
-    defer self.syncing_ui = false;
-    c.gtk_toggle_button_set_active(self.laser_btn, @intFromBool(p.laser.enabled));
-    c.gtk_widget_set_sensitive(self.clear_btn, @intFromBool(p.drawing.hasStrokes(p.current_slide)));
-
-    if (p.blank != .none) {
-        c.gtk_widget_add_css_class(self.blank_btn, "suggested-action");
-    } else {
-        c.gtk_widget_remove_css_class(self.blank_btn, "suggested-action");
-    }
+    Popovers.sync(p, self.slide_label, self.laser_btn, self.clear_btn, self.blank_btn);
 }
 
 pub fn showJumpDigits(self: *Audience, digits: []const u8) void {
@@ -235,9 +217,9 @@ pub fn hideHudNow(self: *Audience) void {
     c.gtk_widget_set_can_target(self.hud, 0);
 }
 
-fn hideHudLater(self: *Audience, delay_ms: c.guint) void {
+fn hideHudLater(self: *Audience) void {
     ui.removeSource(&self.hud_hide_timer);
-    self.hud_hide_timer = c.g_timeout_add(delay_ms, &onHudHideTimeout, self);
+    self.hud_hide_timer = c.g_timeout_add(HUD_HIDE_MS, &onHudHideTimeout, self);
 }
 
 fn hudHasPopoverOpen(self: *Audience) bool {
@@ -253,11 +235,7 @@ fn hudHasPopoverOpen(self: *Audience) bool {
 fn onHudHideTimeout(userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const self = cast(*Audience, userdata orelse return c.G_SOURCE_REMOVE);
     self.hud_hide_timer = 0;
-    if (self.hud_shown and !self.hudHasPopoverOpen()) {
-        self.hud_shown = false;
-        c.gtk_widget_add_css_class(self.hud, "tpz-hidden");
-        c.gtk_widget_set_can_target(self.hud, 0);
-    }
+    if (!self.hudHasPopoverOpen()) self.hideHudNow();
     return c.G_SOURCE_REMOVE;
 }
 
@@ -281,7 +259,7 @@ fn onOverlayMotion(_: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*a
         p.laser.hide();
         ui.setCursor(a.canvas, null);
     } else if (a.hud_shown and a.hud_hide_timer == 0) {
-        a.hideHudLater(HUD_HIDE_MS);
+        a.hideHudLater();
     }
 }
 
@@ -289,7 +267,7 @@ fn onOverlayLeave(_: *c.GtkEventControllerMotion, userdata: ?*anyopaque) callcon
     const p = cast(*Presentation, userdata orelse return);
     if (p.closing) return;
     p.audience.hud_has_pos = false;
-    if (p.audience.hud_shown) p.audience.hideHudLater(HUD_HIDE_MS);
+    if (p.audience.hud_shown) p.audience.hideHudLater();
 }
 
 fn onResize(userdata: ?*anyopaque, _: c_int, _: c_int) void {
@@ -347,34 +325,8 @@ fn onSnapshot(userdata: ?*anyopaque, snap: draw.Snapshot, width: c_int, height: 
     if (needs_trail) p.ensureLaserTick();
 }
 
-fn onPrevClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Presentation, userdata orelse return).step(-1);
-}
-
-fn onNextClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Presentation, userdata orelse return).step(1);
-}
-
-fn onLaserToggled(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv(.c) void {
-    const p = cast(*Presentation, userdata orelse return);
-    if (p.closing or p.audience.syncing_ui) return;
-    p.setLaserEnabled(c.gtk_toggle_button_get_active(btn) != 0);
-}
-
-fn onClearClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Presentation, userdata orelse return).clearDrawings();
-}
-
-fn onOverviewClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Presentation, userdata orelse return).toggleOverview();
-}
-
 fn onConsoleClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
     cast(*Presentation, userdata orelse return).toggleConsole();
-}
-
-fn onExitClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Presentation, userdata orelse return).requestExit();
 }
 
 fn onCloseRequest(_: *c.GtkWindow, userdata: ?*anyopaque) callconv(.c) c.gboolean {

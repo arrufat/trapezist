@@ -26,7 +26,7 @@ pub fn unref(tex: Texture) void {
     c.g_object_unref(tex);
 }
 
-fn bounds(x: f32, y: f32, w: f32, h: f32) c.graphene_rect_t {
+pub fn bounds(x: f32, y: f32, w: f32, h: f32) c.graphene_rect_t {
     return .{ .origin = .{ .x = x, .y = y }, .size = .{ .width = w, .height = h } };
 }
 
@@ -124,6 +124,14 @@ pub fn polyline(snap: Snapshot, xy: []const f32, line_width: f32, color: Color) 
         while (i + 1 < xy.len) : (i += 2) c.gsk_path_builder_line_to(builder, xy[i], xy[i + 1]);
     }
     strokePath(snap, builder, line_width, color, .round);
+}
+
+/// Takes `builder`
+pub fn fillPath(snap: Snapshot, builder: ?*c.GskPathBuilder, color: Color) void {
+    const path = c.gsk_path_builder_free_to_path(builder);
+    defer c.gsk_path_unref(path);
+    const col = rgba(color);
+    c.gtk_snapshot_append_fill(snap, path, c.GSK_FILL_RULE_WINDING, &col);
 }
 
 pub fn ellipse(snap: Snapshot, x: f32, y: f32, w: f32, h: f32, line_width: f32, color: Color) void {

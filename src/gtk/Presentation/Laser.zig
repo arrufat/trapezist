@@ -205,11 +205,7 @@ fn appendTaperedRibbon(
         c.gsk_path_builder_line_to(builder, right_x[i], right_y[i]);
     }
     c.gsk_path_builder_close(builder);
-
-    const path = c.gsk_path_builder_free_to_path(builder);
-    defer c.gsk_path_unref(path);
-    const col: c.GdkRGBA = .{ .red = color[0], .green = color[1], .blue = color[2], .alpha = color[3] };
-    c.gtk_snapshot_append_fill(snap, path, c.GSK_FILL_RULE_WINDING, &col);
+    draw.fillPath(snap, builder, color);
 }
 
 /// Render the seamless tapered trail and glowing optical laser dot inside `box`.

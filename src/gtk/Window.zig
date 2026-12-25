@@ -1122,30 +1122,24 @@ fn onDocChanged(context: *anyopaque, change: Document.Change) void {
     const self: *Window = cast(*Window, context);
     const doc = self.doc orelse return;
     switch (change) {
-        .pages => |pages| {
-            self.invalidateAndRerenderPages(pages);
-            if (self.presentation) |p| p.documentChanged();
-        },
-        .all_pages => {
-            self.invalidateAndRerenderAll();
-            if (self.presentation) |p| p.documentChanged();
-        },
+        .pages => |pages| self.invalidateAndRerenderPages(pages),
+        .all_pages => self.invalidateAndRerenderAll(),
         .drawing => |pages| {
             self.rerenderPages(pages);
             if (self.presentation) |p| p.documentChanged();
             return;
         },
-        .layout => {
-            self.pagesChanged();
-            if (self.presentation) |p| p.documentChanged();
-        },
+        .layout => self.pagesChanged(),
         .metadata => self.updateWindowTitle(),
         .outline => self.outlineChanged(),
         .labels => self.labelsChanged(),
         .attachments => {},
     }
     switch (change) {
-        .pages, .all_pages, .layout => self.syncContentActions(),
+        .pages, .all_pages, .layout => {
+            self.syncContentActions();
+            if (self.presentation) |p| p.documentChanged();
+        },
         else => {},
     }
     self.tab.session.setDirty(doc.hasUnsavedChanges());

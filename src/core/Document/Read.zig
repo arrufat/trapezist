@@ -1097,7 +1097,21 @@ fn fontFacts(fz: *mc.fz_context, font: ?*mupdf.Obj) mupdf.Error!FontFacts {
     return ff;
 }
 
+const transition_styles: std.StaticStringMap(Document.TransitionStyle) = .initComptime(.{
+    .{ "Fade", .fade },
+    .{ "Dissolve", .dissolve },
+    .{ "Glitter", .dissolve },
+    .{ "Wipe", .wipe },
+    .{ "Push", .push },
+    .{ "Cover", .cover },
+    .{ "Uncover", .uncover },
+    .{ "Split", .split },
+    .{ "Blinds", .blinds },
+    .{ "Box", .box },
+});
+
 /// ISO 32000-1 §12.4.4 page transition dictionary (`/Trans`), or null when absent or not a PDF.
+/// Read by hand since `pdf_page_presentation` defaults an absent `/Dm` and `/M` to other than the standard's.
 pub fn pageTransition(self: Read, index: usize) mupdf.Error!?Document.PageTransition {
     const pdf = self.pdf orelse return null;
     const fz = self.fz;
@@ -1108,10 +1122,10 @@ pub fn pageTransition(self: Read, index: usize) mupdf.Error!?Document.PageTransi
     var out: Document.PageTransition = .{};
 
     if (try mupdf.get(fz, trans, "Dm")) |dm| {
-        if (std.mem.eql(u8, try mupdf.toName(fz, dm), "V")) out.dimension = .vertical;
+        if (try mupdf.isName(fz, dm, "V")) out.dimension = .vertical;
     }
-    if (try self.call(.pdf_dict_gets, .{ trans, "M" })) |m| {
-        if (std.mem.eql(u8, try mupdf.toName(fz, m), "O")) out.motion = .outward;
+    if (try mupdf.get(fz, trans, "M")) |m| {
+        if (try mupdf.isName(fz, m, "O")) out.motion = .outward;
     }
     if (try mupdf.get(fz, trans, "Di")) |di| {
         if (try self.call(.pdf_is_name, .{di}) == 0) {
@@ -1119,36 +1133,18 @@ pub fn pageTransition(self: Read, index: usize) mupdf.Error!?Document.PageTransi
             out.direction_deg = @intCast(@mod(raw, 360));
         }
     }
-    if (try self.call(.pdf_dict_gets, .{ trans, "D" })) |d_obj| {
+    if (try mupdf.get(fz, trans, "D")) |d_obj| {
         const d = try self.call(.pdf_to_real, .{d_obj});
         if (std.math.isFinite(d) and d > 0.0) {
             out.duration_s = std.math.clamp(d, 0.05, 5.0);
         }
     }
-    if (try self.call(.pdf_dict_gets, .{ trans, "S" })) |s_obj| {
-        const s = try mupdf.toName(fz, s_obj);
-        out.style = if (std.mem.eql(u8, s, "Fade"))
-            .fade
-        else if (std.mem.eql(u8, s, "Dissolve") or std.mem.eql(u8, s, "Glitter"))
-            .dissolve
-        else if (std.mem.eql(u8, s, "Wipe"))
-            .wipe
-        else if (std.mem.eql(u8, s, "Push"))
-            .push
-        else if (std.mem.eql(u8, s, "Cover"))
-            .cover
-        else if (std.mem.eql(u8, s, "Uncover"))
-            .uncover
-        else if (std.mem.eql(u8, s, "Split"))
-            .split
-        else if (std.mem.eql(u8, s, "Blinds"))
-            .blinds
-        else if (std.mem.eql(u8, s, "Box"))
-            .box
-        else if (std.mem.eql(u8, s, "Fly"))
+    if (try mupdf.get(fz, trans, "S")) |s_obj| {
+        const name = try mupdf.toName(fz, s_obj);
+        out.style = if (std.mem.eql(u8, name, "Fly"))
             (if (out.motion == .inward) .cover else .uncover)
         else
-            .replace;
+            transition_styles.get(name) orelse .replace;
     }
     return out;
 }
