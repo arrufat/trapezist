@@ -331,6 +331,7 @@ pub fn rotateView(w: *Window, delta_deg: i32) void {
     const cur_page = currentPage(w);
     w.selection.clear(w.allocator);
     w.layout.rotateBy(delta_deg);
+    w.syncPresentButton();
     relayout(w, 0.0, w.layout.pageTopScrollY(cur_page));
 }
 

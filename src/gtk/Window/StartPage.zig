@@ -885,6 +885,7 @@ fn addCardActions(self: *StartPage) void {
     defer c.g_object_unref(group);
     inline for (.{
         .{ "open", openSelected },
+        .{ "present", presentSelected },
         .{ "open-location", openSelectedLocation },
         .{ "remove", removeSelected },
         .{ "edit-details", editSelectedDetails },
@@ -921,7 +922,14 @@ fn selectionMenu(self: *StartPage) ?*c.GMenu {
     all.deinit(a);
 
     const root = c.g_menu_new().?;
-    if (one or folder) menus.appendSection(root, &.{.{ i18n.mark("_Open"), "card.open" }});
+    if (one) {
+        menus.appendSection(root, &.{
+            .{ i18n.mark("_Open"), "card.open" },
+            .{ i18n.mark("_Present"), "card.present" },
+        });
+    } else if (folder) {
+        menus.appendSection(root, &.{.{ i18n.mark("_Open"), "card.open" }});
+    }
     if (folder) menus.appendSection(root, &.{.{ i18n.mark("Open in File _Manager"), "card.show-folder" }});
     if (total == 0) return root;
 
@@ -972,6 +980,16 @@ pub fn openSelected(self: *StartPage) void {
     if (l.selectedFolder()) |f| return l.goTo(f.path);
     const row = l.selectedRow() orelse return;
     self.openDocument(row.path);
+}
+
+pub fn presentSelected(self: *StartPage) void {
+    const l = self.shownListing();
+    if (l.selectedFolder() != null) return;
+    const row = l.selectedRow() orelse return;
+    const w = self.window();
+    const copy = w.allocator.dupeSentinel(u8, row.path, 0) catch return;
+    defer w.allocator.free(copy);
+    w.tabs.openFromStart(copy, .start_presentation);
 }
 
 pub fn showSelectedFolder(self: *StartPage) void {

@@ -106,6 +106,7 @@ zoom_button: *c.GtkButton,
 /// Auto-hiding floating zoom controls over the bottom-right of the viewport.
 floating: AutoHide,
 annot_bar: *Annotator.Bar,
+present_btn: *c.GtkWidget,
 progress: Progress,
 doc_menu_btn: *c.GtkWidget,
 page_slot: *c.GtkWidget,
@@ -258,6 +259,11 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.gtk_widget_set_visible(cast(*c.GtkWidget, annot_bar.toggle), 0);
     c.adw_header_bar_pack_end(header_bar, cast(*c.GtkWidget, annot_bar.toggle));
 
+    const present_btn = ui.iconButton("media-playback-start-symbolic", tr("Present (F5)"), &.{});
+    c.gtk_actionable_set_action_name(cast(*c.GtkActionable, present_btn), "win.present");
+    c.gtk_widget_set_visible(present_btn, 0);
+    c.adw_header_bar_pack_end(header_bar, present_btn);
+
     const organize_done = c.gtk_button_new_with_mnemonic(tr("_Done"));
     c.gtk_widget_add_css_class(organize_done, "suggested-action");
     c.gtk_widget_set_visible(organize_done, 0);
@@ -385,6 +391,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .zoom_button = zoom_button,
         .floating = .{ .widget = cast(*c.GtkWidget, floating), .in_use = &hasFocusInside, .shown = true },
         .annot_bar = annot_bar,
+        .present_btn = present_btn,
         .progress = progress,
         .doc_menu_btn = doc_menu_btn,
         .page_slot = page_slot,
@@ -499,6 +506,7 @@ pub fn showDocument(self: *Window, new_doc: *Document, how: Shown) void {
     if (!pdf) c.gtk_toggle_button_set_active(self.annot_bar.toggle, 0);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_bar.toggle), 1);
     c.gtk_widget_set_sensitive(cast(*c.GtkWidget, self.annot_bar.toggle), @intFromBool(pdf));
+    self.syncPresentButton();
     self.syncToolActions();
     menus.showBookFont(self.doc_menu_btn, new_doc.isReflowable());
     self.showStartChrome(false);
@@ -599,6 +607,24 @@ pub fn togglePresentation(self: *Window) void {
     if (self.presentation != null) self.stopPresentation() else self.startPresentation();
 }
 
+/// True when the active document is a fixed-layout deck whose majority of pages are landscape.
+pub fn looksLikeSlides(self: *const Window) bool {
+    const doc = self.doc orelse return false;
+    if (doc.isReflowable() or doc.page_sizes.len == 0) return false;
+    const swapped = self.layout.rotation_deg == 90 or self.layout.rotation_deg == 270;
+    var landscape: usize = 0;
+    for (doc.page_sizes) |sz| {
+        const w = if (swapped) sz.height else sz.width;
+        const h = if (swapped) sz.width else sz.height;
+        if (w > h) landscape += 1;
+    }
+    return landscape * 2 > doc.page_sizes.len;
+}
+
+pub fn syncPresentButton(self: *Window) void {
+    c.gtk_widget_set_visible(self.present_btn, @intFromBool(!self.organizing() and self.looksLikeSlides()));
+}
+
 fn closeProperties(self: *Window) void {
     if (self.properties_dialog) |dialog| {
         c.g_object_remove_weak_pointer(@ptrCast(dialog), @ptrCast(&self.properties_dialog));
@@ -667,6 +693,7 @@ pub fn backToStart(self: *Window) void {
 pub fn showStart(self: *Window, path: ?[]const u8, zoom_texture: ?*c.GdkTexture, zoom_from: ?c.graphene_rect_t) void {
     c.gtk_toggle_button_set_active(self.annot_bar.toggle, 0);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_bar.toggle), 0);
+    c.gtk_widget_set_visible(self.present_btn, 0);
     c.adw_window_title_set_subtitle(self.window_title, "");
     c.gtk_window_set_title(cast(*c.GtkWindow, self.window), "Trapezist");
     self.start_page.refresh();
@@ -1178,6 +1205,7 @@ fn pagesChanged(self: *Window) void {
     self.chapter = null;
 
     self.showPageTotal(doc.pageCount());
+    self.syncPresentButton();
     self.sidebar.pagesChanged();
     if (self.page_grid) |pg| pg.pagesChanged();
     self.last_reported_page = std.math.maxInt(usize);
@@ -1213,6 +1241,7 @@ fn enterOrganize(self: *Window, page: usize) void {
     self.annotator.finishPending();
     c.gtk_toggle_button_set_active(self.annot_bar.toggle, 0);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_bar.toggle), 0);
+    c.gtk_widget_set_visible(self.present_btn, 0);
     if (self.search.active) self.search.leave(false);
     menus.setToggle(self.window, "organize-pages", true, true);
     const transition: c.GtkStackTransitionType = if (zoom_texture != null) c.GTK_STACK_TRANSITION_TYPE_NONE else c.GTK_STACK_TRANSITION_TYPE_CROSSFADE;
@@ -1239,6 +1268,7 @@ pub fn leaveOrganize(self: *Window, page: ?usize) void {
     c.gtk_widget_set_visible(self.organize_done, 0);
     menus.setToggle(self.window, "organize-pages", false, if (self.doc) |d| d.isPdf() else false);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_bar.toggle), @intFromBool(self.doc != null));
+    self.syncPresentButton();
     if (self.doc == null) {
         if (zoom_texture) |t| c.g_object_unref(t);
         return;
