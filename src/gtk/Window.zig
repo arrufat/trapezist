@@ -565,19 +565,31 @@ pub fn leaveDocumentModes(self: *Window) void {
 pub fn startPresentation(self: *Window) void {
     if (self.presentation != null or self.doc == null) return;
     if (self.organizing()) self.leaveOrganize(null);
+    const win = cast(*c.GtkWindow, self.window);
+    const was_maximized = c.gtk_window_is_maximized(win) != 0;
     self.presentation = Presentation.start(self) catch |err| {
         std.log.err("Couldn't start presentation: {}", .{err});
         self.showToast(tr("Couldn't start presentation"));
         return;
     };
+    self.presentation.?.owner_was_maximized = was_maximized;
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.window), 0);
 }
 
 pub fn stopPresentation(self: *Window) void {
     const p = self.presentation orelse return;
     const ended_on = p.current_slide;
+    const was_maximized = p.owner_was_maximized;
     self.presentation = null;
+    const destroying = c.gtk_widget_in_destruction(cast(*c.GtkWidget, self.window)) != 0;
+    if (!destroying) {
+        const win = cast(*c.GtkWindow, self.window);
+        c.gtk_widget_set_visible(cast(*c.GtkWidget, self.window), 1);
+        if (was_maximized) c.gtk_window_maximize(win);
+        c.gtk_window_present(win);
+    }
     p.destroy();
-    if (self.doc != null and c.gtk_widget_in_destruction(cast(*c.GtkWidget, self.window)) == 0 and ended_on < self.layout.pageCount()) {
+    if (!destroying and self.doc != null and ended_on < self.layout.pageCount()) {
         Viewport.jumpToPage(self, ended_on);
         _ = c.gtk_widget_grab_focus(self.canvas);
     }

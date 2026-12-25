@@ -92,6 +92,7 @@ last_pointer_x: f64 = 0,
 last_pointer_y: f64 = 0,
 
 closing: bool = false,
+owner_was_maximized: bool = false,
 
 pub fn start(owner: *Window) !*Presentation {
     const doc = owner.doc orelse return error.NoDocument;
