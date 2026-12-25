@@ -1,0 +1,6213 @@
+# Catalan translation for Trapezist.
+# Copyright (C) 2026 Trapezist contributors
+# This file is distributed under the same license as the trapezist package.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: trapezist\n"
+"Report-Msgid-Bugs-To: https://github.com/arrufat/trapezist/issues\n"
+"POT-Creation-Date: 2026-12-25 23:33+0100\n"
+"PO-Revision-Date: 2026-12-25 23:40+0100\n"
+"Last-Translator: Trapezist contributors\n"
+"Language-Team: Catalan\n"
+"Language: ca\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: src/gtk/Annotator/Bar.zig:27 src/gtk/menus.zig:239
+msgid "Sans"
+msgstr "Sans"
+
+#: src/gtk/Annotator/Bar.zig:27 src/gtk/menus.zig:239
+msgid "Serif"
+msgstr "Serif"
+
+#: src/gtk/Annotator/Bar.zig:27 src/gtk/menus.zig:239
+msgid "Mono"
+msgstr "Monoespaiada"
+
+#: src/gtk/Annotator/Bar.zig:114
+msgid "Select"
+msgstr "Selecciona"
+
+#: src/gtk/Annotator/Bar.zig:115
+msgid "Select Area"
+msgstr "Selecciona una àrea"
+
+#: src/gtk/Annotator/Bar.zig:116 src/gtk/Annotator/Bar.zig:257
+#: src/gtk/Annotator/MarkupPicker.zig:21 src/gtk/Sidebar.zig:412
+msgid "Highlight"
+msgstr "Ressalta"
+
+#: src/gtk/Annotator/Bar.zig:117
+msgid "Add Note"
+msgstr "Afegeix una nota"
+
+#: src/gtk/Annotator/Bar.zig:118 src/gtk/Sidebar.zig:418
+msgid "Insertion Mark"
+msgstr "Marca d'inserció"
+
+#: src/gtk/Annotator/Bar.zig:119
+msgid "Add Text"
+msgstr "Afegeix text"
+
+#: src/gtk/Annotator/Bar.zig:120
+msgid "Draw"
+msgstr "Dibuixa"
+
+#: src/gtk/Annotator/Bar.zig:121
+msgid "Draw Shapes"
+msgstr "Dibuixa formes"
+
+#: src/gtk/Annotator/Bar.zig:122 src/gtk/Annotator.zig:1215
+msgid "Add Image"
+msgstr "Afegeix una imatge"
+
+#: src/gtk/Annotator/Bar.zig:123
+msgid "Add Form Fields"
+msgstr "Afegeix camps de formulari"
+
+#: src/gtk/Annotator/Bar.zig:124
+msgid "Edit Text"
+msgstr "Edita el text"
+
+#: src/gtk/Annotator/Bar.zig:125
+msgid "Redact"
+msgstr "Censura"
+
+#: src/gtk/Annotator/Bar.zig:129
+msgid "Arrow"
+msgstr "Fletxa"
+
+#: src/gtk/Annotator/Bar.zig:130 src/gtk/Sidebar.zig:421
+msgid "Rectangle"
+msgstr "Rectangle"
+
+#: src/gtk/Annotator/Bar.zig:131 src/gtk/Sidebar.zig:422
+msgid "Ellipse"
+msgstr "El·lipse"
+
+#: src/gtk/Annotator/Bar.zig:132 src/gtk/Sidebar.zig:424
+msgid "Polygon"
+msgstr "Polígon"
+
+#: src/gtk/Annotator/Bar.zig:136
+msgid "Text Field"
+msgstr "Camp de text"
+
+#: src/gtk/Annotator/Bar.zig:137
+msgid "Checkbox"
+msgstr "Casella de selecció"
+
+#: src/gtk/Annotator/Bar.zig:138
+msgid "Radio Button"
+msgstr "Botó d'opció"
+
+#: src/gtk/Annotator/Bar.zig:139
+msgid "Drop-Down List"
+msgstr "Llista desplegable"
+
+#: src/gtk/Annotator/Bar.zig:140
+msgid "Signature Field"
+msgstr "Camp de signatura"
+
+#: src/gtk/Annotator/Bar.zig:144 src/gtk/keymap.zig:451
+msgid "Bold"
+msgstr "Negreta"
+
+#: src/gtk/Annotator/Bar.zig:145 src/gtk/keymap.zig:452
+msgid "Italic"
+msgstr "Cursiva"
+
+#: src/gtk/Annotator/Bar.zig:146 src/gtk/Annotator/MarkupPicker.zig:23
+#: src/gtk/keymap.zig:453 src/gtk/Sidebar.zig:413
+msgid "Underline"
+msgstr "Subratllat"
+
+#: src/gtk/Annotator/Bar.zig:147 src/gtk/keymap.zig:454
+msgid "Strikethrough"
+msgstr "Ratllat"
+
+#: src/gtk/Annotator/Bar.zig:151
+msgid "Align Left"
+msgstr "Alinea a l'esquerra"
+
+#: src/gtk/Annotator/Bar.zig:152 src/gtk/watermarks.zig:52
+msgid "Center"
+msgstr "Centre"
+
+#: src/gtk/Annotator/Bar.zig:153
+msgid "Align Right"
+msgstr "Alinea a la dreta"
+
+#: src/gtk/Annotator/Bar.zig:154
+msgid "Justify"
+msgstr "Justifica"
+
+#: src/gtk/Annotator/Bar.zig:158
+msgid "Bulleted List"
+msgstr "Llista amb pics"
+
+#: src/gtk/Annotator/Bar.zig:159
+msgid "Numbered List"
+msgstr "Llista numerada"
+
+#: src/gtk/Annotator/Bar.zig:213 src/gtk/Annotator/Bar.zig:497
+msgid "Annotation Color"
+msgstr "Color de l'anotació"
+
+#: src/gtk/Annotator/Bar.zig:241 src/gtk/Annotator/Bar.zig:864
+msgid "Font"
+msgstr "Tipus de lletra"
+
+#: src/gtk/Annotator/Bar.zig:247 src/gtk/settings.zig:580
+msgid "Font Size"
+msgstr "Mida de la lletra"
+
+#: src/gtk/Annotator/Bar.zig:259 src/gtk/Presentation/Transitions.zig:27
+msgid "None"
+msgstr "Cap"
+
+#: src/gtk/Annotator/Bar.zig:277
+msgid "Line Spacing"
+msgstr "Interlineat"
+
+#: src/gtk/Annotator/Bar.zig:287
+msgid "Line Width"
+msgstr "Gruix de la línia"
+
+#: src/gtk/Annotator/Bar.zig:291
+msgid "Overlay Text"
+msgstr "Text superposat"
+
+#: src/gtk/Annotator/Bar.zig:292
+msgid "Text Shown on Redacted Areas"
+msgstr "Text que es mostra a les àrees censurades"
+
+#: src/gtk/Annotator/Bar.zig:296
+msgid "Repeat Text to Fill the Area"
+msgstr "Repeteix el text per omplir l'àrea"
+
+#: src/gtk/Annotator/Bar.zig:299
+msgid "Apply"
+msgstr "Aplica"
+
+#: src/gtk/Annotator/Bar.zig:303
+msgid "Change Image…"
+msgstr "Canvia la imatge…"
+
+#: src/gtk/Annotator/Bar.zig:308 src/gtk/keymap.zig:438
+#: src/gtk/PageGrid.zig:158 src/gtk/Presentation/Popovers.zig:190
+msgid "Undo"
+msgstr "Desfés"
+
+#: src/gtk/Annotator/Bar.zig:309 src/gtk/keymap.zig:439
+#: src/gtk/PageGrid.zig:159
+msgid "Redo"
+msgstr "Refés"
+
+#: src/gtk/Annotator/Bar.zig:313
+msgid "Save PDF"
+msgstr "Desa el PDF"
+
+#: src/gtk/Annotator/Bar.zig:326
+msgid "Annotate"
+msgstr "Anota"
+
+#: src/gtk/Annotator/Bar.zig:497
+msgid "Redaction Color"
+msgstr "Color de la censura"
+
+#: src/gtk/Annotator/Bar.zig:904
+msgid "In this document"
+msgstr "En aquest document"
+
+#: src/gtk/Annotator/Bar.zig:905
+msgid "Installed"
+msgstr "Instal·lats"
+
+#: src/gtk/Annotator/Comments.zig:106
+msgid "Reply…"
+msgstr "Respon…"
+
+#: src/gtk/Annotator/Comments.zig:176
+msgid "Unknown Author"
+msgstr "Autor desconegut"
+
+#: src/gtk/Annotator/Comments.zig:191
+msgid "Delete Reply"
+msgstr "Suprimeix la resposta"
+
+#: src/gtk/Annotator/FieldEditor.zig:90 src/gtk/Annotator/FieldEditor.zig:128
+#: src/gtk/Window/StartPage/Details.zig:220
+msgid "_Clear"
+msgstr "_Neteja"
+
+#: src/gtk/Annotator/FieldEditor.zig:94
+msgid "Field Options"
+msgstr "Opcions del camp"
+
+#: src/gtk/Annotator/FieldProperties.zig:41
+#: src/gtk/Annotator/FieldProperties.zig:46 src/gtk/Annotator/Overlays.zig:347
+msgid "Couldn't read the field"
+msgstr "No s'ha pogut llegir el camp"
+
+#: src/gtk/Annotator/FieldProperties.zig:58
+msgid "Group Name"
+msgstr "Nom del grup"
+
+#: src/gtk/Annotator/FieldProperties.zig:58 src/gtk/properties.zig:90
+#: src/gtk/properties.zig:185
+msgid "Name"
+msgstr "Nom"
+
+#. Translators: text that readers show on pointing at the field
+#: src/gtk/Annotator/FieldProperties.zig:60
+msgid "Tooltip"
+msgstr "Descripció emergent"
+
+#: src/gtk/Annotator/FieldProperties.zig:61
+msgid "Required"
+msgstr "Obligatori"
+
+#: src/gtk/Annotator/FieldProperties.zig:61
+msgid "Must be filled in before the form is sent"
+msgstr "S'ha d'emplenar abans d'enviar el formulari"
+
+#: src/gtk/Annotator/FieldProperties.zig:62
+msgid "Read Only"
+msgstr "Només de lectura"
+
+#: src/gtk/Annotator/FieldProperties.zig:62
+msgid "Can't be changed when filling in the form"
+msgstr "No es pot canviar en emplenar el formulari"
+
+#: src/gtk/Annotator/FieldProperties.zig:63
+msgid "Multiline"
+msgstr "Multilínia"
+
+#: src/gtk/Annotator/FieldProperties.zig:63
+msgid "Text wraps onto several lines"
+msgstr "El text s'ajusta en diverses línies"
+
+#: src/gtk/Annotator/FieldProperties.zig:67
+msgid "This Button"
+msgstr "Aquest botó"
+
+#. Translators: what the form stores when this radio button is chosen
+#: src/gtk/Annotator/FieldProperties.zig:69
+msgid "Value"
+msgstr "Valor"
+
+#: src/gtk/Annotator/FieldProperties.zig:75
+msgid "Entries"
+msgstr "Entrades"
+
+#: src/gtk/Annotator/FieldProperties.zig:76
+msgid "Add Entry"
+msgstr "Afegeix una entrada"
+
+#: src/gtk/Annotator/FieldProperties.zig:93
+msgid "Field Properties"
+msgstr "Propietats del camp"
+
+#: src/gtk/Annotator/FieldProperties.zig:96 src/gtk/batch_edit.zig:91
+#: src/gtk/dialogs.zig:276 src/gtk/dialogs.zig:392 src/gtk/dialogs.zig:504
+#: src/gtk/lookup.zig:93 src/gtk/lookup.zig:166 src/gtk/numbering.zig:62
+#: src/gtk/numbering.zig:67 src/gtk/rename.zig:149
+#: src/gtk/signatures/SignWithCertificate.zig:250 src/gtk/ui.zig:437
+#: src/gtk/Window/StartPage/Details.zig:411
+msgid "_Cancel"
+msgstr "_Cancel·la"
+
+#: src/gtk/Annotator/FieldProperties.zig:97 src/gtk/dialogs.zig:447
+msgid "_Apply"
+msgstr "_Aplica"
+
+#: src/gtk/Annotator/FieldProperties.zig:118
+msgid "Entry"
+msgstr "Entrada"
+
+#: src/gtk/Annotator/FieldProperties.zig:119
+msgid "Remove Entry"
+msgstr "Elimina l'entrada"
+
+#: src/gtk/Annotator/FieldProperties.zig:161
+#: src/gtk/Annotator/FieldProperties.zig:170 src/gtk/Annotator/Overlays.zig:327
+#: src/gtk/Annotator/Overlays.zig:397 src/gtk/Annotator/Overlays.zig:461
+msgid "Couldn't change the field"
+msgstr "No s'ha pogut canviar el camp"
+
+#: src/gtk/Annotator/MarkupPicker.zig:22 src/gtk/Sidebar.zig:414
+msgid "Strikeout"
+msgstr "Ratllat"
+
+#: src/gtk/Annotator/MarkupPicker.zig:24 src/gtk/Sidebar.zig:415
+msgid "Squiggly Underline"
+msgstr "Subratllat ondulat"
+
+#: src/gtk/Annotator/Overlays.zig:231
+msgid "Couldn't delete the text"
+msgstr "No s'ha pogut suprimir el text"
+
+#: src/gtk/Annotator/Overlays.zig:245
+msgid "Couldn't save the text"
+msgstr "No s'ha pogut desar el text"
+
+#: src/gtk/Annotator/Overlays.zig:258
+msgid "Couldn't edit the text"
+msgstr "No s'ha pogut editar el text"
+
+#: src/gtk/Annotator/Overlays.zig:261
+msgid "The text no longer fits on the page"
+msgstr "El text ja no cap a la pàgina"
+
+#. Translators: %.*s is a font's family, %s a size such as "15.2 MB"
+#: src/gtk/Annotator/Overlays.zig:278
+#, c-format
+msgid ""
+"“%.*s” can't be reduced to the letters used, so the whole font is added to "
+"the document, about %s."
+msgstr ""
+"«%.*s» no es pot reduir a les lletres emprades, de manera que s'afegeix tot "
+"el tipus de lletra al document, aproximadament %s."
+
+#: src/gtk/Annotator/Overlays.zig:280
+msgid "Add Whole Font?"
+msgstr "Voleu afegir tot el tipus de lletra?"
+
+#: src/gtk/Annotator/Overlays.zig:280
+msgid "_Add Font"
+msgstr "_Afegeix el tipus de lletra"
+
+#: src/gtk/Annotator/SignaturePlacement.zig:60
+msgid "Move the signature into place, then confirm it"
+msgstr "Moveu la signatura al seu lloc i confirmeu-la"
+
+#: src/gtk/Annotator/Transform.zig:228 src/gtk/Annotator/Transform.zig:474
+msgid "Couldn't move the annotation"
+msgstr "No s'ha pogut moure l'anotació"
+
+#: src/gtk/Annotator/Transform.zig:463
+msgid "Couldn't change the annotation"
+msgstr "No s'ha pogut canviar l'anotació"
+
+#: src/gtk/Annotator/Transform.zig:509
+msgid "Field copied"
+msgstr "S'ha copiat el camp"
+
+#: src/gtk/Annotator/Transform.zig:509
+msgid "Annotation copied"
+msgstr "S'ha copiat l'anotació"
+
+#: src/gtk/Annotator/Transform.zig:517
+msgid "Couldn't copy the annotation"
+msgstr "No s'ha pogut copiar l'anotació"
+
+#: src/gtk/Annotator/Transform.zig:550
+msgid "No annotation to paste"
+msgstr "No hi ha cap anotació per enganxar"
+
+#: src/gtk/Annotator/Transform.zig:583 src/gtk/Annotator/Transform.zig:607
+msgid "Couldn't read the clipboard"
+msgstr "No s'ha pogut llegir el porta-retalls"
+
+#: src/gtk/Annotator/Transform.zig:621
+msgid "Couldn't paste the annotation"
+msgstr "No s'ha pogut enganxar l'anotació"
+
+#: src/gtk/Annotator.zig:251
+msgid "Couldn't undo"
+msgstr "No s'ha pogut desfer"
+
+#: src/gtk/Annotator.zig:266
+msgid "Couldn't redo"
+msgstr "No s'ha pogut refer"
+
+#: src/gtk/Annotator.zig:399 src/gtk/Annotator.zig:666
+msgid "Couldn't change the markup"
+msgstr "No s'ha pogut canviar el marcatge"
+
+#: src/gtk/Annotator.zig:425 src/gtk/Annotator.zig:434
+msgid "Couldn't change the overlay text"
+msgstr "No s'ha pogut canviar el text superposat"
+
+#: src/gtk/Annotator.zig:570
+msgid "Couldn't restyle the text"
+msgstr "No s'ha pogut canviar l'estil del text"
+
+#: src/gtk/Annotator.zig:577
+msgid "Couldn't restyle the annotation"
+msgstr "No s'ha pogut canviar l'estil de l'anotació"
+
+#: src/gtk/Annotator.zig:589
+msgid "Couldn't delete the annotation"
+msgstr "No s'ha pogut suprimir l'anotació"
+
+#: src/gtk/Annotator.zig:595
+msgid "A signed field can't be deleted: remove its signature instead"
+msgstr "No es pot suprimir un camp signat: elimineu-ne la signatura"
+
+#: src/gtk/Annotator.zig:684
+msgid "Couldn't mark the text"
+msgstr "No s'ha pogut marcar el text"
+
+#: src/gtk/Annotator.zig:712
+msgid "Couldn't add the image"
+msgstr "No s'ha pogut afegir la imatge"
+
+#: src/gtk/Annotator.zig:724
+msgid "Couldn't add the signature"
+msgstr "No s'ha pogut afegir la signatura"
+
+#: src/gtk/Annotator.zig:733
+msgid "Change Image"
+msgstr "Canvia la imatge"
+
+#: src/gtk/Annotator.zig:740
+msgid "Couldn't change the image"
+msgstr "No s'ha pogut canviar la imatge"
+
+#: src/gtk/Annotator.zig:755
+msgid "Couldn't add the note"
+msgstr "No s'ha pogut afegir la nota"
+
+#: src/gtk/Annotator.zig:768 src/gtk/properties.zig:447
+#: src/gtk/Window/ContextActions.zig:305
+msgid "Couldn't read the file"
+msgstr "No s'ha pogut llegir el fitxer"
+
+#: src/gtk/Annotator.zig:771 src/gtk/properties.zig:449
+msgid "Couldn't attach the file"
+msgstr "No s'ha pogut adjuntar el fitxer"
+
+#: src/gtk/Annotator.zig:789
+msgid "Couldn't add the insertion mark"
+msgstr "No s'ha pogut afegir la marca d'inserció"
+
+#: src/gtk/Annotator.zig:814
+msgid "Couldn't save the comments"
+msgstr "No s'han pogut desar els comentaris"
+
+#: src/gtk/Annotator.zig:844
+msgid "Couldn't mark the text for redaction"
+msgstr "No s'ha pogut marcar el text per censurar"
+
+#: src/gtk/Annotator.zig:856
+msgid "Couldn't redact the text"
+msgstr "No s'ha pogut censurar el text"
+
+#: src/gtk/Annotator.zig:869
+msgid "Add Link"
+msgstr "Afegeix un enllaç"
+
+#: src/gtk/Annotator.zig:869
+msgid "Enter a web address, or a page number"
+msgstr "Introduïu una adreça web o un número de pàgina"
+
+#: src/gtk/Annotator.zig:869 src/gtk/watermarks.zig:222
+#: src/gtk/Window/ContextActions.zig:332
+msgid "_Add"
+msgstr "_Afegeix"
+
+#: src/gtk/Annotator.zig:878
+msgid "No such page"
+msgstr "Aquesta pàgina no existeix"
+
+#: src/gtk/Annotator.zig:879
+msgid "Couldn't add the link"
+msgstr "No s'ha pogut afegir l'enllaç"
+
+#: src/gtk/Annotator.zig:917
+msgid "Couldn't mark the area for redaction"
+msgstr "No s'ha pogut marcar l'àrea per censurar"
+
+#: src/gtk/Annotator.zig:929
+msgid "Nothing is marked for redaction"
+msgstr "No hi ha res marcat per censurar"
+
+#: src/gtk/Annotator.zig:939
+msgid "Couldn't apply the redactions"
+msgstr "No s'han pogut aplicar les censures"
+
+#: src/gtk/Annotator.zig:945
+#, c-format
+msgid "Redacted %d page"
+msgid_plural "Redacted %d pages"
+msgstr[0] "S'ha censurat %d pàgina"
+msgstr[1] "S'han censurat %d pàgines"
+
+#: src/gtk/Annotator.zig:1006
+msgid "Couldn't add the field"
+msgstr "No s'ha pogut afegir el camp"
+
+#: src/gtk/Annotator.zig:1049 src/gtk/Annotator.zig:1083
+msgid "Couldn't add the shape"
+msgstr "No s'ha pogut afegir la forma"
+
+#: src/gtk/Annotator.zig:1288 src/gtk/attachments.zig:22
+msgid "Couldn't read the attachment"
+msgstr "No s'ha pogut llegir el fitxer adjunt"
+
+#: src/gtk/Annotator.zig:1293
+msgid "This attachment has no file"
+msgstr "Aquest adjunt no té cap fitxer"
+
+#: src/gtk/Annotator.zig:1473
+msgid "Couldn't add the drawing"
+msgstr "No s'ha pogut afegir el dibuix"
+
+#: src/gtk/App.zig:63
+msgid "Search the library for QUERY"
+msgstr "Cerca CONSULTA a la biblioteca"
+
+#: src/gtk/App.zig:64
+msgid "QUERY"
+msgstr "CONSULTA"
+
+#: src/gtk/attachments.zig:35
+msgid "Save Attachment"
+msgstr "Desa el fitxer adjunt"
+
+#: src/gtk/attachments.zig:47
+msgid "Couldn't save the attachment"
+msgstr "No s'ha pogut desar el fitxer adjunt"
+
+#: src/gtk/attachments.zig:49
+msgid "Attachment saved"
+msgstr "S'ha desat el fitxer adjunt"
+
+#: src/gtk/attachments.zig:81 src/gtk/properties.zig:393
+msgid "Attach File"
+msgstr "Adjunta un fitxer"
+
+#: src/gtk/attachments.zig:82
+msgid "_Attach"
+msgstr "_Adjunta"
+
+#: src/gtk/batch_edit.zig:48
+msgid "The details of these documents can't be changed"
+msgstr "No es poden canviar els detalls d'aquests documents"
+
+#: src/gtk/batch_edit.zig:64
+#, c-format
+msgid "Change %d Document"
+msgid_plural "Change %d Documents"
+msgstr[0] "Canvia %d document"
+msgstr[1] "Canvia %d documents"
+
+#: src/gtk/batch_edit.zig:67
+msgid ""
+"Fields left blank keep what each document says. Changes are written into the "
+"files."
+msgstr ""
+"Els camps que deixeu en blanc conserven el valor de cada document. Els "
+"canvis s'escriuen als fitxers."
+
+#: src/gtk/batch_edit.zig:72
+#, c-format
+msgid "%d document whose details can't be changed is left as it is."
+msgid_plural ""
+"%d documents whose details can't be changed are left as they are."
+msgstr[0] ""
+"Es deixa tal com està %d document del qual no es poden canviar els detalls."
+msgstr[1] ""
+"Es deixen tal com estan %d documents dels quals no es poden canviar els "
+"detalls."
+
+#: src/gtk/batch_edit.zig:77
+#, c-format
+msgid "%d is signed: its signatures will show the change."
+msgid_plural "%d are signed: their signatures will show the change."
+msgstr[0] "%d està signat: les seves signatures mostraran el canvi."
+msgstr[1] "%d estan signats: les seves signatures mostraran el canvi."
+
+#: src/gtk/batch_edit.zig:85
+msgid "Add to Keywords"
+msgstr "Afegeix a les paraules clau"
+
+#: src/gtk/batch_edit.zig:85
+msgid "Keep each document's own keywords too"
+msgstr "Conserva també les paraules clau pròpies de cada document"
+
+#: src/gtk/batch_edit.zig:92 src/gtk/Window/StartPage/Details.zig:412
+msgid "C_hange"
+msgstr "Ca_nvia"
+
+#: src/gtk/crop.zig:55
+msgid "Crop Margins"
+msgstr "Escapça els marges"
+
+#: src/gtk/crop.zig:55 src/gtk/crop.zig:103
+msgid "_Crop"
+msgstr "_Escapça"
+
+#: src/gtk/crop.zig:58
+msgid "Crop to Content"
+msgstr "Escapça al contingut"
+
+#: src/gtk/crop.zig:59
+msgid "Margin"
+msgstr "Marge"
+
+#: src/gtk/crop.zig:64
+msgid "Same Size"
+msgstr "Mateixa mida"
+
+#: src/gtk/crop.zig:64
+msgid "One crop for all pages"
+msgstr "Un únic escapçat per a totes les pàgines"
+
+#: src/gtk/crop.zig:103
+msgid "_Restore"
+msgstr "_Restaura"
+
+#: src/gtk/crop.zig:105
+msgid "Trim to the visible content"
+msgstr "Escapça fins al contingut visible"
+
+#: src/gtk/crop.zig:107
+msgid "This PDF has no crops"
+msgstr "Aquest PDF no té cap escapçat"
+
+#: src/gtk/crop.zig:109
+msgid "These pages aren't cropped"
+msgstr "Aquestes pàgines no estan escapçades"
+
+#: src/gtk/crop.zig:109
+msgid "This page isn't cropped"
+msgstr "Aquesta pàgina no està escapçada"
+
+#: src/gtk/crop.zig:111
+msgid "Show the full pages again"
+msgstr "Torna a mostrar les pàgines completes"
+
+#: src/gtk/crop.zig:113
+msgid "Trim from the edges of each page"
+msgstr "Escapça des de les vores de cada pàgina"
+
+#: src/gtk/crop.zig:115
+msgid "Around the content"
+msgstr "Al voltant del contingut"
+
+#: src/gtk/crop.zig:117
+msgid "Off each edge"
+msgstr "Des de cada vora"
+
+#: src/gtk/dialogs.zig:146 src/gtk/menus.zig:199 src/gtk/Window/Tabs.zig:109
+msgid "_Close"
+msgstr "_Tanca"
+
+#: src/gtk/dialogs.zig:158 src/gtk/dialogs.zig:170
+msgid "Password Required"
+msgstr "Cal una contrasenya"
+
+#: src/gtk/dialogs.zig:158 src/gtk/dialogs.zig:170
+msgid "_Unlock"
+msgstr "_Desbloqueja"
+
+#: src/gtk/dialogs.zig:388
+msgid "Save Changes?"
+msgstr "Voleu desar els canvis?"
+
+#: src/gtk/dialogs.zig:389
+msgid ""
+"Open documents contain unsaved changes. Changes which are not saved will be "
+"permanently lost."
+msgstr ""
+"Els documents oberts contenen canvis sense desar. Els canvis que no es desin "
+"es perdran permanentment."
+
+#: src/gtk/dialogs.zig:391
+msgid ""
+"The document has unsaved changes. Changes which are not saved will be "
+"permanently lost."
+msgstr ""
+"El document conté canvis sense desar. Els canvis que no es desin es perdran "
+"permanentment."
+
+#: src/gtk/dialogs.zig:393
+msgid "_Discard All"
+msgstr "De_scarta-ho tot"
+
+#: src/gtk/dialogs.zig:393
+msgid "_Discard"
+msgstr "De_scarta"
+
+#: src/gtk/dialogs.zig:394 src/gtk/menus.zig:158 src/gtk/signatures/Pad.zig:66
+msgid "_Save"
+msgstr "_Desa"
+
+#: src/gtk/dialogs.zig:445
+msgid "Apply Redactions?"
+msgstr "Voleu aplicar les censures?"
+
+#: src/gtk/dialogs.zig:446
+msgid ""
+"Everything under the marks is removed. Once saved, it can't be recovered."
+msgstr ""
+"S'eliminarà tot el que hi hagi sota les marques. Un cop desat, no es podrà "
+"recuperar."
+
+#: src/gtk/dialogs.zig:535 data/io.arrufat.trapezist.desktop:4
+#: data/io.arrufat.trapezist.metainfo.xml:8
+msgid "Read and edit PDFs and ebooks"
+msgstr "Llegiu i editeu fitxers PDF i llibres electrònics"
+
+#. Translators: your names, one per line, with an optional email or website, as
+#. "Name <email>" or "Name https://example.org"
+#: src/gtk/dialogs.zig:538
+msgid "translator-credits"
+msgstr "Traducció al català"
+
+#: src/gtk/dialogs.zig:551
+msgid "Built With"
+msgstr "Construït amb"
+
+#: src/gtk/dialogs.zig:622
+msgid "PDF Documents"
+msgstr "Documents PDF"
+
+#: src/gtk/dialogs.zig:623 src/gtk/tools/compare.zig:53
+#: src/gtk/tools/merge.zig:45 src/gtk/watermarks.zig:294
+#: src/gtk/Window/StartPage/Details.zig:71
+msgid "Documents"
+msgstr "Documents"
+
+#: src/gtk/dialogs.zig:624 src/gtk/settings.zig:589
+#: src/gtk/tools/compress.zig:136
+msgid "Images"
+msgstr "Imatges"
+
+#: src/gtk/dialogs.zig:625
+msgid "PNG Images"
+msgstr "Imatges PNG"
+
+#: src/gtk/dialogs.zig:626
+msgid "JPEG Images"
+msgstr "Imatges JPEG"
+
+#: src/gtk/dialogs.zig:627
+msgid "Text Files"
+msgstr "Fitxers de text"
+
+#: src/gtk/dialogs.zig:628
+msgid "Word Documents"
+msgstr "Documents de Word"
+
+#: src/gtk/dialogs.zig:629
+msgid "OpenDocument Text"
+msgstr "Text OpenDocument"
+
+#: src/gtk/dialogs.zig:630
+msgid "Web Pages"
+msgstr "Pàgines web"
+
+#: src/gtk/dialogs.zig:631
+msgid "Comic Books"
+msgstr "Còmics"
+
+#: src/gtk/dialogs.zig:632
+msgid "SVG Images"
+msgstr "Imatges SVG"
+
+#: src/gtk/dialogs.zig:633
+msgid "CSV Files"
+msgstr "Fitxers CSV"
+
+#: src/gtk/dialogs.zig:634
+msgid "Form Data (FDF, XFDF)"
+msgstr "Dades de formulari (FDF, XFDF)"
+
+#: src/gtk/dialogs.zig:635
+msgid "Certificates (.p12, .pfx)"
+msgstr "Certificats (.p12, .pfx)"
+
+#: src/gtk/dialogs.zig:636
+msgid "PKCS#11 Modules"
+msgstr "Mòduls PKCS#11"
+
+#: src/gtk/keymap.zig:373 src/gtk/properties.zig:234
+msgid "Document"
+msgstr "Document"
+
+#: src/gtk/keymap.zig:374
+msgid "Open"
+msgstr "Obre"
+
+#: src/gtk/keymap.zig:375
+msgid "Save"
+msgstr "Desa"
+
+#: src/gtk/keymap.zig:376
+msgid "Save As"
+msgstr "Anomena i desa"
+
+#: src/gtk/keymap.zig:377
+msgid "Print"
+msgstr "Imprimeix"
+
+#: src/gtk/keymap.zig:378 src/gtk/properties.zig:262
+msgid "Properties"
+msgstr "Propietats"
+
+#: src/gtk/keymap.zig:379
+msgid "New Window"
+msgstr "Finestra nova"
+
+#: src/gtk/keymap.zig:380
+msgid "New Tab"
+msgstr "Pestanya nova"
+
+#: src/gtk/keymap.zig:380
+msgid "With the recent documents"
+msgstr "Amb els documents recents"
+
+#: src/gtk/keymap.zig:381 src/gtk/Window/Tabs.zig:70
+msgid "Show All Tabs"
+msgstr "Mostra totes les pestanyes"
+
+#: src/gtk/keymap.zig:382
+msgid "Close Document"
+msgstr "Tanca el document"
+
+#: src/gtk/keymap.zig:382
+msgid "The last one goes back to the recent documents"
+msgstr "L'últim torna als documents recents"
+
+#: src/gtk/keymap.zig:383
+msgid "Next Document"
+msgstr "Document següent"
+
+#: src/gtk/keymap.zig:384
+msgid "Previous Document"
+msgstr "Document anterior"
+
+#: src/gtk/keymap.zig:385
+msgid "Move Document Left"
+msgstr "Mou el document cap a l'esquerra"
+
+#: src/gtk/keymap.zig:386
+msgid "Move Document Right"
+msgstr "Mou el document cap a la dreta"
+
+#: src/gtk/keymap.zig:387
+msgid "Quit"
+msgstr "Surt"
+
+#: src/gtk/keymap.zig:388 src/gtk/menus.zig:147 src/gtk/Window.zig:296
+msgid "Main Menu"
+msgstr "Menú principal"
+
+#: src/gtk/keymap.zig:389 src/gtk/settings.zig:568
+msgid "Preferences"
+msgstr "Preferències"
+
+#: src/gtk/keymap.zig:390
+msgid "Keyboard Shortcuts"
+msgstr "Dreceres de teclat"
+
+#: src/gtk/keymap.zig:392
+msgid "Navigation"
+msgstr "Navegació"
+
+#: src/gtk/keymap.zig:393
+msgid "Scroll"
+msgstr "Desplaça"
+
+#: src/gtk/keymap.zig:393
+msgid "Or h, j, k and l"
+msgstr "O h, j, k i l"
+
+#: src/gtk/keymap.zig:394
+msgid "Half a Page Down"
+msgstr "Baixa mitja pàgina"
+
+#: src/gtk/keymap.zig:395
+msgid "Half a Page Up"
+msgstr "Puja mitja pàgina"
+
+#: src/gtk/keymap.zig:396
+msgid "Screen Down"
+msgstr "Baixa una pantalla"
+
+#: src/gtk/keymap.zig:397
+msgid "Screen Up"
+msgstr "Puja una pantalla"
+
+#: src/gtk/keymap.zig:398 src/gtk/tools/preview.zig:206
+msgid "Next Page"
+msgstr "Pàgina següent"
+
+#: src/gtk/keymap.zig:399 src/gtk/tools/preview.zig:202
+msgid "Previous Page"
+msgstr "Pàgina anterior"
+
+#: src/gtk/keymap.zig:400
+msgid "First Page"
+msgstr "Primera pàgina"
+
+#: src/gtk/keymap.zig:401
+msgid "Last Page"
+msgstr "Última pàgina"
+
+#: src/gtk/keymap.zig:402 src/gtk/Window.zig:245
+msgid "Go to Page"
+msgstr "Ves a la pàgina"
+
+#: src/gtk/keymap.zig:403 src/gtk/Window.zig:232
+msgid "Back"
+msgstr "Enrere"
+
+#: src/gtk/keymap.zig:404 src/gtk/Window.zig:236
+msgid "Forward"
+msgstr "Endavant"
+
+#: src/gtk/keymap.zig:406
+msgid "Search"
+msgstr "Cerca"
+
+#: src/gtk/keymap.zig:407
+msgid "Find"
+msgstr "Cerca"
+
+#: src/gtk/keymap.zig:408
+msgid "Search Text in Recent Documents"
+msgstr "Cerca text als documents recents"
+
+#: src/gtk/keymap.zig:409
+msgid "Next Match"
+msgstr "Coincidència següent"
+
+#: src/gtk/keymap.zig:410
+msgid "Previous Match"
+msgstr "Coincidència anterior"
+
+#: src/gtk/keymap.zig:412
+msgid "Comparing Versions"
+msgstr "Comparació de versions"
+
+#: src/gtk/keymap.zig:413 src/gtk/Window/Comparing.zig:478
+msgid "Next Change"
+msgstr "Canvi següent"
+
+#: src/gtk/keymap.zig:414 src/gtk/Window/Comparing.zig:475
+msgid "Previous Change"
+msgstr "Canvi anterior"
+
+#: src/gtk/keymap.zig:415
+msgid "Mark Change Reviewed"
+msgstr "Marca el canvi com a revisat"
+
+#: src/gtk/keymap.zig:415
+msgid "And go to the next"
+msgstr "I ves al següent"
+
+#: src/gtk/keymap.zig:417
+msgid "View"
+msgstr "Visualització"
+
+#: src/gtk/keymap.zig:418 src/gtk/menus.zig:175 src/gtk/Window.zig:303
+msgid "Zoom In"
+msgstr "Amplia"
+
+#: src/gtk/keymap.zig:419 src/gtk/menus.zig:173 src/gtk/Window.zig:304
+msgid "Zoom Out"
+msgstr "Redueix"
+
+#: src/gtk/keymap.zig:420 src/gtk/menus.zig:174
+msgid "Actual Size"
+msgstr "Mida real"
+
+#: src/gtk/keymap.zig:421 src/gtk/Window/Viewport.zig:384
+#: src/gtk/Window/Viewport.zig:386
+msgid "Fit Width"
+msgstr "Ajusta a l'amplada"
+
+#: src/gtk/keymap.zig:422 src/gtk/Window/Viewport.zig:384
+#: src/gtk/Window/Viewport.zig:385 src/gtk/Window.zig:301
+msgid "Fit Page"
+msgstr "Ajusta a la pàgina"
+
+#: src/gtk/keymap.zig:423
+msgid "Continuous Scrolling"
+msgstr "Desplaçament continu"
+
+#: src/gtk/keymap.zig:424
+msgid "Dual Page"
+msgstr "Dues pàgines"
+
+#: src/gtk/keymap.zig:425 src/gtk/keymap.zig:477
+msgid "Dark Reading Mode"
+msgstr "Mode de lectura fosc"
+
+#: src/gtk/keymap.zig:426
+msgid "Highlight Links"
+msgstr "Ressalta els enllaços"
+
+#: src/gtk/keymap.zig:427 src/gtk/menus.zig:183 src/gtk/menus.zig:612
+#: src/gtk/PageGrid.zig:170
+msgid "Rotate Right"
+msgstr "Gira cap a la dreta"
+
+#: src/gtk/keymap.zig:428 src/gtk/menus.zig:182 src/gtk/menus.zig:611
+#: src/gtk/PageGrid.zig:171
+msgid "Rotate Left"
+msgstr "Gira cap a l'esquerra"
+
+#: src/gtk/keymap.zig:429 src/gtk/Window.zig:229
+msgid "Toggle Sidebar"
+msgstr "Mostra o amaga la barra lateral"
+
+#: src/gtk/keymap.zig:430
+msgid "Toggle Header Bar"
+msgstr "Mostra o amaga la barra de capçalera"
+
+#: src/gtk/keymap.zig:431
+msgid "Fullscreen"
+msgstr "Pantalla completa"
+
+#: src/gtk/keymap.zig:432
+msgid "Present"
+msgstr "Presenta"
+
+#: src/gtk/keymap.zig:433 src/gtk/Window/StartPage.zig:363
+msgid "Show List"
+msgstr "Mostra la llista"
+
+#: src/gtk/keymap.zig:433 src/gtk/keymap.zig:434
+msgid "In the library and recent documents"
+msgstr "A la biblioteca i als documents recents"
+
+#: src/gtk/keymap.zig:434 src/gtk/Window/StartPage.zig:363
+msgid "Show Covers"
+msgstr "Mostra les portades"
+
+#: src/gtk/keymap.zig:436 src/gtk/properties.zig:97 src/gtk/settings.zig:584
+#: src/gtk/Sidebar.zig:135 src/gtk/tools/flatten.zig:42
+msgid "Annotations"
+msgstr "Anotacions"
+
+#: src/gtk/keymap.zig:437
+msgid "Annotation Toolbar"
+msgstr "Barra d'eines d'anotacions"
+
+#: src/gtk/keymap.zig:440
+msgid "Copy Selected Text or Annotation"
+msgstr "Copia el text o l'anotació seleccionats"
+
+#: src/gtk/keymap.zig:441
+msgid "Select Text in a Box"
+msgstr "Selecciona text en un requadre"
+
+#: src/gtk/keymap.zig:441
+msgid "Drag with Alt held, for a column or part of a table"
+msgstr ""
+"Arrossegueu mantenint premuda la tecla Alt per a una columna o part d'una "
+"taula"
+
+#: src/gtk/keymap.zig:442
+msgid "Cut Selected Annotation"
+msgstr "Retalla l'anotació seleccionada"
+
+#: src/gtk/keymap.zig:443
+msgid "Paste Annotation"
+msgstr "Enganxa l'anotació"
+
+#: src/gtk/keymap.zig:443
+msgid "At the pointer"
+msgstr "Al punter"
+
+#: src/gtk/keymap.zig:444
+msgid "Paste Annotation in Place"
+msgstr "Enganxa l'anotació al mateix lloc"
+
+#: src/gtk/keymap.zig:444
+msgid "On the current page"
+msgstr "A la pàgina actual"
+
+#: src/gtk/keymap.zig:445
+msgid "Move Selected Annotation"
+msgstr "Mou l'anotació seleccionada"
+
+#: src/gtk/keymap.zig:445
+msgid "Shift moves faster, Ctrl or Alt by a pixel"
+msgstr "Majús mou més ràpid; Ctrl o Alt, d'un píxel en un píxel"
+
+#: src/gtk/keymap.zig:446
+msgid "Move or Resize Without Snapping"
+msgstr "Mou o redimensiona sense ajustament"
+
+#: src/gtk/keymap.zig:446
+msgid "Hold Ctrl while dragging"
+msgstr "Manteniu premuda la tecla Ctrl mentre arrossegueu"
+
+#: src/gtk/keymap.zig:447
+msgid "Draw a Polygon"
+msgstr "Dibuixa un polígon"
+
+#: src/gtk/keymap.zig:447
+msgid "Click each corner, double-click to close"
+msgstr "Feu clic a cada vèrtex i feu doble clic per tancar-lo"
+
+#: src/gtk/keymap.zig:448
+msgid "Edit Selected Text"
+msgstr "Edita el text seleccionat"
+
+#: src/gtk/keymap.zig:449
+msgid "Delete Selected Annotation"
+msgstr "Suprimeix l'anotació seleccionada"
+
+#: src/gtk/keymap.zig:450
+msgid "Finish Typing or Drawing"
+msgstr "Acaba d'escriure o de dibuixar"
+
+#: src/gtk/keymap.zig:451 src/gtk/keymap.zig:452 src/gtk/keymap.zig:453
+#: src/gtk/keymap.zig:454
+msgid "While editing page text"
+msgstr "Mentre s'edita el text de la pàgina"
+
+#: src/gtk/keymap.zig:456 src/gtk/keymap.zig:457 src/gtk/PageGrid.zig:152
+msgid "Organize Pages"
+msgstr "Organitza les pàgines"
+
+#: src/gtk/keymap.zig:458
+msgid "Select Pages"
+msgstr "Selecciona pàgines"
+
+#: src/gtk/keymap.zig:458
+msgid "Shift extends the selection, Ctrl or Shift click adds to it"
+msgstr ""
+"Majús amplia la selecció; feu clic amb Ctrl o Majús per afegir-ne"
+
+#: src/gtk/keymap.zig:459
+msgid "Select All Pages"
+msgstr "Selecciona totes les pàgines"
+
+#: src/gtk/keymap.zig:460
+msgid "Move Pages"
+msgstr "Mou les pàgines"
+
+#: src/gtk/keymap.zig:460
+msgid "Drag them, or drop PDFs between pages to insert them"
+msgstr ""
+"Arrossegueu-les o deixeu anar fitxers PDF entre pàgines per inserir-los"
+
+#: src/gtk/keymap.zig:461
+msgid "Rotate Selected Pages"
+msgstr "Gira les pàgines seleccionades"
+
+#: src/gtk/keymap.zig:462
+msgid "Delete Selected Pages"
+msgstr "Suprimeix les pàgines seleccionades"
+
+#: src/gtk/keymap.zig:463
+msgid "Thumbnail Size"
+msgstr "Mida de les miniatures"
+
+#: src/gtk/keymap.zig:464
+msgid "Open Page"
+msgstr "Obre la pàgina"
+
+#: src/gtk/keymap.zig:464
+msgid "Or double-click it"
+msgstr "O feu-hi doble clic"
+
+#: src/gtk/keymap.zig:465
+msgid "Back to the Document"
+msgstr "Torna al document"
+
+#: src/gtk/keymap.zig:467 src/gtk/Presentation/Audience.zig:51
+msgid "Presentation"
+msgstr "Presentació"
+
+#: src/gtk/keymap.zig:468 src/gtk/Presentation/Audience.zig:97
+#: src/gtk/Presentation/Console.zig:77 src/gtk/Presentation/Console.zig:190
+#: src/gtk/Presentation/Console.zig:199 src/gtk/Presentation/Console.zig:305
+msgid "Next Slide"
+msgstr "Diapositiva següent"
+
+#: src/gtk/keymap.zig:469 src/gtk/Presentation/Audience.zig:92
+#: src/gtk/Presentation/Console.zig:68
+msgid "Previous Slide"
+msgstr "Diapositiva anterior"
+
+#: src/gtk/keymap.zig:470
+msgid "First / Last Slide"
+msgstr "Primera / última diapositiva"
+
+#: src/gtk/keymap.zig:471
+msgid "Go to Slide"
+msgstr "Ves a la diapositiva"
+
+#: src/gtk/keymap.zig:471
+msgid "Type a slide number and press Enter"
+msgstr "Escriviu un número de diapositiva i premeu Retorn"
+
+#: src/gtk/keymap.zig:472
+msgid "Toggle Laser Pointer"
+msgstr "Commuta el punter làser"
+
+#: src/gtk/keymap.zig:472 src/gtk/Presentation/Popovers.zig:163
+msgid "Drag left button to draw, right-click to erase"
+msgstr ""
+"Arrossegueu amb el botó esquerre per dibuixar; feu clic amb el dret per "
+"esborrar"
+
+#: src/gtk/keymap.zig:473
+msgid "Undo Stroke"
+msgstr "Desfés el traç"
+
+#: src/gtk/keymap.zig:474
+msgid "Clear Slide Drawings"
+msgstr "Neteja els dibuixos de la diapositiva"
+
+#: src/gtk/keymap.zig:475
+msgid "Black Screen"
+msgstr "Pantalla en negre"
+
+#: src/gtk/keymap.zig:476
+msgid "White Screen"
+msgstr "Pantalla en blanc"
+
+#: src/gtk/keymap.zig:478
+msgid "Slide Overview"
+msgstr "Vista general de diapositives"
+
+#: src/gtk/keymap.zig:479
+msgid "Speaker Notes View"
+msgstr "Vista de notes del ponent"
+
+#: src/gtk/keymap.zig:480
+msgid "Swap Screens"
+msgstr "Intercanvia les pantalles"
+
+#: src/gtk/keymap.zig:481
+msgid "Pause / Reset Timer"
+msgstr "Pausa / restableix el temporitzador"
+
+#: src/gtk/keymap.zig:482
+msgid "Exit Presentation"
+msgstr "Surt de la presentació"
+
+#: src/gtk/lookup.zig:80
+msgid ""
+"Found in the document. Only it is sent, to Crossref for a DOI or to arXiv."
+msgstr ""
+"Trobat al document. Només s'envia aquest identificador, a Crossref per a un "
+"DOI o a arXiv."
+
+#: src/gtk/lookup.zig:82
+msgid ""
+"None was found in the document: type or paste one. Only it is sent, to "
+"Crossref for a DOI or to arXiv."
+msgstr ""
+"No se n'ha trobat cap al document: escriviu-ne o enganxeu-ne un. Només "
+"s'envia aquest identificador, a Crossref per a un DOI o a arXiv."
+
+#: src/gtk/lookup.zig:86
+msgid "DOI or arXiv Identifier"
+msgstr "Identificador DOI o d'arXiv"
+
+#: src/gtk/lookup.zig:89
+msgid "Look Up Details"
+msgstr "Consulta els detalls"
+
+#: src/gtk/lookup.zig:94
+msgid "_Look Up"
+msgstr "_Consulta"
+
+#: src/gtk/lookup.zig:129
+msgid "No Details Found"
+msgstr "No s'han trobat detalls"
+
+#: src/gtk/lookup.zig:129
+msgid ""
+"Crossref and arXiv know nothing of this identifier. Check that it is the "
+"document's."
+msgstr ""
+"Crossref i arXiv no reconeixen aquest identificador. Comproveu que "
+"correspongui al document."
+
+#: src/gtk/lookup.zig:130 src/gtk/lookup.zig:131
+msgid "Couldn't Look Up Details"
+msgstr "No s'han pogut consultar els detalls"
+
+#: src/gtk/lookup.zig:130
+msgid "The server couldn't be reached. Check the connection and try again."
+msgstr ""
+"No s'ha pogut contactar amb el servidor. Comproveu la connexió i torneu-ho "
+"a provar."
+
+#: src/gtk/lookup.zig:131
+msgid "Not enough memory"
+msgstr "No hi ha prou memòria"
+
+#: src/gtk/lookup.zig:146
+msgid ""
+"These are written into the file. Its signatures stay valid, but they will "
+"show that it was changed after it was signed."
+msgstr ""
+"Aquests detalls s'escriuen al fitxer. Les signatures continuaran sent "
+"vàlides, però indicaran que s'ha modificat després de signar-lo."
+
+#: src/gtk/lookup.zig:148
+msgid "These are written into the file, in place of what it says."
+msgstr "Aquests detalls s'escriuen al fitxer i substitueixen els actuals."
+
+#: src/gtk/lookup.zig:158 src/gtk/Window/StartPage/Listing.zig:934
+#: src/gtk/Window/StartPage.zig:246
+msgid "Year"
+msgstr "Any"
+
+#: src/gtk/lookup.zig:159
+msgid "Not written: documents have no field for it"
+msgstr "No s'escriu: els documents no disposen d'aquest camp"
+
+#: src/gtk/lookup.zig:162
+msgid "Use These Details?"
+msgstr "Voleu utilitzar aquests detalls?"
+
+#: src/gtk/lookup.zig:167
+msgid "_Write Details"
+msgstr "_Escriu els detalls"
+
+#: src/gtk/menus.zig:137
+msgid "New _Window"
+msgstr "_Finestra nova"
+
+#: src/gtk/menus.zig:138
+msgid "New _Tab"
+msgstr "_Pestanya nova"
+
+#: src/gtk/menus.zig:139
+msgid "Show _All Tabs"
+msgstr "Mostra _totes les pestanyes"
+
+#: src/gtk/menus.zig:141
+msgid "_Open…"
+msgstr "_Obre…"
+
+#: src/gtk/menus.zig:143
+msgid "_Preferences"
+msgstr "_Preferències"
+
+#: src/gtk/menus.zig:144
+msgid "_Keyboard Shortcuts"
+msgstr "_Dreceres de teclat"
+
+#: src/gtk/menus.zig:145
+msgid "_About Trapezist"
+msgstr "_Quant a Trapezist"
+
+#: src/gtk/menus.zig:159
+msgid "Save _As…"
+msgstr "_Anomena i desa…"
+
+#: src/gtk/menus.zig:160
+msgid "_Print…"
+msgstr "_Imprimeix…"
+
+#: src/gtk/menus.zig:161
+msgid "P_roperties"
+msgstr "P_ropietats"
+
+#: src/gtk/menus.zig:169
+msgid "_Export Form Data…"
+msgstr "_Exporta les dades del formulari…"
+
+#: src/gtk/menus.zig:170
+msgid "_Import Form Data…"
+msgstr "_Importa les dades del formulari…"
+
+#: src/gtk/menus.zig:178
+msgid "Fit _Width"
+msgstr "Ajusta a l'_amplada"
+
+#: src/gtk/menus.zig:179
+msgid "Fit _Page"
+msgstr "Ajusta a la _pàgina"
+
+#: src/gtk/menus.zig:186
+msgid "_Continuous"
+msgstr "_Continu"
+
+#: src/gtk/menus.zig:187
+msgid "_Dual Page"
+msgstr "_Dues pàgines"
+
+#: src/gtk/menus.zig:188
+msgid "_Odd Pages Left"
+msgstr "Pàgines _senars a l'esquerra"
+
+#: src/gtk/menus.zig:189
+msgid "Right _to Left"
+msgstr "De dreta _a esquerra"
+
+#: src/gtk/menus.zig:190
+msgid "Dark _Reading Mode"
+msgstr "Mode de _lectura fosc"
+
+#: src/gtk/menus.zig:191
+msgid "Highlight _Links"
+msgstr "Ressalta els en_llaços"
+
+#: src/gtk/menus.zig:194
+msgid "Hide _Header Bar"
+msgstr "Amaga la barra de _capçalera"
+
+#: src/gtk/menus.zig:195
+msgid "_Fullscreen"
+msgstr "Pantalla _completa"
+
+#: src/gtk/menus.zig:196 src/gtk/Window/StartPage.zig:928
+msgid "_Present"
+msgstr "_Presenta"
+
+#: src/gtk/menus.zig:201
+msgid "Document Menu"
+msgstr "Menú del document"
+
+#: src/gtk/menus.zig:214 src/gtk/menus.zig:622
+msgid "Or_ganize Pages"
+msgstr "Or_ganitza les pàgines"
+
+#: src/gtk/menus.zig:239
+msgid "Original"
+msgstr "Original"
+
+#: src/gtk/menus.zig:249 src/gtk/properties.zig:108 src/gtk/tools/poster.zig:69
+#: src/gtk/watermarks.zig:248 src/gtk/Window/StartPage/Details.zig:75
+#: src/gtk/Window/StartPage/Listing.zig:937 src/gtk/Window/StartPage.zig:244
+msgid "Size"
+msgstr "Mida"
+
+#: src/gtk/menus.zig:255
+msgid "Smaller Text"
+msgstr "Redueix el text"
+
+#: src/gtk/menus.zig:261
+msgid "Reset Text Size"
+msgstr "Restableix la mida del text"
+
+#: src/gtk/menus.zig:262
+msgid "Larger Text"
+msgstr "Augmenta el text"
+
+#: src/gtk/menus.zig:278
+msgid "_Publisher Styles"
+msgstr "Estils de l'_editorial"
+
+#: src/gtk/menus.zig:284
+msgid "Use the Book's Own Styles"
+msgstr "Utilitza els estils propis del llibre"
+
+#. Translators: the books' text size in points
+#: src/gtk/menus.zig:309 src/gtk/Presentation/Console.zig:321
+#, c-format
+msgid "%d pt"
+msgstr "%d pt"
+
+#: src/gtk/menus.zig:384 src/gtk/tools/convert.zig:105
+msgid "_Export…"
+msgstr "_Exporta…"
+
+#: src/gtk/menus.zig:386
+msgid "_Merge PDFs…"
+msgstr "_Combina fitxers PDF…"
+
+#: src/gtk/menus.zig:387
+msgid "_Split PDF…"
+msgstr "_Divideix el PDF…"
+
+#: src/gtk/menus.zig:388
+msgid "Compare F_iles…"
+msgstr "Compara f_itxers…"
+
+#: src/gtk/menus.zig:391
+msgid "_Crop Margins…"
+msgstr "_Escapça els marges…"
+
+#: src/gtk/menus.zig:392
+msgid "Pages per S_heet…"
+msgstr "Pàgines per f_ull…"
+
+#: src/gtk/menus.zig:393
+msgid "Cu_t Pages…"
+msgstr "Re_talla pàgines…"
+
+#: src/gtk/menus.zig:394
+msgid "P_oster…"
+msgstr "Pò_ster…"
+
+#: src/gtk/menus.zig:397 src/gtk/PageGrid.zig:684
+msgid "_Number Pages…"
+msgstr "_Numera les pàgines…"
+
+#: src/gtk/menus.zig:398
+msgid "Add _Watermark…"
+msgstr "Afegeix una _marca d'aigua…"
+
+#: src/gtk/menus.zig:399
+msgid "Add _Bates Numbers…"
+msgstr "Afegeix numeració de _Bates…"
+
+#: src/gtk/menus.zig:402
+msgid "Recognize Te_xt…"
+msgstr "Reconeix el te_xt…"
+
+#: src/gtk/menus.zig:403
+msgid "Remove Reco_gnized Text"
+msgstr "Elimina el text recone_gut"
+
+#: src/gtk/menus.zig:406
+msgid "Comp_ress…"
+msgstr "Comp_rimeix…"
+
+#: src/gtk/menus.zig:407 src/gtk/tools/flatten.zig:36
+msgid "_Flatten…"
+msgstr "_Aplana…"
+
+#: src/gtk/menus.zig:408
+msgid "Rep_air…"
+msgstr "Rep_ara…"
+
+#: src/gtk/menus.zig:411
+msgid "_Protect with Password…"
+msgstr "_Protegeix amb contrasenya…"
+
+#: src/gtk/menus.zig:412
+msgid "Remove Passwor_d…"
+msgstr "Elimina la contrasen_ya…"
+
+#: src/gtk/menus.zig:413
+msgid "Sign with Certificate…"
+msgstr "Signa amb certificat…"
+
+#: src/gtk/menus.zig:448
+msgid "_Tools"
+msgstr "_Eines"
+
+#: src/gtk/menus.zig:511 src/gtk/menus.zig:648
+msgid "_Copy"
+msgstr "_Copia"
+
+#: src/gtk/menus.zig:515
+msgid "Add _Link…"
+msgstr "Afegeix un en_llaç…"
+
+#: src/gtk/menus.zig:516
+msgid "_Redact Selection"
+msgstr "_Censura la selecció"
+
+#: src/gtk/menus.zig:521
+msgid "Copy _Area as Image"
+msgstr "Copia l'à_rea com a imatge"
+
+#: src/gtk/menus.zig:522
+msgid "Sav_e Area as Image…"
+msgstr "D_esa l'àrea com a imatge…"
+
+#: src/gtk/menus.zig:527
+msgid "Rec_ognize Text in Area"
+msgstr "Rec_oneix el text de l'àrea"
+
+#: src/gtk/menus.zig:529
+msgid "Remove Recognized Te_xt in Area"
+msgstr "Elimina el te_xt reconegut de l'àrea"
+
+#: src/gtk/menus.zig:533
+msgid "Copy _Table"
+msgstr "Copia la _taula"
+
+#: src/gtk/menus.zig:534
+msgid "Save Table as CS_V…"
+msgstr "Desa la taula com a CS_V…"
+
+#: src/gtk/menus.zig:537
+msgid "Copy _Image"
+msgstr "Copia la _imatge"
+
+#: src/gtk/menus.zig:538
+msgid "_Save Image As…"
+msgstr "Anomena i _desa la imatge…"
+
+#: src/gtk/menus.zig:544
+msgid "_Paste"
+msgstr "_Enganxa"
+
+#: src/gtk/menus.zig:546 src/gtk/Window/Comparing.zig:491
+msgid "Add _Note"
+msgstr "Afegeix una _nota"
+
+#: src/gtk/menus.zig:547
+msgid "_Attach File…"
+msgstr "_Adjunta un fitxer…"
+
+#: src/gtk/menus.zig:551 src/gtk/signatures/SignWithCertificate.zig:807
+msgid "_Manage Signatures…"
+msgstr "_Gestiona les signatures…"
+
+#: src/gtk/menus.zig:552
+msgid "Sign with _Certificate…"
+msgstr "Signa amb _certificat…"
+
+#: src/gtk/menus.zig:553
+msgid "Add _Signature"
+msgstr "Afegeix una _signatura"
+
+#: src/gtk/menus.zig:558
+msgid "Open _Link"
+msgstr "Obre l'en_llaç"
+
+#: src/gtk/menus.zig:559
+msgid "Copy Link _Address"
+msgstr "Copia l'_adreça de l'enllaç"
+
+#: src/gtk/menus.zig:561
+msgid "Add _Bookmark…"
+msgstr "Afegeix un _marcador…"
+
+#: src/gtk/menus.zig:565
+msgid "_Back"
+msgstr "_Enrere"
+
+#: src/gtk/menus.zig:566
+msgid "_Forward"
+msgstr "Enda_vant"
+
+#: src/gtk/menus.zig:616
+msgid "_Delete Page"
+msgstr "_Suprimeix la pàgina"
+
+#: src/gtk/menus.zig:619
+msgid "_Extract Page…"
+msgstr "_Extreu la pàgina…"
+
+#: src/gtk/menus.zig:620 src/gtk/PageGrid.zig:683
+msgid "_Insert Pages From File…"
+msgstr "_Insereix pàgines des d'un fitxer…"
+
+#: src/gtk/menus.zig:647
+msgid "Cu_t"
+msgstr "Re_talla"
+
+#: src/gtk/menus.zig:651 src/gtk/menus.zig:695
+msgid "Field _Properties…"
+msgstr "_Propietats del camp…"
+
+#: src/gtk/menus.zig:652 src/gtk/menus.zig:655 src/gtk/menus.zig:689
+msgid "_Delete"
+msgstr "_Suprimeix"
+
+#: src/gtk/menus.zig:654
+msgid "_Reply…"
+msgstr "_Respon…"
+
+#: src/gtk/menus.zig:657
+msgid "_Edit Text…"
+msgstr "_Edita el text…"
+
+#: src/gtk/menus.zig:658
+msgid "Change _Image…"
+msgstr "Canvia la _imatge…"
+
+#: src/gtk/menus.zig:659
+msgid "_Edit Note…"
+msgstr "_Edita la nota…"
+
+#: src/gtk/menus.zig:660
+msgid "_Edit Insertion Mark…"
+msgstr "_Edita la marca d'inserció…"
+
+#: src/gtk/menus.zig:663
+msgid "_Save Attachment…"
+msgstr "_Desa l'adjunt…"
+
+#: src/gtk/menus.zig:677
+msgid "_Rename…"
+msgstr "_Canvia el nom…"
+
+#: src/gtk/menus.zig:683
+msgid "Move _Up"
+msgstr "Mou ama_unt"
+
+#: src/gtk/menus.zig:684
+msgid "Move _Down"
+msgstr "Mou a_vall"
+
+#: src/gtk/menus.zig:685
+msgid "_Indent"
+msgstr "_Sagna"
+
+#: src/gtk/menus.zig:686
+msgid "_Outdent"
+msgstr "_Redueix el sagnat"
+
+#: src/gtk/menus.zig:688 src/gtk/Sidebar/Outline.zig:50
+msgid "_Add Bookmark…"
+msgstr "_Afegeix un marcador…"
+
+#: src/gtk/menus.zig:696 src/gtk/menus.zig:702
+msgid "_Remove Signature…"
+msgstr "_Elimina la signatura…"
+
+#: src/gtk/numbering.zig:18
+msgid "1, 2, 3"
+msgstr "1, 2, 3"
+
+#: src/gtk/numbering.zig:19
+msgid "i, ii, iii"
+msgstr "i, ii, iii"
+
+#: src/gtk/numbering.zig:20
+msgid "I, II, III"
+msgstr "I, II, III"
+
+#: src/gtk/numbering.zig:21
+msgid "a, b, c"
+msgstr "a, b, c"
+
+#: src/gtk/numbering.zig:22
+msgid "A, B, C"
+msgstr "A, B, C"
+
+#: src/gtk/numbering.zig:23
+msgid "Prefix Only"
+msgstr "Només el prefix"
+
+#. Translators: the page Number Pages starts at, by its number or printed label
+#: src/gtk/numbering.zig:49
+#, c-format
+msgid "Page %s and the pages after it, up to the next change in numbering"
+msgstr "La pàgina %s i les següents, fins al pròxim canvi de numeració"
+
+#: src/gtk/numbering.zig:57
+msgid "Style"
+msgstr "Estil"
+
+#: src/gtk/numbering.zig:58 src/gtk/watermarks.zig:237
+msgid "Prefix"
+msgstr "Prefix"
+
+#: src/gtk/numbering.zig:59 src/gtk/watermarks.zig:241
+msgid "Start At"
+msgstr "Comença a"
+
+#: src/gtk/numbering.zig:63 src/gtk/signatures/remove.zig:45
+msgid "_Remove"
+msgstr "_Elimina"
+
+#: src/gtk/numbering.zig:64 src/gtk/numbering.zig:68 src/gtk/watermarks.zig:223
+msgid "_Number"
+msgstr "_Numera"
+
+#: src/gtk/numbering.zig:71
+msgid "Number Pages"
+msgstr "Numera les pàgines"
+
+#: src/gtk/numbering.zig:84 src/gtk/numbering.zig:90 src/gtk/Window.zig:1690
+msgid "Couldn't number the pages"
+msgstr "No s'han pogut numerar les pàgines"
+
+#: src/gtk/PageGrid.zig:161
+msgid "Insert Blank Page"
+msgstr "Insereix una pàgina en blanc"
+
+#: src/gtk/PageGrid.zig:162
+msgid "Insert Pages From File…"
+msgstr "Insereix pàgines des d'un fitxer…"
+
+#: src/gtk/PageGrid.zig:167
+msgid "Delete Pages"
+msgstr "Suprimeix les pàgines"
+
+#: src/gtk/PageGrid.zig:169
+msgid "Extract Pages…"
+msgstr "Extreu les pàgines…"
+
+#: src/gtk/PageGrid.zig:452 src/gtk/tools/split.zig:63
+#, c-format
+msgid "%d page"
+msgid_plural "%d pages"
+msgstr[0] "%d pàgina"
+msgstr[1] "%d pàgines"
+
+#: src/gtk/PageGrid.zig:454
+#, c-format
+msgid "%d of %d selected"
+msgid_plural "%d of %d selected"
+msgstr[0] "%d de %d seleccionada"
+msgstr[1] "%d de %d seleccionades"
+
+#: src/gtk/PageGrid.zig:504
+msgid "Couldn't move the pages"
+msgstr "No s'han pogut moure les pàgines"
+
+#: src/gtk/PageGrid.zig:536
+msgid "Couldn't insert a page"
+msgstr "No s'ha pogut inserir la pàgina"
+
+#: src/gtk/PageGrid.zig:659 src/gtk/Window/StartPage/Listing.zig:827
+#, c-format
+msgid "Page %d of %d"
+msgstr "Pàgina %d de %d"
+
+#: src/gtk/PageGrid.zig:681
+msgid "Rotate _Left"
+msgstr "Gira cap a l'_esquerra"
+
+#: src/gtk/PageGrid.zig:681
+msgid "Rotate _Right"
+msgstr "Gira cap a la _dreta"
+
+#: src/gtk/PageGrid.zig:682
+msgid "_Extract Pages…"
+msgstr "_Extreu les pàgines…"
+
+#: src/gtk/PageGrid.zig:682
+msgid "_Delete Pages"
+msgstr "_Suprimeix les pàgines"
+
+#: src/gtk/PageGrid.zig:683
+msgid "Insert _Blank Page"
+msgstr "Insereix una pàgina en _blanc"
+
+#: src/gtk/PageGrid.zig:685 src/gtk/Window/StartPage/Details.zig:218
+msgid "Select _All"
+msgstr "Selecciona-ho _tot"
+
+#: src/gtk/PagePicker.zig:61
+msgid "All"
+msgstr "Totes"
+
+#: src/gtk/PagePicker.zig:61
+msgid "Current Page"
+msgstr "Pàgina actual"
+
+#: src/gtk/PagePicker.zig:61
+msgid "Range"
+msgstr "Interval"
+
+#: src/gtk/PagePicker.zig:62 src/gtk/properties.zig:210
+#: src/gtk/Sidebar/Thumbnails.zig:51 src/gtk/Window/StartPage/Listing.zig:936
+#: src/gtk/Window/Viewport.zig:62
+msgid "Pages"
+msgstr "Pàgines"
+
+#: src/gtk/PagePicker.zig:65 src/gtk/tools/split.zig:78
+msgid "Pages, like 1-3, 7"
+msgstr "Pàgines, com ara 1-3, 7"
+
+#: src/gtk/Presentation/Audience.zig:62
+msgid "Slide"
+msgstr "Diapositiva"
+
+#: src/gtk/Presentation/Audience.zig:99 src/gtk/Presentation/Console.zig:136
+#: src/gtk/Presentation/Popovers.zig:157
+msgid "Laser Pointer (L)"
+msgstr "Punter làser (L)"
+
+#: src/gtk/Presentation/Audience.zig:105 src/gtk/Presentation/Console.zig:129
+msgid "Clear Slide Drawings (C)"
+msgstr "Neteja els dibuixos de la diapositiva (C)"
+
+#: src/gtk/Presentation/Audience.zig:109 src/gtk/Presentation/Console.zig:83
+msgid "Slide Overview (Tab)"
+msgstr "Vista general de diapositives (Tab)"
+
+#: src/gtk/Presentation/Audience.zig:110
+msgid "Speaker Notes View (S)"
+msgstr "Vista de notes del ponent (S)"
+
+#: src/gtk/Presentation/Audience.zig:111
+msgid "Exit Presentation (Esc)"
+msgstr "Surt de la presentació (Esc)"
+
+#: src/gtk/Presentation/Audience.zig:206
+#, c-format
+msgid "Slide %s"
+msgstr "Diapositiva %s"
+
+#: src/gtk/Presentation/Console.zig:59 src/gtk/Presentation/Console.zig:209
+msgid "Speaker Notes"
+msgstr "Notes del ponent"
+
+#: src/gtk/Presentation/Console.zig:73
+msgid "Jump to Slide"
+msgstr "Ves a la diapositiva"
+
+#: src/gtk/Presentation/Console.zig:94
+msgid "Set Countdown Timer"
+msgstr "Defineix el temporitzador de compte enrere"
+
+#: src/gtk/Presentation/Console.zig:103
+msgid "Start / Pause Timer (T)"
+msgstr "Inicia / pausa el temporitzador (T)"
+
+#: src/gtk/Presentation/Console.zig:104
+msgid "Reset Timer (R)"
+msgstr "Restableix el temporitzador (R)"
+
+#: src/gtk/Presentation/Console.zig:114
+msgid "End"
+msgstr "Finalitza"
+
+#: src/gtk/Presentation/Console.zig:116
+msgid "End Presentation (Esc)"
+msgstr "Finalitza la presentació (Esc)"
+
+#: src/gtk/Presentation/Console.zig:119
+msgid "Swap Screens (X)"
+msgstr "Intercanvia les pantalles (X)"
+
+#: src/gtk/Presentation/Console.zig:162
+msgid "Current Slide"
+msgstr "Diapositiva actual"
+
+#: src/gtk/Presentation/Console.zig:216
+msgid "Smaller Notes Text"
+msgstr "Redueix el text de les notes"
+
+#: src/gtk/Presentation/Console.zig:222
+msgid "Larger Notes Text"
+msgstr "Augmenta el text de les notes"
+
+#: src/gtk/Presentation/Console.zig:305
+msgid "End of Presentation"
+msgstr "Final de la presentació"
+
+#: src/gtk/Presentation/Console.zig:311
+msgid "Audience screen blanked (Black)"
+msgstr "Pantalla del públic oculta (negre)"
+
+#: src/gtk/Presentation/Console.zig:315
+msgid "Audience screen blanked (White)"
+msgstr "Pantalla del públic oculta (blanc)"
+
+#: src/gtk/Presentation/Console.zig:365
+msgid "No speaker notes for this slide"
+msgstr "No hi ha notes del ponent per a aquesta diapositiva"
+
+#: src/gtk/Presentation/Console.zig:530
+msgid "Go"
+msgstr "Ves-hi"
+
+#: src/gtk/Presentation/Console.zig:564
+msgid "Count Up (No Limit)"
+msgstr "Compte endavant (sense límit)"
+
+#: src/gtk/Presentation/Console.zig:565
+msgid "5 Minutes"
+msgstr "5 minuts"
+
+#: src/gtk/Presentation/Console.zig:566
+msgid "10 Minutes"
+msgstr "10 minuts"
+
+#: src/gtk/Presentation/Console.zig:567
+msgid "15 Minutes"
+msgstr "15 minuts"
+
+#: src/gtk/Presentation/Console.zig:568
+msgid "20 Minutes"
+msgstr "20 minuts"
+
+#: src/gtk/Presentation/Console.zig:569
+msgid "30 Minutes"
+msgstr "30 minuts"
+
+#: src/gtk/Presentation/Console.zig:570
+msgid "45 Minutes"
+msgstr "45 minuts"
+
+#: src/gtk/Presentation/Console.zig:571
+msgid "60 Minutes"
+msgstr "60 minuts"
+
+#: src/gtk/Presentation/Popovers.zig:110
+msgid "Slide Transitions"
+msgstr "Transicions de diapositives"
+
+#: src/gtk/Presentation/Popovers.zig:118
+msgid "Use PDF Transitions"
+msgstr "Utilitza les transicions del PDF"
+
+#: src/gtk/Presentation/Popovers.zig:121
+msgid "Default Transition"
+msgstr "Transició predeterminada"
+
+#: src/gtk/Presentation/Popovers.zig:149
+msgid "Pointer & Drawing"
+msgstr "Punter i dibuix"
+
+#: src/gtk/Presentation/Popovers.zig:158
+msgid "Fading Trail"
+msgstr "Rastre que s'esvaeix"
+
+#: src/gtk/Presentation/Popovers.zig:168 src/gtk/signatures.zig:292
+msgid "Red"
+msgstr "Vermell"
+
+#: src/gtk/Presentation/Popovers.zig:169 src/gtk/signatures.zig:291
+msgid "Blue"
+msgstr "Blau"
+
+#: src/gtk/Presentation/Popovers.zig:170
+msgid "Green"
+msgstr "Verd"
+
+#: src/gtk/Presentation/Popovers.zig:171
+msgid "Amber"
+msgstr "Ambre"
+
+#: src/gtk/Presentation/Popovers.zig:195
+msgid "Clear Slide"
+msgstr "Neteja la diapositiva"
+
+#: src/gtk/Presentation/Popovers.zig:231
+msgid "Blank Screen"
+msgstr "Oculta la pantalla"
+
+#: src/gtk/Presentation/Popovers.zig:240
+msgid "Black Screen (B)"
+msgstr "Pantalla en negre (B)"
+
+#: src/gtk/Presentation/Popovers.zig:241
+msgid "White Screen (W)"
+msgstr "Pantalla en blanc (W)"
+
+#: src/gtk/Presentation/Popovers.zig:242
+msgid "Show Slide"
+msgstr "Mostra la diapositiva"
+
+#: src/gtk/Presentation/Transitions.zig:28
+msgid "Fade"
+msgstr "Esvaïment"
+
+#: src/gtk/Presentation/Transitions.zig:29
+msgid "Dissolve"
+msgstr "Dissolució"
+
+#: src/gtk/Presentation/Transitions.zig:30
+msgid "Push"
+msgstr "Empenta"
+
+#: src/gtk/Presentation/Transitions.zig:31
+msgid "Wipe"
+msgstr "Escombratge"
+
+#: src/gtk/Presentation/Transitions.zig:32
+msgid "Cover"
+msgstr "Cobertura"
+
+#: src/gtk/Presentation/Transitions.zig:33
+msgid "Uncover"
+msgstr "Descobriment"
+
+#: src/gtk/Presentation/Transitions.zig:34
+msgid "Split"
+msgstr "Divisió"
+
+#: src/gtk/Presentation/Transitions.zig:35
+msgid "Box"
+msgstr "Caixa"
+
+#: src/gtk/Presentation.zig:159
+msgid "Presenting slides"
+msgstr "S'estan presentant diapositives"
+
+#: src/gtk/print.zig:136
+msgid "Couldn't create a temporary file"
+msgstr "No s'ha pogut crear un fitxer temporal"
+
+#: src/gtk/properties.zig:20 src/gtk/Window/StartPage/Listing.zig:932
+#: src/gtk/writeback.zig:24
+msgid "Title"
+msgstr "Títol"
+
+#: src/gtk/properties.zig:21 src/gtk/writeback.zig:26
+msgid "Subject"
+msgstr "Assumpte"
+
+#: src/gtk/properties.zig:22 src/gtk/settings.zig:585
+#: src/gtk/Window/StartPage/Listing.zig:933 src/gtk/Window/StartPage.zig:245
+#: src/gtk/writeback.zig:25
+msgid "Author"
+msgstr "Autor"
+
+#: src/gtk/properties.zig:23 src/gtk/writeback.zig:27
+msgid "Keywords"
+msgstr "Paraules clau"
+
+#: src/gtk/properties.zig:24
+msgid "Producer"
+msgstr "Productor"
+
+#: src/gtk/properties.zig:25
+msgid "Creator"
+msgstr "Creador"
+
+#: src/gtk/properties.zig:28
+msgid "Created"
+msgstr "Creat"
+
+#: src/gtk/properties.zig:29 src/gtk/Window/StartPage/Listing.zig:938
+msgid "Modified"
+msgstr "Modificat"
+
+#: src/gtk/properties.zig:88 src/gtk/properties.zig:171
+msgid "File"
+msgstr "Fitxer"
+
+#: src/gtk/properties.zig:90 src/gtk/properties.zig:174
+msgid "Open With…"
+msgstr "Obre amb…"
+
+#: src/gtk/properties.zig:91 src/gtk/properties.zig:186
+#: src/gtk/Window/StartPage/Listing.zig:940
+#: src/gtk/Window/StartPage/Listing.zig:1093
+msgid "Folder"
+msgstr "Carpeta"
+
+#: src/gtk/properties.zig:91 src/gtk/properties.zig:175
+msgid "Open File Location"
+msgstr "Obre la ubicació del fitxer"
+
+#: src/gtk/properties.zig:93
+msgid "Last Read"
+msgstr "Última lectura"
+
+#: src/gtk/properties.zig:104
+msgid "Path"
+msgstr "Camí"
+
+#: src/gtk/properties.zig:104
+msgid "Copy Path"
+msgstr "Copia el camí"
+
+#: src/gtk/properties.zig:104
+msgid "Path copied"
+msgstr "S'ha copiat el camí"
+
+#: src/gtk/properties.zig:185
+msgid "Copy Name"
+msgstr "Copia el nom"
+
+#: src/gtk/properties.zig:185
+msgid "Name copied"
+msgstr "S'ha copiat el nom"
+
+#: src/gtk/properties.zig:186
+msgid "Copy Folder Path"
+msgstr "Copia el camí de la carpeta"
+
+#: src/gtk/properties.zig:186
+msgid "Folder path copied"
+msgstr "S'ha copiat el camí de la carpeta"
+
+#: src/gtk/properties.zig:189 src/gtk/tools/compress.zig:131
+msgid "Content"
+msgstr "Contingut"
+
+#: src/gtk/properties.zig:195
+msgid "Date &amp; Time"
+msgstr "Data i hora"
+
+#: src/gtk/properties.zig:205
+msgid "Yes"
+msgstr "Sí"
+
+#: src/gtk/properties.zig:206
+msgid "No"
+msgstr "No"
+
+#: src/gtk/properties.zig:207 src/gtk/properties.zig:208
+#: src/gtk/tools/convert.zig:112 src/gtk/Window/StartPage/Listing.zig:935
+msgid "Format"
+msgstr "Format"
+
+#: src/gtk/properties.zig:211
+msgid "Optimized"
+msgstr "Optimitzat"
+
+#: src/gtk/properties.zig:212
+msgid "Security"
+msgstr "Seguretat"
+
+#: src/gtk/properties.zig:216
+msgid "Paper Size"
+msgstr "Mida del paper"
+
+#: src/gtk/properties.zig:218
+msgid "Contains JavaScript"
+msgstr "Conté JavaScript"
+
+#: src/gtk/properties.zig:223
+msgid "Edit Metadata"
+msgstr "Edita les metadades"
+
+#: src/gtk/properties.zig:239
+msgid "Fonts"
+msgstr "Tipus de lletra"
+
+#: src/gtk/properties.zig:242
+msgid "Files carried in this document"
+msgstr "Fitxers inclosos en aquest document"
+
+#: src/gtk/properties.zig:247
+msgid "Attachments"
+msgstr "Adjunts"
+
+#: src/gtk/properties.zig:300
+msgid "Couldn't read the fonts"
+msgstr "No s'han pogut llegir els tipus de lletra"
+
+#: src/gtk/properties.zig:310
+msgid "This document uses no fonts"
+msgstr "Aquest document no utilitza cap tipus de lletra"
+
+#: src/gtk/properties.zig:312
+msgid "All fonts are standard or embedded"
+msgstr "Tots els tipus de lletra són estàndard o estan incrustats"
+
+#: src/gtk/properties.zig:314
+msgid "Some fonts aren't embedded and may look different elsewhere"
+msgstr ""
+"Alguns tipus de lletra no estan incrustats i es poden veure diferents en "
+"altres dispositius"
+
+#: src/gtk/properties.zig:321
+msgid "Embedded subset"
+msgstr "Subconjunt incrustat"
+
+#: src/gtk/properties.zig:323
+msgid "Embedded"
+msgstr "Incrustat"
+
+#: src/gtk/properties.zig:325
+msgid "Not embedded, standard"
+msgstr "No incrustat, estàndard"
+
+#: src/gtk/properties.zig:327
+msgid "Not embedded"
+msgstr "No incrustat"
+
+#. Translators: the font type, as "TrueType", its encoding, and how it is embedded
+#: src/gtk/properties.zig:330
+#, c-format
+msgid ""
+"%s\n"
+"Encoding: %s\n"
+"%s"
+msgstr ""
+"%s\n"
+"Codificació: %s\n"
+"%s"
+
+#: src/gtk/properties.zig:350 src/gtk/settings.zig:608 src/gtk/settings.zig:609
+#: src/gtk/Sidebar/Signatures.zig:60 src/gtk/signatures.zig:234
+msgid "Signatures"
+msgstr "Signatures"
+
+#: src/gtk/properties.zig:351
+msgid ""
+"Names are as each signature gives them; the certificates are still being "
+"checked"
+msgstr ""
+"Els noms són els que indica cada signatura; encara s'estan comprovant els "
+"certificats"
+
+#: src/gtk/properties.zig:353
+msgid "Names are as each signature gives them; certificates aren't checked"
+msgstr ""
+"Els noms són els que indica cada signatura; no es comproven els certificats"
+
+#: src/gtk/properties.zig:355
+msgid ""
+"Checked against the system's trusted authorities, asking issuers online when "
+"the file doesn't say"
+msgstr ""
+"Comprovades amb les autoritats de confiança del sistema, consultant els "
+"emissors en línia quan el fitxer no ho indica"
+
+#: src/gtk/properties.zig:357
+msgid ""
+"Checked against the system's trusted authorities; revocation only as the "
+"file says"
+msgstr ""
+"Comprovades amb les autoritats de confiança del sistema; estat de revocació "
+"només segons el que indica el fitxer"
+
+#: src/gtk/properties.zig:391
+msgid "No files are attached"
+msgstr "No hi ha cap fitxer adjunt"
+
+#. Translators: an attached file's size, then the page it is on
+#: src/gtk/properties.zig:407
+#, c-format
+msgid "%s, page %s"
+msgstr "%s, pàgina %s"
+
+#. Translators: a new bookmark's name, with the page's number or printed label
+#: src/gtk/properties.zig:409 src/gtk/Sidebar/Signatures.zig:184
+#: src/gtk/Sidebar.zig:444 src/gtk/Window/ContextActions.zig:331
+#, c-format
+msgid "Page %s"
+msgstr "Pàgina %s"
+
+#: src/gtk/properties.zig:412
+msgid "Save As…"
+msgstr "Anomena i desa…"
+
+#: src/gtk/properties.zig:413 src/gtk/rows.zig:303
+msgid "Remove"
+msgstr "Elimina"
+
+#: src/gtk/properties.zig:433
+msgid "Couldn't remove the attachment"
+msgstr "No s'ha pogut eliminar el fitxer adjunt"
+
+#: src/gtk/properties.zig:544 src/gtk/settings.zig:687
+msgid "Clear"
+msgstr "Neteja"
+
+#: src/gtk/properties.zig:646
+msgid "Hours"
+msgstr "Hores"
+
+#: src/gtk/properties.zig:646
+msgid "Minutes"
+msgstr "Minuts"
+
+#: src/gtk/properties.zig:646
+msgid "Seconds"
+msgstr "Segons"
+
+#: src/gtk/properties.zig:654
+msgid "Now"
+msgstr "Ara"
+
+#: src/gtk/properties.zig:692
+msgid "Not Set"
+msgstr "Sense definir"
+
+#: src/gtk/properties.zig:774
+msgid "Landscape"
+msgstr "Horitzontal"
+
+#: src/gtk/properties.zig:774
+msgid "Portrait"
+msgstr "Vertical"
+
+#. Translators: width × height, the paper's name, as "A4", and its orientation
+#: src/gtk/properties.zig:781
+#, c-format
+msgid "%d × %d mm (%s, %s)"
+msgstr "%d × %d mm (%s, %s)"
+
+#: src/gtk/properties.zig:783
+#, c-format
+msgid "%d × %d mm"
+msgstr "%d × %d mm"
+
+#: src/gtk/recognize.zig:60
+msgid "Arabic"
+msgstr "Àrab"
+
+#: src/gtk/recognize.zig:61
+msgid "Bengali"
+msgstr "Bengalí"
+
+#: src/gtk/recognize.zig:62
+msgid "Bulgarian"
+msgstr "Búlgar"
+
+#: src/gtk/recognize.zig:63
+msgid "Catalan"
+msgstr "Català"
+
+#: src/gtk/recognize.zig:64
+msgid "Czech"
+msgstr "Txec"
+
+#: src/gtk/recognize.zig:65
+msgid "Chinese (Simplified)"
+msgstr "Xinès (simplificat)"
+
+#: src/gtk/recognize.zig:66
+msgid "Chinese (Traditional)"
+msgstr "Xinès (tradicional)"
+
+#: src/gtk/recognize.zig:67
+msgid "Danish"
+msgstr "Danès"
+
+#: src/gtk/recognize.zig:68
+msgid "German"
+msgstr "Alemany"
+
+#: src/gtk/recognize.zig:69
+msgid "Greek"
+msgstr "Grec"
+
+#: src/gtk/recognize.zig:70
+msgid "English"
+msgstr "Anglès"
+
+#: src/gtk/recognize.zig:71
+msgid "Estonian"
+msgstr "Estonià"
+
+#: src/gtk/recognize.zig:72
+msgid "Basque"
+msgstr "Basc"
+
+#: src/gtk/recognize.zig:73
+msgid "Persian"
+msgstr "Persa"
+
+#: src/gtk/recognize.zig:74
+msgid "Finnish"
+msgstr "Finès"
+
+#: src/gtk/recognize.zig:75
+msgid "French"
+msgstr "Francès"
+
+#: src/gtk/recognize.zig:76
+msgid "Galician"
+msgstr "Gallec"
+
+#: src/gtk/recognize.zig:77
+msgid "Hebrew"
+msgstr "Hebreu"
+
+#: src/gtk/recognize.zig:78
+msgid "Hindi"
+msgstr "Hindi"
+
+#: src/gtk/recognize.zig:79
+msgid "Croatian"
+msgstr "Croat"
+
+#: src/gtk/recognize.zig:80
+msgid "Hungarian"
+msgstr "Hongarès"
+
+#: src/gtk/recognize.zig:81
+msgid "Indonesian"
+msgstr "Indonesi"
+
+#: src/gtk/recognize.zig:82
+msgid "Icelandic"
+msgstr "Islandès"
+
+#: src/gtk/recognize.zig:83
+msgid "Italian"
+msgstr "Italià"
+
+#: src/gtk/recognize.zig:84
+msgid "Japanese"
+msgstr "Japonès"
+
+#: src/gtk/recognize.zig:85
+msgid "Korean"
+msgstr "Coreà"
+
+#: src/gtk/recognize.zig:86
+msgid "Latin"
+msgstr "Llatí"
+
+#: src/gtk/recognize.zig:87
+msgid "Latvian"
+msgstr "Letó"
+
+#: src/gtk/recognize.zig:88
+msgid "Lithuanian"
+msgstr "Lituà"
+
+#: src/gtk/recognize.zig:89
+msgid "Dutch"
+msgstr "Neerlandès"
+
+#: src/gtk/recognize.zig:90
+msgid "Norwegian"
+msgstr "Noruec"
+
+#: src/gtk/recognize.zig:91
+msgid "Polish"
+msgstr "Polonès"
+
+#: src/gtk/recognize.zig:92
+msgid "Portuguese"
+msgstr "Portuguès"
+
+#: src/gtk/recognize.zig:93
+msgid "Romanian"
+msgstr "Romanès"
+
+#: src/gtk/recognize.zig:94
+msgid "Russian"
+msgstr "Rus"
+
+#: src/gtk/recognize.zig:95
+msgid "Slovak"
+msgstr "Eslovac"
+
+#: src/gtk/recognize.zig:96
+msgid "Slovenian"
+msgstr "Eslovè"
+
+#: src/gtk/recognize.zig:97
+msgid "Spanish"
+msgstr "Espanyol"
+
+#: src/gtk/recognize.zig:98
+msgid "Serbian"
+msgstr "Serbi"
+
+#: src/gtk/recognize.zig:99
+msgid "Swedish"
+msgstr "Suec"
+
+#: src/gtk/recognize.zig:100
+msgid "Thai"
+msgstr "Tailandès"
+
+#: src/gtk/recognize.zig:101
+msgid "Turkish"
+msgstr "Turc"
+
+#: src/gtk/recognize.zig:102
+msgid "Ukrainian"
+msgstr "Ucraïnès"
+
+#: src/gtk/recognize.zig:103
+msgid "Vietnamese"
+msgstr "Vietnamita"
+
+#: src/gtk/recognize.zig:165
+#, c-format
+msgid "Downloading %s… (%s / %s)"
+msgstr "S'està baixant %s… (%s / %s)"
+
+#: src/gtk/recognize.zig:179
+msgid "Could not download language data. Check your connection and try again."
+msgstr ""
+"No s'han pogut baixar les dades de la llengua. Comproveu la connexió i "
+"torneu-ho a provar."
+
+#: src/gtk/recognize.zig:230
+msgid "download"
+msgstr "per baixar"
+
+#: src/gtk/recognize.zig:236
+msgid "Recognize Text"
+msgstr "Reconeix el text"
+
+#: src/gtk/recognize.zig:236 src/gtk/recognize.zig:281
+msgid "_Recognize"
+msgstr "_Reconeix"
+
+#: src/gtk/recognize.zig:238
+msgid ""
+"Scanned pages get text to search, select and copy, laid over them unseen"
+msgstr ""
+"Les pàgines escanejades obtenen una capa de text invisible per cercar, "
+"seleccionar i copiar"
+
+#: src/gtk/recognize.zig:239
+msgid "Language"
+msgstr "Llengua"
+
+#: src/gtk/recognize.zig:245
+msgid "Skip Pages with Text"
+msgstr "Omet les pàgines amb text"
+
+#: src/gtk/recognize.zig:245
+msgid "Leave pages that can be searched already"
+msgstr "Deixa les pàgines on ja es pot cercar"
+
+#: src/gtk/recognize.zig:281
+msgid "_Download & Recognize"
+msgstr "_Baixa i reconeix"
+
+#: src/gtk/recognize.zig:326
+#, c-format
+msgid "Downloading %s…"
+msgstr "S'està baixant %s…"
+
+#: src/gtk/rename.zig:43
+msgid "Kept: it doesn't give a title"
+msgstr "Conservat: no indica cap títol"
+
+#: src/gtk/rename.zig:44
+msgid "Reading its details…"
+msgstr "S'estan llegint els detalls…"
+
+#: src/gtk/rename.zig:45
+msgid "Kept: already named so"
+msgstr "Conservat: ja té aquest nom"
+
+#: src/gtk/rename.zig:46
+msgid "Kept: another file has this name"
+msgstr "Conservat: un altre fitxer ja té aquest nom"
+
+#: src/gtk/rename.zig:47
+msgid "Kept: open in a tab"
+msgstr "Conservat: obert en una pestanya"
+
+#: src/gtk/rename.zig:105
+#, c-format
+msgid "Rename %d Document"
+msgid_plural "Rename %d Documents"
+msgstr[0] "Canvia el nom d'%d document"
+msgstr[1] "Canvia el nom de %d documents"
+
+#: src/gtk/rename.zig:111
+msgid "Pattern"
+msgstr "Patró"
+
+#: src/gtk/rename.zig:146
+msgid ""
+"Names are made from each document's details: {title}, {author}, {year} and "
+"{subject} stand for them."
+msgstr ""
+"Els noms es creen a partir dels detalls de cada document: {title}, {author}, "
+"{year} i {subject} els representen."
+
+#: src/gtk/rename.zig:150 src/gtk/Window/ContextActions.zig:355
+msgid "_Rename"
+msgstr "_Canvia el nom"
+
+#. Translators: a file's name before renaming
+#: src/gtk/rename.zig:256
+#, c-format
+msgid "Was %s"
+msgstr "Abans era %s"
+
+#: src/gtk/rename.zig:294
+#, c-format
+msgid "%d document couldn't be renamed: it may be read-only, or its folder."
+msgid_plural ""
+"%d documents couldn't be renamed: they may be read-only, or their folders."
+msgstr[0] ""
+"No s'ha pogut canviar el nom d'%d document: pot ser que sigui només de "
+"lectura, o bé la seva carpeta."
+msgstr[1] ""
+"No s'ha pogut canviar el nom de %d documents: pot ser que siguin només de "
+"lectura, o bé les seves carpetes."
+
+#: src/gtk/rename.zig:295
+msgid "A Document Couldn't Be Renamed"
+msgid_plural "Some Documents Couldn't Be Renamed"
+msgstr[0] "No s'ha pogut canviar el nom d'un document"
+msgstr[1] "No s'ha pogut canviar el nom d'alguns documents"
+
+#: src/gtk/rows.zig:213 src/gtk/tools/compare.zig:57
+#: src/gtk/tools/compare.zig:58
+msgid "Choose…"
+msgstr "Tria…"
+
+#: src/gtk/rows.zig:300
+msgid "Move Up"
+msgstr "Puja"
+
+#: src/gtk/rows.zig:301
+msgid "Move Down"
+msgstr "Baixa"
+
+#: src/gtk/settings.zig:571
+msgid "General"
+msgstr "General"
+
+#: src/gtk/settings.zig:574
+msgid "Window"
+msgstr "Finestra"
+
+#: src/gtk/settings.zig:575
+msgid "System Title Bar"
+msgstr "Barra de títol del sistema"
+
+#: src/gtk/settings.zig:575
+msgid "Let the system draw the window frame"
+msgstr "Permet que el sistema dibuixi el marc de la finestra"
+
+#: src/gtk/settings.zig:579
+msgid "Books"
+msgstr "Llibres"
+
+#: src/gtk/settings.zig:580
+msgid "For EPUB, MOBI and FB2 books"
+msgstr "Per a llibres EPUB, MOBI i FB2"
+
+#: src/gtk/settings.zig:590
+msgid "Drag Image Data"
+msgstr "Arrossega les dades de la imatge"
+
+#: src/gtk/settings.zig:590
+msgid "For apps that don't accept files"
+msgstr "Per a aplicacions que no accepten fitxers"
+
+#: src/gtk/settings.zig:594 src/gtk/Window/Tab.zig:129 src/gtk/Window.zig:214
+#: src/gtk/Window.zig:1050
+msgid "Collection"
+msgstr "Col·lecció"
+
+#: src/gtk/settings.zig:595
+msgid "Folders"
+msgstr "Carpetes"
+
+#: src/gtk/settings.zig:595
+msgid ""
+"The documents in these folders and in their folders are listed in the "
+"collection"
+msgstr ""
+"Els documents d'aquestes carpetes i de les seves subcarpetes apareixen a la "
+"col·lecció"
+
+#: src/gtk/settings.zig:596
+msgid "Add Folder…"
+msgstr "Afegeix una carpeta…"
+
+#: src/gtk/settings.zig:603 src/gtk/Sidebar.zig:127
+#: src/gtk/Window/StartPage/Details.zig:122
+msgid "Details"
+msgstr "Detalls"
+
+#: src/gtk/settings.zig:604
+msgid "Look Up Details Online"
+msgstr "Cerca els detalls en línia"
+
+#: src/gtk/settings.zig:604
+msgid ""
+"Offer to fill a paper's details from Crossref or arXiv, sending only its DOI "
+"or arXiv identifier"
+msgstr ""
+"Ofereix emplenar els detalls d'un article des de Crossref o arXiv enviant "
+"només el seu DOI o identificador d'arXiv"
+
+#: src/gtk/settings.zig:610
+msgid "Handwritten Signatures"
+msgstr "Signatures manuscrites"
+
+#: src/gtk/settings.zig:610
+msgid "Draw, import and put them in order"
+msgstr "Dibuixeu-les, importeu-les i ordeneu-les"
+
+#: src/gtk/settings.zig:613
+msgid "Certificate Signatures"
+msgstr "Signatures amb certificat"
+
+#: src/gtk/settings.zig:613
+msgid ""
+"Signing asks the certificate's issuer whether it was revoked, and a "
+"timestamp server when the signature was made, so it can be checked after the "
+"certificate expires. The server gets only a fingerprint of the signature. "
+"Leave the server empty for the default. The smart card module is the library "
+"that reaches the cards, such as OpenSC's or a token maker's."
+msgstr ""
+"En signar, es consulta a l'emissor del certificat si ha estat revocat i a un "
+"servidor de segell de temps quan s'ha fet la signatura, perquè es pugui "
+"comprovar un cop caduqui el certificat. El servidor només rep una empremta "
+"digital de la signatura. Deixeu el servidor en blanc per utilitzar el "
+"predeterminat. El mòdul de targeta intel·ligent és la biblioteca que "
+"accedeix a les targetes, com ara la d'OpenSC o la del fabricant del testimoni."
+
+#: src/gtk/settings.zig:614
+msgid "Timestamp Signatures"
+msgstr "Afegeix segell de temps a les signatures"
+
+#: src/gtk/settings.zig:614
+msgid "Proves when each signature was made"
+msgstr "Acredita quan es va fer cada signatura"
+
+#: src/gtk/settings.zig:615
+msgid "Timestamp Server"
+msgstr "Servidor de segell de temps"
+
+#: src/gtk/settings.zig:620
+msgid "Smart Card Module"
+msgstr "Mòdul de targeta intel·ligent"
+
+#: src/gtk/settings.zig:620
+msgid "Use the System's"
+msgstr "Utilitza el del sistema"
+
+#: src/gtk/settings.zig:624
+msgid "Check Signatures Online"
+msgstr "Comprova les signatures en línia"
+
+#: src/gtk/settings.zig:624
+msgid ""
+"Asks the issuer whether the certificate was revoked, when the signature "
+"doesn't say, and fetches the EU's trusted authorities for its country"
+msgstr ""
+"Consulta a l'emissor si el certificat ha estat revocat quan la signatura no "
+"ho indica i obté les autoritats de confiança de la UE del seu país"
+
+#: src/gtk/settings.zig:628 src/gtk/settings.zig:629
+msgid "Cache"
+msgstr "Memòria cau"
+
+#: src/gtk/settings.zig:629
+msgid ""
+"Cached files are recreated as needed. Password-protected documents are never "
+"cached."
+msgstr ""
+"Els fitxers de la memòria cau es tornen a crear quan cal. Els documents "
+"protegits amb contrasenya no s'emmagatzemen mai a la memòria cau."
+
+#: src/gtk/settings.zig:630 src/gtk/Sidebar/Thumbnails.zig:48
+msgid "Thumbnails"
+msgstr "Miniatures"
+
+#: src/gtk/settings.zig:631
+msgid "Temporary Images"
+msgstr "Imatges temporals"
+
+#: src/gtk/settings.zig:633
+msgid "Downloaded Languages"
+msgstr "Idiomes baixats"
+
+#: src/gtk/settings.zig:633
+msgid ""
+"Text recognition language models downloaded on demand. System-installed "
+"languages are not listed here."
+msgstr ""
+"Models de llengua de reconeixement de text baixats sota demanda. Les llengües "
+"instal·lades al sistema no apareixen aquí."
+
+#: src/gtk/settings.zig:634
+msgid "Clear All"
+msgstr "Neteja-ho tot"
+
+#: src/gtk/settings.zig:676
+msgid "Empty"
+msgstr "Buit"
+
+#: src/gtk/settings.zig:736
+msgid "No languages downloaded"
+msgstr "No s'ha baixat cap llengua"
+
+#: src/gtk/settings.zig:755
+msgid "Update Language"
+msgstr "Actualitza la llengua"
+
+#: src/gtk/settings.zig:763
+msgid "Remove Language"
+msgstr "Elimina la llengua"
+
+#: src/gtk/settings.zig:806
+#, c-format
+msgid "Updating… %s / %s"
+msgstr "S'està actualitzant… %s / %s"
+
+#: src/gtk/settings.zig:819
+msgid "Update failed"
+msgstr "Ha fallat l'actualització"
+
+#: src/gtk/settings.zig:875
+msgid "Updating…"
+msgstr "S'està actualitzant…"
+
+#: src/gtk/settings.zig:913
+msgid "Remove Folder"
+msgstr "Elimina la carpeta"
+
+#: src/gtk/settings.zig:933
+msgid "Add a Folder of Documents"
+msgstr "Afegeix una carpeta de documents"
+
+#. Translators: the smart card module when none was chosen
+#: src/gtk/settings.zig:978
+msgid "The system's"
+msgstr "El del sistema"
+
+#: src/gtk/settings.zig:983
+msgid "Choose Smart Card Module"
+msgstr "Tria el mòdul de targeta intel·ligent"
+
+#: src/gtk/Sidebar/Layers.zig:30
+msgid "Layers"
+msgstr "Capes"
+
+#: src/gtk/Sidebar/Outline.zig:45
+msgid "Outline"
+msgstr "Índex"
+
+#: src/gtk/Sidebar/Outline.zig:47
+msgid "No Outline"
+msgstr "Sense índex"
+
+#: src/gtk/Sidebar/Outline.zig:48
+msgid "This document has no table of contents"
+msgstr "Aquest document no té índex"
+
+#: src/gtk/Sidebar/Outline.zig:225 src/gtk/Sidebar/Outline.zig:281
+msgid "Fold"
+msgstr "Plega"
+
+#: src/gtk/Sidebar/Outline.zig:225 src/gtk/Sidebar/Outline.zig:281
+msgid "Unfold"
+msgstr "Desplega"
+
+#: src/gtk/Sidebar.zig:107
+msgid "Search Document"
+msgstr "Cerca al document"
+
+#: src/gtk/Sidebar.zig:107
+msgid "Search Text in Documents"
+msgstr "Cerca text als documents"
+
+#: src/gtk/Sidebar.zig:137
+msgid "No Annotations"
+msgstr "Sense anotacions"
+
+#: src/gtk/Sidebar.zig:138
+msgid "Highlights, notes and drawings appear here"
+msgstr "Els ressaltats, les notes i els dibuixos apareixen aquí"
+
+#: src/gtk/Sidebar.zig:416 src/gtk/watermarks.zig:237
+msgid "Text"
+msgstr "Text"
+
+#: src/gtk/Sidebar.zig:417
+msgid "Note"
+msgstr "Nota"
+
+#: src/gtk/Sidebar.zig:419
+msgid "Drawing"
+msgstr "Dibuix"
+
+#: src/gtk/Sidebar.zig:420
+msgid "Stamp"
+msgstr "Segell"
+
+#: src/gtk/Sidebar.zig:423
+msgid "Line"
+msgstr "Línia"
+
+#: src/gtk/Sidebar.zig:425
+msgid "Polyline"
+msgstr "Polilínia"
+
+#: src/gtk/Sidebar.zig:426
+msgid "Attachment"
+msgstr "Fitxer adjunt"
+
+#: src/gtk/Sidebar.zig:427
+msgid "Redaction"
+msgstr "Censura"
+
+#: src/gtk/Sidebar.zig:428
+msgid "Annotation"
+msgstr "Anotació"
+
+#: src/gtk/Sidebar.zig:495
+#, c-format
+msgid "%d reply"
+msgid_plural "%d replies"
+msgstr[0] "%d resposta"
+msgstr[1] "%d respostes"
+
+#: src/gtk/signatures/CardSession.zig:145
+msgid "Wrong PIN"
+msgstr "PIN incorrecte"
+
+#: src/gtk/signatures/CardSession.zig:146
+msgid "The card's PIN is locked"
+msgstr "El PIN de la targeta està bloquejat"
+
+#: src/gtk/signatures/CardSession.zig:147
+msgid "The card has no key for this certificate"
+msgstr "La targeta no té cap clau per a aquest certificat"
+
+#: src/gtk/signatures/CardSession.zig:148
+msgid "The card can't be read"
+msgstr "No es pot llegir la targeta"
+
+#: src/gtk/signatures/CardSession.zig:180
+#: src/gtk/signatures/SignWithCertificate.zig:264
+msgid "Certificate File"
+msgstr "Fitxer de certificat"
+
+#. Translators: a card certificate for signing documents, then its holder
+#: src/gtk/signatures/CardSession.zig:203
+#, c-format
+msgid "Sign: %s"
+msgstr "Signatura: %s"
+
+#. Translators: a card certificate for logging in, as a DNIe's, then its holder
+#: src/gtk/signatures/CardSession.zig:206
+#, c-format
+msgid "Auth: %s"
+msgstr "Autenticació: %s"
+
+#: src/gtk/signatures/Pad.zig:52
+msgid "Sign above"
+msgstr "Signeu a dalt"
+
+#: src/gtk/signatures/Pad.zig:54
+msgid "C_lear"
+msgstr "_Neteja"
+
+#: src/gtk/signatures/Pad.zig:73
+msgid "Draw Signature"
+msgstr "Dibuixa una signatura"
+
+#: src/gtk/signatures/remove.zig:31
+msgid "Can't Remove Signature"
+msgstr "No es pot eliminar la signatura"
+
+#: src/gtk/signatures/remove.zig:32
+msgid ""
+"Only the latest signature can be removed. The signatures made after this one "
+"cover it, and removing it would break them."
+msgstr ""
+"Només es pot eliminar l'última signatura. Les signatures fetes després "
+"d'aquesta la cobreixen, i eliminar-la les invalidaria."
+
+#: src/gtk/signatures/remove.zig:34
+msgid ""
+"The document was first saved with this signature, so there's no version "
+"without it to go back to."
+msgstr ""
+"El document es va desar per primera vegada amb aquesta signatura, així que "
+"no hi ha cap versió anterior sense ella a la qual tornar."
+
+#. Translators: who made the signature
+#: src/gtk/signatures/remove.zig:40
+#, c-format
+msgid "The document goes back to how it was before %s signed it."
+msgstr "El document tornarà a l'estat anterior a la signatura de %s."
+
+#: src/gtk/signatures/remove.zig:41
+msgid "What was added to it after the signature goes too."
+msgstr "També s'eliminarà tot el que s'hi va afegir després de la signatura."
+
+#: src/gtk/signatures/remove.zig:42
+msgid "Unsaved changes are lost."
+msgstr "Es perdran els canvis no desats."
+
+#: src/gtk/signatures/remove.zig:43
+msgid "This can't be undone."
+msgstr "Aquesta acció no es pot desfer."
+
+#: src/gtk/signatures/remove.zig:45
+msgid "Remove Signature?"
+msgstr "Voleu eliminar la signatura?"
+
+#: src/gtk/signatures/remove.zig:85 src/gtk/signatures/remove.zig:127
+msgid "Couldn't save the document"
+msgstr "No s'ha pogut desar el document"
+
+#: src/gtk/signatures/remove.zig:89
+msgid "Removing Signature"
+msgstr "S'està eliminant la signatura"
+
+#: src/gtk/signatures/remove.zig:125
+msgid "The version before the signature can't be found in the file"
+msgstr "No s'ha trobat la versió anterior a la signatura al fitxer"
+
+#: src/gtk/signatures/remove.zig:126
+msgid "The file can't be read"
+msgstr "No es pot llegir el fitxer"
+
+#: src/gtk/signatures/remove.zig:131
+msgid "Signature removed"
+msgstr "S'ha eliminat la signatura"
+
+#: src/gtk/signatures/Signing.zig:55 src/gtk/signatures/status.zig:93
+msgid "Couldn't sign the document"
+msgstr "No s'ha pogut signar el document"
+
+#: src/gtk/signatures/Signing.zig:83
+msgid "Signing"
+msgstr "S'està signant"
+
+#: src/gtk/signatures/Signing.zig:157 src/gtk/Window/Tools/Job.zig:41
+msgid "Signing stopped"
+msgstr "S'ha aturat la signatura"
+
+#: src/gtk/signatures/Signing.zig:177 src/gtk/Window/Tools/Runner.zig:316
+msgid "Document signed"
+msgstr "S'ha signat el document"
+
+#: src/gtk/signatures/SignWithCertificate.zig:74
+msgid "Signature and Details"
+msgstr "Signatura i detalls"
+
+#: src/gtk/signatures/SignWithCertificate.zig:75
+msgid "Signature Only"
+msgstr "Només la signatura"
+
+#: src/gtk/signatures/SignWithCertificate.zig:76
+msgid "Details Only"
+msgstr "Només els detalls"
+
+#: src/gtk/signatures/SignWithCertificate.zig:77
+msgid "Invisible"
+msgstr "Invisible"
+
+#: src/gtk/signatures/SignWithCertificate.zig:238
+msgid ""
+"The signed copy is saved as a new file, with the changes not yet saved here."
+msgstr ""
+"La còpia signada es desa com un fitxer nou, amb els canvis que encara no "
+"s'han desat aquí."
+
+#: src/gtk/signatures/SignWithCertificate.zig:240
+#: src/gtk/signatures/SignWithCertificate.zig:241
+msgid "The signed copy is saved as a new file."
+msgstr "La còpia signada es desa com un fitxer nou."
+
+#: src/gtk/signatures/SignWithCertificate.zig:241
+msgid "The signed copies are saved as new files."
+msgstr "Les còpies signades es desen com a fitxers nous."
+
+#. Translators: two sentences, the second of which says how the signed copy is saved
+#: src/gtk/signatures/SignWithCertificate.zig:246
+#, c-format
+msgid ""
+"The signature shows on no page; apps list it with the document's signatures. "
+"%s"
+msgstr ""
+"La signatura no es mostra a cap pàgina; les aplicacions la llisten amb les "
+"signatures del document. %s"
+
+#: src/gtk/signatures/SignWithCertificate.zig:249
+msgid "Sign with Certificate"
+msgstr "Signa amb certificat"
+
+#: src/gtk/signatures/SignWithCertificate.zig:251
+msgid "_Sign…"
+msgstr "_Signa…"
+
+#: src/gtk/signatures/SignWithCertificate.zig:261
+msgid "Sign With"
+msgstr "Signa amb"
+
+#: src/gtk/signatures/SignWithCertificate.zig:264
+msgid "_Choose…"
+msgstr "_Tria…"
+
+#: src/gtk/signatures/SignWithCertificate.zig:267
+#: src/gtk/signatures/SignWithCertificate.zig:566 src/gtk/tools/password.zig:86
+msgid "Password"
+msgstr "Contrasenya"
+
+#: src/gtk/signatures/SignWithCertificate.zig:268
+msgid "Unlock"
+msgstr "Desbloqueja"
+
+#: src/gtk/signatures/SignWithCertificate.zig:275
+msgid "Lock"
+msgstr "Bloqueja"
+
+#: src/gtk/signatures/SignWithCertificate.zig:308
+msgid "Signature"
+msgstr "Signatura"
+
+#. Translators: why the document is signed, as "Approval"
+#: src/gtk/signatures/SignWithCertificate.zig:315
+msgid "Reason"
+msgstr "Motiu"
+
+#. Translators: where the document is signed, as a city
+#: src/gtk/signatures/SignWithCertificate.zig:317
+msgid "Location"
+msgstr "Ubicació"
+
+#: src/gtk/signatures/SignWithCertificate.zig:319
+msgid "Lock Form Fields"
+msgstr "Bloqueja els camps del formulari"
+
+#: src/gtk/signatures/SignWithCertificate.zig:319
+msgid "The fields can't be changed after signing"
+msgstr "Els camps no es podran modificar després de signar"
+
+#: src/gtk/signatures/SignWithCertificate.zig:350
+msgid "Appearance"
+msgstr "Aparença"
+
+#: src/gtk/signatures/SignWithCertificate.zig:404
+msgid "Your Name"
+msgstr "El vostre nom"
+
+#: src/gtk/signatures/SignWithCertificate.zig:433
+#: src/gtk/signatures/SignWithCertificate.zig:442
+msgid "The certificate file can't be read"
+msgstr "No es pot llegir el fitxer de certificat"
+
+#: src/gtk/signatures/SignWithCertificate.zig:438
+msgid "Wrong password"
+msgstr "Contrasenya incorrecta"
+
+#: src/gtk/signatures/SignWithCertificate.zig:439
+msgid "Not a certificate file"
+msgstr "No és un fitxer de certificat"
+
+#: src/gtk/signatures/SignWithCertificate.zig:440
+msgid "The file has no private key to sign with"
+msgstr "El fitxer no conté cap clau privada per signar"
+
+#: src/gtk/signatures/SignWithCertificate.zig:441
+msgid "The file has no certificate"
+msgstr "El fitxer no conté cap certificat"
+
+#: src/gtk/signatures/SignWithCertificate.zig:451
+msgid "The certificate can't be read"
+msgstr "No es pot llegir el certificat"
+
+#: src/gtk/signatures/SignWithCertificate.zig:469
+msgid "This certificate isn't for signing"
+msgstr "Aquest certificat no serveix per signar"
+
+#: src/gtk/signatures/SignWithCertificate.zig:471
+#, c-format
+msgid "This certificate expired on %s"
+msgstr "Aquest certificat va caducar el %s"
+
+#: src/gtk/signatures/SignWithCertificate.zig:473
+msgid "This certificate isn't valid yet"
+msgstr "Aquest certificat encara no és vàlid"
+
+#: src/gtk/signatures/SignWithCertificate.zig:481
+msgid "This certificate is for logging in"
+msgstr "Aquest certificat és per iniciar sessió"
+
+#: src/gtk/signatures/SignWithCertificate.zig:481
+msgid ""
+"Signatures made with it aren't qualified: choose the signing certificate for "
+"documents"
+msgstr ""
+"Les signatures fetes amb aquest certificat no són qualificades: trieu el "
+"certificat de signatura per a documents"
+
+#. Translators: the certificate's issuer, then the date it expires
+#: src/gtk/signatures/SignWithCertificate.zig:486
+#, c-format
+msgid "Issued by %s, valid until %s"
+msgstr "Emès per %s, vàlid fins al %s"
+
+#: src/gtk/signatures/SignWithCertificate.zig:549
+#, c-format
+msgid "Signed %d of the %d PDFs already: it's skipped"
+msgid_plural "Signed %d of the %d PDFs already: they're skipped"
+msgstr[0] "Ja ha signat %d dels %d PDF: s'omet"
+msgstr[1] "Ja ha signat %d dels %d PDF: s'ometen"
+
+#. Translators: the date it signed the document
+#: src/gtk/signatures/SignWithCertificate.zig:552
+#, c-format
+msgid "Signed this document already, on %s"
+msgstr "Ja ha signat aquest document el %s"
+
+#: src/gtk/signatures/SignWithCertificate.zig:554
+msgid "Signed this document already"
+msgstr "Ja ha signat aquest document"
+
+#: src/gtk/signatures/SignWithCertificate.zig:566
+msgid "PIN"
+msgstr "PIN"
+
+#: src/gtk/signatures/SignWithCertificate.zig:612
+msgid "Choose Certificate"
+msgstr "Tria un certificat"
+
+#. Translators: the signed copy's file name, from the document's
+#: src/gtk/signatures/SignWithCertificate.zig:728
+#, c-format
+msgid "%s-signed.pdf"
+msgstr "%s-signat.pdf"
+
+#: src/gtk/signatures/SignWithCertificate.zig:732 src/gtk/Window/Tools.zig:452
+msgid "Save Signed Copy"
+msgstr "Desa la còpia signada"
+
+#: src/gtk/signatures/SignWithCertificate.zig:748
+#, c-format
+msgid "Digitally signed by %s"
+msgstr "Signat digitalment per %s"
+
+#. Translators: when the document was signed
+#: src/gtk/signatures/SignWithCertificate.zig:752
+#, c-format
+msgid "Date: %s"
+msgstr "Data: %s"
+
+#: src/gtk/signatures/SignWithCertificate.zig:757
+#: src/gtk/signatures/status.zig:47
+#, c-format
+msgid "Reason: %s"
+msgstr "Motiu: %s"
+
+#: src/gtk/signatures/SignWithCertificate.zig:761
+#: src/gtk/signatures/status.zig:48
+#, c-format
+msgid "Location: %s"
+msgstr "Ubicació: %s"
+
+#: src/gtk/signatures/SignWithCertificate.zig:773
+msgid "Handwritten Signature"
+msgstr "Signatura manuscrita"
+
+#. Translators: shown for the handwritten signature while none is saved, as the
+#. holder's name is then written in its place
+#: src/gtk/signatures/SignWithCertificate.zig:797
+msgid "Typed Name"
+msgstr "Nom escrit"
+
+#: src/gtk/signatures/status.zig:11
+msgid "Unknown Signer"
+msgstr "Signant desconegut"
+
+#: src/gtk/signatures/status.zig:20
+msgid "Broken: the signed content was altered"
+msgstr "Malmesa: el contingut signat s'ha alterat"
+
+#. Translators: %s is when, as "20 May 2025, 13:02"
+#: src/gtk/signatures/status.zig:25
+#, c-format
+msgid "Not valid: the certificate was revoked %s"
+msgstr "No vàlida: el certificat va ser revocat el %s"
+
+#: src/gtk/signatures/status.zig:26
+msgid "Not valid: the certificate was revoked"
+msgstr "No vàlida: el certificat ha estat revocat"
+
+#. Translators: %s is who issued the signer's certificate, as "AC FNMT Usuarios"
+#: src/gtk/signatures/status.zig:29
+#, c-format
+msgid "Valid, certified by %s"
+msgstr "Vàlida, certificada per %s"
+
+#. Translators: %s is who issued the signer's certificate, as "AC FNMT Usuarios"
+#: src/gtk/signatures/status.zig:31
+#, c-format
+msgid "Valid, but %s isn't a trusted authority"
+msgstr "Vàlida, però %s no és una autoritat de confiança"
+
+#: src/gtk/signatures/status.zig:32
+msgid "Valid, but the certificate is self-signed"
+msgstr "Vàlida, però el certificat és autosignat"
+
+#: src/gtk/signatures/status.zig:33
+msgid "Valid, but the certificate has expired"
+msgstr "Vàlida, però el certificat ha caducat"
+
+#: src/gtk/signatures/status.zig:34
+msgid "Valid, but the certificate isn't valid yet"
+msgstr "Vàlida, però el certificat encara no és vàlid"
+
+#: src/gtk/signatures/status.zig:35
+msgid "Valid, but the certificate can't be checked"
+msgstr "Vàlida, però no es pot comprovar el certificat"
+
+#: src/gtk/signatures/status.zig:44 src/gtk/Window/Tools/Runner.zig:314
+#, c-format
+msgid "Signed %s"
+msgstr "Signat: %s"
+
+#: src/gtk/signatures/status.zig:53
+msgid "Its timestamp can't be trusted"
+msgstr "No es pot confiar en el seu segell de temps"
+
+#: src/gtk/signatures/status.zig:55
+msgid "Timestamped"
+msgstr "Amb segell de temps"
+
+#. Translators: %s is when, then the timestamp server's name, as "DigiCert Timestamp 2025"
+#: src/gtk/signatures/status.zig:57
+#, c-format
+msgid "Timestamped %s by %s"
+msgstr "Segellat temporalment el %s per %s"
+
+#: src/gtk/signatures/status.zig:58
+#, c-format
+msgid "Timestamped %s"
+msgstr "Segellat temporalment el %s"
+
+#: src/gtk/signatures/status.zig:66
+msgid "The certificate was revoked after this signature"
+msgstr "El certificat va ser revocat després d'aquesta signatura"
+
+#. Translators: %s is when, as "20 May 2025, 13:02"
+#: src/gtk/signatures/status.zig:68
+#, c-format
+msgid "The certificate was revoked %s, after this signature"
+msgstr "El certificat va ser revocat el %s, després d'aquesta signatura"
+
+#: src/gtk/signatures/status.zig:70
+msgid ""
+"Not revoked when signed; the file keeps its issuer's word, so it can be "
+"checked later"
+msgstr ""
+"No estava revocat en el moment de signar; el fitxer conserva la confirmació "
+"de l'emissor perquè es pugui comprovar més endavant"
+
+#: src/gtk/signatures/status.zig:71
+msgid "Not revoked, as its issuer says"
+msgstr "No està revocat, segons l'emissor"
+
+#: src/gtk/signatures/status.zig:72
+msgid "Whether the certificate was revoked couldn't be checked"
+msgstr "No s'ha pogut comprovar si el certificat ha estat revocat"
+
+#: src/gtk/signatures/status.zig:73
+msgid "Whether the certificate was revoked wasn't checked"
+msgstr "No s'ha comprovat si el certificat ha estat revocat"
+
+#: src/gtk/signatures/status.zig:79
+msgid ""
+"Signed without the certificate's revocation status, as its issuer couldn't "
+"be reached"
+msgstr ""
+"S'ha signat sense l'estat de revocació del certificat, ja que no s'ha pogut "
+"contactar amb l'emissor"
+
+#: src/gtk/signatures/status.zig:84
+msgid "Signed without a timestamp, as the timestamp server couldn't be reached"
+msgstr ""
+"S'ha signat sense segell de temps, ja que no s'ha pogut contactar amb el "
+"servidor de segell de temps"
+
+#: src/gtk/signatures/status.zig:90
+msgid "This document can only be saved whole, which would break its signatures"
+msgstr ""
+"Aquest document només es pot desar sencer, cosa que invalidaria les seves "
+"signatures"
+
+#: src/gtk/signatures/status.zig:91
+msgid "Couldn't save the signed copy"
+msgstr "No s'ha pogut desar la còpia signada"
+
+#: src/gtk/signatures/status.zig:92
+msgid "The certificate was revoked by its issuer, so it can't sign"
+msgstr "L'emissor ha revocat el certificat, així que no pot signar"
+
+#: src/gtk/signatures/status.zig:99
+msgid "The document was changed after this signature"
+msgstr "El document s'ha modificat després d'aquesta signatura"
+
+#: src/gtk/signatures/status.zig:101
+msgid "The document is unchanged since this signature"
+msgstr "El document no s'ha modificat des d'aquesta signatura"
+
+#: src/gtk/signatures/status.zig:153
+msgid ""
+"Signed, but the signature is broken: the document was altered after signing"
+msgstr ""
+"Signat, però la signatura està malmesa: el document s'ha alterat després de "
+"signar"
+
+#: src/gtk/signatures/status.zig:155
+#, c-format
+msgid ""
+"Signed, but %d signature is broken: the document was altered after signing"
+msgid_plural ""
+"Signed, but %d signatures are broken: the document was altered after signing"
+msgstr[0] ""
+"Signat, però %d signatura està malmesa: el document s'ha alterat després de "
+"signar"
+msgstr[1] ""
+"Signat, però %d signatures estan malmeses: el document s'ha alterat després "
+"de signar"
+
+#: src/gtk/signatures/status.zig:157
+msgid "Signed, but the signer's certificate was revoked"
+msgstr "Signat, però el certificat del signant ha estat revocat"
+
+#: src/gtk/signatures/status.zig:159
+#, c-format
+msgid "Signed, but %d signer's certificate was revoked"
+msgid_plural "Signed, but %d signers' certificates were revoked"
+msgstr[0] "Signat, però el certificat d'%d signant ha estat revocat"
+msgstr[1] "Signat, però els certificats de %d signants han estat revocats"
+
+#: src/gtk/signatures/status.zig:161
+msgid "Signed, but the signature can't be checked"
+msgstr "Signat, però no es pot comprovar la signatura"
+
+#: src/gtk/signatures/status.zig:163
+#, c-format
+msgid "Signed, but %d signature can't be checked"
+msgid_plural "Signed, but %d signatures can't be checked"
+msgstr[0] "Signat, però no es pot comprovar %d signatura"
+msgstr[1] "Signat, però no es poden comprovar %d signatures"
+
+#: src/gtk/signatures/status.zig:165
+msgid "Signed, but the signer isn't certified by a trusted authority"
+msgstr ""
+"Signat, però el signant no està certificat per una autoritat de confiança"
+
+#: src/gtk/signatures/status.zig:167
+#, c-format
+msgid "Signed, but %d signer isn't certified by a trusted authority"
+msgid_plural "Signed, but %d signers aren't certified by a trusted authority"
+msgstr[0] ""
+"Signat, però %d signant no està certificat per una autoritat de confiança"
+msgstr[1] ""
+"Signat, però %d signants no estan certificats per una autoritat de confiança"
+
+#: src/gtk/signatures/status.zig:168
+msgid "Signed and valid, but the document was changed after signing"
+msgstr ""
+"Signat i vàlid, però el document s'ha modificat després de signar"
+
+#: src/gtk/signatures/status.zig:170
+msgid "Signed, and the signature is valid"
+msgstr "Signat, i la signatura és vàlida"
+
+#: src/gtk/signatures/status.zig:172
+msgid "Signed, and all signatures are valid"
+msgstr "Signat, i totes les signatures són vàlides"
+
+#: src/gtk/signatures.zig:237
+msgid "Draw a Signature"
+msgstr "Dibuixa una signatura"
+
+#: src/gtk/signatures.zig:238
+msgid "Import a Picture"
+msgstr "Importa una imatge"
+
+#: src/gtk/signatures.zig:243
+msgid "Manage Signatures"
+msgstr "Gestiona les signatures"
+
+#: src/gtk/signatures.zig:255
+msgid "Delete Signature"
+msgstr "Suprimeix la signatura"
+
+#: src/gtk/signatures.zig:273
+msgid "Draw a signature or import a picture of one"
+msgstr "Dibuixeu una signatura o importeu-ne una imatge"
+
+#: src/gtk/signatures.zig:290
+msgid "Black"
+msgstr "Negre"
+
+#: src/gtk/signatures.zig:293
+msgid "Dark Green"
+msgstr "Verd fosc"
+
+#: src/gtk/signatures.zig:329
+msgid "As Drawn"
+msgstr "Tal com s'ha dibuixat"
+
+#: src/gtk/signatures.zig:408
+msgid "Import Signature"
+msgstr "Importa una signatura"
+
+#: src/gtk/signatures.zig:412
+msgid "Couldn't Import the Picture"
+msgstr "No s'ha pogut importar la imatge"
+
+#: src/gtk/signatures.zig:412
+msgid "The picture is unreadable or blank."
+msgstr "La imatge no es pot llegir o està en blanc."
+
+#: src/gtk/tools/compare.zig:51
+msgid "Compare Files"
+msgstr "Compara fitxers"
+
+#: src/gtk/tools/compare.zig:51
+msgid "_Compare"
+msgstr "_Compara"
+
+#: src/gtk/tools/compare.zig:53
+msgid "Deletions appear on the left, insertions on the right"
+msgstr "Les supressions apareixen a l'esquerra i les insercions a la dreta"
+
+#: src/gtk/tools/compare.zig:54
+msgid "Swap Old and New"
+msgstr "Intercanvia l'antiga i la nova"
+
+#: src/gtk/tools/compare.zig:57
+msgid "Old Version"
+msgstr "Versió antiga"
+
+#: src/gtk/tools/compare.zig:58
+msgid "New Version"
+msgstr "Versió nova"
+
+#: src/gtk/tools/compare.zig:67
+msgid "Choose Old Version"
+msgstr "Trieu la versió antiga"
+
+#: src/gtk/tools/compare.zig:68
+msgid "Choose New Version"
+msgstr "Trieu la versió nova"
+
+#: src/gtk/tools/compare.zig:84
+msgid "No file chosen"
+msgstr "No s'ha triat cap fitxer"
+
+#: src/gtk/tools/compress.zig:16
+msgid "Keep every object"
+msgstr "Conserva tots els objectes"
+
+#: src/gtk/tools/compress.zig:17
+msgid "Remove unused objects"
+msgstr "Elimina els objectes no utilitzats"
+
+#: src/gtk/tools/compress.zig:18
+msgid "Remove unused objects and renumber the rest"
+msgstr "Elimina els objectes no utilitzats i renumera la resta"
+
+#: src/gtk/tools/compress.zig:19
+msgid "Also merge duplicate objects"
+msgstr "Combina també els objectes duplicats"
+
+#: src/gtk/tools/compress.zig:20
+msgid "Also merge duplicate streams, slowest"
+msgstr "Combina també els fluxos duplicats (més lent)"
+
+#: src/gtk/tools/compress.zig:32
+msgid "Lossless"
+msgstr "Sense pèrdua"
+
+#: src/gtk/tools/compress.zig:32
+msgid "Balanced"
+msgstr "Equilibrat"
+
+#: src/gtk/tools/compress.zig:32
+msgid "Smallest"
+msgstr "Mida mínima"
+
+#. Translators: a position chosen by dragging the mark in the preview
+#: src/gtk/tools/compress.zig:32 src/gtk/watermarks.zig:60
+msgid "Custom"
+msgstr "Personalitzat"
+
+#: src/gtk/tools/compress.zig:36
+msgid "Pages look the same"
+msgstr "Les pàgines tenen el mateix aspecte"
+
+#: src/gtk/tools/compress.zig:37
+msgid "Images at 150 dpi"
+msgstr "Imatges a 150 ppp"
+
+#: src/gtk/tools/compress.zig:38
+msgid "Images at 100 dpi, in lower quality"
+msgstr "Imatges a 100 ppp, amb menor qualitat"
+
+#: src/gtk/tools/compress.zig:39
+msgid "Choose each step"
+msgstr "Trieu cada pas"
+
+#: src/gtk/tools/compress.zig:108
+msgid "Compress PDF"
+msgstr "Comprimeix el PDF"
+
+#: src/gtk/tools/compress.zig:108
+msgid "C_ompress…"
+msgstr "C_omprimeix…"
+
+#: src/gtk/tools/compress.zig:111
+msgid "Compression"
+msgstr "Compressió"
+
+#: src/gtk/tools/compress.zig:112
+msgid "Grayscale"
+msgstr "Escala de grisos"
+
+#: src/gtk/tools/compress.zig:112
+msgid "Turn colors gray, for black and white printing"
+msgstr "Converteix els colors a gris per imprimir en blanc i negre"
+
+#: src/gtk/tools/compress.zig:114
+msgid "Objects"
+msgstr "Objectes"
+
+#: src/gtk/tools/compress.zig:115
+msgid "Garbage Collection"
+msgstr "Recol·lecció de brossa"
+
+#: src/gtk/tools/compress.zig:128
+msgid "Object Streams"
+msgstr "Fluxos d'objectes"
+
+#: src/gtk/tools/compress.zig:128
+msgid "Pack objects into compressed streams"
+msgstr "Empaqueta els objectes en fluxos comprimits"
+
+#: src/gtk/tools/compress.zig:129
+msgid "Maximum Effort"
+msgstr "Esforç màxim"
+
+#: src/gtk/tools/compress.zig:129
+msgid "Slower, slightly smaller"
+msgstr "Més lent, lleugerament més petit"
+
+#: src/gtk/tools/compress.zig:132
+msgid "Clean Content Streams"
+msgstr "Neteja els fluxos de contingut"
+
+#: src/gtk/tools/compress.zig:132
+msgid "Rewrite page drawing more compactly"
+msgstr "Reescriu el dibuix de les pàgines de manera més compacta"
+
+#: src/gtk/tools/compress.zig:133
+msgid "Remove Invisible Content"
+msgstr "Elimina el contingut invisible"
+
+#: src/gtk/tools/compress.zig:133
+msgid "Drop drawing that isn't seen"
+msgstr "Descarta els elements dibuixats que no es veuen"
+
+#: src/gtk/tools/compress.zig:134
+msgid "Subset Fonts"
+msgstr "Crea subconjunts de tipus de lletra"
+
+#: src/gtk/tools/compress.zig:134
+msgid "Keep only the characters used, experimental"
+msgstr "Conserva només els caràcters utilitzats (experimental)"
+
+#: src/gtk/tools/compress.zig:136
+msgid "An image is replaced only if the new one is smaller"
+msgstr "Una imatge només se substitueix si la nova és més petita"
+
+#: src/gtk/tools/compress.zig:137
+msgid "Downsample"
+msgstr "Redueix el mostreig"
+
+#: src/gtk/tools/compress.zig:137
+msgid "Reduce images to a resolution"
+msgstr "Redueix les imatges a una resolució determinada"
+
+#: src/gtk/tools/compress.zig:138 src/gtk/tools/convert.zig:113
+msgid "Resolution"
+msgstr "Resolució"
+
+#: src/gtk/tools/compress.zig:138
+msgid "Dots per inch, for images above 1.5× this"
+msgstr "Punts per polzada, per a imatges superiors a 1,5× aquest valor"
+
+#: src/gtk/tools/compress.zig:139
+msgid "Recompress as JPEG"
+msgstr "Torna a comprimir com a JPEG"
+
+#: src/gtk/tools/compress.zig:139
+msgid "Lossy, for color and gray images"
+msgstr "Amb pèrdua, per a imatges en color i en escala de grisos"
+
+#: src/gtk/tools/compress.zig:140
+msgid "Quality"
+msgstr "Qualitat"
+
+#: src/gtk/tools/compress.zig:140
+msgid "1 is the smallest, 100 the best"
+msgstr "1 és la mida més petita, 100 la millor qualitat"
+
+#: src/gtk/tools/convert.zig:21
+msgid "Images (PNG)"
+msgstr "Imatges (PNG)"
+
+#: src/gtk/tools/convert.zig:22
+msgid "Vector Images (SVG)"
+msgstr "Imatges vectorials (SVG)"
+
+#: src/gtk/tools/convert.zig:23
+msgid "Comic Book (CBZ)"
+msgstr "Còmic (CBZ)"
+
+#: src/gtk/tools/convert.zig:24
+msgid "Plain Text"
+msgstr "Text net"
+
+#: src/gtk/tools/convert.zig:25
+msgid "Web Page (HTML)"
+msgstr "Pàgina web (HTML)"
+
+#: src/gtk/tools/convert.zig:26
+msgid "Word (DOCX)"
+msgstr "Word (DOCX)"
+
+#: src/gtk/tools/convert.zig:27
+msgid "OpenDocument (ODT)"
+msgstr "OpenDocument (ODT)"
+
+#: src/gtk/tools/convert.zig:32
+msgid "Pages as they are, with links, forms and annotations"
+msgstr "Les pàgines tal com són, amb enllaços, formularis i anotacions"
+
+#: src/gtk/tools/convert.zig:34
+msgid "Pages as laid out now"
+msgstr "Les pàgines amb la disposició actual"
+
+#: src/gtk/tools/convert.zig:35
+msgid "One image per page, in a folder"
+msgstr "Una imatge per pàgina, dins d'una carpeta"
+
+#: src/gtk/tools/convert.zig:36
+msgid "One scalable image per page, in a folder"
+msgstr "Una imatge escalable per pàgina, dins d'una carpeta"
+
+#: src/gtk/tools/convert.zig:37
+msgid "Page images in one file, for comic readers"
+msgstr "Imatges de les pàgines en un sol fitxer, per a lectors de còmics"
+
+#: src/gtk/tools/convert.zig:38
+msgid "Text without the layout"
+msgstr "Text sense la disposició"
+
+#: src/gtk/tools/convert.zig:39
+msgid "Text and layout, for browsers"
+msgstr "Text i disposició, per a navegadors"
+
+#: src/gtk/tools/convert.zig:40
+msgid "Editable, with an approximate layout"
+msgstr "Editable, amb una disposició aproximada"
+
+#: src/gtk/tools/convert.zig:105 src/gtk/Window/Tools.zig:635
+#: src/gtk/Window/Tools.zig:668 src/gtk/Window/Tools.zig:671
+msgid "Export"
+msgstr "Exporta"
+
+#: src/gtk/tools/convert.zig:113
+msgid "Dots per inch"
+msgstr "Punts per polzada"
+
+#. Translators: how pages are cut: each in two, across its longer side
+#: src/gtk/tools/cut.zig:18
+msgid "In Half"
+msgstr "Per la meitat"
+
+#. Translators: how pages are cut: into the columns and rows chosen
+#: src/gtk/tools/cut.zig:20
+msgid "Into a Grid"
+msgstr "En una graella"
+
+#: src/gtk/tools/cut.zig:58
+msgid "Cut Pages"
+msgstr "Retalla les pàgines"
+
+#: src/gtk/tools/cut.zig:58
+msgid "_Cut…"
+msgstr "_Retalla…"
+
+#: src/gtk/tools/cut.zig:61
+msgid ""
+"Each piece becomes a page of its own. In half cuts wide pages down the "
+"middle and tall ones across."
+msgstr ""
+"Cada tros passa a ser una pàgina independent. «Per la meitat» divideix les "
+"pàgines amples verticalment i les altes horitzontalment."
+
+#: src/gtk/tools/cut.zig:62
+msgid "Cut"
+msgstr "Retall"
+
+#: src/gtk/tools/cut.zig:63
+msgid "Columns"
+msgstr "Columnes"
+
+#: src/gtk/tools/cut.zig:64
+msgid "Rows"
+msgstr "Files"
+
+#: src/gtk/tools/cut.zig:65 src/gtk/tools/poster.zig:75
+msgid "Overlap"
+msgstr "Solapament"
+
+#: src/gtk/tools/cut.zig:65
+msgid "Kept on both sides of each cut"
+msgstr "Es conserva a banda i banda de cada tall"
+
+#: src/gtk/tools/cut.zig:67
+msgid "Right to Left"
+msgstr "De dreta a esquerra"
+
+#: src/gtk/tools/cut.zig:67
+msgid "The right piece first, as for books read right to left"
+msgstr "Primer el tros dret, com en els llibres que es llegeixen de dreta a esquerra"
+
+#: src/gtk/tools/flatten.zig:36
+msgid "Flatten PDF"
+msgstr "Aplana el PDF"
+
+#: src/gtk/tools/flatten.zig:37
+msgid "Flattened items look the same but can't be edited"
+msgstr "Els elements aplanats tenen el mateix aspecte però no es poden editar"
+
+#: src/gtk/tools/flatten.zig:42
+msgid "Highlights, notes, drawings, pictures and signatures"
+msgstr "Ressaltats, notes, dibuixos, imatges i signatures"
+
+#: src/gtk/tools/flatten.zig:43
+msgid "Form Fields"
+msgstr "Camps de formulari"
+
+#: src/gtk/tools/flatten.zig:43
+msgid "With their values"
+msgstr "Amb els seus valors"
+
+#: src/gtk/tools/merge.zig:37
+msgid "Merge PDFs"
+msgstr "Combina PDF"
+
+#: src/gtk/tools/merge.zig:37
+msgid "_Merge…"
+msgstr "_Combina…"
+
+#: src/gtk/tools/merge.zig:45
+msgid "Merged in the order shown below"
+msgstr "Es combinen en l'ordre que es mostra a continuació"
+
+#: src/gtk/tools/merge.zig:46
+msgid "Add PDFs to Merge"
+msgstr "Afegeix PDF per combinar"
+
+#: src/gtk/tools/merge.zig:46
+msgid "Add at least two PDFs to merge"
+msgstr "Afegiu com a mínim dos PDF per combinar-los"
+
+#. Translators: the sheets are as large as the pages put on them
+#: src/gtk/tools/n_up.zig:21
+msgid "Same as the Pages"
+msgstr "Igual que les pàgines"
+
+#: src/gtk/tools/n_up.zig:58 src/gtk/tools/n_up.zig:62
+msgid "Pages per Sheet"
+msgstr "Pàgines per full"
+
+#: src/gtk/tools/n_up.zig:58
+msgid "_Arrange…"
+msgstr "_Organitza…"
+
+#: src/gtk/tools/n_up.zig:61
+msgid "Each page is scaled to fit, in rows from the top left"
+msgstr "Cada pàgina s'ajusta a l'escala, en files des de la part superior esquerra"
+
+#: src/gtk/tools/n_up.zig:63 src/gtk/tools/poster.zig:68
+msgid "Sheet Size"
+msgstr "Mida del full"
+
+#: src/gtk/tools/n_up.zig:64 src/gtk/tools/poster.zig:73
+msgid "Margins"
+msgstr "Marges"
+
+#: src/gtk/tools/n_up.zig:64
+msgid "Around and between the pages"
+msgstr "Al voltant i entre les pàgines"
+
+#: src/gtk/tools/n_up.zig:66
+msgid "Borders"
+msgstr "Vores"
+
+#: src/gtk/tools/n_up.zig:66
+msgid "A thin line around each page"
+msgstr "Una línia fina al voltant de cada pàgina"
+
+#: src/gtk/tools/n_up.zig:115
+#, c-format
+msgid "Sheet %d"
+msgstr "Full %d"
+
+#: src/gtk/tools/password.zig:81
+msgid "Protect PDF"
+msgstr "Protegeix el PDF"
+
+#: src/gtk/tools/password.zig:81
+msgid "_Protect…"
+msgstr "_Protegeix…"
+
+#: src/gtk/tools/password.zig:83
+msgid "Opening"
+msgstr "Obertura"
+
+#: src/gtk/tools/password.zig:84
+msgid "Require a Password"
+msgstr "Requereix una contrasenya"
+
+#: src/gtk/tools/password.zig:84
+msgid "Needed to open the PDF"
+msgstr "Necessària per obrir el PDF"
+
+#: src/gtk/tools/password.zig:87
+msgid "Confirm Password"
+msgstr "Confirma la contrasenya"
+
+#: src/gtk/tools/password.zig:89
+msgid "Restrictions"
+msgstr "Restriccions"
+
+#: src/gtk/tools/password.zig:89
+msgid "Some apps ignore them"
+msgstr "Algunes aplicacions les ignoren"
+
+#: src/gtk/tools/password.zig:90
+msgid "Restrict Permissions"
+msgstr "Restringeix els permisos"
+
+#: src/gtk/tools/password.zig:90
+msgid "A password lifts them"
+msgstr "Una contrasenya elimina les restriccions"
+
+#: src/gtk/tools/password.zig:92
+msgid "Allow Printing"
+msgstr "Permet la impressió"
+
+#: src/gtk/tools/password.zig:93
+msgid "Allow Copying"
+msgstr "Permet la còpia"
+
+#: src/gtk/tools/password.zig:93
+msgid "Text and images"
+msgstr "Text i imatges"
+
+#: src/gtk/tools/password.zig:94
+msgid "Allow Editing"
+msgstr "Permet l'edició"
+
+#: src/gtk/tools/password.zig:94
+msgid "Annotations, forms and pages"
+msgstr "Anotacions, formularis i pàgines"
+
+#: src/gtk/tools/password.zig:95
+msgid "Permissions Password"
+msgstr "Contrasenya de permisos"
+
+#. Translators: how large a poster is: by a percentage of the page
+#: src/gtk/tools/poster.zig:19
+msgid "By Scale"
+msgstr "Per escala"
+
+#. Translators: how large a poster is: as many sheets across as chosen
+#: src/gtk/tools/poster.zig:21
+msgid "By Sheets Across"
+msgstr "Per fulls d'amplada"
+
+#. Translators: how large a poster is: as many sheets down as chosen
+#: src/gtk/tools/poster.zig:23
+msgid "By Sheets Down"
+msgstr "Per fulls d'alçada"
+
+#: src/gtk/tools/poster.zig:64
+msgid "Poster"
+msgstr "Pòster"
+
+#: src/gtk/tools/poster.zig:64
+msgid "_Make…"
+msgstr "_Crea…"
+
+#: src/gtk/tools/poster.zig:67
+msgid ""
+"Each page is printed larger, over as few sheets as fit, to trim and glue "
+"together"
+msgstr ""
+"Cada pàgina s'imprimeix més gran, en el mínim nombre de fulls possible, per "
+"retallar-los i enganxar-los junts"
+
+#: src/gtk/tools/poster.zig:70
+msgid "Scale"
+msgstr "Escala"
+
+#: src/gtk/tools/poster.zig:72 src/gtk/tools/poster.zig:157
+msgid "Sheets Across"
+msgstr "Fulls d'amplada"
+
+#: src/gtk/tools/poster.zig:73
+msgid "Left blank, where most printers can't print"
+msgstr "Es deixen en blanc, on la majoria d'impressores no poden imprimir"
+
+#: src/gtk/tools/poster.zig:75
+msgid "Printed on both neighboring sheets, to glue one over the other"
+msgstr "S'imprimeix als dos fulls adjacents, per enganxar l'un sobre l'altre"
+
+#: src/gtk/tools/poster.zig:77
+msgid "Cut Marks and Labels"
+msgstr "Marques de tall i etiquetes"
+
+#: src/gtk/tools/poster.zig:77
+msgid "Where to trim, and each sheet's place, in the margins"
+msgstr "Indiquen per on retallar i la posició de cada full als marges"
+
+#. Translators: the poster's scale, its size, and how many sheets it takes
+#: src/gtk/tools/poster.zig:147
+#, c-format
+msgid "%d%%, %d × %d mm, on %d sheet"
+msgid_plural "%d%%, %d × %d mm, on %d sheets"
+msgstr[0] "%d %%, %d × %d mm, en %d full"
+msgstr[1] "%d %%, %d × %d mm, en %d fulls"
+
+#: src/gtk/tools/poster.zig:149
+#, c-format
+msgid "%d × %d mm, on %d sheet"
+msgid_plural "%d × %d mm, on %d sheets"
+msgstr[0] "%d × %d mm, en %d full"
+msgstr[1] "%d × %d mm, en %d fulls"
+
+#: src/gtk/tools/poster.zig:157
+msgid "Sheets Down"
+msgstr "Fulls d'alçada"
+
+#: src/gtk/tools/preview.zig:95 src/gtk/watermarks.zig:485
+#, c-format
+msgid "Page %d"
+msgstr "Pàgina %d"
+
+#: src/gtk/tools/preview.zig:193
+msgid "Previewed Page"
+msgstr "Pàgina previsualitzada"
+
+#: src/gtk/tools/repair.zig:38
+msgid "Repair PDF"
+msgstr "Repara el PDF"
+
+#: src/gtk/tools/repair.zig:38
+msgid "_Repair…"
+msgstr "_Repara…"
+
+#: src/gtk/tools/repair.zig:42
+msgid "File Is Damaged"
+msgstr "El fitxer està malmès"
+
+#: src/gtk/tools/repair.zig:42
+msgid "No Damage Found"
+msgstr "No s'ha trobat cap dany"
+
+#: src/gtk/tools/repair.zig:42
+msgid "The repaired copy opens in other apps too"
+msgstr "La còpia reparada també s'obre en altres aplicacions"
+
+#: src/gtk/tools/repair.zig:42
+msgid "The file is intact"
+msgstr "El fitxer està intacte"
+
+#: src/gtk/tools/repair.zig:48
+msgid "Forms"
+msgstr "Formularis"
+
+#: src/gtk/tools/repair.zig:49
+msgid "Redraw Form Fields"
+msgstr "Torna a dibuixar els camps de formulari"
+
+#: src/gtk/tools/repair.zig:49
+msgid "For apps that show fields blank"
+msgstr "Per a les aplicacions que mostren els camps en blanc"
+
+#: src/gtk/tools/split.zig:59
+msgid "Split PDF"
+msgstr "Divideix el PDF"
+
+#: src/gtk/tools/split.zig:59
+msgid "_Split…"
+msgstr "_Divideix…"
+
+#: src/gtk/tools/split.zig:67
+msgid "Extract Page Range"
+msgstr "Extreu un interval de pàgines"
+
+#: src/gtk/tools/split.zig:68
+msgid "Split Every Few Pages"
+msgstr "Divideix cada cert nombre de pàgines"
+
+#: src/gtk/tools/split.zig:69
+msgid "One PDF per Page"
+msgstr "Un PDF per pàgina"
+
+#: src/gtk/tools/split.zig:71
+msgid "Method"
+msgstr "Mètode"
+
+#: src/gtk/tools/split.zig:82
+msgid "Pages per File"
+msgstr "Pàgines per fitxer"
+
+#: src/gtk/tools/split.zig:82
+msgid "Written into a chosen folder"
+msgstr "Es desen a la carpeta triada"
+
+#. Translators: US Letter paper
+#: src/gtk/tools.zig:26
+msgid "Letter"
+msgstr "Carta"
+
+#. Translators: US Legal paper
+#: src/gtk/tools.zig:28
+msgid "Legal"
+msgstr "Legal"
+
+#: src/gtk/tools.zig:63
+msgid "Unsaved changes will be saved first"
+msgstr "Els canvis no desats es desaran primer"
+
+#. Translators: a date and time as g_date_time_format() takes it, here "20 May 2025, 13:02"
+#: src/gtk/ui.zig:680
+msgid "%-e %B %Y, %H:%M"
+msgstr "%-e %B %Y, %H:%M"
+
+#: src/gtk/watermarks.zig:51
+msgid "Across the Page"
+msgstr "Al llarg de la pàgina"
+
+#: src/gtk/watermarks.zig:53
+msgid "Top Left"
+msgstr "Superior esquerra"
+
+#: src/gtk/watermarks.zig:54
+msgid "Top Center"
+msgstr "Superior centre"
+
+#: src/gtk/watermarks.zig:55
+msgid "Top Right"
+msgstr "Superior dreta"
+
+#: src/gtk/watermarks.zig:56
+msgid "Bottom Left"
+msgstr "Inferior esquerra"
+
+#: src/gtk/watermarks.zig:57
+msgid "Bottom Center"
+msgstr "Inferior centre"
+
+#: src/gtk/watermarks.zig:58
+msgid "Bottom Right"
+msgstr "Inferior dreta"
+
+#: src/gtk/watermarks.zig:222
+msgid "Add Watermark"
+msgstr "Afegeix una marca d'aigua"
+
+#: src/gtk/watermarks.zig:223
+msgid "Add Bates Numbers"
+msgstr "Afegeix la numeració de Bates"
+
+#: src/gtk/watermarks.zig:236
+msgid "DRAFT"
+msgstr "ESBORRANY"
+
+#: src/gtk/watermarks.zig:242
+msgid "Digits"
+msgstr "Dígits"
+
+#: src/gtk/watermarks.zig:242
+msgid "Zeros fill in before the number"
+msgstr "Es completen amb zeros davant del número"
+
+#: src/gtk/watermarks.zig:247
+msgid "Position"
+msgstr "Posició"
+
+#: src/gtk/watermarks.zig:250
+msgid "Color"
+msgstr "Color"
+
+#: src/gtk/watermarks.zig:251
+msgid "Opacity"
+msgstr "Opacitat"
+
+#: src/gtk/watermarks.zig:279
+msgid "Drag to Place the Mark"
+msgstr "Arrossegueu per col·locar la marca"
+
+#: src/gtk/watermarks.zig:294
+msgid "Numbered in the order shown below, running on from one to the next"
+msgstr ""
+"Numerats en l'ordre que es mostra a continuació, de manera correlativa d'un "
+"a l'altre"
+
+#: src/gtk/watermarks.zig:295
+msgid "Add PDFs"
+msgstr "Afegeix PDF"
+
+#: src/gtk/watermarks.zig:295
+msgid "Add PDFs to mark"
+msgstr "Afegiu els PDF que voleu marcar"
+
+#. Translators: the first Bates number, e.g. "ABC000001", numbering files one after another
+#: src/gtk/watermarks.zig:331
+#, c-format
+msgid "%s on, through the files in turn"
+msgstr "A partir de %s, pels fitxers consecutivament"
+
+#. Translators: the first and last Bates numbers, e.g. "ABC000001 to ABC000012"
+#: src/gtk/watermarks.zig:340
+#, c-format
+msgid "%s to %s"
+msgstr "De %s a %s"
+
+#: src/gtk/Window/Comparing.zig:220
+msgid "Comparing…"
+msgstr "S'està comparant…"
+
+#: src/gtk/Window/Comparing.zig:235 src/gtk/Window/Comparing.zig:262
+msgid "Couldn't compare the PDFs"
+msgstr "No s'han pogut comparar els PDF"
+
+#. Translators: the old file's name, then the new one's
+#: src/gtk/Window/Comparing.zig:247
+#, c-format
+msgid "The text of “%s” and “%s” is the same."
+msgstr "El text de «%s» i «%s» és el mateix."
+
+#: src/gtk/Window/Comparing.zig:249 src/gtk/Window/Tools/Runner.zig:280
+msgid "No Differences"
+msgstr "No hi ha diferències"
+
+#. Translators: over the old version's pages while comparing; %s is its file name
+#: src/gtk/Window/Comparing.zig:346
+#, c-format
+msgid "Old · %s"
+msgstr "Antiga · %s"
+
+#. Translators: over the new version's pages while comparing; %s is its file name
+#: src/gtk/Window/Comparing.zig:350
+#, c-format
+msgid "New · %s"
+msgstr "Nova · %s"
+
+#: src/gtk/Window/Comparing.zig:486
+msgid "All Changes"
+msgstr "Tots els canvis"
+
+#: src/gtk/Window/Comparing.zig:486
+msgid "Insertions"
+msgstr "Insercions"
+
+#: src/gtk/Window/Comparing.zig:486
+msgid "Deletions"
+msgstr "Supressions"
+
+#: src/gtk/Window/Comparing.zig:486
+msgid "Replacements"
+msgstr "Substitucions"
+
+#: src/gtk/Window/Comparing.zig:486
+msgid "Not Reviewed"
+msgstr "Sense revisar"
+
+#: src/gtk/Window/Comparing.zig:492
+msgid "Comment on the selected change in this document"
+msgstr "Comenta el canvi seleccionat en aquest document"
+
+#: src/gtk/Window/Comparing.zig:495
+msgid "Save Comparison Report"
+msgstr "Desa l'informe de comparació"
+
+#: src/gtk/Window/Comparing.zig:512
+msgid "Changes"
+msgstr "Canvis"
+
+#: src/gtk/Window/Comparing.zig:535
+msgid "Reviewed"
+msgstr "Revisat"
+
+#: src/gtk/Window/Comparing.zig:557
+#, c-format
+msgid "%d change, %d reviewed"
+msgid_plural "%d changes, %d reviewed"
+msgstr[0] "%d canvi, revisats: %d"
+msgstr[1] "%d canvis, revisats: %d"
+
+#: src/gtk/Window/Comparing.zig:658
+msgid "Select a change first"
+msgstr "Seleccioneu primer un canvi"
+
+#: src/gtk/Window/ContextActions.zig:73
+msgid "Couldn't copy the area"
+msgstr "No s'ha pogut copiar l'àrea"
+
+#: src/gtk/Window/ContextActions.zig:76 src/gtk/Window/ContextActions.zig:114
+msgid "Image copied"
+msgstr "S'ha copiat la imatge"
+
+#: src/gtk/Window/ContextActions.zig:84
+msgid "Save Area as Image"
+msgstr "Desa l'àrea com a imatge"
+
+#: src/gtk/Window/ContextActions.zig:88 src/gtk/Window/ContextActions.zig:90
+msgid "Couldn't save the area"
+msgstr "No s'ha pogut desar l'àrea"
+
+#: src/gtk/Window/ContextActions.zig:91 src/gtk/Window/ContextActions.zig:139
+msgid "Image saved"
+msgstr "S'ha desat la imatge"
+
+#: src/gtk/Window/ContextActions.zig:98
+msgid "Couldn't extract the image"
+msgstr "No s'ha pogut extreure la imatge"
+
+#: src/gtk/Window/ContextActions.zig:109
+msgid "Couldn't read the image"
+msgstr "No s'ha pogut llegir la imatge"
+
+#: src/gtk/Window/ContextActions.zig:124
+msgid "Save Image As"
+msgstr "Anomena i desa la imatge"
+
+#: src/gtk/Window/ContextActions.zig:139
+msgid "Couldn't save the image"
+msgstr "No s'ha pogut desar la imatge"
+
+#: src/gtk/Window/ContextActions.zig:246 src/gtk/Window/ContextActions.zig:248
+msgid "Couldn't copy the table"
+msgstr "No s'ha pogut copiar la taula"
+
+#: src/gtk/Window/ContextActions.zig:259
+msgid "Table copied"
+msgstr "S'ha copiat la taula"
+
+#: src/gtk/Window/ContextActions.zig:267
+msgid "Save Table as CSV"
+msgstr "Desa la taula com a CSV"
+
+#: src/gtk/Window/ContextActions.zig:273 src/gtk/Window/ContextActions.zig:275
+msgid "Couldn't save the table"
+msgstr "No s'ha pogut desar la taula"
+
+#: src/gtk/Window/ContextActions.zig:275
+msgid "Table saved"
+msgstr "S'ha desat la taula"
+
+#: src/gtk/Window/ContextActions.zig:285
+msgid "Export Form Data"
+msgstr "Exporta les dades del formulari"
+
+#: src/gtk/Window/ContextActions.zig:293 src/gtk/Window/ContextActions.zig:295
+msgid "Couldn't export the form data"
+msgstr "No s'han pogut exportar les dades del formulari"
+
+#: src/gtk/Window/ContextActions.zig:295
+msgid "Form data exported"
+msgstr "S'han exportat les dades del formulari"
+
+#: src/gtk/Window/ContextActions.zig:300
+msgid "Import Form Data"
+msgstr "Importa les dades del formulari"
+
+#: src/gtk/Window/ContextActions.zig:307
+msgid "Couldn't import the form data"
+msgstr "No s'han pogut importar les dades del formulari"
+
+#: src/gtk/Window/ContextActions.zig:308
+msgid "No values in the file match this form's fields"
+msgstr "Cap valor del fitxer no coincideix amb els camps d'aquest formulari"
+
+#: src/gtk/Window/ContextActions.zig:312
+#, c-format
+msgid "Filled %d field"
+msgid_plural "Filled %d fields"
+msgstr[0] "S'ha emplenat %d camp"
+msgstr[1] "S'han emplenat %d camps"
+
+#: src/gtk/Window/ContextActions.zig:314
+#, c-format
+msgid "Filled %d field; some values match no field in this form"
+msgid_plural "Filled %d fields; some values match no field in this form"
+msgstr[0] ""
+"S'ha emplenat %d camp; alguns valors no coincideixen amb cap camp d'aquest "
+"formulari"
+msgstr[1] ""
+"S'han emplenat %d camps; alguns valors no coincideixen amb cap camp d'aquest "
+"formulari"
+
+#: src/gtk/Window/ContextActions.zig:332
+msgid "Add Bookmark"
+msgstr "Afegeix un marcador"
+
+#: src/gtk/Window/ContextActions.zig:346 src/gtk/Window/ContextActions.zig:364
+msgid "Couldn't edit the bookmarks"
+msgstr "No s'han pogut editar els marcadors"
+
+#: src/gtk/Window/ContextActions.zig:355
+msgid "Rename Bookmark"
+msgstr "Canvia el nom del marcador"
+
+#: src/gtk/Window/Cropping.zig:33 src/gtk/Window/Cropping.zig:37
+#: src/gtk/Window/Cropping.zig:84 src/gtk/Window/Cropping.zig:101
+msgid "Couldn't crop the pages"
+msgstr "No s'han pogut escapçar les pàgines"
+
+#: src/gtk/Window/Cropping.zig:47
+msgid "Cropping…"
+msgstr "S'està escapçant…"
+
+#: src/gtk/Window/Cropping.zig:55
+msgid "Stopped cropping"
+msgstr "S'ha aturat l'escapçat"
+
+#: src/gtk/Window/Cropping.zig:77 src/gtk/Window/Cropping.zig:99
+msgid "Pages changed. Crop again."
+msgstr "Les pàgines han canviat. Torneu-les a escapçar."
+
+#: src/gtk/Window/Cropping.zig:92
+#, c-format
+msgid "Cropping page %d of %d…"
+msgstr "S'està escapçant la pàgina %d de %d…"
+
+#: src/gtk/Window/Progress.zig:51
+msgid "Work in Progress"
+msgstr "Operació en curs"
+
+#: src/gtk/Window/Progress.zig:112
+msgid "Stop"
+msgstr "Atura"
+
+#: src/gtk/Window/Recognizing.zig:102 src/gtk/Window/Recognizing.zig:109
+#: src/gtk/Window/Recognizing.zig:146 src/gtk/Window/Recognizing.zig:150
+msgid "Couldn't recognize the text"
+msgstr "No s'ha pogut reconèixer el text"
+
+#: src/gtk/Window/Recognizing.zig:104 src/gtk/Window/Tools/Runner.zig:147
+msgid "Recognizing text…"
+msgstr "S'està reconeixent el text…"
+
+#: src/gtk/Window/Recognizing.zig:120 src/gtk/Window/Tools/Job.zig:39
+msgid "Stopped recognizing text"
+msgstr "S'ha aturat el reconeixement de text"
+
+#: src/gtk/Window/Recognizing.zig:127 src/gtk/Window/Recognizing.zig:148
+msgid "Pages changed. Recognize the text again."
+msgstr "Les pàgines han canviat. Torneu a reconèixer el text."
+
+#: src/gtk/Window/Recognizing.zig:136
+#, c-format
+msgid "Recognizing page %d of %d…"
+msgstr "S'està reconeixent la pàgina %d de %d…"
+
+#: src/gtk/Window/Recognizing.zig:155
+msgid "No text found"
+msgstr "No s'ha trobat cap text"
+
+#: src/gtk/Window/Recognizing.zig:155
+msgid "This page has text already"
+msgstr "Aquesta pàgina ja té text"
+
+#: src/gtk/Window/Recognizing.zig:155
+msgid "These pages have text already"
+msgstr "Aquestes pàgines ja tenen text"
+
+#: src/gtk/Window/Recognizing.zig:156
+msgid "Couldn't add the text"
+msgstr "No s'ha pogut afegir el text"
+
+#: src/gtk/Window/Recognizing.zig:157
+msgid "Text recognized in the area"
+msgstr "S'ha reconegut el text de l'àrea"
+
+#: src/gtk/Window/Recognizing.zig:160
+#, c-format
+msgid "Text recognized on %d page"
+msgid_plural "Text recognized on %d pages"
+msgstr[0] "S'ha reconegut el text a %d pàgina"
+msgstr[1] "S'ha reconegut el text a %d pàgines"
+
+#: src/gtk/Window/Search.zig:17
+msgid "_Case Sensitive"
+msgstr "_Distingeix entre majúscules i minúscules"
+
+#: src/gtk/Window/Search.zig:18
+msgid "_Whole Words Only"
+msgstr "Només _paraules senceres"
+
+#: src/gtk/Window/Search.zig:19
+msgid "Ignore _Accents"
+msgstr "Ignora els _accents"
+
+#: src/gtk/Window/Search.zig:20
+msgid "_Regular Expression"
+msgstr "_Expressió regular"
+
+#: src/gtk/Window/Search.zig:77
+msgid "Search Options"
+msgstr "Opcions de cerca"
+
+#: src/gtk/Window/Search.zig:163
+msgid "Search document…"
+msgstr "Cerca al document…"
+
+#: src/gtk/Window/Search.zig:199
+msgid "Searching…"
+msgstr "S'està cercant…"
+
+#: src/gtk/Window/Search.zig:199
+msgid "No matches"
+msgstr "Cap coincidència"
+
+#. Translators: the match shown and how many; "+" while more are being searched for
+#: src/gtk/Window/Search.zig:205
+#, c-format
+msgid "%d of %d+"
+msgstr "%d de %d+"
+
+#: src/gtk/Window/Search.zig:205
+#, c-format
+msgid "%d of %d"
+msgstr "%d de %d"
+
+#: src/gtk/Window/Search.zig:225 src/gtk/Window/StartPage.zig:635
+msgid "Invalid pattern"
+msgstr "El patró no és vàlid"
+
+#: src/gtk/Window/Session.zig:125
+msgid "Incorrect password. Try again."
+msgstr "La contrasenya és incorrecta. Torneu-ho a provar."
+
+#: src/gtk/Window/Session.zig:127
+msgid "Enter the password to open this document."
+msgstr "Introduïu la contrasenya per obrir aquest document."
+
+#: src/gtk/Window/Session.zig:138 src/gtk/Window.zig:485 src/gtk/Window.zig:498
+msgid "Couldn't open the document"
+msgstr "No s'ha pogut obrir el document"
+
+#: src/gtk/Window/Session.zig:336
+msgid "File changed on disk. Your edits are kept."
+msgstr "El fitxer ha canviat al disc. Es conserven les vostres modificacions."
+
+#: src/gtk/Window/Session.zig:390
+msgid "Only PDFs can be saved"
+msgstr "Només es poden desar fitxers PDF"
+
+#: src/gtk/Window/Session.zig:413 src/gtk/Window/Session.zig:426
+#: src/gtk/Window/Session.zig:456
+msgid "Couldn't save the PDF"
+msgstr "No s'ha pogut desar el PDF"
+
+#: src/gtk/Window/Session.zig:445
+msgid "Save PDF As"
+msgstr "Anomena i desa el PDF"
+
+#: src/gtk/Window/StartPage/Details.zig:72 src/gtk/Window/StartPage.zig:254
+msgid "PDFs"
+msgstr "PDF"
+
+#: src/gtk/Window/StartPage/Details.zig:73 src/gtk/Window/StartPage.zig:255
+msgid "Books & Comics"
+msgstr "Llibres i còmics"
+
+#: src/gtk/Window/StartPage/Details.zig:74 src/gtk/Window/StartPage.zig:257
+msgid "In Progress"
+msgstr "En curs"
+
+#: src/gtk/Window/StartPage/Details.zig:115
+#: src/gtk/Window/StartPage/Details.zig:159 src/gtk/Window/StartPage.zig:927
+#: src/gtk/Window/StartPage.zig:931 src/gtk/Window.zig:841
+msgid "_Open"
+msgstr "_Obre"
+
+#: src/gtk/Window/StartPage/Details.zig:123
+msgid "Written into the file"
+msgstr "S'escriu al fitxer"
+
+#: src/gtk/Window/StartPage/Details.zig:132
+msgid "_Look Up Details…"
+msgstr "_Cerca els detalls…"
+
+#: src/gtk/Window/StartPage/Details.zig:132
+msgid "From its DOI or arXiv identifier"
+msgstr "A partir del seu identificador DOI o arXiv"
+
+#: src/gtk/Window/StartPage/Details.zig:165
+msgid "Contents"
+msgstr "Índex"
+
+#: src/gtk/Window/StartPage/Details.zig:181 src/gtk/Window/StartPage.zig:933
+msgid "Open in File _Manager"
+msgstr "Obre al _gestor de fitxers"
+
+#: src/gtk/Window/StartPage/Details.zig:231 src/gtk/Window/StartPage.zig:939
+msgid "_Edit Details…"
+msgstr "_Edita els detalls…"
+
+#: src/gtk/Window/StartPage/Details.zig:261
+msgid "No Recent Documents"
+msgstr "No hi ha cap document recent"
+
+#: src/gtk/Window/StartPage/Details.zig:262
+msgid "Documents you open show here"
+msgstr "Els documents que obriu es mostraran aquí"
+
+#: src/gtk/Window/StartPage/Details.zig:266
+msgid "No Document Selected"
+msgstr "No hi ha cap document seleccionat"
+
+#: src/gtk/Window/StartPage/Details.zig:267
+msgid "Select one to preview it, or several to work on them all"
+msgstr ""
+"Seleccioneu-ne un per previsualitzar-lo, o diversos per treballar amb tots "
+"alhora"
+
+#: src/gtk/Window/StartPage/Details.zig:408
+msgid "Change a Signed Document?"
+msgstr "Voleu modificar un document signat?"
+
+#: src/gtk/Window/StartPage/Details.zig:409
+msgid ""
+"Its signatures stay valid, but they will show that the file was changed "
+"after it was signed."
+msgstr ""
+"Les signatures continuaran sent vàlides, però mostraran que el fitxer s'ha "
+"modificat després de signar-lo."
+
+#. Translators: the reading position, then how far through in percent
+#: src/gtk/Window/StartPage/Details.zig:480
+#, c-format
+msgid "Page %d of %d · %d%%"
+msgstr "Pàgina %d de %d · %d %%"
+
+#: src/gtk/Window/StartPage/Details.zig:526
+#, c-format
+msgid "For Its %d Document"
+msgid_plural "For Its %d Documents"
+msgstr[0] "Per a %d document"
+msgstr[1] "Per als %d documents"
+
+#: src/gtk/Window/StartPage/Details.zig:563
+#, c-format
+msgid "%d Document Selected"
+msgid_plural "%d Documents Selected"
+msgstr[0] "%d document seleccionat"
+msgstr[1] "%d documents seleccionats"
+
+#: src/gtk/Window/StartPage/Details.zig:569
+#, c-format
+msgid "%d PDF"
+msgid_plural "%d PDFs"
+msgstr[0] "%d PDF"
+msgstr[1] "%d PDF"
+
+#: src/gtk/Window/StartPage/Details.zig:571
+msgid "PDF tools need a PDF"
+msgstr "Les eines de PDF necessiten un PDF"
+
+#. Translators: how many of the documents selected are PDFs, then how many aren't
+#: src/gtk/Window/StartPage/Details.zig:574
+#, c-format
+msgid "%d PDF · %d other"
+msgid_plural "%d PDFs · %d other"
+msgstr[0] "%d PDF · %d d'altre tipus"
+msgstr[1] "%d PDF · %d d'altre tipus"
+
+#. Translators: a time today, as strftime's %R
+#: src/gtk/Window/StartPage/Details.zig:611
+msgid "Today, %R"
+msgstr "Avui, %R"
+
+#. Translators: a time yesterday, as strftime's %R
+#: src/gtk/Window/StartPage/Details.zig:613
+msgid "Yesterday, %R"
+msgstr "Ahir, %R"
+
+#. Translators: a date this year and its time, in g_date_time_format's codes
+#: src/gtk/Window/StartPage/Details.zig:616
+msgid "%-e %B, %R"
+msgstr "%-e %B, %R"
+
+#. Translators: a date in another year, in g_date_time_format's codes
+#: src/gtk/Window/StartPage/Details.zig:619
+msgid "%-e %B %Y"
+msgstr "%-e %B %Y"
+
+#: src/gtk/Window/StartPage/Folders.zig:211
+msgid "Library"
+msgstr "Biblioteca"
+
+#: src/gtk/Window/StartPage/Listing.zig:128
+msgid "No Matching Documents"
+msgstr "No hi ha cap document coincident"
+
+#: src/gtk/Window/StartPage/Listing.zig:129
+msgid "Try a different search or filter"
+msgstr "Proveu una cerca o un filtre diferent"
+
+#: src/gtk/Window/StartPage/Listing.zig:130
+msgid "_Reset Filters"
+msgstr "_Restableix els filtres"
+
+#: src/gtk/Window/StartPage/Listing.zig:132
+msgid "Search _Content"
+msgstr "Cerca al _contingut"
+
+#: src/gtk/Window/StartPage/Listing.zig:157
+msgid "No Documents"
+msgstr "Cap document"
+
+#: src/gtk/Window/StartPage/Listing.zig:158
+msgid "_Choose Folder…"
+msgstr "_Tria una carpeta…"
+
+#: src/gtk/Window/StartPage/Listing.zig:506
+#, c-format
+msgid "Documents in %s show here, with those in its folders"
+msgstr "Els documents de %s es mostren aquí, juntament amb els de les seves carpetes"
+
+#: src/gtk/Window/StartPage/Listing.zig:514
+#, c-format
+msgid "Changing details: %d of %d"
+msgstr "S'estan canviant els detalls: %d de %d"
+
+#: src/gtk/Window/StartPage/Listing.zig:518
+#, c-format
+msgid "Reading documents: %d of %d"
+msgstr "S'estan llegint els documents: %d de %d"
+
+#: src/gtk/Window/StartPage/Listing.zig:522
+msgid "Looking for documents…"
+msgstr "S'estan cercant documents…"
+
+#: src/gtk/Window/StartPage/Listing.zig:825
+#, c-format
+msgid "%d match"
+msgid_plural "%d matches"
+msgstr[0] "%d coincidència"
+msgstr[1] "%d coincidències"
+
+#: src/gtk/Window/StartPage/Listing.zig:858
+#: src/gtk/Window/StartPage/Listing.zig:1094
+#, c-format
+msgid "%d document"
+msgid_plural "%d documents"
+msgstr[0] "%d document"
+msgstr[1] "%d documents"
+
+#: src/gtk/Window/StartPage/Listing.zig:939 src/gtk/Window/StartPage.zig:241
+msgid "Last Opened"
+msgstr "Última obertura"
+
+#. Translators: a file's date in the start page's list, as strftime writes it
+#: src/gtk/Window/StartPage/Listing.zig:1128
+msgid "%-d %b %Y"
+msgstr "%-d %b %Y"
+
+#: src/gtk/Window/StartPage/Listing.zig:1374
+msgid "Choose a Folder of Documents"
+msgstr "Tria una carpeta de documents"
+
+#: src/gtk/Window/StartPage.zig:145
+msgid "Open a Document"
+msgstr "Obriu un document"
+
+#: src/gtk/Window/StartPage.zig:146
+msgid "Drop a PDF, ebook or comic here"
+msgstr "Arrossegueu aquí un PDF, un llibre electrònic o un còmic"
+
+#: src/gtk/Window/StartPage.zig:165
+msgid "Search In"
+msgstr "Cerca a"
+
+#: src/gtk/Window/StartPage.zig:171
+msgid "_Names"
+msgstr "_Noms"
+
+#: src/gtk/Window/StartPage.zig:172
+msgid "C_ontent"
+msgstr "C_ontingut"
+
+#: src/gtk/Window/StartPage.zig:182
+msgid "View Options"
+msgstr "Opcions de visualització"
+
+#: src/gtk/Window/StartPage.zig:188
+msgid "Smaller Covers"
+msgstr "Portades més petites"
+
+#: src/gtk/Window/StartPage.zig:189
+msgid "Larger Covers"
+msgstr "Portades més grans"
+
+#: src/gtk/Window/StartPage.zig:234
+msgid "Cover Size"
+msgstr "Mida de les portades"
+
+#: src/gtk/Window/StartPage.zig:239
+msgid "A–Z"
+msgstr "A–Z"
+
+#: src/gtk/Window/StartPage.zig:240
+msgid "Z–A"
+msgstr "Z–A"
+
+#: src/gtk/Window/StartPage.zig:242
+msgid "Last Modified"
+msgstr "Última modificació"
+
+#: src/gtk/Window/StartPage.zig:243
+msgid "First Modified"
+msgstr "Primera modificació"
+
+#: src/gtk/Window/StartPage.zig:248
+msgid "Sort"
+msgstr "Ordena"
+
+#: src/gtk/Window/StartPage.zig:253
+msgid "All Documents"
+msgstr "Tots els documents"
+
+#: src/gtk/Window/StartPage.zig:256
+msgid "Annotated"
+msgstr "Amb anotacions"
+
+#: src/gtk/Window/StartPage.zig:259
+msgid "Show"
+msgstr "Mostra"
+
+#: src/gtk/Window/StartPage.zig:264
+msgid "_Open Document…"
+msgstr "_Obre un document…"
+
+#: src/gtk/Window/StartPage.zig:496
+msgid "Search document content…"
+msgstr "Cerca al contingut dels documents…"
+
+#: src/gtk/Window/StartPage.zig:496
+msgid "Search document names…"
+msgstr "Cerca als noms dels documents…"
+
+#: src/gtk/Window/StartPage.zig:638
+#, c-format
+msgid "Searching %d of %d…"
+msgstr "S'està cercant %d de %d…"
+
+#: src/gtk/Window/StartPage.zig:641
+#, c-format
+msgid "%d document couldn't be searched"
+msgid_plural "%d documents couldn't be searched"
+msgstr[0] "No s'ha pogut cercar en %d document"
+msgstr[1] "No s'ha pogut cercar en %d documents"
+
+#: src/gtk/Window/StartPage.zig:939 src/gtk/Window/StartPage.zig:940
+msgid "Re_name From Details…"
+msgstr "Canvia el _nom a partir dels detalls…"
+
+#: src/gtk/Window/StartPage.zig:941
+msgid "Open File _Location"
+msgstr "Obre la _ubicació del fitxer"
+
+#: src/gtk/Window/StartPage.zig:942
+msgid "_Remove From Recent"
+msgstr "_Elimina dels recents"
+
+#: src/gtk/Window/Tabs.zig:103
+msgid "Move _Left"
+msgstr "Mou a l'_esquerra"
+
+#: src/gtk/Window/Tabs.zig:104
+msgid "Move _Right"
+msgstr "Mou a la _dreta"
+
+#: src/gtk/Window/Tabs.zig:105
+msgid "Move to New _Window"
+msgstr "Mou a una _finestra nova"
+
+#: src/gtk/Window/Tabs.zig:226
+msgid "Already open in a tab"
+msgstr "Ja és obert en una pestanya"
+
+#: src/gtk/Window/Tabs.zig:248
+msgid "Open Document"
+msgstr "Obre un document"
+
+#: src/gtk/Window/Tabs.zig:785
+msgid "There are unsaved changes"
+msgstr "Hi ha canvis sense desar"
+
+#: src/gtk/Window/Tab.zig:123
+msgid "The document"
+msgstr "El document"
+
+#: src/gtk/Window/Tab.zig:130 src/gtk/Window.zig:1051
+msgid "Recent Documents"
+msgstr "Documents recents"
+
+#: src/gtk/Window/Tools/Export.zig:47 src/gtk/Window/Tools/Export.zig:121
+#: src/gtk/Window/Tools.zig:714
+msgid "Couldn't export"
+msgstr "No s'ha pogut exportar"
+
+#: src/gtk/Window/Tools/Export.zig:57 src/gtk/Window/Tools/Runner.zig:159
+msgid "Exporting…"
+msgstr "S'està exportant…"
+
+#: src/gtk/Window/Tools/Export.zig:66
+msgid "Stopped exporting"
+msgstr "S'ha aturat l'exportació"
+
+#: src/gtk/Window/Tools/Export.zig:102
+#, c-format
+msgid "Exporting page %d of %d…"
+msgstr "S'està exportant la pàgina %d de %d…"
+
+#: src/gtk/Window/Tools/Job.zig:40
+msgid "Stopped comparing"
+msgstr "S'ha aturat la comparació"
+
+#: src/gtk/Window/Tools/Runner.zig:60
+#, c-format
+msgid "Enter the password to open %s."
+msgstr "Introduïu la contrasenya per obrir %s."
+
+#: src/gtk/Window/Tools/Runner.zig:80
+msgid "Incorrect password"
+msgstr "Contrasenya incorrecta"
+
+#: src/gtk/Window/Tools/Runner.zig:89
+msgid "Choose Output Folder"
+msgstr "Tria la carpeta de sortida"
+
+#: src/gtk/Window/Tools/Runner.zig:117
+msgid "Couldn't run the tool"
+msgstr "No s'ha pogut executar l'eina"
+
+#: src/gtk/Window/Tools/Runner.zig:143
+msgid "Merging PDFs…"
+msgstr "S'estan combinant els PDF…"
+
+#: src/gtk/Window/Tools/Runner.zig:144
+msgid "Splitting PDF…"
+msgstr "S'està dividint el PDF…"
+
+#: src/gtk/Window/Tools/Runner.zig:145
+msgid "Comparing PDFs…"
+msgstr "S'estan comparant els PDF…"
+
+#: src/gtk/Window/Tools/Runner.zig:149
+#, c-format
+msgid "Recognizing text in %d PDF…"
+msgid_plural "Recognizing text in %d PDFs…"
+msgstr[0] "S'està reconeixent el text en %d PDF…"
+msgstr[1] "S'està reconeixent el text en %d PDF…"
+
+#: src/gtk/Window/Tools/Runner.zig:151
+msgid "Removing recognized text…"
+msgstr "S'està eliminant el text reconegut…"
+
+#: src/gtk/Window/Tools/Runner.zig:153
+#, c-format
+msgid "Removing recognized text from %d PDF…"
+msgid_plural "Removing recognized text from %d PDFs…"
+msgstr[0] "S'està eliminant el text reconegut de %d PDF…"
+msgstr[1] "S'està eliminant el text reconegut de %d PDF…"
+
+#: src/gtk/Window/Tools/Runner.zig:155
+msgid "Signing…"
+msgstr "S'està signant…"
+
+#: src/gtk/Window/Tools/Runner.zig:157
+#, c-format
+msgid "Signing %d PDF…"
+msgid_plural "Signing %d PDFs…"
+msgstr[0] "S'està signant %d PDF…"
+msgstr[1] "S'estan signant %d PDF…"
+
+#: src/gtk/Window/Tools/Runner.zig:161
+#, c-format
+msgid "Exporting %d document…"
+msgid_plural "Exporting %d documents…"
+msgstr[0] "S'està exportant %d document…"
+msgstr[1] "S'estan exportant %d documents…"
+
+#: src/gtk/Window/Tools/Runner.zig:213
+#, c-format
+msgid "Recognizing text in PDF %d of %d…"
+msgstr "S'està reconeixent el text del PDF %d de %d…"
+
+#: src/gtk/Window/Tools/Runner.zig:242
+msgid "Couldn't write the file"
+msgstr "No s'ha pogut escriure el fitxer"
+
+#: src/gtk/Window/Tools/Runner.zig:269
+#, c-format
+msgid "Merged %d PDF into %s"
+msgid_plural "Merged %d PDFs into %s"
+msgstr[0] "S'ha combinat %d PDF a %s"
+msgstr[1] "S'han combinat %d PDF a %s"
+
+#: src/gtk/Window/Tools/Runner.zig:271 src/gtk/Window/Tools/Runner.zig:275
+#: src/gtk/Window/Tools/Runner.zig:296 src/gtk/Window/Tools/Runner.zig:302
+#, c-format
+msgid "Saved %s"
+msgstr "S'ha desat %s"
+
+#: src/gtk/Window/Tools/Runner.zig:273
+#, c-format
+msgid "Created %d PDF in %s"
+msgid_plural "Created %d PDFs in %s"
+msgstr[0] "S'ha creat %d PDF a %s"
+msgstr[1] "S'han creat %d PDF a %s"
+
+#. Translators: the old file's name, then the new one's
+#: src/gtk/Window/Tools/Runner.zig:279
+#, c-format
+msgid "The text of “%s” and “%s” is the same. No report was saved."
+msgstr "El text de «%s» i «%s» és idèntic. No s'ha desat cap informe."
+
+#: src/gtk/Window/Tools/Runner.zig:288
+msgid "No differences in the text"
+msgstr "No hi ha diferències en el text"
+
+#: src/gtk/Window/Tools/Runner.zig:290
+#, c-format
+msgid "Found %d change"
+msgid_plural "Found %d changes"
+msgstr[0] "S'ha trobat %d canvi"
+msgstr[1] "S'han trobat %d canvis"
+
+#: src/gtk/Window/Tools/Runner.zig:294
+#, c-format
+msgid "Recognized text in %d of %d PDF"
+msgid_plural "Recognized text in %d of %d PDFs"
+msgstr[0] "S'ha reconegut el text en %d de %d PDF"
+msgstr[1] "S'ha reconegut el text en %d de %d PDF"
+
+#: src/gtk/Window/Tools/Runner.zig:298
+#, c-format
+msgid "Recognized text in %d PDF in %s"
+msgid_plural "Recognized text in %d PDFs in %s"
+msgstr[0] "S'ha reconegut el text en %d PDF a %s"
+msgstr[1] "S'ha reconegut el text en %d PDF a %s"
+
+#: src/gtk/Window/Tools/Runner.zig:300
+#, c-format
+msgid "Removed recognized text from %d of %d PDF"
+msgid_plural "Removed recognized text from %d of %d PDFs"
+msgstr[0] "S'ha eliminat el text reconegut de %d de %d PDF"
+msgstr[1] "S'ha eliminat el text reconegut de %d de %d PDF"
+
+#: src/gtk/Window/Tools/Runner.zig:304
+#, c-format
+msgid "Removed recognized text from %d PDF in %s"
+msgid_plural "Removed recognized text from %d PDFs in %s"
+msgstr[0] "S'ha eliminat el text reconegut de %d PDF a %s"
+msgstr[1] "S'ha eliminat el text reconegut de %d PDF a %s"
+
+#: src/gtk/Window/Tools/Runner.zig:310
+#, c-format
+msgid "Skipped %d PDF signed with this certificate already"
+msgid_plural "Skipped %d PDFs signed with this certificate already"
+msgstr[0] "S'ha omès %d PDF que ja estava signat amb aquest certificat"
+msgstr[1] "S'han omès %d PDF que ja estaven signats amb aquest certificat"
+
+#: src/gtk/Window/Tools/Runner.zig:312
+#, c-format
+msgid "Signed %d of %d PDF"
+msgid_plural "Signed %d of %d PDFs"
+msgstr[0] "S'ha signat %d de %d PDF"
+msgstr[1] "S'han signat %d de %d PDF"
+
+#: src/gtk/Window/Tools/Runner.zig:313
+#, c-format
+msgid "Signed %d PDF in %s"
+msgid_plural "Signed %d PDFs in %s"
+msgstr[0] "S'ha signat %d PDF a %s"
+msgstr[1] "S'han signat %d PDF a %s"
+
+#: src/gtk/Window/Tools/Runner.zig:319 src/gtk/Window/Tools.zig:682
+#: src/gtk/Window/Tools.zig:703
+#, c-format
+msgid "Exported %s"
+msgstr "S'ha exportat %s"
+
+#: src/gtk/Window/Tools/Runner.zig:322
+#, c-format
+msgid "Exported %d of %d document"
+msgid_plural "Exported %d of %d documents"
+msgstr[0] "S'ha exportat %d de %d document"
+msgstr[1] "S'han exportat %d de %d documents"
+
+#: src/gtk/Window/Tools/Runner.zig:324
+#, c-format
+msgid "Exported images to %s"
+msgstr "S'han exportat les imatges a %s"
+
+#: src/gtk/Window/Tools/Runner.zig:326
+#, c-format
+msgid "Exported %d document to %s"
+msgid_plural "Exported %d documents to %s"
+msgstr[0] "S'ha exportat %d document a %s"
+msgstr[1] "S'han exportat %d documents a %s"
+
+#: src/gtk/Window/Tools/Runner.zig:341 src/gtk/Window/Tools.zig:52
+msgid "Compressed PDF"
+msgstr "S'ha comprimit el PDF"
+
+#. Translators: the sizes before and after, then how much smaller in percent
+#: src/gtk/Window/Tools/Runner.zig:350
+#, c-format
+msgid "Compressed from %s to %s, %d%% smaller"
+msgstr "S'ha comprimit de %s a %s, un %d %% més petit"
+
+#: src/gtk/Window/Tools/Runner.zig:352
+msgid "Couldn't make it smaller"
+msgstr "No s'ha pogut reduir més la mida"
+
+#: src/gtk/Window/Tools/Runner.zig:354
+#, c-format
+msgid "Compressed to %s"
+msgstr "S'ha comprimit a %s"
+
+#: src/gtk/Window/Tools.zig:51
+msgid "Compressing…"
+msgstr "S'està comprimint…"
+
+#: src/gtk/Window/Tools.zig:53
+#, c-format
+msgid "Compressing %d PDF…"
+msgid_plural "Compressing %d PDFs…"
+msgstr[0] "S'està comprimint %d PDF…"
+msgstr[1] "S'estan comprimint %d PDF…"
+
+#: src/gtk/Window/Tools.zig:54
+#, c-format
+msgid "Compressed %d of %d PDF"
+msgid_plural "Compressed %d of %d PDFs"
+msgstr[0] "S'ha comprimit %d de %d PDF"
+msgstr[1] "S'han comprimit %d de %d PDF"
+
+#: src/gtk/Window/Tools.zig:55
+#, c-format
+msgid "Compressed %d PDF in %s"
+msgid_plural "Compressed %d PDFs in %s"
+msgstr[0] "S'ha comprimit %d PDF a %s"
+msgstr[1] "S'han comprimit %d PDF a %s"
+
+#: src/gtk/Window/Tools.zig:56
+msgid "Save Compressed PDF"
+msgstr "Desa el PDF comprimit"
+
+#: src/gtk/Window/Tools.zig:60
+msgid "Flattening…"
+msgstr "S'està aplanant…"
+
+#: src/gtk/Window/Tools.zig:61
+msgid "Flattened PDF"
+msgstr "S'ha aplanat el PDF"
+
+#: src/gtk/Window/Tools.zig:62
+#, c-format
+msgid "Flattening %d PDF…"
+msgid_plural "Flattening %d PDFs…"
+msgstr[0] "S'està aplanant %d PDF…"
+msgstr[1] "S'estan aplanant %d PDF…"
+
+#: src/gtk/Window/Tools.zig:63
+#, c-format
+msgid "Flattened %d of %d PDF"
+msgid_plural "Flattened %d of %d PDFs"
+msgstr[0] "S'ha aplanat %d de %d PDF"
+msgstr[1] "S'han aplanat %d de %d PDF"
+
+#: src/gtk/Window/Tools.zig:64
+#, c-format
+msgid "Flattened %d PDF in %s"
+msgid_plural "Flattened %d PDFs in %s"
+msgstr[0] "S'ha aplanat %d PDF a %s"
+msgstr[1] "S'han aplanat %d PDF a %s"
+
+#: src/gtk/Window/Tools.zig:65
+msgid "Save Flattened PDF"
+msgstr "Desa el PDF aplanat"
+
+#: src/gtk/Window/Tools.zig:69
+msgid "Repairing…"
+msgstr "S'està reparant…"
+
+#: src/gtk/Window/Tools.zig:70
+msgid "Repaired PDF"
+msgstr "S'ha reparat el PDF"
+
+#: src/gtk/Window/Tools.zig:71
+#, c-format
+msgid "Repairing %d PDF…"
+msgid_plural "Repairing %d PDFs…"
+msgstr[0] "S'està reparant %d PDF…"
+msgstr[1] "S'estan reparant %d PDF…"
+
+#: src/gtk/Window/Tools.zig:72
+#, c-format
+msgid "Repaired %d of %d PDF"
+msgid_plural "Repaired %d of %d PDFs"
+msgstr[0] "S'ha reparat %d de %d PDF"
+msgstr[1] "S'han reparat %d de %d PDF"
+
+#: src/gtk/Window/Tools.zig:73
+#, c-format
+msgid "Repaired %d PDF in %s"
+msgid_plural "Repaired %d PDFs in %s"
+msgstr[0] "S'ha reparat %d PDF a %s"
+msgstr[1] "S'han reparat %d PDF a %s"
+
+#: src/gtk/Window/Tools.zig:74
+msgid "Save Repaired PDF"
+msgstr "Desa el PDF reparat"
+
+#: src/gtk/Window/Tools.zig:78
+msgid "Protecting…"
+msgstr "S'està protegint…"
+
+#: src/gtk/Window/Tools.zig:79
+msgid "Protected PDF"
+msgstr "S'ha protegit el PDF"
+
+#: src/gtk/Window/Tools.zig:80
+#, c-format
+msgid "Protecting %d PDF…"
+msgid_plural "Protecting %d PDFs…"
+msgstr[0] "S'està protegint %d PDF…"
+msgstr[1] "S'estan protegint %d PDF…"
+
+#: src/gtk/Window/Tools.zig:81
+#, c-format
+msgid "Protected %d of %d PDF"
+msgid_plural "Protected %d of %d PDFs"
+msgstr[0] "S'ha protegit %d de %d PDF"
+msgstr[1] "S'han protegit %d de %d PDF"
+
+#: src/gtk/Window/Tools.zig:82
+#, c-format
+msgid "Protected %d PDF in %s"
+msgid_plural "Protected %d PDFs in %s"
+msgstr[0] "S'ha protegit %d PDF a %s"
+msgstr[1] "S'han protegit %d PDF a %s"
+
+#: src/gtk/Window/Tools.zig:83
+msgid "Save Protected PDF"
+msgstr "Desa el PDF protegit"
+
+#: src/gtk/Window/Tools.zig:87
+msgid "Removing the password…"
+msgstr "S'està eliminant la contrasenya…"
+
+#: src/gtk/Window/Tools.zig:88
+msgid "Removed the password"
+msgstr "S'ha eliminat la contrasenya"
+
+#: src/gtk/Window/Tools.zig:89
+#, c-format
+msgid "Removing the password from %d PDF…"
+msgid_plural "Removing the password from %d PDFs…"
+msgstr[0] "S'està eliminant la contrasenya de %d PDF…"
+msgstr[1] "S'està eliminant la contrasenya de %d PDF…"
+
+#: src/gtk/Window/Tools.zig:90
+#, c-format
+msgid "Unlocked %d of %d PDF"
+msgid_plural "Unlocked %d of %d PDFs"
+msgstr[0] "S'ha desbloquejat %d de %d PDF"
+msgstr[1] "S'han desbloquejat %d de %d PDF"
+
+#: src/gtk/Window/Tools.zig:91
+#, c-format
+msgid "Unlocked %d PDF in %s"
+msgid_plural "Unlocked %d PDFs in %s"
+msgstr[0] "S'ha desbloquejat %d PDF a %s"
+msgstr[1] "S'han desbloquejat %d PDF a %s"
+
+#: src/gtk/Window/Tools.zig:92
+msgid "Save PDF Without Password"
+msgstr "Desa el PDF sense contrasenya"
+
+#: src/gtk/Window/Tools.zig:96
+msgid "Adding the watermark…"
+msgstr "S'està afegint la marca d'aigua…"
+
+#: src/gtk/Window/Tools.zig:97
+msgid "Added the watermark"
+msgstr "S'ha afegit la marca d'aigua"
+
+#: src/gtk/Window/Tools.zig:98
+#, c-format
+msgid "Adding the watermark to %d PDF…"
+msgid_plural "Adding the watermark to %d PDFs…"
+msgstr[0] "S'està afegint la marca d'aigua a %d PDF…"
+msgstr[1] "S'està afegint la marca d'aigua a %d PDF…"
+
+#: src/gtk/Window/Tools.zig:99
+#, c-format
+msgid "Watermarked %d of %d PDF"
+msgid_plural "Watermarked %d of %d PDFs"
+msgstr[0] "S'ha afegit la marca d'aigua a %d de %d PDF"
+msgstr[1] "S'ha afegit la marca d'aigua a %d de %d PDF"
+
+#: src/gtk/Window/Tools.zig:100
+#, c-format
+msgid "Watermarked %d PDF in %s"
+msgid_plural "Watermarked %d PDFs in %s"
+msgstr[0] "S'ha afegit la marca d'aigua a %d PDF a %s"
+msgstr[1] "S'ha afegit la marca d'aigua a %d PDF a %s"
+
+#: src/gtk/Window/Tools.zig:101
+msgid "Save Watermarked PDF"
+msgstr "Desa el PDF amb marca d'aigua"
+
+#: src/gtk/Window/Tools.zig:105
+msgid "Adding Bates numbers…"
+msgstr "S'està afegint la numeració de Bates…"
+
+#: src/gtk/Window/Tools.zig:106
+msgid "Added Bates numbers"
+msgstr "S'ha afegit la numeració de Bates"
+
+#: src/gtk/Window/Tools.zig:107
+#, c-format
+msgid "Numbering %d PDF…"
+msgid_plural "Numbering %d PDFs…"
+msgstr[0] "S'està numerant %d PDF…"
+msgstr[1] "S'estan numerant %d PDF…"
+
+#: src/gtk/Window/Tools.zig:108
+#, c-format
+msgid "Numbered %d of %d PDF"
+msgid_plural "Numbered %d of %d PDFs"
+msgstr[0] "S'ha numerat %d de %d PDF"
+msgstr[1] "S'han numerat %d de %d PDF"
+
+#: src/gtk/Window/Tools.zig:109
+#, c-format
+msgid "Numbered %d PDF in %s"
+msgid_plural "Numbered %d PDFs in %s"
+msgstr[0] "S'ha numerat %d PDF a %s"
+msgstr[1] "S'han numerat %d PDF a %s"
+
+#: src/gtk/Window/Tools.zig:110
+msgid "Save Numbered PDF"
+msgstr "Desa el PDF numerat"
+
+#: src/gtk/Window/Tools.zig:114
+msgid "Arranging the pages…"
+msgstr "S'estan disposant les pàgines…"
+
+#: src/gtk/Window/Tools.zig:115
+msgid "Arranged the pages"
+msgstr "S'han disposat les pàgines"
+
+#: src/gtk/Window/Tools.zig:116
+#, c-format
+msgid "Arranging %d PDF…"
+msgid_plural "Arranging %d PDFs…"
+msgstr[0] "S'està disposant %d PDF…"
+msgstr[1] "S'estan disposant %d PDF…"
+
+#: src/gtk/Window/Tools.zig:117
+#, c-format
+msgid "Arranged %d of %d PDF"
+msgid_plural "Arranged %d of %d PDFs"
+msgstr[0] "S'ha disposat %d de %d PDF"
+msgstr[1] "S'han disposat %d de %d PDF"
+
+#: src/gtk/Window/Tools.zig:118
+#, c-format
+msgid "Arranged %d PDF in %s"
+msgid_plural "Arranged %d PDFs in %s"
+msgstr[0] "S'ha disposat %d PDF a %s"
+msgstr[1] "S'han disposat %d PDF a %s"
+
+#: src/gtk/Window/Tools.zig:119
+msgid "Save Arranged PDF"
+msgstr "Desa el PDF disposat"
+
+#: src/gtk/Window/Tools.zig:123
+msgid "Cutting the pages…"
+msgstr "S'estan tallant les pàgines…"
+
+#: src/gtk/Window/Tools.zig:124
+msgid "Cut the pages"
+msgstr "S'han tallat les pàgines"
+
+#: src/gtk/Window/Tools.zig:125
+#, c-format
+msgid "Cutting %d PDF…"
+msgid_plural "Cutting %d PDFs…"
+msgstr[0] "S'està tallant %d PDF…"
+msgstr[1] "S'estan tallant %d PDF…"
+
+#: src/gtk/Window/Tools.zig:126
+#, c-format
+msgid "Cut %d of %d PDF"
+msgid_plural "Cut %d of %d PDFs"
+msgstr[0] "S'ha tallat %d de %d PDF"
+msgstr[1] "S'han tallat %d de %d PDF"
+
+#: src/gtk/Window/Tools.zig:127
+#, c-format
+msgid "Cut %d PDF in %s"
+msgid_plural "Cut %d PDFs in %s"
+msgstr[0] "S'ha tallat %d PDF a %s"
+msgstr[1] "S'han tallat %d PDF a %s"
+
+#: src/gtk/Window/Tools.zig:128
+msgid "Save Cut PDF"
+msgstr "Desa el PDF tallat"
+
+#: src/gtk/Window/Tools.zig:132
+msgid "Making the poster…"
+msgstr "S'està creant el pòster…"
+
+#: src/gtk/Window/Tools.zig:133
+msgid "Made the poster"
+msgstr "S'ha creat el pòster"
+
+#: src/gtk/Window/Tools.zig:134
+#, c-format
+msgid "Making %d poster…"
+msgid_plural "Making %d posters…"
+msgstr[0] "S'està creant %d pòster…"
+msgstr[1] "S'estan creant %d pòsters…"
+
+#: src/gtk/Window/Tools.zig:135
+#, c-format
+msgid "Made %d of %d poster"
+msgid_plural "Made %d of %d posters"
+msgstr[0] "S'ha creat %d de %d pòster"
+msgstr[1] "S'han creat %d de %d pòsters"
+
+#: src/gtk/Window/Tools.zig:136
+#, c-format
+msgid "Made %d poster in %s"
+msgid_plural "Made %d posters in %s"
+msgstr[0] "S'ha creat %d pòster a %s"
+msgstr[1] "S'han creat %d pòsters a %s"
+
+#: src/gtk/Window/Tools.zig:137
+msgid "Save Poster"
+msgstr "Desa el pòster"
+
+#: src/gtk/Window/Tools.zig:306
+msgid "Couldn't read the PDF"
+msgstr "No s'ha pogut llegir el PDF"
+
+#: src/gtk/Window/Tools.zig:361
+msgid "Enter the permissions password to change the protection."
+msgstr "Introduïu la contrasenya de permisos per canviar la protecció."
+
+#: src/gtk/Window/Tools.zig:369
+msgid "Incorrect permissions password"
+msgstr "Contrasenya de permisos incorrecta"
+
+#: src/gtk/Window/Tools.zig:418
+msgid "Save Searchable PDF"
+msgstr "Desa el PDF cercable"
+
+#: src/gtk/Window/Tools.zig:429
+msgid "Save PDF Without Recognized Text"
+msgstr "Desa el PDF sense text reconegut"
+
+#: src/gtk/Window/Tools.zig:474
+msgid "Save Merged PDF"
+msgstr "Desa el PDF combinat"
+
+#: src/gtk/Window/Tools.zig:494 src/gtk/Window/Tools.zig:564
+#: src/gtk/Window/Tools.zig:584
+msgid "Couldn't open the PDF"
+msgstr "No s'ha pogut obrir el PDF"
+
+#: src/gtk/Window/Tools.zig:499
+msgid "Couldn't read the PDF. It may be password protected."
+msgstr "No s'ha pogut llegir el PDF. Pot estar protegit amb contrasenya."
+
+#: src/gtk/Window/Tools.zig:503
+msgid "The PDF has no pages"
+msgstr "El PDF no té cap pàgina"
+
+#: src/gtk/Window/Tools.zig:512
+msgid "Save Extracted Pages"
+msgstr "Desa les pàgines extretes"
+
+#: src/gtk/Window/Tools.zig:578
+msgid "Save Comparison"
+msgstr "Desa la comparació"
+
+#: src/gtk/Window/Tools.zig:585
+msgid "One of the PDFs has no text to compare. Recognize Text first."
+msgstr "Un dels PDF no té text per comparar. Executeu primer «Reconeix el text»."
+
+#: src/gtk/Window/Tools.zig:586
+msgid "These PDFs are too different to compare"
+msgstr "Aquests PDF són massa diferents per comparar-los"
+
+#. Translators: %s is words quoted from the document
+#: src/gtk/Window/Tools.zig:595
+#, c-format
+msgid "Deleted: \"%s\""
+msgstr "Suprimit: «%s»"
+
+#. Translators: %s is words quoted from the document
+#: src/gtk/Window/Tools.zig:597
+#, c-format
+msgid "Inserted: \"%s\""
+msgstr "Inserit: «%s»"
+
+#. Translators: the old words, then the new
+#: src/gtk/Window/Tools.zig:599
+#, c-format
+msgid "Replaced \"%s\" with \"%s\""
+msgstr "S'ha substituït «%s» per «%s»"
+
+#. Translators: the old page's number, then the new one's
+#: src/gtk/Window/Tools.zig:601
+#, c-format
+msgid "Page %d → %d"
+msgstr "Pàgina %d → %d"
+
+#. Translators: a page of the old version, missing from the new
+#: src/gtk/Window/Tools.zig:603
+#, c-format
+msgid "Page %d (removed)"
+msgstr "Pàgina %d (eliminada)"
+
+#. Translators: a page of the new version, not in the old
+#: src/gtk/Window/Tools.zig:605
+#, c-format
+msgid "Page %d (added)"
+msgstr "Pàgina %d (afegida)"
+
+#. Translators: the comparison's title; the old file's name, then the new one's
+#: src/gtk/Window/Tools.zig:607
+#, c-format
+msgid "Comparison of %s and %s"
+msgstr "Comparació de %s i %s"
+
+#: src/gtk/Window/Tools.zig:679
+msgid "Choose a file other than the open one"
+msgstr "Trieu un fitxer diferent del que està obert"
+
+#: src/gtk/Window/Tools.zig:680
+msgid "Couldn't export the pages"
+msgstr "No s'han pogut exportar les pàgines"
+
+#: src/gtk/Window/Tools.zig:694 src/gtk/Window.zig:1615 src/gtk/Window.zig:1632
+#: src/gtk/Window.zig:1684
+msgid "Pages no longer exist"
+msgstr "Les pàgines ja no existeixen"
+
+#: src/gtk/Window/Tools.zig:720
+#, c-format
+msgid "Exported %d image to %s"
+msgid_plural "Exported %d images to %s"
+msgstr[0] "S'ha exportat %d imatge a %s"
+msgstr[1] "S'han exportat %d imatges a %s"
+
+#: src/gtk/Window/Viewport.zig:386
+msgid "Zoom"
+msgstr "Zoom"
+
+#. Translators: the zoom button's tooltip, e.g. "Fit Width 85%, Next: Fit Page"
+#: src/gtk/Window/Viewport.zig:389
+#, c-format
+msgid "%s %d%%, Next: %s"
+msgstr "%s %d %%, següent: %s"
+
+#: src/gtk/Window.zig:214
+msgid "Recents"
+msgstr "Recents"
+
+#: src/gtk/Window.zig:262
+msgid "Present (F5)"
+msgstr "Presenta (F5)"
+
+#: src/gtk/Window.zig:267 src/gtk/Window.zig:272
+msgid "_Done"
+msgstr "_Fet"
+
+#: src/gtk/Window.zig:276
+msgid "Sync Views"
+msgstr "Sincronitza les vistes"
+
+#: src/gtk/Window.zig:580
+msgid "Couldn't start presentation"
+msgstr "No s'ha pogut iniciar la presentació"
+
+#: src/gtk/Window.zig:842
+msgid "_Open Folder"
+msgstr "_Obre la carpeta"
+
+#: src/gtk/Window.zig:868
+msgid "_Undo"
+msgstr "_Desfés"
+
+#. Translators: the page number beside its printed label, as in "iv (4 of 120)"
+#: src/gtk/Window.zig:993
+#, c-format
+msgid "(%d of %d)"
+msgstr "(%d de %d)"
+
+#: src/gtk/Window.zig:1192
+msgid "Couldn't show the changed pages"
+msgstr "No s'han pogut mostrar les pàgines modificades"
+
+#: src/gtk/Window.zig:1307
+msgid "Text copied"
+msgstr "S'ha copiat el text"
+
+#: src/gtk/Window.zig:1461
+msgid "Press Ctrl+H to show the header bar"
+msgstr "Premeu Ctrl+H per mostrar la barra de capçalera"
+
+#: src/gtk/Window.zig:1481
+msgid "Dual-page view"
+msgstr "Vista de dues pàgines"
+
+#: src/gtk/Window.zig:1481
+msgid "Single-page view"
+msgstr "Vista d'una sola pàgina"
+
+#: src/gtk/Window.zig:1482
+msgid "Continuous scrolling"
+msgstr "Desplaçament continu"
+
+#: src/gtk/Window.zig:1482
+msgid "One page at a time"
+msgstr "Una pàgina cada vegada"
+
+#: src/gtk/Window.zig:1483
+msgid "Odd pages on the left"
+msgstr "Pàgines senars a l'esquerra"
+
+#: src/gtk/Window.zig:1483
+msgid "Odd pages on the right"
+msgstr "Pàgines senars a la dreta"
+
+#: src/gtk/Window.zig:1484
+msgid "Right to left"
+msgstr "De dreta a esquerra"
+
+#: src/gtk/Window.zig:1484
+msgid "Left to right"
+msgstr "D'esquerra a dreta"
+
+#: src/gtk/Window.zig:1546
+msgid "Link copied"
+msgstr "S'ha copiat l'enllaç"
+
+#: src/gtk/Window.zig:1587 src/gtk/Window.zig:1594
+msgid "Couldn't print the document"
+msgstr "No s'ha pogut imprimir el document"
+
+#: src/gtk/Window.zig:1652 src/gtk/Window.zig:1666
+msgid "Couldn't remove the text"
+msgstr "No s'ha pogut eliminar el text"
+
+#: src/gtk/Window.zig:1653
+msgid "No recognized text in the area"
+msgstr "No hi ha text reconegut en aquesta àrea"
+
+#: src/gtk/Window.zig:1654
+msgid "Removed recognized text from the area"
+msgstr "S'ha eliminat el text reconegut de l'àrea"
+
+#: src/gtk/Window.zig:1667
+msgid "No recognized text on this page"
+msgstr "No hi ha text reconegut en aquesta pàgina"
+
+#: src/gtk/Window.zig:1667
+msgid "No recognized text"
+msgstr "No hi ha cap text reconegut"
+
+#: src/gtk/Window.zig:1669
+#, c-format
+msgid "Removed recognized text from %d page"
+msgid_plural "Removed recognized text from %d pages"
+msgstr[0] "S'ha eliminat el text reconegut de %d pàgina"
+msgstr[1] "S'ha eliminat el text reconegut de %d pàgines"
+
+#: src/gtk/Window.zig:1689
+msgid "Couldn't add the watermark"
+msgstr "No s'ha pogut afegir la marca d'aigua"
+
+#: src/gtk/Window.zig:1697
+msgid "Couldn't rotate the pages"
+msgstr "No s'han pogut girar les pàgines"
+
+#: src/gtk/Window.zig:1704
+msgid "A document needs at least one page"
+msgstr "Un document ha de tenir com a mínim una pàgina"
+
+#: src/gtk/Window.zig:1708
+msgid "Couldn't delete the pages"
+msgstr "No s'han pogut suprimir les pàgines"
+
+#: src/gtk/Window.zig:1719
+msgid "Insert Pages From"
+msgstr "Insereix pàgines de"
+
+#: src/gtk/Window.zig:1737
+msgid "Couldn't insert the PDFs"
+msgstr "No s'han pogut inserir els PDF"
+
+#: src/gtk/Window.zig:1756
+#, c-format
+msgid "Page %d deleted"
+msgstr "S'ha suprimit la pàgina %d"
+
+#: src/gtk/Window.zig:1990
+msgid "_Show Signatures"
+msgstr "_Mostra les signatures"
+
+#: src/gtk/writeback.zig:164
+msgid "Details couldn't be changed in an open document"
+msgstr "No s'han pogut canviar els detalls en un document obert"
+
+#: src/gtk/writeback.zig:201
+#, c-format
+msgid "And %d more"
+msgid_plural "And %d more"
+msgstr[0] "I %d més"
+msgstr[1] "I %d més"
+
+#: src/gtk/writeback.zig:208
+msgid "A Document Couldn't Be Changed"
+msgid_plural "Some Documents Couldn't Be Changed"
+msgstr[0] "No s'ha pogut canviar un document"
+msgstr[1] "No s'han pogut canviar alguns documents"
+
+#: src/gtk/writeback.zig:214
+msgid "its format's details can't be changed"
+msgstr "els detalls d'aquest format no es poden canviar"
+
+#: src/gtk/writeback.zig:215
+msgid "it is signed, and can't be changed without breaking its signatures"
+msgstr "està signat i no es pot canviar sense invalidar les signatures"
+
+#: src/gtk/writeback.zig:216
+msgid "it is protected by a password"
+msgstr "està protegit amb contrasenya"
+
+#: src/gtk/writeback.zig:217
+msgid "it couldn't be opened"
+msgstr "no s'ha pogut obrir"
+
+#: src/gtk/writeback.zig:218
+msgid "it couldn't be saved"
+msgstr "no s'ha pogut desar"
+
+#: src/gtk/writeback.zig:219
+msgid "not enough memory"
+msgstr "no hi ha prou memòria"
+
+#: data/io.arrufat.trapezist.desktop:2 data/io.arrufat.trapezist.metainfo.xml:7
+msgid "Trapezist"
+msgstr "Trapezist"
+
+#: data/io.arrufat.trapezist.desktop:3
+msgid "Document Viewer"
+msgstr "Visualitzador de documents"
+
+#: data/io.arrufat.trapezist.desktop:10
+msgid "pdf;epub;ebook;xps;cbz;comic;document;viewer;reader;mupdf;tpz;"
+msgstr "pdf;epub;llibre electrònic;ebook;xps;cbz;còmic;document;visualitzador;lector;mupdf;tpz;"
+
+#: data/io.arrufat.trapezist.metainfo.xml:10
+msgid "Adrià Arrufat"
+msgstr "Adrià Arrufat"
+
+#: data/io.arrufat.trapezist.metainfo.xml:14
+msgid ""
+"Trapezist is a fast viewer for PDF, EPUB, MOBI, FB2, XPS and CBZ files, "
+"built on MuPDF. Besides reading and annotating, it edits PDFs:"
+msgstr ""
+"Trapezist és un visualitzador ràpid per a fitxers PDF, EPUB, MOBI, FB2, XPS "
+"i CBZ basat en MuPDF. A més de llegir i anotar, permet editar fitxers PDF:"
+
+#: data/io.arrufat.trapezist.metainfo.xml:19
+msgid "Redaction that deletes the text, images and drawings under a mark"
+msgstr "Censura que suprimeix el text, les imatges i els dibuixos sota una marca"
+
+#: data/io.arrufat.trapezist.metainfo.xml:20
+msgid "Reordering, rotating, deleting, extracting and inserting pages"
+msgstr "Reordenació, gir, supressió, extracció i inserció de pàgines"
+
+#: data/io.arrufat.trapezist.metainfo.xml:21
+msgid "Cropping pages to their content or edges, and removing crops"
+msgstr "Escapçament de pàgines al contingut o a les vores i eliminació d'escapçaments"
+
+#: data/io.arrufat.trapezist.metainfo.xml:22
+msgid "Compressing, repairing and password protecting files"
+msgstr "Compressió, reparació i protecció de fitxers amb contrasenya"
+
+#: data/io.arrufat.trapezist.metainfo.xml:23
+msgid "Flattening annotations and form fields into the page"
+msgstr "Aplanament d'anotacions i camps de formulari dins la pàgina"
+
+#: data/io.arrufat.trapezist.metainfo.xml:24
+msgid "Editing bookmarks and document properties"
+msgstr "Edició de marcadors i propietats del document"
+
+#: data/io.arrufat.trapezist.metainfo.xml:25
+msgid "Exporting to Word, OpenDocument, HTML, text or images"
+msgstr "Exportació a Word, OpenDocument, HTML, text o imatges"
+
+#: data/io.arrufat.trapezist.metainfo.xml:27
+msgid ""
+"It highlights and comments, fills in forms, places saved signatures, and has "
+"a dark mode that keeps colors recognizable."
+msgstr ""
+"Permet ressaltar i comentar, emplenar formularis, col·locar signatures "
+"desades i disposa d'un mode fosc que manté els colors reconeixibles."
+
+#: data/io.arrufat.trapezist.metainfo.xml:35
+msgid "A document, with its pages in the sidebar"
+msgstr "Un document amb les seves pàgines a la barra lateral"
+
+#: data/io.arrufat.trapezist.metainfo.xml:39
+msgid "Organizing the pages of a PDF"
+msgstr "Organització de les pàgines d'un PDF"
+
+#: data/io.arrufat.trapezist.metainfo.xml:71
+msgid ""
+"Sign with certificates and smart cards, open documents in tabs, and keep a "
+"library of your documents."
+msgstr ""
+"Signeu amb certificats i targetes intel·ligents, obriu documents en pestanyes "
+"i manteniu una biblioteca amb els vostres documents."
+
+#: data/io.arrufat.trapezist.metainfo.xml:73
+msgid ""
+"Sign PDFs with certificate files or smart cards, with timestamps and long-"
+"term validation"
+msgstr ""
+"Signatura de PDF amb fitxers de certificat o targetes intel·ligents, amb "
+"segells de temps i validació a llarg termini"
+
+#: data/io.arrufat.trapezist.metainfo.xml:74
+msgid ""
+"Check signatures against the EU Trusted Lists, and remove the latest "
+"signature"
+msgstr ""
+"Comprovació de signatures amb les llistes de confiança de la UE i eliminació "
+"de l'última signatura"
+
+#: data/io.arrufat.trapezist.metainfo.xml:75
+msgid ""
+"Place handwritten and certificate signatures on the page, and manage them in "
+"Preferences"
+msgstr ""
+"Col·locació de signatures manuscrites i de certificat a la pàgina i gestió a "
+"les preferències"
+
+#: data/io.arrufat.trapezist.metainfo.xml:76
+msgid "Open documents in tabs, and move a tab to a window of its own"
+msgstr ""
+"Obertura de documents en pestanyes i possibilitat de moure una pestanya a "
+"una finestra pròpia"
+
+#: data/io.arrufat.trapezist.metainfo.xml:77
+msgid ""
+"A collection of every document in your library folders, browsed folder by "
+"folder"
+msgstr ""
+"Una col·lecció amb tots els documents de les vostres carpetes de la "
+"biblioteca, navegable carpeta per carpeta"
+
+#: data/io.arrufat.trapezist.metainfo.xml:78
+msgid ""
+"Edit documents' details, fill them from a DOI or arXiv identifier, and "
+"rename files from them"
+msgstr ""
+"Edició dels detalls dels documents, emplenament a partir d'un identificador "
+"DOI o arXiv i canvi de nom dels fitxers a partir d'aquests detalls"
+
+#: data/io.arrufat.trapezist.metainfo.xml:79
+msgid "Download OCR languages when needed, also in the Flatpak"
+msgstr "Baixada d'idiomes d'OCR quan calgui, també al Flatpak"
+
+#: data/io.arrufat.trapezist.metainfo.xml:80
+msgid "Uses much less memory with several documents and tabs open"
+msgstr "Consumeix molta menys memòria amb diversos documents i pestanyes oberts"
+
+#: data/io.arrufat.trapezist.metainfo.xml:86
+msgid ""
+"Compare PDFs, recognize text on scanned pages, and build and fill forms."
+msgstr ""
+"Compareu PDF, reconeixeu text en pàgines escanejades i creeu i empleneu "
+"formularis."
+
+#: data/io.arrufat.trapezist.metainfo.xml:88
+msgid ""
+"Compare two versions of a PDF side by side, with a Changes tab and saved "
+"report"
+msgstr ""
+"Comparació de dues versions d'un PDF costat per costat, amb una pestanya de "
+"canvis i un informe desable"
+
+#: data/io.arrufat.trapezist.metainfo.xml:89
+msgid "Recognize, edit and remove OCR text on scanned pages and selected areas"
+msgstr ""
+"Reconeixement, edició i eliminació de text OCR en pàgines escanejades i "
+"àrees seleccionades"
+
+#: data/io.arrufat.trapezist.metainfo.xml:90
+msgid ""
+"Create text fields, checkboxes, radio buttons and drop-downs, and copy/paste "
+"form fields"
+msgstr ""
+"Creació de camps de text, caselles de selecció, botons d'opció i llistes "
+"desplegables, així com còpia i enganxada de camps de formulari"
+
+#: data/io.arrufat.trapezist.metainfo.xml:91
+msgid "Export and import form data (FDF, XFDF)"
+msgstr "Exportació i importació de dades de formulari (FDF, XFDF)"
+
+#: data/io.arrufat.trapezist.metainfo.xml:92
+msgid "Run every document tool from the start page on multiple files"
+msgstr ""
+"Execució de totes les eines de document des de la pàgina d'inici en diversos "
+"fitxers"
+
+#: data/io.arrufat.trapezist.metainfo.xml:93
+msgid "Snap and align annotations while moving and resizing"
+msgstr "Ajust i alineació d'anotacions en moure-les i redimensionar-les"
+
+#: data/io.arrufat.trapezist.metainfo.xml:94
+msgid "Microsoft Store MSIX packaging for Windows"
+msgstr "Empaquetament MSIX per a la Microsoft Store a Windows"
+
+#: data/io.arrufat.trapezist.metainfo.xml:100
+msgid ""
+"Edit the text already on a page, and new tools for laying out, marking and "
+"redacting pages."
+msgstr ""
+"Editeu el text existent d'una pàgina i descobriu noves eines per disposar, "
+"marcar i censurar pàgines."
+
+#: data/io.arrufat.trapezist.metainfo.xml:102
+msgid ""
+"Retype lines and whole paragraphs in their own fonts, re-wrapped as you type"
+msgstr ""
+"Reescriptura de línies i paràgrafs sencers amb els seus propis tipus de "
+"lletra, amb ajust automàtic mentre escriviu"
+
+#: data/io.arrufat.trapezist.metainfo.xml:103
+msgid ""
+"Watermarks and Bates numbers, placed by dragging them in a preview, on one "
+"document or several from the start page"
+msgstr ""
+"Marques d'aigua i numeració de Bates, col·locades arrossegant-les en una "
+"previsualització, en un document o en diversos des de la pàgina d'inici"
+
+#: data/io.arrufat.trapezist.metainfo.xml:104
+msgid ""
+"Several pages on each sheet, and pages cut into pieces to print as posters"
+msgstr ""
+"Diverses pàgines per full i pàgines tallades en trossos per imprimir-les com "
+"a pòsters"
+
+#: data/io.arrufat.trapezist.metainfo.xml:105
+msgid ""
+"Redactions in a color of your choice, with overlay text such as \"REDACTED\""
+msgstr ""
+"Censures del color que trieu, amb text superposat com «CENSURAT»"
+
+#: data/io.arrufat.trapezist.metainfo.xml:106
+msgid ""
+"Copy tables from a page or save them as CSV, and copy or save any area as an "
+"image"
+msgstr ""
+"Còpia de taules d'una pàgina o desament en CSV, i còpia o desament de "
+"qualsevol àrea com a imatge"
+
+#: data/io.arrufat.trapezist.metainfo.xml:107
+msgid "Attach files to a PDF, and save the files it carries"
+msgstr "Adjunció de fitxers a un PDF i desament dels fitxers adjunts que conté"
+
+#: data/io.arrufat.trapezist.metainfo.xml:108
+msgid "Who signed a PDF, and whether it changed since, in Properties"
+msgstr ""
+"Informació a les propietats sobre qui ha signat un PDF i si s'ha modificat "
+"des de llavors"
+
+#: data/io.arrufat.trapezist.metainfo.xml:109
+msgid ""
+"Page numbering as i, ii, iii or with a prefix, links on selected text, and "
+"export as SVG"
+msgstr ""
+"Numeració de pàgines com i, ii, iii o amb un prefix, enllaços sobre text "
+"seleccionat i exportació a SVG"
+
+#: data/io.arrufat.trapezist.metainfo.xml:110
+msgid "Drop-down and list form fields"
+msgstr "Camps de formulari de llista desplegable i de llista"
+
+#: data/io.arrufat.trapezist.metainfo.xml:111
+msgid ""
+"Annotations move and change only in edit mode, so reading can't change a "
+"document by mistake"
+msgstr ""
+"Les anotacions només es mouen i es modifiquen en mode d'edició, de manera "
+"que llegir no pot alterar un document per error"
+
+#: data/io.arrufat.trapezist.metainfo.xml:112
+msgid ""
+"Context menus by long press, the Menu key or Shift+F10, and better screen "
+"reader support"
+msgstr ""
+"Menús contextuals amb pulsació llarga, la tecla Menú o Maj+F10, i millor "
+"compatibilitat amb lectors de pantalla"
+
+#: data/io.arrufat.trapezist.metainfo.xml:118
+msgid "A start page with your recent documents, and two new PDF tools."
+msgstr ""
+"Una pàgina d'inici amb els vostres documents recents i dues eines noves per "
+"a PDF."
+
+#: data/io.arrufat.trapezist.metainfo.xml:120
+msgid "Recent documents as cards, reopened where you stopped reading"
+msgstr ""
+"Documents recents en forma de targetes que es tornen a obrir on havíeu "
+"deixat la lectura"
+
+#: data/io.arrufat.trapezist.metainfo.xml:121
+msgid "Search recent documents by name or by their text, filter and sort them"
+msgstr ""
+"Cerca als documents recents per nom o pel text, amb opcions de filtratge i "
+"ordenació"
+
+#: data/io.arrufat.trapezist.metainfo.xml:122
+msgid ""
+"Merge PDFs, and split a PDF by range, every few pages or into single pages"
+msgstr ""
+"Combinació de PDF i divisió d'un PDF per interval, cada un nombre de pàgines "
+"o en pàgines individuals"
+
+#: data/io.arrufat.trapezist.metainfo.xml:123
+msgid "Tools that work on several documents selected on the start page"
+msgstr ""
+"Eines que funcionen sobre diversos documents seleccionats a la pàgina d'inici"
+
+#: data/io.arrufat.trapezist.metainfo.xml:124
+msgid "Compression by level, reporting how much smaller the file got"
+msgstr ""
+"Compressió per nivells amb indicació de quant s'ha reduït la mida del fitxer"
+
+#: data/io.arrufat.trapezist.metainfo.xml:125
+msgid "Printing that sends a PDF's own pages rather than pictures of them"
+msgstr ""
+"Impressió que envia les pàgines pròpies del PDF en lloc d'imatges seves"
+
+#: data/io.arrufat.trapezist.metainfo.xml:126
+msgid "Interface text ready for translation"
+msgstr "Text de la interfície preparat per a la traducció"
+
+#: data/io.arrufat.trapezist.metainfo.xml:132
+msgid "First release."
+msgstr "Primera versió."
+
+#: data/io.arrufat.trapezist.metainfo.xml:142
+msgid "PDF"
+msgstr "PDF"
+
+#: data/io.arrufat.trapezist.metainfo.xml:143
+msgid "EPUB"
+msgstr "EPUB"
+
+#: data/io.arrufat.trapezist.metainfo.xml:144
+msgid "ebook"
+msgstr "llibre electrònic"
+
+#: data/io.arrufat.trapezist.metainfo.xml:145
+msgid "comic"
+msgstr "còmic"
+
+#: data/io.arrufat.trapezist.metainfo.xml:146
+msgid "annotate"
+msgstr "anotació"
+
+#: data/io.arrufat.trapezist.metainfo.xml:147
+msgid "redact"
+msgstr "censura"

@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Reader Chrome & Form Data -->
+    <string name="actual_size">Mida real (100 %)</string>
+    <string name="zoom_percent">%1$d %%</string>
+    <string name="forward">Endavant</string>
+    <string name="forward_to">Endavant a %1$s</string>
+    <string name="fullscreen">Pantalla completa</string>
+    <string name="keyboard_shortcuts">Dreceres de teclat</string>
+    <string name="about_trapezist">Quant a Trapezist</string>
+    <string name="export_form_data">Exporta les dades del formulari…</string>
+    <string name="import_form_data">Importa les dades del formulari…</string>
+    <string name="export_form_data_title">Exporta les dades del formulari</string>
+    <string name="export_form_data_prompt">Trieu el format de fitxer per als valors del formulari exportats.</string>
+    <string name="form_format_fdf">FDF (format de dades de formularis)</string>
+    <string name="form_format_xfdf">XFDF (dades de formularis en XML)</string>
+
+    <!-- Search -->
+    <string name="regular_expression">Expressió regular</string>
+    <string name="invalid_regex">Expressió regular no vàlida</string>
+
+    <!-- Sidebar Signatures & Thumbnail Context Menu -->
+    <string name="no_signatures_doc">Aquest document no té signatures de certificat</string>
+    <string name="remove_latest_signature">Elimina l’última signatura…</string>
+    <string name="remove_signature_title">Voleu eliminar l’última signatura?</string>
+    <string name="remove_signature_body">Crea una còpia sense signar amb la revisió de signatura més recent eliminada.</string>
+    <string name="sig_status_valid">Signatura vàlida</string>
+    <string name="sig_status_warning">Vàlida, amb avisos</string>
+    <string name="sig_status_invalid">No vàlida</string>
+    <string name="sig_status_unchecked">No verificada</string>
+    <string name="sig_status_checking">S’està comprovant…</string>
+    <string name="sig_unknown_signer">Signant desconegut</string>
+    <string name="sig_signed_on">Signat el %1$s</string>
+    <string name="sig_reason">Motiu: %1$s</string>
+    <string name="sig_location">Ubicació: %1$s</string>
+    <string name="sig_verdict_broken">Malmesa: s’ha alterat el contingut signat</string>
+    <string name="sig_verdict_revoked">No vàlida: el certificat s’ha revocat</string>
+    <string name="sig_verdict_revoked_on">No vàlida: el certificat es va revocar el %1$s</string>
+    <string name="sig_verdict_trusted">Vàlida, certificada per %1$s</string>
+    <string name="sig_verdict_untrusted">Vàlida, però %1$s no és una autoritat de confiança</string>
+    <string name="sig_verdict_self_signed">Vàlida, però el certificat és autosignat</string>
+    <string name="sig_verdict_expired">Vàlida, però el certificat ha caducat</string>
+    <string name="sig_verdict_not_yet_valid">Vàlida, però el certificat encara no és vàlid</string>
+    <string name="sig_verdict_invalid_chain">Vàlida, però no es pot comprovar el certificat</string>
+    <string name="sig_timestamp_untrusted">No es pot confiar en el seu segell de temps</string>
+    <string name="sig_timestamped_bare">Amb segell de temps</string>
+    <string name="sig_timestamped">Segell de temps del %1$s</string>
+    <string name="sig_timestamped_by">Segell de temps del %1$s per %2$s</string>
+    <string name="sig_revoked_after">El certificat es va revocar després d’aquesta signatura</string>
+    <string name="sig_revoked_after_on">El certificat es va revocar el %1$s, després d’aquesta signatura</string>
+    <string name="sig_not_revoked_stored">No revocat en signar; el fitxer conserva la confirmació de l’emissor per poder-ho comprovar més endavant</string>
+    <string name="sig_not_revoked">No revocat, segons l’emissor</string>
+    <string name="sig_revocation_unknown">No s’ha pogut comprovar si el certificat ha estat revocat</string>
+    <string name="sig_revocation_unchecked">No s’ha comprovat si el certificat ha estat revocat</string>
+    <string name="sig_changed_after">El document s’ha modificat després d’aquesta signatura</string>
+    <string name="sig_unchanged_since">El document no ha canviat des d’aquesta signatura</string>
+    <string name="delete_page">Suprimeix la pàgina</string>
+    <string name="crop_page">Escapça la pàgina…</string>
+    <string name="number_from_here">Numera a partir d’aquí…</string>
+    <string name="extract_page">Extreu la pàgina…</string>
+    <string name="insert_pages_here">Insereix pàgines aquí…</string>
+    <string name="page_options">Opcions de la pàgina</string>
+
+    <!-- Properties (3 tabs: Details, Fonts, Attachments) -->
+    <string name="prop_tab_details">Detalls</string>
+    <string name="prop_tab_fonts">Tipus de lletra</string>
+    <string name="prop_tab_attachments">Adjunts</string>
+    <string name="orientation_portrait">Vertical</string>
+    <string name="orientation_landscape">Horitzontal</string>
+    <string name="orientation_square">Quadrada</string>
+    <string name="size_mm_named">%1$d × %2$d mm (%3$s, %4$s)</string>
+    <string name="size_mm_oriented">%1$d × %2$d mm (%3$s)</string>
+    <string name="date_hint">AAAA-MM-DD (deixeu-ho en blanc per buidar)</string>
+    <string name="date_invalid">Utilitzeu el format AAAA-MM-DD</string>
+    <string name="no_fonts">No hi ha cap tipus de lletra llistat en aquest document</string>
+    <string name="font_embedded">Incrustat</string>
+    <string name="font_subset">Subconjunt</string>
+    <string name="font_not_embedded">No incrustat</string>
+    <string name="no_attachments">No hi ha cap fitxer adjunt</string>
+    <string name="attachment_document">Adjunt del document</string>
+    <string name="attachment_page">Adjunt de la pàgina %1$d</string>
+    <string name="remove_attachment">Elimina l’adjunt</string>
+    <string name="attachment_added">S’ha adjuntat el fitxer</string>
+    <string name="attachment_removed">S’ha eliminat l’adjunt</string>
+
+    <!-- Organize -->
+    <string name="insert_blank_page">Insereix una pàgina en blanc</string>
+
+    <!-- Keyboard Shortcuts & About Dialogs -->
+    <string name="shortcuts_nav">Navegació</string>
+    <string name="shortcuts_view">Visualització i zoom</string>
+    <string name="shortcuts_search">Cerca</string>
+    <string name="shortcuts_annotate">Edició i anotacions</string>
+    <string name="shortcuts_document">Document i finestra</string>
+    <string name="shortcut_scroll">Desplaça amunt / avall</string>
+    <string name="shortcut_page_turn">Pàgina o pantalla anterior / següent</string>
+    <string name="shortcut_first_last">Primera / última pàgina</string>
+    <string name="shortcut_go_to">Ves a la pàgina</string>
+    <string name="shortcut_history">Salta enrere / endavant a l’historial</string>
+    <string name="shortcut_zoom">Amplia / redueix</string>
+    <string name="shortcut_actual_size">Mida real (100 %)</string>
+    <string name="shortcut_rotate">Gira la vista en sentit horari / antihorari</string>
+    <string name="shortcut_links">Commuta el ressaltat dels enllaços</string>
+    <string name="shortcut_chrome">Commuta la visibilitat de la barra superior</string>
+    <string name="shortcut_fullscreen">Commuta la pantalla completa</string>
+    <string name="shortcut_find">Cerca al document</string>
+    <string name="shortcut_find_next">Coincidència següent / anterior</string>
+    <string name="shortcut_toggle_annotate">Commuta el mode d’anotació</string>
+    <string name="shortcut_undo_redo">Desfés / refés</string>
+    <string name="shortcut_clipboard">Copia / retalla / enganxa l’anotació</string>
+    <string name="shortcut_text_style">Negreta / cursiva / subratllat / ratllat del text editat</string>
+    <string name="shortcut_delete_annot">Suprimeix l’anotació seleccionada</string>
+    <string name="shortcut_open">Obre un document</string>
+    <string name="shortcut_save">Desa els canvis</string>
+    <string name="shortcut_organize">Organitza les pàgines</string>
+    <string name="shortcut_close">Tanca el document</string>
+    <string name="shortcut_dismiss">Surt del mode actiu o tanca el diàleg</string>
+    <string name="shortcut_help">Mostra les dreceres de teclat</string>
+    <string name="about_description">Lector de documents i editor de PDF ràpid i net impulsat per MuPDF.</string>
+    <string name="about_version">Versió %1$s</string>
+    <string name="about_license_label">Llicència</string>
+    <string name="about_license_value">Llicència Pública General Affero de GNU v3.0 (AGPL-3.0)</string>
+    <string name="about_engine_label">Motor de renderització</string>
+    <string name="about_engine_value">MuPDF d’Artifex Software</string>
+
+    <!-- Home Screen Layout, Filters, Cover Size & Sort -->
+    <string name="home_layout">Disposició</string>
+    <string name="home_layout_covers">Portades</string>
+    <string name="home_layout_list">Llista</string>
+    <string name="home_cover_size">Mida de les portades</string>
+    <string name="cover_size_small">Petita</string>
+    <string name="cover_size_medium">Mitjana</string>
+    <string name="cover_size_large">Gran</string>
+    <string name="sort_name_asc">Nom (A–Z)</string>
+    <string name="sort_name_desc">Nom (Z–A)</string>
+    <string name="filter_all">Tots</string>
+    <string name="filter_pdfs">PDF</string>
+    <string name="filter_books">Llibres</string>
+    <string name="filter_in_progress">En curs</string>
+    <string name="no_filter_matches">No hi ha cap document recent en aquesta categoria</string>
+
+    <!-- Preferences -->
+    <string name="signature_ink">Color de la tinta de la signatura</string>
+    <string name="signature_ink_as_drawn">Tal com s’ha dibuixat</string>
+    <string name="signature_ink_black">Negre</string>
+    <string name="signature_ink_blue">Blau</string>
+    <string name="signature_ink_dark_blue">Blau fosc</string>
+    <string name="ocr_heading">Reconeixement de text</string>
+    <string name="ocr_default_language">Llengua d’OCR predeterminada</string>
+    <string name="about_heading">Quant a</string>
+
+    <!-- Desktop File Dialogs & Notifications -->
+    <string name="dialog_open_document">Obre un document</string>
+    <string name="dialog_open_documents">Obre documents</string>
+    <string name="dialog_save_file">Desa el fitxer</string>
+    <string name="dialog_choose_file">Tria un fitxer</string>
+    <string name="dialog_choose_image">Tria una imatge</string>
+    <string name="print_failed">No s’ha pogut imprimir</string>
+    <string name="copied_to_clipboard">S’ha copiat al porta-retalls</string>
+</resources>

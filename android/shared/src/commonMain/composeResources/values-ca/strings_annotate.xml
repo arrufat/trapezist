@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Annotation Tools (GTK 4 groups) -->
+    <string name="select_tool">Selecciona</string>
+    <string name="select_area_tool">Selecciona una àrea</string>
+    <string name="caret_tool">Marca d’inserció</string>
+    <string name="form_field_tool">Afegeix camps de formulari</string>
+    <string name="edit_text_tool">Edita el text</string>
+    <string name="polygon">Polígon</string>
+
+    <!-- Polygon Draft Controls -->
+    <string name="undo_corner">Desfés el vèrtex</string>
+    <string name="close_polygon">Tanca el polígon</string>
+
+    <!-- Form Field Kinds -->
+    <string name="field_kind_text">Camp de text</string>
+    <string name="field_kind_checkbox">Casella de selecció</string>
+    <string name="field_kind_radio">Botó d’opció</string>
+    <string name="field_kind_dropdown">Llista desplegable</string>
+    <string name="field_kind_signature">Camp de signatura</string>
+
+    <!-- Field Properties & Drop-Down Picker -->
+    <string name="field_properties">Propietats del camp</string>
+    <string name="field_properties_action">Propietats del camp…</string>
+    <string name="field_name">Nom</string>
+    <string name="field_group_name">Nom del grup</string>
+    <string name="field_tooltip">Descripció emergent</string>
+    <string name="field_required">Obligatori</string>
+    <string name="field_required_detail">S’ha d’emplenar abans d’enviar el formulari</string>
+    <string name="field_read_only">Només de lectura</string>
+    <string name="field_read_only_detail">No es pot modificar en emplenar el formulari</string>
+    <string name="field_multiline">Multilínia</string>
+    <string name="field_multiline_detail">El text s’ajusta en diverses línies</string>
+    <string name="field_radio_value">Valor del botó</string>
+    <string name="field_entries">Entrades</string>
+    <string name="field_entry">Entrada</string>
+    <string name="field_add_entry">Afegeix una entrada</string>
+    <string name="field_remove_entry">Elimina l’entrada</string>
+    <string name="field_choose_option">Trieu una opció</string>
+    <string name="field_no_options">Aquesta llista desplegable no té cap opció</string>
+
+    <!-- Redact Options -->
+    <string name="overlay_text">Text superposat</string>
+    <string name="overlay_text_hint">Text que es mostra a les àrees censurades</string>
+    <string name="repeat_overlay_text">Repeteix el text per omplir l’àrea</string>
+    <string name="redact_selection">Censura</string>
+
+    <!-- Stamp / Image & Clipboard Actions -->
+    <string name="change_image">Canvia la imatge…</string>
+    <string name="cut">Retalla</string>
+    <string name="paste">Enganxa</string>
+    <string name="annot_copied">S’ha copiat l’anotació</string>
+    <string name="annot_cut">S’ha retallat l’anotació</string>
+    <string name="annot_pasted">S’ha enganxat l’anotació</string>
+
+    <!-- Select Area & Table Extraction -->
+    <string name="copy_text">Copia el text</string>
+    <string name="copy_image">Copia la imatge</string>
+    <string name="save_image">Desa la imatge…</string>
+    <string name="redact_area">Censura</string>
+    <string name="copy_table">Copia la taula</string>
+    <string name="save_csv">Desa com a CSV…</string>
+    <string name="image_copied">S’ha copiat la imatge</string>
+    <string name="image_saved">S’ha desat la imatge</string>
+    <string name="table_copied">S’ha copiat la taula</string>
+    <string name="table_saved">S’ha desat la taula</string>
+    <string name="no_text_in_area">No hi ha cap text a l’àrea seleccionada</string>
+    <string name="copy_image_unsupported">No s’admet la còpia d’imatges en aquesta plataforma</string>
+
+    <!-- Add Link Dialog -->
+    <string name="add_link">Afegeix un enllaç…</string>
+    <string name="add_link_title">Afegeix un enllaç</string>
+    <string name="link_url_label">URL</string>
+    <string name="link_url_placeholder">https://example.com</string>
+    <string name="link_added">S’ha afegit l’enllaç</string>
+
+    <!-- Edit Text on Page -->
+    <string name="edit_text_title">Edita el text de la pàgina</string>
+    <string name="edit_text_recognized_hint">S’està editant la capa invisible de text reconegut</string>
+    <string name="edit_text_none_here">No hi ha cap text editable aquí</string>
+    <string name="edit_text_overflows">El text ja no cap a la pàgina</string>
+    <string name="add_whole_font_title">Voleu afegir tot el tipus de lletra?</string>
+    <string name="add_whole_font_body">«%1$s» no es pot reduir a les lletres utilitzades, de manera que s’afegeix tot el tipus de lletra al document (aproximadament %2$s).</string>
+    <string name="add_font">Afegeix el tipus de lletra</string>
+    <string name="bold">Negreta</string>
+    <string name="italic">Cursiva</string>
+    <string name="strikethrough">Ratllat</string>
+    <string name="font">Tipus de lletra</string>
+    <string name="fonts_in_text">En aquest text</string>
+    <string name="fonts_in_document">En aquest document</string>
+    <string name="fonts_installed">Instal·lats</string>
+    <string name="search_fonts">Cerca tipus de lletra</string>
+    <string name="no_highlight">Cap</string>
+    <string name="align_left">Alinea a l’esquerra</string>
+    <string name="align_center">Centra</string>
+    <string name="align_right">Alinea a la dreta</string>
+    <string name="justify">Justifica</string>
+    <string name="line_spacing">Interlineat</string>
+    <string name="bulleted_list">Llista amb pics</string>
+    <string name="numbered_list">Llista numerada</string>
+
+    <!-- Caret / Notes Enhancements -->
+    <string name="new_caret">Marca d’inserció</string>
+    <string name="caret_hint">Text per inserir aquí</string>
+    <plurals name="reply_count">
+        <item quantity="one">%1$d resposta</item>
+        <item quantity="other">%1$d respostes</item>
+    </plurals>
+
+    <!-- Page-Level Attachment Annotation -->
+    <string name="attachment">Adjunt</string>
+    <string name="save_attachment">Desa l’adjunt…</string>
+    <string name="attach_file">Adjunta un fitxer…</string>
+
+    <!-- Font size controls -->
+    <string name="decrease_font_size">Redueix la mida de la lletra</string>
+    <string name="increase_font_size">Augmenta la mida de la lletra</string>
+</resources>

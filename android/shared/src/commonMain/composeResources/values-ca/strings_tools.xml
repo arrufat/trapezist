@@ -1,0 +1,349 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 7 GTK Tool Group Headings -->
+    <string name="tool_group_export">Exportació</string>
+    <string name="tool_group_combine_compare">Combinació i comparació</string>
+    <string name="tool_group_page_layout">Disposició de pàgina</string>
+    <string name="tool_group_marks_numbering">Marques i numeració</string>
+    <string name="tool_group_text_recognition">Reconeixement de text</string>
+    <string name="tool_group_optimize_repair">Optimització i reparació</string>
+    <string name="tool_group_security_signing">Seguretat i signatura</string>
+
+    <!-- Tool Titles, Details & Actions -->
+    <string name="tool_export_title">Exporta…</string>
+    <string name="tool_export_detail">Desa les pàgines com a PDF, imatges, text, HTML, DOCX o ODT</string>
+    <string name="tool_export_action">Exporta…</string>
+
+    <string name="tool_merge_title">Combina fitxers PDF…</string>
+    <string name="tool_merge_detail">Combina diversos PDF en un sol fitxer</string>
+    <string name="tool_merge_action">Combina…</string>
+
+    <string name="tool_split_title">Divideix el PDF…</string>
+    <string name="tool_split_detail">Extreu un interval de pàgines o divideix en fitxers separats</string>
+    <string name="tool_split_action">Divideix…</string>
+
+    <string name="tool_compare_title">Compara fitxers…</string>
+    <string name="tool_compare_detail">Troba diferències de text entre dues versions</string>
+    <string name="tool_compare_action">Compara</string>
+
+    <string name="tool_crop_title">Escapça els marges…</string>
+    <string name="tool_crop_detail">Escapça els espais en blanc o les vores de les pàgines</string>
+
+    <string name="tool_nup_title">Pàgines per full…</string>
+    <string name="tool_nup_detail">Disposa diverses pàgines en cada full</string>
+    <string name="tool_nup_action">Disposa…</string>
+
+    <string name="tool_cut_title">Retalla pàgines…</string>
+    <string name="tool_cut_detail">Divideix les pàgines amples per la meitat o en una quadrícula</string>
+    <string name="tool_cut_action">Retalla…</string>
+
+    <string name="tool_poster_title">Pòster…</string>
+    <string name="tool_poster_detail">Distribueix les pàgines ampliades en diversos fulls</string>
+    <string name="tool_poster_action">Crea…</string>
+
+    <string name="tool_number_pages_title">Numera les pàgines…</string>
+    <string name="tool_number_pages_detail">Defineix etiquetes de pàgina com ara i, ii, iii o prefixos</string>
+    <string name="tool_number_pages_action">Numera</string>
+
+    <string name="tool_watermark_title">Afegeix una marca d’aigua…</string>
+    <string name="tool_watermark_detail">Estampa text damunt o darrere de les pàgines</string>
+    <string name="tool_watermark_action">Afegeix…</string>
+
+    <string name="tool_bates_title">Afegeix numeració de Bates…</string>
+    <string name="tool_bates_detail">Afegeix identificadors seqüencials als marges de les pàgines</string>
+    <string name="tool_bates_action">Numera…</string>
+
+    <string name="tool_recognize_title">Reconeix el text…</string>
+    <string name="tool_recognize_detail">Afegeix una capa de text invisible i cercable a les pàgines escanejades</string>
+    <string name="tool_recognize_action">Reconeix</string>
+
+    <string name="tool_remove_ocr_title">Elimina el text reconegut</string>
+    <string name="tool_remove_ocr_detail">Elimina les capes de text invisible reconegudes anteriorment</string>
+    <string name="tool_remove_ocr_action">Elimina</string>
+
+    <string name="tool_compress_title">Comprimeix…</string>
+    <string name="tool_flatten_title">Aplana…</string>
+    <string name="tool_repair_title">Repara…</string>
+
+    <string name="tool_protect_title">Protegeix amb contrasenya…</string>
+    <string name="tool_remove_password_title">Elimina la contrasenya…</string>
+
+    <string name="tool_sign_title">Signa amb certificat…</string>
+    <string name="tool_sign_detail">Signa digitalment una còpia amb un certificat PKCS#12</string>
+    <string name="tool_sign_action">Signa…</string>
+
+    <!-- Shared Page Scope & Paper Sizes -->
+    <string name="tool_pages_scope">Pàgines</string>
+    <string name="tool_scope_all">Totes</string>
+    <string name="tool_scope_current">Actual</string>
+    <string name="tool_scope_range">Interval</string>
+    <string name="tool_range_label">Pàgines (p. ex., 1-3, 7)</string>
+    <string name="tool_range_invalid">Introduïu pàgines vàlides entre 1 i %1$d</string>
+    <string name="tool_paper_same">Igual que les pàgines</string>
+    <string name="tool_paper_a4">A4</string>
+    <string name="tool_paper_a3">A3</string>
+    <string name="tool_paper_letter">Carta</string>
+    <string name="tool_paper_legal">Legal</string>
+    <string name="tool_sheet_size">Mida del full</string>
+    <string name="tool_percent">%1$d %%</string>
+    <string name="tool_dpi_value">%1$d ppp</string>
+    <string name="tool_decrease">Disminueix</string>
+    <string name="tool_increase">Augmenta</string>
+
+    <!-- Export Tool -->
+    <string name="export_format_pdf">PDF</string>
+    <string name="export_format_pdf_detail">Les pàgines amb la disposició actual</string>
+    <string name="export_format_pdf_own_detail">Les pàgines tal com són, amb enllaços, formularis i anotacions</string>
+    <string name="export_format_png">Imatges (PNG)</string>
+    <string name="export_format_png_detail">Una imatge per pàgina (arxiu ZIP per a diverses pàgines)</string>
+    <string name="export_format_svg">Imatges vectorials (SVG)</string>
+    <string name="export_format_svg_detail">Gràfic vectorial escalable per pàgina (arxiu ZIP per a diverses pàgines)</string>
+    <string name="export_format_cbz">Còmic (CBZ)</string>
+    <string name="export_format_cbz_detail">Imatges de pàgina en un sol fitxer, per a lectors de còmics</string>
+    <string name="export_format_text">Text net</string>
+    <string name="export_format_text_detail">Text sense la disposició</string>
+    <string name="export_format_html">Pàgina web (HTML)</string>
+    <string name="export_format_html_detail">Text i disposició, per a navegadors</string>
+    <string name="export_format_docx">Word (DOCX)</string>
+    <string name="export_format_docx_detail">Editable, amb una disposició aproximada</string>
+    <string name="export_format_odt">OpenDocument (ODT)</string>
+    <string name="export_format_odt_detail">Editable, amb una disposició aproximada</string>
+    <string name="export_resolution">Resolució</string>
+    <string name="export_resolution_detail">Punts per polzada</string>
+
+    <!-- Merge Tool -->
+    <string name="merge_documents">Documents</string>
+    <string name="merge_order_hint">Es combinen en l’ordre que es mostra a continuació</string>
+    <string name="merge_add_pdfs">Afegeix fitxers PDF…</string>
+    <string name="merge_need_two">Afegiu com a mínim dos fitxers PDF per combinar-los</string>
+    <string name="merge_current_doc">Document obert</string>
+    <string name="merge_remove_file">Elimina</string>
+
+    <!-- Split Tool -->
+    <string name="split_method">Mètode</string>
+    <string name="split_range">Interval de pàgines</string>
+    <string name="split_every_n">Cada N pàgines</string>
+    <string name="split_each_page">Cada pàgina</string>
+    <string name="split_pages_per_file">Pàgines per fitxer</string>
+    <string name="split_multi_note">Crea %1$d fitxers PDF separats</string>
+    <plurals name="split_saved_count">
+        <item quantity="one">S’ha desat %1$d fitxer</item>
+        <item quantity="other">S’han desat %1$d fitxers</item>
+    </plurals>
+
+    <!-- Compare Tool -->
+    <string name="compare_old_version">Versió antiga</string>
+    <string name="compare_new_version">Versió nova</string>
+    <string name="compare_choose">Tria…</string>
+    <string name="compare_no_file">No s’ha triat cap fitxer</string>
+    <string name="compare_swap">Intercanvia l’antiga i la nova</string>
+    <string name="compare_hint">Les supressions apareixen a l’esquerra i les insercions a la dreta</string>
+    <string name="compare_identical">No s’han trobat diferències de text</string>
+    <string name="compare_summary_inserted">Insercions: %1$d</string>
+    <string name="compare_summary_deleted">Supressions: %1$d</string>
+    <string name="compare_summary_replaced">Substitucions: %1$d</string>
+    <string name="compare_summary_pages_added">+%1$d pàg.</string>
+    <string name="compare_summary_pages_removed">-%1$d pàg.</string>
+    <string name="compare_kind_insert">Inserit</string>
+    <string name="compare_kind_delete">Suprimit</string>
+    <string name="compare_kind_replace">Substituït</string>
+    <string name="compare_save_report">Desa l’informe de comparació…</string>
+    <string name="compare_tap_to_jump">Toqueu un canvi per anar a la seva pàgina</string>
+    <string name="compare_old_password">Contrasenya de la versió antiga (opcional)</string>
+    <string name="compare_new_password">Contrasenya de la versió nova (opcional)</string>
+
+    <!-- Pages per Sheet (N-up) Tool -->
+    <string name="nup_hint">Cada pàgina s’escala per ajustar-s’hi, en files des de la part superior esquerra</string>
+    <string name="nup_per_sheet">Pàgines per full</string>
+    <string name="nup_margins_detail">Al voltant i entre les pàgines</string>
+    <string name="nup_borders">Vores</string>
+    <string name="nup_borders_detail">Una línia fina al voltant de cada pàgina</string>
+
+    <!-- Cut Pages Tool -->
+    <string name="cut_hint">Cada tros esdevé una pàgina independent. «Per la meitat» divideix les pàgines amples verticalment pel mig i les altes horitzontalment.</string>
+    <string name="cut_mode">Retalla</string>
+    <string name="cut_in_half">Per la meitat</string>
+    <string name="cut_grid">En una quadrícula</string>
+    <string name="cut_columns">Columnes</string>
+    <string name="cut_rows">Files</string>
+    <string name="cut_overlap">Solapament</string>
+    <string name="cut_overlap_detail">Es conserva a tots dos costats de cada tall</string>
+    <string name="cut_rtl_detail">Primer el tros dret, com en els llibres de dreta a esquerra</string>
+
+    <!-- Poster Tool -->
+    <string name="poster_hint">Cada pàgina s’amplia en diversos fulls per retallar-los i unir-los</string>
+    <string name="poster_sizing">Mida segons</string>
+    <string name="poster_by_scale">Escala</string>
+    <string name="poster_by_across">Fulls d’amplada</string>
+    <string name="poster_by_down">Fulls d’alçada</string>
+    <string name="poster_scale">Escala</string>
+    <string name="poster_margins_detail">Es deixa en blanc per als marges de la impressora</string>
+    <string name="poster_overlap_detail">S’imprimeix als fulls adjacents per enganxar-los</string>
+    <string name="poster_marks">Marques de tall i etiquetes</string>
+    <string name="poster_marks_detail">On cal retallar i la posició de cada full</string>
+    <string name="poster_readout_scale">%1$d × %2$d fulls (%3$d × %4$d mm)</string>
+    <string name="poster_readout_fit">%1$d %%, %2$d × %3$d fulls (%4$d × %5$d mm)</string>
+
+    <!-- Number Pages Tool -->
+    <string name="numbering_hint">Defineix les etiquetes de pàgina des de la pàgina triada fins al següent interval de numeració</string>
+    <string name="numbering_from_page">Comença a la pàgina</string>
+    <string name="numbering_style">Estil</string>
+    <string name="numbering_style_decimal">1, 2, 3</string>
+    <string name="numbering_style_roman_lower">i, ii, iii</string>
+    <string name="numbering_style_roman_upper">I, II, III</string>
+    <string name="numbering_style_letters_lower">a, b, c</string>
+    <string name="numbering_style_letters_upper">A, B, C</string>
+    <string name="numbering_style_none">Només prefix</string>
+    <string name="numbering_prefix">Prefix</string>
+    <string name="numbering_start_at">Comença per</string>
+    <string name="numbering_preview">Previsualització: %1$s</string>
+    <string name="numbering_remove">Elimina la numeració</string>
+    <string name="numbering_applied">S’ha actualitzat la numeració de pàgines</string>
+    <string name="numbering_removed">S’ha eliminat la numeració de pàgines</string>
+
+    <!-- Watermark & Bates Numbers Tools -->
+    <string name="watermark_text">Text</string>
+    <string name="watermark_default_text">ESBORRANY</string>
+    <string name="mark_position">Posició</string>
+    <string name="mark_pos_diagonal">Diagonal</string>
+    <string name="mark_pos_center">Centre</string>
+    <string name="mark_pos_top_left">Superior esquerra</string>
+    <string name="mark_pos_top_center">Superior centre</string>
+    <string name="mark_pos_top_right">Superior dreta</string>
+    <string name="mark_pos_bottom_left">Inferior esquerra</string>
+    <string name="mark_pos_bottom_center">Inferior centre</string>
+    <string name="mark_pos_bottom_right">Inferior dreta</string>
+    <string name="mark_font_size">Mida de la lletra</string>
+    <string name="mark_opacity">Opacitat</string>
+    <string name="mark_color">Color</string>
+    <string name="bates_prefix">Prefix</string>
+    <string name="bates_start">Número inicial</string>
+    <string name="bates_digits">Dígits</string>
+    <string name="bates_digits_detail">Zeros a l’esquerra per completar el número</string>
+    <string name="bates_preview">Mostra: %1$s</string>
+
+    <!-- OCR & Remove Recognized Text Tools -->
+    <string name="ocr_hint">Les pàgines escanejades reben una capa de text invisible i cercable (un pas per desfer)</string>
+    <string name="ocr_language">Llengua</string>
+    <string name="ocr_no_languages">No s’han trobat dades de llengües de Tesseract en aquest sistema</string>
+    <string name="ocr_skip_text">Omet les pàgines amb text</string>
+    <string name="ocr_skip_text_detail">Conserva les pàgines on ja es pot cercar text</string>
+    <plurals name="ocr_recognized_pages">
+        <item quantity="one">S’ha reconegut el text en %1$d pàgina</item>
+        <item quantity="other">S’ha reconegut el text en %1$d pàgines</item>
+    </plurals>
+    <string name="ocr_progress">S’està reconeixent la pàgina %1$d de %2$d…</string>
+    <string name="ocr_nothing_recognized">Cap pàgina no necessitava reconeixement de text</string>
+    <string name="remove_ocr_hint">Elimina les capes de text reconegut invisibles de les pàgines seleccionades (un pas per desfer)</string>
+    <string name="remove_ocr_none_available">No hi ha cap capa de text reconegut en aquest PDF</string>
+    <plurals name="remove_ocr_done">
+        <item quantity="one">S’ha eliminat el text reconegut de %1$d pàgina</item>
+        <item quantity="other">S’ha eliminat el text reconegut de %1$d pàgines</item>
+    </plurals>
+    <string name="remove_ocr_none_changed">No s’ha trobat cap text reconegut a les pàgines triades</string>
+
+    <!-- Compress Custom & Grayscale -->
+    <string name="compress_custom">Personalitzat</string>
+    <string name="compress_custom_detail">Trieu cada pas d’optimització</string>
+    <string name="compress_grayscale">Escala de grisos</string>
+    <string name="compress_grayscale_detail">Converteix els colors a escala de grisos</string>
+    <string name="compress_garbage">Recol·lecció de brossa</string>
+    <string name="compress_garbage_0">Conserva tots els objectes</string>
+    <string name="compress_garbage_1">Elimina els objectes no utilitzats</string>
+    <string name="compress_garbage_2">Elimina els no utilitzats i renumera els objectes</string>
+    <string name="compress_garbage_3">Combina també els objectes duplicats</string>
+    <string name="compress_garbage_4">Combina també els fluxos duplicats (més lent)</string>
+    <string name="compress_object_streams">Fluxos d’objectes</string>
+    <string name="compress_object_streams_detail">Empaqueta els objectes en fluxos comprimits</string>
+    <string name="compress_max_effort">Esforç màxim</string>
+    <string name="compress_max_effort_detail">Més lent, lleugerament més petit</string>
+    <string name="compress_clean_content">Neteja els fluxos de contingut</string>
+    <string name="compress_clean_content_detail">Reescriu el dibuix de les pàgines de manera més compacta</string>
+    <string name="compress_sanitize">Elimina el contingut invisible</string>
+    <string name="compress_sanitize_detail">Descarta els elements dibuixats que no es veuen</string>
+    <string name="compress_subset_fonts">Subconjunts de tipus de lletra</string>
+    <string name="compress_subset_fonts_detail">Conserva només els caràcters utilitzats</string>
+    <string name="compress_downsample">Redueix la resolució de les imatges</string>
+    <string name="compress_downsample_detail">Redueix les imatges a una resolució objectiu</string>
+    <string name="compress_recompress">Torna a comprimir com a JPEG</string>
+    <string name="compress_recompress_detail">Compressió amb pèrdua per a imatges en color i en grisos</string>
+    <string name="compress_quality">Qualitat JPEG</string>
+
+    <!-- Repair Diagnostic Status -->
+    <string name="repair_status_damaged">S’han detectat problemes estructurals</string>
+    <string name="repair_status_damaged_detail">S’han reparat errors en obrir-lo; desar una còpia reparada ajuda altres aplicacions a obrir-lo</string>
+    <string name="repair_status_intact">No s’ha detectat cap problema estructural</string>
+    <string name="repair_status_intact_detail">L’estructura del PDF sembla intacta</string>
+
+    <!-- Remove Password Unrestricted -->
+    <string name="remove_password_unrestricted">Aquest PDF no necessita cap contrasenya de permisos</string>
+
+    <!-- Sign with Certificate Tool -->
+    <string name="sign_cert_file">Certificat (.p12 / .pfx)</string>
+    <string name="sign_cert_choose">Tria un certificat…</string>
+    <string name="sign_cert_none">No s’ha triat cap certificat</string>
+    <string name="sign_cert_password">Contrasenya del certificat</string>
+    <string name="sign_reason">Motiu (opcional)</string>
+    <string name="sign_location">Ubicació (opcional)</string>
+
+    <!-- Form Data Import / Export & Signature Removal -->
+    <string name="form_data_exported">S’han exportat les dades del formulari</string>
+    <plurals name="form_data_imported">
+        <item quantity="one">S’ha importat %1$d camp del formulari</item>
+        <item quantity="other">S’han importat %1$d camps del formulari</item>
+    </plurals>
+    <string name="form_data_none_imported">No s’ha actualitzat cap camp de formulari coincident</string>
+
+    <!-- Tool Error Fallbacks -->
+    <string name="numbering_failed">No s’han pogut numerar les pàgines</string>
+    <string name="numbering_remove_failed">No s’ha pogut eliminar la numeració</string>
+    <string name="compare_failed">Ha fallat la comparació</string>
+    <string name="ocr_failed">Ha fallat el reconeixement de text</string>
+    <string name="remove_ocr_failed">No s’ha pogut eliminar el text reconegut</string>
+
+    <!-- OCR Language Names -->
+    <string name="ocr_lang_ara">Àrab</string>
+    <string name="ocr_lang_ben">Bengalí</string>
+    <string name="ocr_lang_bul">Búlgar</string>
+    <string name="ocr_lang_cat">Català</string>
+    <string name="ocr_lang_ces">Txec</string>
+    <string name="ocr_lang_chi_sim">Xinès (simplificat)</string>
+    <string name="ocr_lang_chi_tra">Xinès (tradicional)</string>
+    <string name="ocr_lang_dan">Danès</string>
+    <string name="ocr_lang_deu">Alemany</string>
+    <string name="ocr_lang_ell">Grec</string>
+    <string name="ocr_lang_eng">Anglès</string>
+    <string name="ocr_lang_est">Estonià</string>
+    <string name="ocr_lang_eus">Basc</string>
+    <string name="ocr_lang_fas">Persa</string>
+    <string name="ocr_lang_fin">Finès</string>
+    <string name="ocr_lang_fra">Francès</string>
+    <string name="ocr_lang_glg">Gallec</string>
+    <string name="ocr_lang_heb">Hebreu</string>
+    <string name="ocr_lang_hin">Hindi</string>
+    <string name="ocr_lang_hrv">Croat</string>
+    <string name="ocr_lang_hun">Hongarès</string>
+    <string name="ocr_lang_ind">Indonesi</string>
+    <string name="ocr_lang_isl">Islandès</string>
+    <string name="ocr_lang_ita">Italià</string>
+    <string name="ocr_lang_jpn">Japonès</string>
+    <string name="ocr_lang_kor">Coreà</string>
+    <string name="ocr_lang_lat">Llatí</string>
+    <string name="ocr_lang_lav">Letó</string>
+    <string name="ocr_lang_lit">Lituà</string>
+    <string name="ocr_lang_nld">Neerlandès</string>
+    <string name="ocr_lang_nor">Noruec</string>
+    <string name="ocr_lang_pol">Polonès</string>
+    <string name="ocr_lang_por">Portuguès</string>
+    <string name="ocr_lang_ron">Romanès</string>
+    <string name="ocr_lang_rus">Rus</string>
+    <string name="ocr_lang_slk">Eslovac</string>
+    <string name="ocr_lang_slv">Eslovè</string>
+    <string name="ocr_lang_spa">Espanyol</string>
+    <string name="ocr_lang_srp">Serbi</string>
+    <string name="ocr_lang_swe">Suec</string>
+    <string name="ocr_lang_tha">Tailandès</string>
+    <string name="ocr_lang_tur">Turc</string>
+    <string name="ocr_lang_ukr">Ucraïnès</string>
+    <string name="ocr_lang_vie">Vietnamita</string>
+</resources>
