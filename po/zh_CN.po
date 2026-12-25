@@ -1,0 +1,5993 @@
+# Simplified Chinese translation for Trapezist.
+# Copyright (C) 2026 Trapezist contributors
+# This file is distributed under the same license as the trapezist package.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: trapezist\n"
+"Report-Msgid-Bugs-To: https://github.com/arrufat/trapezist/issues\n"
+"POT-Creation-Date: 2026-12-25 23:33+0100\n"
+"PO-Revision-Date: 2026-12-26 00:53+0100\n"
+"Last-Translator: Trapezist contributors\n"
+"Language-Team: Chinese (Simplified)\n"
+"Language: zh_CN\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+#: src/gtk/Annotator/Bar.zig:27 src/gtk/menus.zig:239
+msgid "Sans"
+msgstr "无衬线"
+
+#: src/gtk/Annotator/Bar.zig:27 src/gtk/menus.zig:239
+msgid "Serif"
+msgstr "衬线"
+
+#: src/gtk/Annotator/Bar.zig:27 src/gtk/menus.zig:239
+msgid "Mono"
+msgstr "等宽"
+
+#: src/gtk/Annotator/Bar.zig:114
+msgid "Select"
+msgstr "选择"
+
+#: src/gtk/Annotator/Bar.zig:115
+msgid "Select Area"
+msgstr "选择区域"
+
+#: src/gtk/Annotator/Bar.zig:116 src/gtk/Annotator/Bar.zig:257
+#: src/gtk/Annotator/MarkupPicker.zig:21 src/gtk/Sidebar.zig:412
+msgid "Highlight"
+msgstr "高亮"
+
+#: src/gtk/Annotator/Bar.zig:117
+msgid "Add Note"
+msgstr "添加便签"
+
+#: src/gtk/Annotator/Bar.zig:118 src/gtk/Sidebar.zig:418
+msgid "Insertion Mark"
+msgstr "插入标记"
+
+#: src/gtk/Annotator/Bar.zig:119
+msgid "Add Text"
+msgstr "添加文本"
+
+#: src/gtk/Annotator/Bar.zig:120
+msgid "Draw"
+msgstr "绘制"
+
+#: src/gtk/Annotator/Bar.zig:121
+msgid "Draw Shapes"
+msgstr "绘制形状"
+
+#: src/gtk/Annotator/Bar.zig:122 src/gtk/Annotator.zig:1215
+msgid "Add Image"
+msgstr "添加图像"
+
+#: src/gtk/Annotator/Bar.zig:123
+msgid "Add Form Fields"
+msgstr "添加表单字段"
+
+#: src/gtk/Annotator/Bar.zig:124
+msgid "Edit Text"
+msgstr "编辑文本"
+
+#: src/gtk/Annotator/Bar.zig:125
+msgid "Redact"
+msgstr "密文"
+
+#: src/gtk/Annotator/Bar.zig:129
+msgid "Arrow"
+msgstr "箭头"
+
+#: src/gtk/Annotator/Bar.zig:130 src/gtk/Sidebar.zig:421
+msgid "Rectangle"
+msgstr "矩形"
+
+#: src/gtk/Annotator/Bar.zig:131 src/gtk/Sidebar.zig:422
+msgid "Ellipse"
+msgstr "椭圆"
+
+#: src/gtk/Annotator/Bar.zig:132 src/gtk/Sidebar.zig:424
+msgid "Polygon"
+msgstr "多边形"
+
+#: src/gtk/Annotator/Bar.zig:136
+msgid "Text Field"
+msgstr "文本字段"
+
+#: src/gtk/Annotator/Bar.zig:137
+msgid "Checkbox"
+msgstr "复选框"
+
+#: src/gtk/Annotator/Bar.zig:138
+msgid "Radio Button"
+msgstr "单选按钮"
+
+#: src/gtk/Annotator/Bar.zig:139
+msgid "Drop-Down List"
+msgstr "下拉列表"
+
+#: src/gtk/Annotator/Bar.zig:140
+msgid "Signature Field"
+msgstr "签名字段"
+
+#: src/gtk/Annotator/Bar.zig:144 src/gtk/keymap.zig:451
+msgid "Bold"
+msgstr "粗体"
+
+#: src/gtk/Annotator/Bar.zig:145 src/gtk/keymap.zig:452
+msgid "Italic"
+msgstr "斜体"
+
+#: src/gtk/Annotator/Bar.zig:146 src/gtk/Annotator/MarkupPicker.zig:23
+#: src/gtk/keymap.zig:453 src/gtk/Sidebar.zig:413
+msgid "Underline"
+msgstr "下划线"
+
+#: src/gtk/Annotator/Bar.zig:147 src/gtk/keymap.zig:454
+msgid "Strikethrough"
+msgstr "删除线"
+
+#: src/gtk/Annotator/Bar.zig:151
+msgid "Align Left"
+msgstr "左对齐"
+
+#: src/gtk/Annotator/Bar.zig:152 src/gtk/watermarks.zig:52
+msgid "Center"
+msgstr "居中"
+
+#: src/gtk/Annotator/Bar.zig:153
+msgid "Align Right"
+msgstr "右对齐"
+
+#: src/gtk/Annotator/Bar.zig:154
+msgid "Justify"
+msgstr "两端对齐"
+
+#: src/gtk/Annotator/Bar.zig:158
+msgid "Bulleted List"
+msgstr "项目符号列表"
+
+#: src/gtk/Annotator/Bar.zig:159
+msgid "Numbered List"
+msgstr "编号列表"
+
+#: src/gtk/Annotator/Bar.zig:213 src/gtk/Annotator/Bar.zig:497
+msgid "Annotation Color"
+msgstr "批注颜色"
+
+#: src/gtk/Annotator/Bar.zig:241 src/gtk/Annotator/Bar.zig:864
+msgid "Font"
+msgstr "字体"
+
+#: src/gtk/Annotator/Bar.zig:247 src/gtk/settings.zig:580
+msgid "Font Size"
+msgstr "字号"
+
+#: src/gtk/Annotator/Bar.zig:259 src/gtk/Presentation/Transitions.zig:27
+msgid "None"
+msgstr "无"
+
+#: src/gtk/Annotator/Bar.zig:277
+msgid "Line Spacing"
+msgstr "行距"
+
+#: src/gtk/Annotator/Bar.zig:287
+msgid "Line Width"
+msgstr "线宽"
+
+#: src/gtk/Annotator/Bar.zig:291
+msgid "Overlay Text"
+msgstr "覆盖文本"
+
+#: src/gtk/Annotator/Bar.zig:292
+msgid "Text Shown on Redacted Areas"
+msgstr "密文区域上显示的文本"
+
+#: src/gtk/Annotator/Bar.zig:296
+msgid "Repeat Text to Fill the Area"
+msgstr "重复文本以填满区域"
+
+#: src/gtk/Annotator/Bar.zig:299
+msgid "Apply"
+msgstr "应用"
+
+#: src/gtk/Annotator/Bar.zig:303
+msgid "Change Image…"
+msgstr "更改图像…"
+
+#: src/gtk/Annotator/Bar.zig:308 src/gtk/keymap.zig:438
+#: src/gtk/PageGrid.zig:158 src/gtk/Presentation/Popovers.zig:190
+msgid "Undo"
+msgstr "撤销"
+
+#: src/gtk/Annotator/Bar.zig:309 src/gtk/keymap.zig:439
+#: src/gtk/PageGrid.zig:159
+msgid "Redo"
+msgstr "重做"
+
+#: src/gtk/Annotator/Bar.zig:313
+msgid "Save PDF"
+msgstr "保存 PDF"
+
+#: src/gtk/Annotator/Bar.zig:326
+msgid "Annotate"
+msgstr "批注"
+
+#: src/gtk/Annotator/Bar.zig:497
+msgid "Redaction Color"
+msgstr "密文颜色"
+
+#: src/gtk/Annotator/Bar.zig:904
+msgid "In this document"
+msgstr "本文档中"
+
+#: src/gtk/Annotator/Bar.zig:905
+msgid "Installed"
+msgstr "已安装"
+
+#: src/gtk/Annotator/Comments.zig:106
+msgid "Reply…"
+msgstr "回复…"
+
+#: src/gtk/Annotator/Comments.zig:176
+msgid "Unknown Author"
+msgstr "未知作者"
+
+#: src/gtk/Annotator/Comments.zig:191
+msgid "Delete Reply"
+msgstr "删除回复"
+
+#: src/gtk/Annotator/FieldEditor.zig:90 src/gtk/Annotator/FieldEditor.zig:128
+#: src/gtk/Window/StartPage/Details.zig:220
+msgid "_Clear"
+msgstr "清除(_C)"
+
+#: src/gtk/Annotator/FieldEditor.zig:94
+msgid "Field Options"
+msgstr "字段选项"
+
+#: src/gtk/Annotator/FieldProperties.zig:41
+#: src/gtk/Annotator/FieldProperties.zig:46 src/gtk/Annotator/Overlays.zig:347
+msgid "Couldn't read the field"
+msgstr "无法读取字段"
+
+#: src/gtk/Annotator/FieldProperties.zig:58
+msgid "Group Name"
+msgstr "组名"
+
+#: src/gtk/Annotator/FieldProperties.zig:58 src/gtk/properties.zig:90
+#: src/gtk/properties.zig:185
+msgid "Name"
+msgstr "名称"
+
+#. Translators: text that readers show on pointing at the field
+#: src/gtk/Annotator/FieldProperties.zig:60
+msgid "Tooltip"
+msgstr "工具提示"
+
+#: src/gtk/Annotator/FieldProperties.zig:61
+msgid "Required"
+msgstr "必填"
+
+#: src/gtk/Annotator/FieldProperties.zig:61
+msgid "Must be filled in before the form is sent"
+msgstr "发送表单前必须填写"
+
+#: src/gtk/Annotator/FieldProperties.zig:62
+msgid "Read Only"
+msgstr "只读"
+
+#: src/gtk/Annotator/FieldProperties.zig:62
+msgid "Can't be changed when filling in the form"
+msgstr "填写表单时不可更改"
+
+#: src/gtk/Annotator/FieldProperties.zig:63
+msgid "Multiline"
+msgstr "多行"
+
+#: src/gtk/Annotator/FieldProperties.zig:63
+msgid "Text wraps onto several lines"
+msgstr "文本可自动换行显示多行"
+
+#: src/gtk/Annotator/FieldProperties.zig:67
+msgid "This Button"
+msgstr "此按钮"
+
+#. Translators: what the form stores when this radio button is chosen
+#: src/gtk/Annotator/FieldProperties.zig:69
+msgid "Value"
+msgstr "值"
+
+#: src/gtk/Annotator/FieldProperties.zig:75
+msgid "Entries"
+msgstr "条目"
+
+#: src/gtk/Annotator/FieldProperties.zig:76
+msgid "Add Entry"
+msgstr "添加条目"
+
+#: src/gtk/Annotator/FieldProperties.zig:93
+msgid "Field Properties"
+msgstr "字段属性"
+
+#: src/gtk/Annotator/FieldProperties.zig:96 src/gtk/batch_edit.zig:91
+#: src/gtk/dialogs.zig:276 src/gtk/dialogs.zig:392 src/gtk/dialogs.zig:504
+#: src/gtk/lookup.zig:93 src/gtk/lookup.zig:166 src/gtk/numbering.zig:62
+#: src/gtk/numbering.zig:67 src/gtk/rename.zig:149
+#: src/gtk/signatures/SignWithCertificate.zig:250 src/gtk/ui.zig:437
+#: src/gtk/Window/StartPage/Details.zig:411
+msgid "_Cancel"
+msgstr "取消(_C)"
+
+#: src/gtk/Annotator/FieldProperties.zig:97 src/gtk/dialogs.zig:447
+msgid "_Apply"
+msgstr "应用(_A)"
+
+#: src/gtk/Annotator/FieldProperties.zig:118
+msgid "Entry"
+msgstr "条目"
+
+#: src/gtk/Annotator/FieldProperties.zig:119
+msgid "Remove Entry"
+msgstr "移除条目"
+
+#: src/gtk/Annotator/FieldProperties.zig:161
+#: src/gtk/Annotator/FieldProperties.zig:170 src/gtk/Annotator/Overlays.zig:327
+#: src/gtk/Annotator/Overlays.zig:397 src/gtk/Annotator/Overlays.zig:461
+msgid "Couldn't change the field"
+msgstr "无法更改字段"
+
+#: src/gtk/Annotator/MarkupPicker.zig:22 src/gtk/Sidebar.zig:414
+msgid "Strikeout"
+msgstr "删除线"
+
+#: src/gtk/Annotator/MarkupPicker.zig:24 src/gtk/Sidebar.zig:415
+msgid "Squiggly Underline"
+msgstr "波浪下划线"
+
+#: src/gtk/Annotator/Overlays.zig:231
+msgid "Couldn't delete the text"
+msgstr "无法删除文本"
+
+#: src/gtk/Annotator/Overlays.zig:245
+msgid "Couldn't save the text"
+msgstr "无法保存文本"
+
+#: src/gtk/Annotator/Overlays.zig:258
+msgid "Couldn't edit the text"
+msgstr "无法编辑文本"
+
+#: src/gtk/Annotator/Overlays.zig:261
+msgid "The text no longer fits on the page"
+msgstr "文本已超出页面范围"
+
+#. Translators: %.*s is a font's family, %s a size such as "15.2 MB"
+#: src/gtk/Annotator/Overlays.zig:278
+#, c-format
+msgid ""
+"“%.*s” can't be reduced to the letters used, so the whole font is added to "
+"the document, about %s."
+msgstr ""
+"无法仅提取“%.*s”中使用的字符，因此将把整个字体添加到文档中，约 %s。"
+
+#: src/gtk/Annotator/Overlays.zig:280
+msgid "Add Whole Font?"
+msgstr "是否添加整个字体？"
+
+#: src/gtk/Annotator/Overlays.zig:280
+msgid "_Add Font"
+msgstr "添加字体(_A)"
+
+#: src/gtk/Annotator/SignaturePlacement.zig:60
+msgid "Move the signature into place, then confirm it"
+msgstr "将签名移动到合适位置，然后确认"
+
+#: src/gtk/Annotator/Transform.zig:228 src/gtk/Annotator/Transform.zig:474
+msgid "Couldn't move the annotation"
+msgstr "无法移动批注"
+
+#: src/gtk/Annotator/Transform.zig:463
+msgid "Couldn't change the annotation"
+msgstr "无法更改批注"
+
+#: src/gtk/Annotator/Transform.zig:509
+msgid "Field copied"
+msgstr "已复制字段"
+
+#: src/gtk/Annotator/Transform.zig:509
+msgid "Annotation copied"
+msgstr "已复制批注"
+
+#: src/gtk/Annotator/Transform.zig:517
+msgid "Couldn't copy the annotation"
+msgstr "无法复制批注"
+
+#: src/gtk/Annotator/Transform.zig:550
+msgid "No annotation to paste"
+msgstr "没有可粘贴的批注"
+
+#: src/gtk/Annotator/Transform.zig:583 src/gtk/Annotator/Transform.zig:607
+msgid "Couldn't read the clipboard"
+msgstr "无法读取剪贴板"
+
+#: src/gtk/Annotator/Transform.zig:621
+msgid "Couldn't paste the annotation"
+msgstr "无法粘贴批注"
+
+#: src/gtk/Annotator.zig:251
+msgid "Couldn't undo"
+msgstr "无法撤销"
+
+#: src/gtk/Annotator.zig:266
+msgid "Couldn't redo"
+msgstr "无法重做"
+
+#: src/gtk/Annotator.zig:399 src/gtk/Annotator.zig:666
+msgid "Couldn't change the markup"
+msgstr "无法更改标记"
+
+#: src/gtk/Annotator.zig:425 src/gtk/Annotator.zig:434
+msgid "Couldn't change the overlay text"
+msgstr "无法更改覆盖文本"
+
+#: src/gtk/Annotator.zig:570
+msgid "Couldn't restyle the text"
+msgstr "无法更改文本样式"
+
+#: src/gtk/Annotator.zig:577
+msgid "Couldn't restyle the annotation"
+msgstr "无法更改批注样式"
+
+#: src/gtk/Annotator.zig:589
+msgid "Couldn't delete the annotation"
+msgstr "无法删除批注"
+
+#: src/gtk/Annotator.zig:595
+msgid "A signed field can't be deleted: remove its signature instead"
+msgstr "无法删除已签名的字段：请改为移除其签名"
+
+#: src/gtk/Annotator.zig:684
+msgid "Couldn't mark the text"
+msgstr "无法标记文本"
+
+#: src/gtk/Annotator.zig:712
+msgid "Couldn't add the image"
+msgstr "无法添加图像"
+
+#: src/gtk/Annotator.zig:724
+msgid "Couldn't add the signature"
+msgstr "无法添加签名"
+
+#: src/gtk/Annotator.zig:733
+msgid "Change Image"
+msgstr "更改图像"
+
+#: src/gtk/Annotator.zig:740
+msgid "Couldn't change the image"
+msgstr "无法更改图像"
+
+#: src/gtk/Annotator.zig:755
+msgid "Couldn't add the note"
+msgstr "无法添加便签"
+
+#: src/gtk/Annotator.zig:768 src/gtk/properties.zig:447
+#: src/gtk/Window/ContextActions.zig:305
+msgid "Couldn't read the file"
+msgstr "无法读取文件"
+
+#: src/gtk/Annotator.zig:771 src/gtk/properties.zig:449
+msgid "Couldn't attach the file"
+msgstr "无法附加文件"
+
+#: src/gtk/Annotator.zig:789
+msgid "Couldn't add the insertion mark"
+msgstr "无法添加插入标记"
+
+#: src/gtk/Annotator.zig:814
+msgid "Couldn't save the comments"
+msgstr "无法保存评论"
+
+#: src/gtk/Annotator.zig:844
+msgid "Couldn't mark the text for redaction"
+msgstr "无法将文本标记为密文"
+
+#: src/gtk/Annotator.zig:856
+msgid "Couldn't redact the text"
+msgstr "无法对文本应用密文"
+
+#: src/gtk/Annotator.zig:869
+msgid "Add Link"
+msgstr "添加链接"
+
+#: src/gtk/Annotator.zig:869
+msgid "Enter a web address, or a page number"
+msgstr "输入网址或页码"
+
+#: src/gtk/Annotator.zig:869 src/gtk/watermarks.zig:222
+#: src/gtk/Window/ContextActions.zig:332
+msgid "_Add"
+msgstr "添加(_A)"
+
+#: src/gtk/Annotator.zig:878
+msgid "No such page"
+msgstr "没有该页面"
+
+#: src/gtk/Annotator.zig:879
+msgid "Couldn't add the link"
+msgstr "无法添加链接"
+
+#: src/gtk/Annotator.zig:917
+msgid "Couldn't mark the area for redaction"
+msgstr "无法将该区域标记为密文"
+
+#: src/gtk/Annotator.zig:929
+msgid "Nothing is marked for redaction"
+msgstr "没有标记为密文的内容"
+
+#: src/gtk/Annotator.zig:939
+msgid "Couldn't apply the redactions"
+msgstr "无法应用密文"
+
+#: src/gtk/Annotator.zig:945
+#, c-format
+msgid "Redacted %d page"
+msgid_plural "Redacted %d pages"
+msgstr[0] "已对 %d 页应用密文"
+
+#: src/gtk/Annotator.zig:1006
+msgid "Couldn't add the field"
+msgstr "无法添加字段"
+
+#: src/gtk/Annotator.zig:1049 src/gtk/Annotator.zig:1083
+msgid "Couldn't add the shape"
+msgstr "无法添加形状"
+
+#: src/gtk/Annotator.zig:1288 src/gtk/attachments.zig:22
+msgid "Couldn't read the attachment"
+msgstr "无法读取附件"
+
+#: src/gtk/Annotator.zig:1293
+msgid "This attachment has no file"
+msgstr "此附件不含文件"
+
+#: src/gtk/Annotator.zig:1473
+msgid "Couldn't add the drawing"
+msgstr "无法添加绘图"
+
+#: src/gtk/App.zig:63
+msgid "Search the library for QUERY"
+msgstr "在资料库中搜索“查询词”"
+
+#: src/gtk/App.zig:64
+msgid "QUERY"
+msgstr "查询词"
+
+#: src/gtk/attachments.zig:35
+msgid "Save Attachment"
+msgstr "保存附件"
+
+#: src/gtk/attachments.zig:47
+msgid "Couldn't save the attachment"
+msgstr "无法保存附件"
+
+#: src/gtk/attachments.zig:49
+msgid "Attachment saved"
+msgstr "已保存附件"
+
+#: src/gtk/attachments.zig:81 src/gtk/properties.zig:393
+msgid "Attach File"
+msgstr "附加文件"
+
+#: src/gtk/attachments.zig:82
+msgid "_Attach"
+msgstr "附加(_A)"
+
+#: src/gtk/batch_edit.zig:48
+msgid "The details of these documents can't be changed"
+msgstr "无法更改这些文档的详细信息"
+
+#: src/gtk/batch_edit.zig:64
+#, c-format
+msgid "Change %d Document"
+msgid_plural "Change %d Documents"
+msgstr[0] "更改 %d 个文档"
+
+#: src/gtk/batch_edit.zig:67
+msgid ""
+"Fields left blank keep what each document says. Changes are written into the "
+"files."
+msgstr "留空的字段将保留各文档原有的内容。更改会写入文件。"
+
+#: src/gtk/batch_edit.zig:72
+#, c-format
+msgid "%d document whose details can't be changed is left as it is."
+msgid_plural ""
+"%d documents whose details can't be changed are left as they are."
+msgstr[0] "有 %d 个文档的详细信息无法更改，将保持原样。"
+
+#: src/gtk/batch_edit.zig:77
+#, c-format
+msgid "%d is signed: its signatures will show the change."
+msgid_plural "%d are signed: their signatures will show the change."
+msgstr[0] "其中 %d 个已签名：其签名将会反映此更改。"
+
+#: src/gtk/batch_edit.zig:85
+msgid "Add to Keywords"
+msgstr "添加到关键词"
+
+#: src/gtk/batch_edit.zig:85
+msgid "Keep each document's own keywords too"
+msgstr "同时保留每个文档各自的关键词"
+
+#: src/gtk/batch_edit.zig:92 src/gtk/Window/StartPage/Details.zig:412
+msgid "C_hange"
+msgstr "更改(_H)"
+
+#: src/gtk/crop.zig:55
+msgid "Crop Margins"
+msgstr "裁剪页边距"
+
+#: src/gtk/crop.zig:55 src/gtk/crop.zig:103
+msgid "_Crop"
+msgstr "裁剪(_C)"
+
+#: src/gtk/crop.zig:58
+msgid "Crop to Content"
+msgstr "裁剪至内容"
+
+#: src/gtk/crop.zig:59
+msgid "Margin"
+msgstr "页边距"
+
+#: src/gtk/crop.zig:64
+msgid "Same Size"
+msgstr "相同尺寸"
+
+#: src/gtk/crop.zig:64
+msgid "One crop for all pages"
+msgstr "所有页面使用同一裁剪区域"
+
+#: src/gtk/crop.zig:103
+msgid "_Restore"
+msgstr "还原(_R)"
+
+#: src/gtk/crop.zig:105
+msgid "Trim to the visible content"
+msgstr "裁剪至可见内容边缘"
+
+#: src/gtk/crop.zig:107
+msgid "This PDF has no crops"
+msgstr "此 PDF 没有裁剪"
+
+#: src/gtk/crop.zig:109
+msgid "These pages aren't cropped"
+msgstr "这些页面未被裁剪"
+
+#: src/gtk/crop.zig:109
+msgid "This page isn't cropped"
+msgstr "此页面未被裁剪"
+
+#: src/gtk/crop.zig:111
+msgid "Show the full pages again"
+msgstr "重新显示完整页面"
+
+#: src/gtk/crop.zig:113
+msgid "Trim from the edges of each page"
+msgstr "从每页边缘向内裁剪"
+
+#: src/gtk/crop.zig:115
+msgid "Around the content"
+msgstr "内容周围"
+
+#: src/gtk/crop.zig:117
+msgid "Off each edge"
+msgstr "每条边缘"
+
+#: src/gtk/dialogs.zig:146 src/gtk/menus.zig:199 src/gtk/Window/Tabs.zig:109
+msgid "_Close"
+msgstr "关闭(_C)"
+
+#: src/gtk/dialogs.zig:158 src/gtk/dialogs.zig:170
+msgid "Password Required"
+msgstr "需要密码"
+
+#: src/gtk/dialogs.zig:158 src/gtk/dialogs.zig:170
+msgid "_Unlock"
+msgstr "解锁(_U)"
+
+#: src/gtk/dialogs.zig:388
+msgid "Save Changes?"
+msgstr "是否保存更改？"
+
+#: src/gtk/dialogs.zig:389
+msgid ""
+"Open documents contain unsaved changes. Changes which are not saved will be "
+"permanently lost."
+msgstr "打开的文档包含未保存的更改。未保存的更改将会永久丢失。"
+
+#: src/gtk/dialogs.zig:391
+msgid ""
+"The document has unsaved changes. Changes which are not saved will be "
+"permanently lost."
+msgstr "文档有未保存的更改。未保存的更改将会永久丢失。"
+
+#: src/gtk/dialogs.zig:393
+msgid "_Discard All"
+msgstr "全部放弃(_D)"
+
+#: src/gtk/dialogs.zig:393
+msgid "_Discard"
+msgstr "放弃(_D)"
+
+#: src/gtk/dialogs.zig:394 src/gtk/menus.zig:158 src/gtk/signatures/Pad.zig:66
+msgid "_Save"
+msgstr "保存(_S)"
+
+#: src/gtk/dialogs.zig:445
+msgid "Apply Redactions?"
+msgstr "是否应用密文？"
+
+#: src/gtk/dialogs.zig:446
+msgid ""
+"Everything under the marks is removed. Once saved, it can't be recovered."
+msgstr "标记区域下的所有内容都将被移除。一旦保存，将无法恢复。"
+
+#: src/gtk/dialogs.zig:535 data/io.arrufat.trapezist.desktop:4
+#: data/io.arrufat.trapezist.metainfo.xml:8
+msgid "Read and edit PDFs and ebooks"
+msgstr "阅读和编辑 PDF 与电子书"
+
+#. Translators: your names, one per line, with an optional email or website, as
+#. "Name <email>" or "Name https://example.org"
+#: src/gtk/dialogs.zig:538
+msgid "translator-credits"
+msgstr "Trapezist 贡献者"
+
+#: src/gtk/dialogs.zig:551
+msgid "Built With"
+msgstr "构建组件"
+
+#: src/gtk/dialogs.zig:622
+msgid "PDF Documents"
+msgstr "PDF 文档"
+
+#: src/gtk/dialogs.zig:623 src/gtk/tools/compare.zig:53
+#: src/gtk/tools/merge.zig:45 src/gtk/watermarks.zig:294
+#: src/gtk/Window/StartPage/Details.zig:71
+msgid "Documents"
+msgstr "文档"
+
+#: src/gtk/dialogs.zig:624 src/gtk/settings.zig:589
+#: src/gtk/tools/compress.zig:136
+msgid "Images"
+msgstr "图像"
+
+#: src/gtk/dialogs.zig:625
+msgid "PNG Images"
+msgstr "PNG 图像"
+
+#: src/gtk/dialogs.zig:626
+msgid "JPEG Images"
+msgstr "JPEG 图像"
+
+#: src/gtk/dialogs.zig:627
+msgid "Text Files"
+msgstr "文本文件"
+
+#: src/gtk/dialogs.zig:628
+msgid "Word Documents"
+msgstr "Word 文档"
+
+#: src/gtk/dialogs.zig:629
+msgid "OpenDocument Text"
+msgstr "OpenDocument 文本"
+
+#: src/gtk/dialogs.zig:630
+msgid "Web Pages"
+msgstr "网页"
+
+#: src/gtk/dialogs.zig:631
+msgid "Comic Books"
+msgstr "漫画书"
+
+#: src/gtk/dialogs.zig:632
+msgid "SVG Images"
+msgstr "SVG 图像"
+
+#: src/gtk/dialogs.zig:633
+msgid "CSV Files"
+msgstr "CSV 文件"
+
+#: src/gtk/dialogs.zig:634
+msgid "Form Data (FDF, XFDF)"
+msgstr "表单数据（FDF、XFDF）"
+
+#: src/gtk/dialogs.zig:635
+msgid "Certificates (.p12, .pfx)"
+msgstr "证书（.p12、.pfx）"
+
+#: src/gtk/dialogs.zig:636
+msgid "PKCS#11 Modules"
+msgstr "PKCS#11 模块"
+
+#: src/gtk/keymap.zig:373 src/gtk/properties.zig:234
+msgid "Document"
+msgstr "文档"
+
+#: src/gtk/keymap.zig:374
+msgid "Open"
+msgstr "打开"
+
+#: src/gtk/keymap.zig:375
+msgid "Save"
+msgstr "保存"
+
+#: src/gtk/keymap.zig:376
+msgid "Save As"
+msgstr "另存为"
+
+#: src/gtk/keymap.zig:377
+msgid "Print"
+msgstr "打印"
+
+#: src/gtk/keymap.zig:378 src/gtk/properties.zig:262
+msgid "Properties"
+msgstr "属性"
+
+#: src/gtk/keymap.zig:379
+msgid "New Window"
+msgstr "新建窗口"
+
+#: src/gtk/keymap.zig:380
+msgid "New Tab"
+msgstr "新建标签页"
+
+#: src/gtk/keymap.zig:380
+msgid "With the recent documents"
+msgstr "显示最近打开的文档"
+
+#: src/gtk/keymap.zig:381 src/gtk/Window/Tabs.zig:70
+msgid "Show All Tabs"
+msgstr "显示所有标签页"
+
+#: src/gtk/keymap.zig:382
+msgid "Close Document"
+msgstr "关闭文档"
+
+#: src/gtk/keymap.zig:382
+msgid "The last one goes back to the recent documents"
+msgstr "关闭最后一个文档时返回最近文档列表"
+
+#: src/gtk/keymap.zig:383
+msgid "Next Document"
+msgstr "下一个文档"
+
+#: src/gtk/keymap.zig:384
+msgid "Previous Document"
+msgstr "上一个文档"
+
+#: src/gtk/keymap.zig:385
+msgid "Move Document Left"
+msgstr "向左移动文档"
+
+#: src/gtk/keymap.zig:386
+msgid "Move Document Right"
+msgstr "向右移动文档"
+
+#: src/gtk/keymap.zig:387
+msgid "Quit"
+msgstr "退出"
+
+#: src/gtk/keymap.zig:388 src/gtk/menus.zig:147 src/gtk/Window.zig:296
+msgid "Main Menu"
+msgstr "主菜单"
+
+#: src/gtk/keymap.zig:389 src/gtk/settings.zig:568
+msgid "Preferences"
+msgstr "首选项"
+
+#: src/gtk/keymap.zig:390
+msgid "Keyboard Shortcuts"
+msgstr "键盘快捷键"
+
+#: src/gtk/keymap.zig:392
+msgid "Navigation"
+msgstr "导航"
+
+#: src/gtk/keymap.zig:393
+msgid "Scroll"
+msgstr "滚动"
+
+#: src/gtk/keymap.zig:393
+msgid "Or h, j, k and l"
+msgstr "或使用 h、j、k、l 键"
+
+#: src/gtk/keymap.zig:394
+msgid "Half a Page Down"
+msgstr "向下滚动半页"
+
+#: src/gtk/keymap.zig:395
+msgid "Half a Page Up"
+msgstr "向上滚动半页"
+
+#: src/gtk/keymap.zig:396
+msgid "Screen Down"
+msgstr "向下翻屏"
+
+#: src/gtk/keymap.zig:397
+msgid "Screen Up"
+msgstr "向上翻屏"
+
+#: src/gtk/keymap.zig:398 src/gtk/tools/preview.zig:206
+msgid "Next Page"
+msgstr "下一页"
+
+#: src/gtk/keymap.zig:399 src/gtk/tools/preview.zig:202
+msgid "Previous Page"
+msgstr "上一页"
+
+#: src/gtk/keymap.zig:400
+msgid "First Page"
+msgstr "第一页"
+
+#: src/gtk/keymap.zig:401
+msgid "Last Page"
+msgstr "最后一页"
+
+#: src/gtk/keymap.zig:402 src/gtk/Window.zig:245
+msgid "Go to Page"
+msgstr "转到页面"
+
+#: src/gtk/keymap.zig:403 src/gtk/Window.zig:232
+msgid "Back"
+msgstr "后退"
+
+#: src/gtk/keymap.zig:404 src/gtk/Window.zig:236
+msgid "Forward"
+msgstr "前进"
+
+#: src/gtk/keymap.zig:406
+msgid "Search"
+msgstr "搜索"
+
+#: src/gtk/keymap.zig:407
+msgid "Find"
+msgstr "查找"
+
+#: src/gtk/keymap.zig:408
+msgid "Search Text in Recent Documents"
+msgstr "在最近文档中搜索文本"
+
+#: src/gtk/keymap.zig:409
+msgid "Next Match"
+msgstr "下一个匹配项"
+
+#: src/gtk/keymap.zig:410
+msgid "Previous Match"
+msgstr "上一个匹配项"
+
+#: src/gtk/keymap.zig:412
+msgid "Comparing Versions"
+msgstr "对比版本"
+
+#: src/gtk/keymap.zig:413 src/gtk/Window/Comparing.zig:478
+msgid "Next Change"
+msgstr "下一处更改"
+
+#: src/gtk/keymap.zig:414 src/gtk/Window/Comparing.zig:475
+msgid "Previous Change"
+msgstr "上一处更改"
+
+#: src/gtk/keymap.zig:415
+msgid "Mark Change Reviewed"
+msgstr "将更改标记为已审阅"
+
+#: src/gtk/keymap.zig:415
+msgid "And go to the next"
+msgstr "并转到下一处"
+
+#: src/gtk/keymap.zig:417
+msgid "View"
+msgstr "视图"
+
+#: src/gtk/keymap.zig:418 src/gtk/menus.zig:175 src/gtk/Window.zig:303
+msgid "Zoom In"
+msgstr "放大"
+
+#: src/gtk/keymap.zig:419 src/gtk/menus.zig:173 src/gtk/Window.zig:304
+msgid "Zoom Out"
+msgstr "缩小"
+
+#: src/gtk/keymap.zig:420 src/gtk/menus.zig:174
+msgid "Actual Size"
+msgstr "实际大小"
+
+#: src/gtk/keymap.zig:421 src/gtk/Window/Viewport.zig:384
+#: src/gtk/Window/Viewport.zig:386
+msgid "Fit Width"
+msgstr "适合宽度"
+
+#: src/gtk/keymap.zig:422 src/gtk/Window/Viewport.zig:384
+#: src/gtk/Window/Viewport.zig:385 src/gtk/Window.zig:301
+msgid "Fit Page"
+msgstr "适合页面"
+
+#: src/gtk/keymap.zig:423
+msgid "Continuous Scrolling"
+msgstr "连续滚动"
+
+#: src/gtk/keymap.zig:424
+msgid "Dual Page"
+msgstr "双页视图"
+
+#: src/gtk/keymap.zig:425 src/gtk/keymap.zig:477
+msgid "Dark Reading Mode"
+msgstr "深色阅读模式"
+
+#: src/gtk/keymap.zig:426
+msgid "Highlight Links"
+msgstr "高亮显示链接"
+
+#: src/gtk/keymap.zig:427 src/gtk/menus.zig:183 src/gtk/menus.zig:612
+#: src/gtk/PageGrid.zig:170
+msgid "Rotate Right"
+msgstr "向右旋转"
+
+#: src/gtk/keymap.zig:428 src/gtk/menus.zig:182 src/gtk/menus.zig:611
+#: src/gtk/PageGrid.zig:171
+msgid "Rotate Left"
+msgstr "向左旋转"
+
+#: src/gtk/keymap.zig:429 src/gtk/Window.zig:229
+msgid "Toggle Sidebar"
+msgstr "切换侧边栏"
+
+#: src/gtk/keymap.zig:430
+msgid "Toggle Header Bar"
+msgstr "切换标题栏"
+
+#: src/gtk/keymap.zig:431
+msgid "Fullscreen"
+msgstr "全屏"
+
+#: src/gtk/keymap.zig:432
+msgid "Present"
+msgstr "演示"
+
+#: src/gtk/keymap.zig:433 src/gtk/Window/StartPage.zig:363
+msgid "Show List"
+msgstr "显示列表"
+
+#: src/gtk/keymap.zig:433 src/gtk/keymap.zig:434
+msgid "In the library and recent documents"
+msgstr "在资料库和最近文档中"
+
+#: src/gtk/keymap.zig:434 src/gtk/Window/StartPage.zig:363
+msgid "Show Covers"
+msgstr "显示封面"
+
+#: src/gtk/keymap.zig:436 src/gtk/properties.zig:97 src/gtk/settings.zig:584
+#: src/gtk/Sidebar.zig:135 src/gtk/tools/flatten.zig:42
+msgid "Annotations"
+msgstr "批注"
+
+#: src/gtk/keymap.zig:437
+msgid "Annotation Toolbar"
+msgstr "批注工具栏"
+
+#: src/gtk/keymap.zig:440
+msgid "Copy Selected Text or Annotation"
+msgstr "复制所选文本或批注"
+
+#: src/gtk/keymap.zig:441
+msgid "Select Text in a Box"
+msgstr "框选文本"
+
+#: src/gtk/keymap.zig:441
+msgid "Drag with Alt held, for a column or part of a table"
+msgstr "按住 Alt 键拖动，以选择一列或表格的一部分"
+
+#: src/gtk/keymap.zig:442
+msgid "Cut Selected Annotation"
+msgstr "剪切所选批注"
+
+#: src/gtk/keymap.zig:443
+msgid "Paste Annotation"
+msgstr "粘贴批注"
+
+#: src/gtk/keymap.zig:443
+msgid "At the pointer"
+msgstr "在指针位置"
+
+#: src/gtk/keymap.zig:444
+msgid "Paste Annotation in Place"
+msgstr "原位粘贴批注"
+
+#: src/gtk/keymap.zig:444
+msgid "On the current page"
+msgstr "在当前页面上"
+
+#: src/gtk/keymap.zig:445
+msgid "Move Selected Annotation"
+msgstr "移动所选批注"
+
+#: src/gtk/keymap.zig:445
+msgid "Shift moves faster, Ctrl or Alt by a pixel"
+msgstr "按住 Shift 键移动更快，按住 Ctrl 或 Alt 键逐像素移动"
+
+#: src/gtk/keymap.zig:446
+msgid "Move or Resize Without Snapping"
+msgstr "移动或调整大小时不吸附"
+
+#: src/gtk/keymap.zig:446
+msgid "Hold Ctrl while dragging"
+msgstr "拖动时按住 Ctrl 键"
+
+#: src/gtk/keymap.zig:447
+msgid "Draw a Polygon"
+msgstr "绘制多边形"
+
+#: src/gtk/keymap.zig:447
+msgid "Click each corner, double-click to close"
+msgstr "单击每个顶点，双击闭合图形"
+
+#: src/gtk/keymap.zig:448
+msgid "Edit Selected Text"
+msgstr "编辑所选文本"
+
+#: src/gtk/keymap.zig:449
+msgid "Delete Selected Annotation"
+msgstr "删除所选批注"
+
+#: src/gtk/keymap.zig:450
+msgid "Finish Typing or Drawing"
+msgstr "完成输入或绘制"
+
+#: src/gtk/keymap.zig:451 src/gtk/keymap.zig:452 src/gtk/keymap.zig:453
+#: src/gtk/keymap.zig:454
+msgid "While editing page text"
+msgstr "编辑页面文本时"
+
+#: src/gtk/keymap.zig:456 src/gtk/keymap.zig:457 src/gtk/PageGrid.zig:152
+msgid "Organize Pages"
+msgstr "整理页面"
+
+#: src/gtk/keymap.zig:458
+msgid "Select Pages"
+msgstr "选择页面"
+
+#: src/gtk/keymap.zig:458
+msgid "Shift extends the selection, Ctrl or Shift click adds to it"
+msgstr "按 Shift 键扩展选区，按 Ctrl 或 Shift 键单击添加到选区"
+
+#: src/gtk/keymap.zig:459
+msgid "Select All Pages"
+msgstr "全选页面"
+
+#: src/gtk/keymap.zig:460
+msgid "Move Pages"
+msgstr "移动页面"
+
+#: src/gtk/keymap.zig:460
+msgid "Drag them, or drop PDFs between pages to insert them"
+msgstr "拖动页面，或将 PDF 拖放至页面之间以插入"
+
+#: src/gtk/keymap.zig:461
+msgid "Rotate Selected Pages"
+msgstr "旋转所选页面"
+
+#: src/gtk/keymap.zig:462
+msgid "Delete Selected Pages"
+msgstr "删除所选页面"
+
+#: src/gtk/keymap.zig:463
+msgid "Thumbnail Size"
+msgstr "缩略图大小"
+
+#: src/gtk/keymap.zig:464
+msgid "Open Page"
+msgstr "打开页面"
+
+#: src/gtk/keymap.zig:464
+msgid "Or double-click it"
+msgstr "或双击该页面"
+
+#: src/gtk/keymap.zig:465
+msgid "Back to the Document"
+msgstr "返回文档"
+
+#: src/gtk/keymap.zig:467 src/gtk/Presentation/Audience.zig:51
+msgid "Presentation"
+msgstr "演示"
+
+#: src/gtk/keymap.zig:468 src/gtk/Presentation/Audience.zig:97
+#: src/gtk/Presentation/Console.zig:77 src/gtk/Presentation/Console.zig:190
+#: src/gtk/Presentation/Console.zig:199 src/gtk/Presentation/Console.zig:305
+msgid "Next Slide"
+msgstr "下一张幻灯片"
+
+#: src/gtk/keymap.zig:469 src/gtk/Presentation/Audience.zig:92
+#: src/gtk/Presentation/Console.zig:68
+msgid "Previous Slide"
+msgstr "上一张幻灯片"
+
+#: src/gtk/keymap.zig:470
+msgid "First / Last Slide"
+msgstr "第一张 / 最后一张幻灯片"
+
+#: src/gtk/keymap.zig:471
+msgid "Go to Slide"
+msgstr "转到幻灯片"
+
+#: src/gtk/keymap.zig:471
+msgid "Type a slide number and press Enter"
+msgstr "输入幻灯片编号并按 Enter"
+
+#: src/gtk/keymap.zig:472
+msgid "Toggle Laser Pointer"
+msgstr "切换激光笔"
+
+#: src/gtk/keymap.zig:472 src/gtk/Presentation/Popovers.zig:163
+msgid "Drag left button to draw, right-click to erase"
+msgstr "按住左键拖动以绘制，右键点击以擦除"
+
+#: src/gtk/keymap.zig:473
+msgid "Undo Stroke"
+msgstr "撤销笔迹"
+
+#: src/gtk/keymap.zig:474
+msgid "Clear Slide Drawings"
+msgstr "清除幻灯片涂鸦"
+
+#: src/gtk/keymap.zig:475
+msgid "Black Screen"
+msgstr "黑屏"
+
+#: src/gtk/keymap.zig:476
+msgid "White Screen"
+msgstr "白屏"
+
+#: src/gtk/keymap.zig:478
+msgid "Slide Overview"
+msgstr "幻灯片概览"
+
+#: src/gtk/keymap.zig:479
+msgid "Speaker Notes View"
+msgstr "演讲者备注视图"
+
+#: src/gtk/keymap.zig:480
+msgid "Swap Screens"
+msgstr "交换屏幕"
+
+#: src/gtk/keymap.zig:481
+msgid "Pause / Reset Timer"
+msgstr "暂停 / 重置计时器"
+
+#: src/gtk/keymap.zig:482
+msgid "Exit Presentation"
+msgstr "退出演示"
+
+#: src/gtk/lookup.zig:80
+msgid ""
+"Found in the document. Only it is sent, to Crossref for a DOI or to arXiv."
+msgstr ""
+"已在文档中找到。仅会发送此标识符（DOI 发送至 Crossref，arXiv 编号发送至 "
+"arXiv）。"
+
+#: src/gtk/lookup.zig:82
+msgid ""
+"None was found in the document: type or paste one. Only it is sent, to "
+"Crossref for a DOI or to arXiv."
+msgstr ""
+"文档中未找到标识符，请输入或粘贴一个。仅会发送此标识符（DOI 发送至 "
+"Crossref，arXiv 编号发送至 arXiv）。"
+
+#: src/gtk/lookup.zig:86
+msgid "DOI or arXiv Identifier"
+msgstr "DOI 或 arXiv 标识符"
+
+#: src/gtk/lookup.zig:89
+msgid "Look Up Details"
+msgstr "查询详情"
+
+#: src/gtk/lookup.zig:94
+msgid "_Look Up"
+msgstr "查询(_L)"
+
+#: src/gtk/lookup.zig:129
+msgid "No Details Found"
+msgstr "未找到详情"
+
+#: src/gtk/lookup.zig:129
+msgid ""
+"Crossref and arXiv know nothing of this identifier. Check that it is the "
+"document's."
+msgstr "Crossref 和 arXiv 中均无此标识符的记录。请确认它属于此文档。"
+
+#: src/gtk/lookup.zig:130 src/gtk/lookup.zig:131
+msgid "Couldn't Look Up Details"
+msgstr "无法查询详情"
+
+#: src/gtk/lookup.zig:130
+msgid "The server couldn't be reached. Check the connection and try again."
+msgstr "无法连接到服务器。请检查网络连接后重试。"
+
+#: src/gtk/lookup.zig:131
+msgid "Not enough memory"
+msgstr "内存不足"
+
+#: src/gtk/lookup.zig:146
+msgid ""
+"These are written into the file. Its signatures stay valid, but they will "
+"show that it was changed after it was signed."
+msgstr ""
+"这些信息将写入文件。文件的签名仍保持有效，但会显示文件在签名后曾被修改。"
+
+#: src/gtk/lookup.zig:148
+msgid "These are written into the file, in place of what it says."
+msgstr "这些信息将写入文件，替换原有内容。"
+
+#: src/gtk/lookup.zig:158 src/gtk/Window/StartPage/Listing.zig:934
+#: src/gtk/Window/StartPage.zig:246
+msgid "Year"
+msgstr "年份"
+
+#: src/gtk/lookup.zig:159
+msgid "Not written: documents have no field for it"
+msgstr "不会写入：文档没有此字段"
+
+#: src/gtk/lookup.zig:162
+msgid "Use These Details?"
+msgstr "使用这些详情？"
+
+#: src/gtk/lookup.zig:167
+msgid "_Write Details"
+msgstr "写入详情(_W)"
+
+#: src/gtk/menus.zig:137
+msgid "New _Window"
+msgstr "新建窗口(_W)"
+
+#: src/gtk/menus.zig:138
+msgid "New _Tab"
+msgstr "新建标签页(_T)"
+
+#: src/gtk/menus.zig:139
+msgid "Show _All Tabs"
+msgstr "显示所有标签页(_A)"
+
+#: src/gtk/menus.zig:141
+msgid "_Open…"
+msgstr "打开(_O)…"
+
+#: src/gtk/menus.zig:143
+msgid "_Preferences"
+msgstr "首选项(_P)"
+
+#: src/gtk/menus.zig:144
+msgid "_Keyboard Shortcuts"
+msgstr "键盘快捷键(_K)"
+
+#: src/gtk/menus.zig:145
+msgid "_About Trapezist"
+msgstr "关于 Trapezist(_A)"
+
+#: src/gtk/menus.zig:159
+msgid "Save _As…"
+msgstr "另存为(_A)…"
+
+#: src/gtk/menus.zig:160
+msgid "_Print…"
+msgstr "打印(_P)…"
+
+#: src/gtk/menus.zig:161
+msgid "P_roperties"
+msgstr "属性(_R)"
+
+#: src/gtk/menus.zig:169
+msgid "_Export Form Data…"
+msgstr "导出表单数据(_E)…"
+
+#: src/gtk/menus.zig:170
+msgid "_Import Form Data…"
+msgstr "导入表单数据(_I)…"
+
+#: src/gtk/menus.zig:178
+msgid "Fit _Width"
+msgstr "适合宽度(_W)"
+
+#: src/gtk/menus.zig:179
+msgid "Fit _Page"
+msgstr "适合页面(_P)"
+
+#: src/gtk/menus.zig:186
+msgid "_Continuous"
+msgstr "连续(_C)"
+
+#: src/gtk/menus.zig:187
+msgid "_Dual Page"
+msgstr "双页(_D)"
+
+#: src/gtk/menus.zig:188
+msgid "_Odd Pages Left"
+msgstr "奇数页在左(_O)"
+
+#: src/gtk/menus.zig:189
+msgid "Right _to Left"
+msgstr "从右到左(_T)"
+
+#: src/gtk/menus.zig:190
+msgid "Dark _Reading Mode"
+msgstr "深色阅读模式(_R)"
+
+#: src/gtk/menus.zig:191
+msgid "Highlight _Links"
+msgstr "高亮链接(_L)"
+
+#: src/gtk/menus.zig:194
+msgid "Hide _Header Bar"
+msgstr "隐藏标题栏(_H)"
+
+#: src/gtk/menus.zig:195
+msgid "_Fullscreen"
+msgstr "全屏(_F)"
+
+#: src/gtk/menus.zig:196 src/gtk/Window/StartPage.zig:928
+msgid "_Present"
+msgstr "演示(_P)"
+
+#: src/gtk/menus.zig:201
+msgid "Document Menu"
+msgstr "文档菜单"
+
+#: src/gtk/menus.zig:214 src/gtk/menus.zig:622
+msgid "Or_ganize Pages"
+msgstr "整理页面(_G)"
+
+#: src/gtk/menus.zig:239
+msgid "Original"
+msgstr "原始"
+
+#: src/gtk/menus.zig:249 src/gtk/properties.zig:108 src/gtk/tools/poster.zig:69
+#: src/gtk/watermarks.zig:248 src/gtk/Window/StartPage/Details.zig:75
+#: src/gtk/Window/StartPage/Listing.zig:937 src/gtk/Window/StartPage.zig:244
+msgid "Size"
+msgstr "大小"
+
+#: src/gtk/menus.zig:255
+msgid "Smaller Text"
+msgstr "缩小文字"
+
+#: src/gtk/menus.zig:261
+msgid "Reset Text Size"
+msgstr "重置文字大小"
+
+#: src/gtk/menus.zig:262
+msgid "Larger Text"
+msgstr "放大文字"
+
+#: src/gtk/menus.zig:278
+msgid "_Publisher Styles"
+msgstr "出版商样式(_P)"
+
+#: src/gtk/menus.zig:284
+msgid "Use the Book's Own Styles"
+msgstr "使用电子书自带样式"
+
+#. Translators: the books' text size in points
+#: src/gtk/menus.zig:309 src/gtk/Presentation/Console.zig:321
+#, c-format
+msgid "%d pt"
+msgstr "%d pt"
+
+#: src/gtk/menus.zig:384 src/gtk/tools/convert.zig:105
+msgid "_Export…"
+msgstr "导出(_E)…"
+
+#: src/gtk/menus.zig:386
+msgid "_Merge PDFs…"
+msgstr "合并 PDF(_M)…"
+
+#: src/gtk/menus.zig:387
+msgid "_Split PDF…"
+msgstr "拆分 PDF(_S)…"
+
+#: src/gtk/menus.zig:388
+msgid "Compare F_iles…"
+msgstr "比较文件(_I)…"
+
+#: src/gtk/menus.zig:391
+msgid "_Crop Margins…"
+msgstr "裁剪边距(_C)…"
+
+#: src/gtk/menus.zig:392
+msgid "Pages per S_heet…"
+msgstr "多页合一(_H)…"
+
+#: src/gtk/menus.zig:393
+msgid "Cu_t Pages…"
+msgstr "裁切页面(_T)…"
+
+#: src/gtk/menus.zig:394
+msgid "P_oster…"
+msgstr "海报(_O)…"
+
+#: src/gtk/menus.zig:397 src/gtk/PageGrid.zig:684
+msgid "_Number Pages…"
+msgstr "页码编号(_N)…"
+
+#: src/gtk/menus.zig:398
+msgid "Add _Watermark…"
+msgstr "添加水印(_W)…"
+
+#: src/gtk/menus.zig:399
+msgid "Add _Bates Numbers…"
+msgstr "添加贝茨编号(_B)…"
+
+#: src/gtk/menus.zig:402
+msgid "Recognize Te_xt…"
+msgstr "识别文字(_X)…"
+
+#: src/gtk/menus.zig:403
+msgid "Remove Reco_gnized Text"
+msgstr "移除已识别文字(_G)"
+
+#: src/gtk/menus.zig:406
+msgid "Comp_ress…"
+msgstr "压缩(_R)…"
+
+#: src/gtk/menus.zig:407 src/gtk/tools/flatten.zig:36
+msgid "_Flatten…"
+msgstr "拼合(_F)…"
+
+#: src/gtk/menus.zig:408
+msgid "Rep_air…"
+msgstr "修复(_A)…"
+
+#: src/gtk/menus.zig:411
+msgid "_Protect with Password…"
+msgstr "使用密码保护(_P)…"
+
+#: src/gtk/menus.zig:412
+msgid "Remove Passwor_d…"
+msgstr "移除密码(_D)…"
+
+#: src/gtk/menus.zig:413
+msgid "Sign with Certificate…"
+msgstr "使用证书签名…"
+
+#: src/gtk/menus.zig:448
+msgid "_Tools"
+msgstr "工具(_T)"
+
+#: src/gtk/menus.zig:511 src/gtk/menus.zig:648
+msgid "_Copy"
+msgstr "复制(_C)"
+
+#: src/gtk/menus.zig:515
+msgid "Add _Link…"
+msgstr "添加链接(_L)…"
+
+#: src/gtk/menus.zig:516
+msgid "_Redact Selection"
+msgstr "对所选内容应用密文(_R)"
+
+#: src/gtk/menus.zig:521
+msgid "Copy _Area as Image"
+msgstr "将区域复制为图像(_A)"
+
+#: src/gtk/menus.zig:522
+msgid "Sav_e Area as Image…"
+msgstr "将区域另存为图像(_E)…"
+
+#: src/gtk/menus.zig:527
+msgid "Rec_ognize Text in Area"
+msgstr "识别区域内文字(_O)"
+
+#: src/gtk/menus.zig:529
+msgid "Remove Recognized Te_xt in Area"
+msgstr "移除区域内已识别文字(_X)"
+
+#: src/gtk/menus.zig:533
+msgid "Copy _Table"
+msgstr "复制表格(_T)"
+
+#: src/gtk/menus.zig:534
+msgid "Save Table as CS_V…"
+msgstr "将表格另存为 CSV(_V)…"
+
+#: src/gtk/menus.zig:537
+msgid "Copy _Image"
+msgstr "复制图像(_I)"
+
+#: src/gtk/menus.zig:538
+msgid "_Save Image As…"
+msgstr "图像另存为(_S)…"
+
+#: src/gtk/menus.zig:544
+msgid "_Paste"
+msgstr "粘贴(_P)"
+
+#: src/gtk/menus.zig:546 src/gtk/Window/Comparing.zig:491
+msgid "Add _Note"
+msgstr "添加附注(_N)"
+
+#: src/gtk/menus.zig:547
+msgid "_Attach File…"
+msgstr "附加文件(_A)…"
+
+#: src/gtk/menus.zig:551 src/gtk/signatures/SignWithCertificate.zig:807
+msgid "_Manage Signatures…"
+msgstr "管理签名(_M)…"
+
+#: src/gtk/menus.zig:552
+msgid "Sign with _Certificate…"
+msgstr "使用证书签名(_C)…"
+
+#: src/gtk/menus.zig:553
+msgid "Add _Signature"
+msgstr "添加签名(_S)"
+
+#: src/gtk/menus.zig:558
+msgid "Open _Link"
+msgstr "打开链接(_L)"
+
+#: src/gtk/menus.zig:559
+msgid "Copy Link _Address"
+msgstr "复制链接地址(_A)"
+
+#: src/gtk/menus.zig:561
+msgid "Add _Bookmark…"
+msgstr "添加书签(_B)…"
+
+#: src/gtk/menus.zig:565
+msgid "_Back"
+msgstr "后退(_B)"
+
+#: src/gtk/menus.zig:566
+msgid "_Forward"
+msgstr "前进(_F)"
+
+#: src/gtk/menus.zig:616
+msgid "_Delete Page"
+msgstr "删除页面(_D)"
+
+#: src/gtk/menus.zig:619
+msgid "_Extract Page…"
+msgstr "提取页面(_E)…"
+
+#: src/gtk/menus.zig:620 src/gtk/PageGrid.zig:683
+msgid "_Insert Pages From File…"
+msgstr "从文件插入页面(_I)…"
+
+#: src/gtk/menus.zig:647
+msgid "Cu_t"
+msgstr "剪切(_T)"
+
+#: src/gtk/menus.zig:651 src/gtk/menus.zig:695
+msgid "Field _Properties…"
+msgstr "字段属性(_P)…"
+
+#: src/gtk/menus.zig:652 src/gtk/menus.zig:655 src/gtk/menus.zig:689
+msgid "_Delete"
+msgstr "删除(_D)"
+
+#: src/gtk/menus.zig:654
+msgid "_Reply…"
+msgstr "回复(_R)…"
+
+#: src/gtk/menus.zig:657
+msgid "_Edit Text…"
+msgstr "编辑文字(_E)…"
+
+#: src/gtk/menus.zig:658
+msgid "Change _Image…"
+msgstr "更换图像(_I)…"
+
+#: src/gtk/menus.zig:659
+msgid "_Edit Note…"
+msgstr "编辑附注(_E)…"
+
+#: src/gtk/menus.zig:660
+msgid "_Edit Insertion Mark…"
+msgstr "编辑插入标记(_E)…"
+
+#: src/gtk/menus.zig:663
+msgid "_Save Attachment…"
+msgstr "保存附件(_S)…"
+
+#: src/gtk/menus.zig:677
+msgid "_Rename…"
+msgstr "重命名(_R)…"
+
+#: src/gtk/menus.zig:683
+msgid "Move _Up"
+msgstr "上移(_U)"
+
+#: src/gtk/menus.zig:684
+msgid "Move _Down"
+msgstr "下移(_D)"
+
+#: src/gtk/menus.zig:685
+msgid "_Indent"
+msgstr "增加缩进(_I)"
+
+#: src/gtk/menus.zig:686
+msgid "_Outdent"
+msgstr "减少缩进(_O)"
+
+#: src/gtk/menus.zig:688 src/gtk/Sidebar/Outline.zig:50
+msgid "_Add Bookmark…"
+msgstr "添加书签(_A)…"
+
+#: src/gtk/menus.zig:696 src/gtk/menus.zig:702
+msgid "_Remove Signature…"
+msgstr "移除签名(_R)…"
+
+#: src/gtk/numbering.zig:18
+msgid "1, 2, 3"
+msgstr "1, 2, 3"
+
+#: src/gtk/numbering.zig:19
+msgid "i, ii, iii"
+msgstr "i, ii, iii"
+
+#: src/gtk/numbering.zig:20
+msgid "I, II, III"
+msgstr "I, II, III"
+
+#: src/gtk/numbering.zig:21
+msgid "a, b, c"
+msgstr "a, b, c"
+
+#: src/gtk/numbering.zig:22
+msgid "A, B, C"
+msgstr "A, B, C"
+
+#: src/gtk/numbering.zig:23
+msgid "Prefix Only"
+msgstr "仅前缀"
+
+#. Translators: the page Number Pages starts at, by its number or printed label
+#: src/gtk/numbering.zig:49
+#, c-format
+msgid "Page %s and the pages after it, up to the next change in numbering"
+msgstr "第 %s 页及其后续页面，直到下一处编号更改"
+
+#: src/gtk/numbering.zig:57
+msgid "Style"
+msgstr "样式"
+
+#: src/gtk/numbering.zig:58 src/gtk/watermarks.zig:237
+msgid "Prefix"
+msgstr "前缀"
+
+#: src/gtk/numbering.zig:59 src/gtk/watermarks.zig:241
+msgid "Start At"
+msgstr "起始编号"
+
+#: src/gtk/numbering.zig:63 src/gtk/signatures/remove.zig:45
+msgid "_Remove"
+msgstr "移除(_R)"
+
+#: src/gtk/numbering.zig:64 src/gtk/numbering.zig:68 src/gtk/watermarks.zig:223
+msgid "_Number"
+msgstr "编号(_N)"
+
+#: src/gtk/numbering.zig:71
+msgid "Number Pages"
+msgstr "页码编号"
+
+#: src/gtk/numbering.zig:84 src/gtk/numbering.zig:90 src/gtk/Window.zig:1690
+msgid "Couldn't number the pages"
+msgstr "无法为页面编号"
+
+#: src/gtk/PageGrid.zig:161
+msgid "Insert Blank Page"
+msgstr "插入空白页"
+
+#: src/gtk/PageGrid.zig:162
+msgid "Insert Pages From File…"
+msgstr "从文件插入页面…"
+
+#: src/gtk/PageGrid.zig:167
+msgid "Delete Pages"
+msgstr "删除页面"
+
+#: src/gtk/PageGrid.zig:169
+msgid "Extract Pages…"
+msgstr "提取页面…"
+
+#: src/gtk/PageGrid.zig:452 src/gtk/tools/split.zig:63
+#, c-format
+msgid "%d page"
+msgid_plural "%d pages"
+msgstr[0] "%d 页"
+
+#: src/gtk/PageGrid.zig:454
+#, c-format
+msgid "%d of %d selected"
+msgid_plural "%d of %d selected"
+msgstr[0] "已选择 %d/%d 页"
+
+#: src/gtk/PageGrid.zig:504
+msgid "Couldn't move the pages"
+msgstr "无法移动页面"
+
+#: src/gtk/PageGrid.zig:536
+msgid "Couldn't insert a page"
+msgstr "无法插入页面"
+
+#: src/gtk/PageGrid.zig:659 src/gtk/Window/StartPage/Listing.zig:827
+#, c-format
+msgid "Page %d of %d"
+msgstr "第 %d 页，共 %d 页"
+
+#: src/gtk/PageGrid.zig:681
+msgid "Rotate _Left"
+msgstr "向左旋转(_L)"
+
+#: src/gtk/PageGrid.zig:681
+msgid "Rotate _Right"
+msgstr "向右旋转(_R)"
+
+#: src/gtk/PageGrid.zig:682
+msgid "_Extract Pages…"
+msgstr "提取页面(_E)…"
+
+#: src/gtk/PageGrid.zig:682
+msgid "_Delete Pages"
+msgstr "删除页面(_D)"
+
+#: src/gtk/PageGrid.zig:683
+msgid "Insert _Blank Page"
+msgstr "插入空白页(_B)"
+
+#: src/gtk/PageGrid.zig:685 src/gtk/Window/StartPage/Details.zig:218
+msgid "Select _All"
+msgstr "全选(_A)"
+
+#: src/gtk/PagePicker.zig:61
+msgid "All"
+msgstr "全部"
+
+#: src/gtk/PagePicker.zig:61
+msgid "Current Page"
+msgstr "当前页"
+
+#: src/gtk/PagePicker.zig:61
+msgid "Range"
+msgstr "范围"
+
+#: src/gtk/PagePicker.zig:62 src/gtk/properties.zig:210
+#: src/gtk/Sidebar/Thumbnails.zig:51 src/gtk/Window/StartPage/Listing.zig:936
+#: src/gtk/Window/Viewport.zig:62
+msgid "Pages"
+msgstr "页面"
+
+#: src/gtk/PagePicker.zig:65 src/gtk/tools/split.zig:78
+msgid "Pages, like 1-3, 7"
+msgstr "页码，例如 1-3, 7"
+
+#: src/gtk/Presentation/Audience.zig:62
+msgid "Slide"
+msgstr "幻灯片"
+
+#: src/gtk/Presentation/Audience.zig:99 src/gtk/Presentation/Console.zig:136
+#: src/gtk/Presentation/Popovers.zig:157
+msgid "Laser Pointer (L)"
+msgstr "激光笔 (L)"
+
+#: src/gtk/Presentation/Audience.zig:105 src/gtk/Presentation/Console.zig:129
+msgid "Clear Slide Drawings (C)"
+msgstr "清除幻灯片涂鸦 (C)"
+
+#: src/gtk/Presentation/Audience.zig:109 src/gtk/Presentation/Console.zig:83
+msgid "Slide Overview (Tab)"
+msgstr "幻灯片概览 (Tab)"
+
+#: src/gtk/Presentation/Audience.zig:110
+msgid "Speaker Notes View (S)"
+msgstr "演讲者备注视图 (S)"
+
+#: src/gtk/Presentation/Audience.zig:111
+msgid "Exit Presentation (Esc)"
+msgstr "退出演示 (Esc)"
+
+#: src/gtk/Presentation/Audience.zig:206
+#, c-format
+msgid "Slide %s"
+msgstr "幻灯片 %s"
+
+#: src/gtk/Presentation/Console.zig:59 src/gtk/Presentation/Console.zig:209
+msgid "Speaker Notes"
+msgstr "演讲者备注"
+
+#: src/gtk/Presentation/Console.zig:73
+msgid "Jump to Slide"
+msgstr "跳转到幻灯片"
+
+#: src/gtk/Presentation/Console.zig:94
+msgid "Set Countdown Timer"
+msgstr "设置倒计时器"
+
+#: src/gtk/Presentation/Console.zig:103
+msgid "Start / Pause Timer (T)"
+msgstr "开始 / 暂停计时器 (T)"
+
+#: src/gtk/Presentation/Console.zig:104
+msgid "Reset Timer (R)"
+msgstr "重置计时器 (R)"
+
+#: src/gtk/Presentation/Console.zig:114
+msgid "End"
+msgstr "结束"
+
+#: src/gtk/Presentation/Console.zig:116
+msgid "End Presentation (Esc)"
+msgstr "结束演示 (Esc)"
+
+#: src/gtk/Presentation/Console.zig:119
+msgid "Swap Screens (X)"
+msgstr "交换屏幕 (X)"
+
+#: src/gtk/Presentation/Console.zig:162
+msgid "Current Slide"
+msgstr "当前幻灯片"
+
+#: src/gtk/Presentation/Console.zig:216
+msgid "Smaller Notes Text"
+msgstr "缩小备注文字"
+
+#: src/gtk/Presentation/Console.zig:222
+msgid "Larger Notes Text"
+msgstr "放大备注文字"
+
+#: src/gtk/Presentation/Console.zig:305
+msgid "End of Presentation"
+msgstr "演示结束"
+
+#: src/gtk/Presentation/Console.zig:311
+msgid "Audience screen blanked (Black)"
+msgstr "观众屏幕已黑屏"
+
+#: src/gtk/Presentation/Console.zig:315
+msgid "Audience screen blanked (White)"
+msgstr "观众屏幕已白屏"
+
+#: src/gtk/Presentation/Console.zig:365
+msgid "No speaker notes for this slide"
+msgstr "此幻灯片没有演讲者备注"
+
+#: src/gtk/Presentation/Console.zig:530
+msgid "Go"
+msgstr "转到"
+
+#: src/gtk/Presentation/Console.zig:564
+msgid "Count Up (No Limit)"
+msgstr "正计时（无限制）"
+
+#: src/gtk/Presentation/Console.zig:565
+msgid "5 Minutes"
+msgstr "5 分钟"
+
+#: src/gtk/Presentation/Console.zig:566
+msgid "10 Minutes"
+msgstr "10 分钟"
+
+#: src/gtk/Presentation/Console.zig:567
+msgid "15 Minutes"
+msgstr "15 分钟"
+
+#: src/gtk/Presentation/Console.zig:568
+msgid "20 Minutes"
+msgstr "20 分钟"
+
+#: src/gtk/Presentation/Console.zig:569
+msgid "30 Minutes"
+msgstr "30 分钟"
+
+#: src/gtk/Presentation/Console.zig:570
+msgid "45 Minutes"
+msgstr "45 分钟"
+
+#: src/gtk/Presentation/Console.zig:571
+msgid "60 Minutes"
+msgstr "60 分钟"
+
+#: src/gtk/Presentation/Popovers.zig:110
+msgid "Slide Transitions"
+msgstr "幻灯片切换"
+
+#: src/gtk/Presentation/Popovers.zig:118
+msgid "Use PDF Transitions"
+msgstr "使用 PDF 切换效果"
+
+#: src/gtk/Presentation/Popovers.zig:121
+msgid "Default Transition"
+msgstr "默认切换效果"
+
+#: src/gtk/Presentation/Popovers.zig:149
+msgid "Pointer & Drawing"
+msgstr "指针与绘图"
+
+#: src/gtk/Presentation/Popovers.zig:158
+msgid "Fading Trail"
+msgstr "渐隐轨迹"
+
+#: src/gtk/Presentation/Popovers.zig:168 src/gtk/signatures.zig:292
+msgid "Red"
+msgstr "红色"
+
+#: src/gtk/Presentation/Popovers.zig:169 src/gtk/signatures.zig:291
+msgid "Blue"
+msgstr "蓝色"
+
+#: src/gtk/Presentation/Popovers.zig:170
+msgid "Green"
+msgstr "绿色"
+
+#: src/gtk/Presentation/Popovers.zig:171
+msgid "Amber"
+msgstr "琥珀色"
+
+#: src/gtk/Presentation/Popovers.zig:195
+msgid "Clear Slide"
+msgstr "清除幻灯片"
+
+#: src/gtk/Presentation/Popovers.zig:231
+msgid "Blank Screen"
+msgstr "清空屏幕"
+
+#: src/gtk/Presentation/Popovers.zig:240
+msgid "Black Screen (B)"
+msgstr "黑屏 (B)"
+
+#: src/gtk/Presentation/Popovers.zig:241
+msgid "White Screen (W)"
+msgstr "白屏 (W)"
+
+#: src/gtk/Presentation/Popovers.zig:242
+msgid "Show Slide"
+msgstr "显示幻灯片"
+
+#: src/gtk/Presentation/Transitions.zig:28
+msgid "Fade"
+msgstr "淡入淡出"
+
+#: src/gtk/Presentation/Transitions.zig:29
+msgid "Dissolve"
+msgstr "溶解"
+
+#: src/gtk/Presentation/Transitions.zig:30
+msgid "Push"
+msgstr "推入"
+
+#: src/gtk/Presentation/Transitions.zig:31
+msgid "Wipe"
+msgstr "擦除"
+
+#: src/gtk/Presentation/Transitions.zig:32
+msgid "Cover"
+msgstr "覆盖"
+
+#: src/gtk/Presentation/Transitions.zig:33
+msgid "Uncover"
+msgstr "揭开"
+
+#: src/gtk/Presentation/Transitions.zig:34
+msgid "Split"
+msgstr "劈裂"
+
+#: src/gtk/Presentation/Transitions.zig:35
+msgid "Box"
+msgstr "盒状"
+
+#: src/gtk/Presentation.zig:159
+msgid "Presenting slides"
+msgstr "正在演示幻灯片"
+
+#: src/gtk/print.zig:136
+msgid "Couldn't create a temporary file"
+msgstr "无法创建临时文件"
+
+#: src/gtk/properties.zig:20 src/gtk/Window/StartPage/Listing.zig:932
+#: src/gtk/writeback.zig:24
+msgid "Title"
+msgstr "标题"
+
+#: src/gtk/properties.zig:21 src/gtk/writeback.zig:26
+msgid "Subject"
+msgstr "主题"
+
+#: src/gtk/properties.zig:22 src/gtk/settings.zig:585
+#: src/gtk/Window/StartPage/Listing.zig:933 src/gtk/Window/StartPage.zig:245
+#: src/gtk/writeback.zig:25
+msgid "Author"
+msgstr "作者"
+
+#: src/gtk/properties.zig:23 src/gtk/writeback.zig:27
+msgid "Keywords"
+msgstr "关键字"
+
+#: src/gtk/properties.zig:24
+msgid "Producer"
+msgstr "生成程序"
+
+#: src/gtk/properties.zig:25
+msgid "Creator"
+msgstr "创建程序"
+
+#: src/gtk/properties.zig:28
+msgid "Created"
+msgstr "创建时间"
+
+#: src/gtk/properties.zig:29 src/gtk/Window/StartPage/Listing.zig:938
+msgid "Modified"
+msgstr "修改时间"
+
+#: src/gtk/properties.zig:88 src/gtk/properties.zig:171
+msgid "File"
+msgstr "文件"
+
+#: src/gtk/properties.zig:90 src/gtk/properties.zig:174
+msgid "Open With…"
+msgstr "打开方式…"
+
+#: src/gtk/properties.zig:91 src/gtk/properties.zig:186
+#: src/gtk/Window/StartPage/Listing.zig:940
+#: src/gtk/Window/StartPage/Listing.zig:1093
+msgid "Folder"
+msgstr "文件夹"
+
+#: src/gtk/properties.zig:91 src/gtk/properties.zig:175
+msgid "Open File Location"
+msgstr "打开文件所在位置"
+
+#: src/gtk/properties.zig:93
+msgid "Last Read"
+msgstr "上次阅读"
+
+#: src/gtk/properties.zig:104
+msgid "Path"
+msgstr "路径"
+
+#: src/gtk/properties.zig:104
+msgid "Copy Path"
+msgstr "复制路径"
+
+#: src/gtk/properties.zig:104
+msgid "Path copied"
+msgstr "已复制路径"
+
+#: src/gtk/properties.zig:185
+msgid "Copy Name"
+msgstr "复制名称"
+
+#: src/gtk/properties.zig:185
+msgid "Name copied"
+msgstr "已复制名称"
+
+#: src/gtk/properties.zig:186
+msgid "Copy Folder Path"
+msgstr "复制文件夹路径"
+
+#: src/gtk/properties.zig:186
+msgid "Folder path copied"
+msgstr "已复制文件夹路径"
+
+#: src/gtk/properties.zig:189 src/gtk/tools/compress.zig:131
+msgid "Content"
+msgstr "内容"
+
+#: src/gtk/properties.zig:195
+msgid "Date &amp; Time"
+msgstr "日期和时间"
+
+#: src/gtk/properties.zig:205
+msgid "Yes"
+msgstr "是"
+
+#: src/gtk/properties.zig:206
+msgid "No"
+msgstr "否"
+
+#: src/gtk/properties.zig:207 src/gtk/properties.zig:208
+#: src/gtk/tools/convert.zig:112 src/gtk/Window/StartPage/Listing.zig:935
+msgid "Format"
+msgstr "格式"
+
+#: src/gtk/properties.zig:211
+msgid "Optimized"
+msgstr "已优化"
+
+#: src/gtk/properties.zig:212
+msgid "Security"
+msgstr "安全性"
+
+#: src/gtk/properties.zig:216
+msgid "Paper Size"
+msgstr "纸张大小"
+
+#: src/gtk/properties.zig:218
+msgid "Contains JavaScript"
+msgstr "包含 JavaScript"
+
+#: src/gtk/properties.zig:223
+msgid "Edit Metadata"
+msgstr "编辑元数据"
+
+#: src/gtk/properties.zig:239
+msgid "Fonts"
+msgstr "字体"
+
+#: src/gtk/properties.zig:242
+msgid "Files carried in this document"
+msgstr "此文档中包含的文件"
+
+#: src/gtk/properties.zig:247
+msgid "Attachments"
+msgstr "附件"
+
+#: src/gtk/properties.zig:300
+msgid "Couldn't read the fonts"
+msgstr "无法读取字体"
+
+#: src/gtk/properties.zig:310
+msgid "This document uses no fonts"
+msgstr "此文档未使用任何字体"
+
+#: src/gtk/properties.zig:312
+msgid "All fonts are standard or embedded"
+msgstr "所有字体均为标准字体或已嵌入"
+
+#: src/gtk/properties.zig:314
+msgid "Some fonts aren't embedded and may look different elsewhere"
+msgstr "部分字体未嵌入，在其他设备上显示效果可能不同"
+
+#: src/gtk/properties.zig:321
+msgid "Embedded subset"
+msgstr "已嵌入子集"
+
+#: src/gtk/properties.zig:323
+msgid "Embedded"
+msgstr "已嵌入"
+
+#: src/gtk/properties.zig:325
+msgid "Not embedded, standard"
+msgstr "未嵌入，标准字体"
+
+#: src/gtk/properties.zig:327
+msgid "Not embedded"
+msgstr "未嵌入"
+
+#. Translators: the font type, as "TrueType", its encoding, and how it is embedded
+#: src/gtk/properties.zig:330
+#, c-format
+msgid ""
+"%s\n"
+"Encoding: %s\n"
+"%s"
+msgstr ""
+"%s\n"
+"编码：%s\n"
+"%s"
+
+#: src/gtk/properties.zig:350 src/gtk/settings.zig:608 src/gtk/settings.zig:609
+#: src/gtk/Sidebar/Signatures.zig:60 src/gtk/signatures.zig:234
+msgid "Signatures"
+msgstr "签名"
+
+#: src/gtk/properties.zig:351
+msgid ""
+"Names are as each signature gives them; the certificates are still being "
+"checked"
+msgstr "名称按各签名所示；正在验证证书"
+
+#: src/gtk/properties.zig:353
+msgid "Names are as each signature gives them; certificates aren't checked"
+msgstr "名称按各签名所示；未验证证书"
+
+#: src/gtk/properties.zig:355
+msgid ""
+"Checked against the system's trusted authorities, asking issuers online when "
+"the file doesn't say"
+msgstr "已根据系统受信任的证书颁发机构进行验证；当文件未包含吊销信息时在线查询颁发机构"
+
+#: src/gtk/properties.zig:357
+msgid ""
+"Checked against the system's trusted authorities; revocation only as the "
+"file says"
+msgstr "已根据系统受信任的证书颁发机构进行验证；仅依据文件中包含的吊销信息"
+
+#: src/gtk/properties.zig:391
+msgid "No files are attached"
+msgstr "没有附加文件"
+
+#. Translators: an attached file's size, then the page it is on
+#: src/gtk/properties.zig:407
+#, c-format
+msgid "%s, page %s"
+msgstr "%s，第 %s 页"
+
+#. Translators: a new bookmark's name, with the page's number or printed label
+#: src/gtk/properties.zig:409 src/gtk/Sidebar/Signatures.zig:184
+#: src/gtk/Sidebar.zig:444 src/gtk/Window/ContextActions.zig:331
+#, c-format
+msgid "Page %s"
+msgstr "第 %s 页"
+
+#: src/gtk/properties.zig:412
+msgid "Save As…"
+msgstr "另存为…"
+
+#: src/gtk/properties.zig:413 src/gtk/rows.zig:303
+msgid "Remove"
+msgstr "移除"
+
+#: src/gtk/properties.zig:433
+msgid "Couldn't remove the attachment"
+msgstr "无法移除附件"
+
+#: src/gtk/properties.zig:544 src/gtk/settings.zig:687
+msgid "Clear"
+msgstr "清除"
+
+#: src/gtk/properties.zig:646
+msgid "Hours"
+msgstr "小时"
+
+#: src/gtk/properties.zig:646
+msgid "Minutes"
+msgstr "分钟"
+
+#: src/gtk/properties.zig:646
+msgid "Seconds"
+msgstr "秒"
+
+#: src/gtk/properties.zig:654
+msgid "Now"
+msgstr "现在"
+
+#: src/gtk/properties.zig:692
+msgid "Not Set"
+msgstr "未设置"
+
+#: src/gtk/properties.zig:774
+msgid "Landscape"
+msgstr "横向"
+
+#: src/gtk/properties.zig:774
+msgid "Portrait"
+msgstr "纵向"
+
+#. Translators: width × height, the paper's name, as "A4", and its orientation
+#: src/gtk/properties.zig:781
+#, c-format
+msgid "%d × %d mm (%s, %s)"
+msgstr "%d × %d 毫米（%s，%s）"
+
+#: src/gtk/properties.zig:783
+#, c-format
+msgid "%d × %d mm"
+msgstr "%d × %d 毫米"
+
+#: src/gtk/recognize.zig:60
+msgid "Arabic"
+msgstr "阿拉伯语"
+
+#: src/gtk/recognize.zig:61
+msgid "Bengali"
+msgstr "孟加拉语"
+
+#: src/gtk/recognize.zig:62
+msgid "Bulgarian"
+msgstr "保加利亚语"
+
+#: src/gtk/recognize.zig:63
+msgid "Catalan"
+msgstr "加泰罗尼亚语"
+
+#: src/gtk/recognize.zig:64
+msgid "Czech"
+msgstr "捷克语"
+
+#: src/gtk/recognize.zig:65
+msgid "Chinese (Simplified)"
+msgstr "简体中文"
+
+#: src/gtk/recognize.zig:66
+msgid "Chinese (Traditional)"
+msgstr "繁体中文"
+
+#: src/gtk/recognize.zig:67
+msgid "Danish"
+msgstr "丹麦语"
+
+#: src/gtk/recognize.zig:68
+msgid "German"
+msgstr "德语"
+
+#: src/gtk/recognize.zig:69
+msgid "Greek"
+msgstr "希腊语"
+
+#: src/gtk/recognize.zig:70
+msgid "English"
+msgstr "英语"
+
+#: src/gtk/recognize.zig:71
+msgid "Estonian"
+msgstr "爱沙尼亚语"
+
+#: src/gtk/recognize.zig:72
+msgid "Basque"
+msgstr "巴斯克语"
+
+#: src/gtk/recognize.zig:73
+msgid "Persian"
+msgstr "波斯语"
+
+#: src/gtk/recognize.zig:74
+msgid "Finnish"
+msgstr "芬兰语"
+
+#: src/gtk/recognize.zig:75
+msgid "French"
+msgstr "法语"
+
+#: src/gtk/recognize.zig:76
+msgid "Galician"
+msgstr "加利西亚语"
+
+#: src/gtk/recognize.zig:77
+msgid "Hebrew"
+msgstr "希伯来语"
+
+#: src/gtk/recognize.zig:78
+msgid "Hindi"
+msgstr "印地语"
+
+#: src/gtk/recognize.zig:79
+msgid "Croatian"
+msgstr "克罗地亚语"
+
+#: src/gtk/recognize.zig:80
+msgid "Hungarian"
+msgstr "匈牙利语"
+
+#: src/gtk/recognize.zig:81
+msgid "Indonesian"
+msgstr "印度尼西亚语"
+
+#: src/gtk/recognize.zig:82
+msgid "Icelandic"
+msgstr "冰岛语"
+
+#: src/gtk/recognize.zig:83
+msgid "Italian"
+msgstr "意大利语"
+
+#: src/gtk/recognize.zig:84
+msgid "Japanese"
+msgstr "日语"
+
+#: src/gtk/recognize.zig:85
+msgid "Korean"
+msgstr "韩语"
+
+#: src/gtk/recognize.zig:86
+msgid "Latin"
+msgstr "拉丁语"
+
+#: src/gtk/recognize.zig:87
+msgid "Latvian"
+msgstr "拉脱维亚语"
+
+#: src/gtk/recognize.zig:88
+msgid "Lithuanian"
+msgstr "立陶宛语"
+
+#: src/gtk/recognize.zig:89
+msgid "Dutch"
+msgstr "荷兰语"
+
+#: src/gtk/recognize.zig:90
+msgid "Norwegian"
+msgstr "挪威语"
+
+#: src/gtk/recognize.zig:91
+msgid "Polish"
+msgstr "波兰语"
+
+#: src/gtk/recognize.zig:92
+msgid "Portuguese"
+msgstr "葡萄牙语"
+
+#: src/gtk/recognize.zig:93
+msgid "Romanian"
+msgstr "罗马尼亚语"
+
+#: src/gtk/recognize.zig:94
+msgid "Russian"
+msgstr "俄语"
+
+#: src/gtk/recognize.zig:95
+msgid "Slovak"
+msgstr "斯洛伐克语"
+
+#: src/gtk/recognize.zig:96
+msgid "Slovenian"
+msgstr "斯洛文尼亚语"
+
+#: src/gtk/recognize.zig:97
+msgid "Spanish"
+msgstr "西班牙语"
+
+#: src/gtk/recognize.zig:98
+msgid "Serbian"
+msgstr "塞尔维亚语"
+
+#: src/gtk/recognize.zig:99
+msgid "Swedish"
+msgstr "瑞典语"
+
+#: src/gtk/recognize.zig:100
+msgid "Thai"
+msgstr "泰语"
+
+#: src/gtk/recognize.zig:101
+msgid "Turkish"
+msgstr "土耳其语"
+
+#: src/gtk/recognize.zig:102
+msgid "Ukrainian"
+msgstr "乌克兰语"
+
+#: src/gtk/recognize.zig:103
+msgid "Vietnamese"
+msgstr "越南语"
+
+#: src/gtk/recognize.zig:165
+#, c-format
+msgid "Downloading %s… (%s / %s)"
+msgstr "正在下载 %s…（%s / %s）"
+
+#: src/gtk/recognize.zig:179
+msgid "Could not download language data. Check your connection and try again."
+msgstr "无法下载语言数据。请检查网络连接后重试。"
+
+#: src/gtk/recognize.zig:230
+msgid "download"
+msgstr "需下载"
+
+#: src/gtk/recognize.zig:236
+msgid "Recognize Text"
+msgstr "识别文字"
+
+#: src/gtk/recognize.zig:236 src/gtk/recognize.zig:281
+msgid "_Recognize"
+msgstr "识别(_R)"
+
+#: src/gtk/recognize.zig:238
+msgid ""
+"Scanned pages get text to search, select and copy, laid over them unseen"
+msgstr "在扫描页面上叠加不可见的文字层，以便搜索、选择和复制"
+
+#: src/gtk/recognize.zig:239
+msgid "Language"
+msgstr "语言"
+
+#: src/gtk/recognize.zig:245
+msgid "Skip Pages with Text"
+msgstr "跳过已有文字的页面"
+
+#: src/gtk/recognize.zig:245
+msgid "Leave pages that can be searched already"
+msgstr "保留已可搜索的页面"
+
+#: src/gtk/recognize.zig:281
+msgid "_Download & Recognize"
+msgstr "下载并识别(_D)"
+
+#: src/gtk/recognize.zig:326
+#, c-format
+msgid "Downloading %s…"
+msgstr "正在下载 %s…"
+
+#: src/gtk/rename.zig:43
+msgid "Kept: it doesn't give a title"
+msgstr "保留原名：未提供标题"
+
+#: src/gtk/rename.zig:44
+msgid "Reading its details…"
+msgstr "正在读取详细信息…"
+
+#: src/gtk/rename.zig:45
+msgid "Kept: already named so"
+msgstr "保留原名：已是此名称"
+
+#: src/gtk/rename.zig:46
+msgid "Kept: another file has this name"
+msgstr "保留原名：已有同名文件"
+
+#: src/gtk/rename.zig:47
+msgid "Kept: open in a tab"
+msgstr "保留原名：已在标签页中打开"
+
+#: src/gtk/rename.zig:105
+#, c-format
+msgid "Rename %d Document"
+msgid_plural "Rename %d Documents"
+msgstr[0] "重命名 %d 个文档"
+
+#: src/gtk/rename.zig:111
+msgid "Pattern"
+msgstr "命名格式"
+
+#: src/gtk/rename.zig:146
+msgid ""
+"Names are made from each document's details: {title}, {author}, {year} and "
+"{subject} stand for them."
+msgstr ""
+"名称根据各文档的详细信息生成：{title}、{author}、{year} 和 {subject} 分别代表"
+"标题、作者、年份和主题。"
+
+#: src/gtk/rename.zig:150 src/gtk/Window/ContextActions.zig:355
+msgid "_Rename"
+msgstr "重命名(_R)"
+
+#. Translators: a file's name before renaming
+#: src/gtk/rename.zig:256
+#, c-format
+msgid "Was %s"
+msgstr "原名：%s"
+
+#: src/gtk/rename.zig:294
+#, c-format
+msgid "%d document couldn't be renamed: it may be read-only, or its folder."
+msgid_plural ""
+"%d documents couldn't be renamed: they may be read-only, or their folders."
+msgstr[0] "有 %d 个文档无法重命名：文件或其所在文件夹可能为只读。"
+
+#: src/gtk/rename.zig:295
+msgid "A Document Couldn't Be Renamed"
+msgid_plural "Some Documents Couldn't Be Renamed"
+msgstr[0] "无法重命名文档"
+
+#: src/gtk/rows.zig:213 src/gtk/tools/compare.zig:57
+#: src/gtk/tools/compare.zig:58
+msgid "Choose…"
+msgstr "选择…"
+
+#: src/gtk/rows.zig:300
+msgid "Move Up"
+msgstr "上移"
+
+#: src/gtk/rows.zig:301
+msgid "Move Down"
+msgstr "下移"
+
+#: src/gtk/settings.zig:571
+msgid "General"
+msgstr "常规"
+
+#: src/gtk/settings.zig:574
+msgid "Window"
+msgstr "窗口"
+
+#: src/gtk/settings.zig:575
+msgid "System Title Bar"
+msgstr "系统标题栏"
+
+#: src/gtk/settings.zig:575
+msgid "Let the system draw the window frame"
+msgstr "由系统绘制窗口边框"
+
+#: src/gtk/settings.zig:579
+msgid "Books"
+msgstr "电子书"
+
+#: src/gtk/settings.zig:580
+msgid "For EPUB, MOBI and FB2 books"
+msgstr "用于 EPUB、MOBI 和 FB2 电子书"
+
+#: src/gtk/settings.zig:590
+msgid "Drag Image Data"
+msgstr "拖放图像数据"
+
+#: src/gtk/settings.zig:590
+msgid "For apps that don't accept files"
+msgstr "适用于不接受文件的应用"
+
+#: src/gtk/settings.zig:594 src/gtk/Window/Tab.zig:129 src/gtk/Window.zig:214
+#: src/gtk/Window.zig:1050
+msgid "Collection"
+msgstr "文档库"
+
+#: src/gtk/settings.zig:595
+msgid "Folders"
+msgstr "文件夹"
+
+#: src/gtk/settings.zig:595
+msgid ""
+"The documents in these folders and in their folders are listed in the "
+"collection"
+msgstr "这些文件夹及其子文件夹中的文档会列在文档库中"
+
+#: src/gtk/settings.zig:596
+msgid "Add Folder…"
+msgstr "添加文件夹…"
+
+#: src/gtk/settings.zig:603 src/gtk/Sidebar.zig:127
+#: src/gtk/Window/StartPage/Details.zig:122
+msgid "Details"
+msgstr "详细信息"
+
+#: src/gtk/settings.zig:604
+msgid "Look Up Details Online"
+msgstr "在线查询详细信息"
+
+#: src/gtk/settings.zig:604
+msgid ""
+"Offer to fill a paper's details from Crossref or arXiv, sending only its DOI "
+"or arXiv identifier"
+msgstr ""
+"允许从 Crossref 或 arXiv 填充论文详细信息，仅发送其 DOI 或 arXiv 标识符"
+
+#: src/gtk/settings.zig:610
+msgid "Handwritten Signatures"
+msgstr "手写签名"
+
+#: src/gtk/settings.zig:610
+msgid "Draw, import and put them in order"
+msgstr "绘制、导入并调整排列顺序"
+
+#: src/gtk/settings.zig:613
+msgid "Certificate Signatures"
+msgstr "证书签名"
+
+#: src/gtk/settings.zig:613
+msgid ""
+"Signing asks the certificate's issuer whether it was revoked, and a "
+"timestamp server when the signature was made, so it can be checked after the "
+"certificate expires. The server gets only a fingerprint of the signature. "
+"Leave the server empty for the default. The smart card module is the library "
+"that reaches the cards, such as OpenSC's or a token maker's."
+msgstr ""
+"签名时会向证书签发机构查询证书是否已被吊销，并向时间戳服务器请求签名时间，以"
+"便在证书过期后仍可验证。服务器仅接收签名的指纹。服务器留空则使用默认设置。智"
+"能卡模块是用于访问智能卡的程序库，例如 OpenSC 或令牌厂商提供的库。"
+
+#: src/gtk/settings.zig:614
+msgid "Timestamp Signatures"
+msgstr "为签名添加时间戳"
+
+#: src/gtk/settings.zig:614
+msgid "Proves when each signature was made"
+msgstr "证明每个签名的签署时间"
+
+#: src/gtk/settings.zig:615
+msgid "Timestamp Server"
+msgstr "时间戳服务器"
+
+#: src/gtk/settings.zig:620
+msgid "Smart Card Module"
+msgstr "智能卡模块"
+
+#: src/gtk/settings.zig:620
+msgid "Use the System's"
+msgstr "使用系统默认"
+
+#: src/gtk/settings.zig:624
+msgid "Check Signatures Online"
+msgstr "在线验证签名"
+
+#: src/gtk/settings.zig:624
+msgid ""
+"Asks the issuer whether the certificate was revoked, when the signature "
+"doesn't say, and fetches the EU's trusted authorities for its country"
+msgstr ""
+"当签名未包含吊销状态时，向签发机构查询证书是否已被吊销，并获取其所属国家/地区"
+"的欧盟受信任机构列表"
+
+#: src/gtk/settings.zig:628 src/gtk/settings.zig:629
+msgid "Cache"
+msgstr "缓存"
+
+#: src/gtk/settings.zig:629
+msgid ""
+"Cached files are recreated as needed. Password-protected documents are never "
+"cached."
+msgstr "缓存文件会按需重新创建。受密码保护的文档绝不会被缓存。"
+
+#: src/gtk/settings.zig:630 src/gtk/Sidebar/Thumbnails.zig:48
+msgid "Thumbnails"
+msgstr "缩略图"
+
+#: src/gtk/settings.zig:631
+msgid "Temporary Images"
+msgstr "临时图像"
+
+#: src/gtk/settings.zig:633
+msgid "Downloaded Languages"
+msgstr "已下载的语言"
+
+#: src/gtk/settings.zig:633
+msgid ""
+"Text recognition language models downloaded on demand. System-installed "
+"languages are not listed here."
+msgstr "按需下载的文字识别语言模型。系统已安装的语言不在此列出。"
+
+#: src/gtk/settings.zig:634
+msgid "Clear All"
+msgstr "全部清除"
+
+#: src/gtk/settings.zig:676
+msgid "Empty"
+msgstr "空"
+
+#: src/gtk/settings.zig:736
+msgid "No languages downloaded"
+msgstr "未下载任何语言"
+
+#: src/gtk/settings.zig:755
+msgid "Update Language"
+msgstr "更新语言"
+
+#: src/gtk/settings.zig:763
+msgid "Remove Language"
+msgstr "移除语言"
+
+#: src/gtk/settings.zig:806
+#, c-format
+msgid "Updating… %s / %s"
+msgstr "正在更新… %s / %s"
+
+#: src/gtk/settings.zig:819
+msgid "Update failed"
+msgstr "更新失败"
+
+#: src/gtk/settings.zig:875
+msgid "Updating…"
+msgstr "正在更新…"
+
+#: src/gtk/settings.zig:913
+msgid "Remove Folder"
+msgstr "移除文件夹"
+
+#: src/gtk/settings.zig:933
+msgid "Add a Folder of Documents"
+msgstr "添加文档文件夹"
+
+#. Translators: the smart card module when none was chosen
+#: src/gtk/settings.zig:978
+msgid "The system's"
+msgstr "系统默认"
+
+#: src/gtk/settings.zig:983
+msgid "Choose Smart Card Module"
+msgstr "选择智能卡模块"
+
+#: src/gtk/Sidebar/Layers.zig:30
+msgid "Layers"
+msgstr "图层"
+
+#: src/gtk/Sidebar/Outline.zig:45
+msgid "Outline"
+msgstr "目录"
+
+#: src/gtk/Sidebar/Outline.zig:47
+msgid "No Outline"
+msgstr "无目录"
+
+#: src/gtk/Sidebar/Outline.zig:48
+msgid "This document has no table of contents"
+msgstr "此文档没有目录"
+
+#: src/gtk/Sidebar/Outline.zig:225 src/gtk/Sidebar/Outline.zig:281
+msgid "Fold"
+msgstr "折叠"
+
+#: src/gtk/Sidebar/Outline.zig:225 src/gtk/Sidebar/Outline.zig:281
+msgid "Unfold"
+msgstr "展开"
+
+#: src/gtk/Sidebar.zig:107
+msgid "Search Document"
+msgstr "搜索文档"
+
+#: src/gtk/Sidebar.zig:107
+msgid "Search Text in Documents"
+msgstr "在文档中搜索文字"
+
+#: src/gtk/Sidebar.zig:137
+msgid "No Annotations"
+msgstr "无批注"
+
+#: src/gtk/Sidebar.zig:138
+msgid "Highlights, notes and drawings appear here"
+msgstr "高亮、附注和绘图将显示在此处"
+
+#: src/gtk/Sidebar.zig:416 src/gtk/watermarks.zig:237
+msgid "Text"
+msgstr "文本"
+
+#: src/gtk/Sidebar.zig:417
+msgid "Note"
+msgstr "附注"
+
+#: src/gtk/Sidebar.zig:419
+msgid "Drawing"
+msgstr "绘图"
+
+#: src/gtk/Sidebar.zig:420
+msgid "Stamp"
+msgstr "图章"
+
+#: src/gtk/Sidebar.zig:423
+msgid "Line"
+msgstr "直线"
+
+#: src/gtk/Sidebar.zig:425
+msgid "Polyline"
+msgstr "折线"
+
+#: src/gtk/Sidebar.zig:426
+msgid "Attachment"
+msgstr "附件"
+
+#: src/gtk/Sidebar.zig:427
+msgid "Redaction"
+msgstr "密文"
+
+#: src/gtk/Sidebar.zig:428
+msgid "Annotation"
+msgstr "批注"
+
+#: src/gtk/Sidebar.zig:495
+#, c-format
+msgid "%d reply"
+msgid_plural "%d replies"
+msgstr[0] "%d 条回复"
+
+#: src/gtk/signatures/CardSession.zig:145
+msgid "Wrong PIN"
+msgstr "PIN 码错误"
+
+#: src/gtk/signatures/CardSession.zig:146
+msgid "The card's PIN is locked"
+msgstr "智能卡的 PIN 码已锁定"
+
+#: src/gtk/signatures/CardSession.zig:147
+msgid "The card has no key for this certificate"
+msgstr "智能卡中没有此证书对应的密钥"
+
+#: src/gtk/signatures/CardSession.zig:148
+msgid "The card can't be read"
+msgstr "无法读取智能卡"
+
+#: src/gtk/signatures/CardSession.zig:180
+#: src/gtk/signatures/SignWithCertificate.zig:264
+msgid "Certificate File"
+msgstr "证书文件"
+
+#. Translators: a card certificate for signing documents, then its holder
+#: src/gtk/signatures/CardSession.zig:203
+#, c-format
+msgid "Sign: %s"
+msgstr "签名：%s"
+
+#. Translators: a card certificate for logging in, as a DNIe's, then its holder
+#: src/gtk/signatures/CardSession.zig:206
+#, c-format
+msgid "Auth: %s"
+msgstr "认证：%s"
+
+#: src/gtk/signatures/Pad.zig:52
+msgid "Sign above"
+msgstr "在上方签名"
+
+#: src/gtk/signatures/Pad.zig:54
+msgid "C_lear"
+msgstr "清除(_L)"
+
+#: src/gtk/signatures/Pad.zig:73
+msgid "Draw Signature"
+msgstr "绘制签名"
+
+#: src/gtk/signatures/remove.zig:31
+msgid "Can't Remove Signature"
+msgstr "无法移除签名"
+
+#: src/gtk/signatures/remove.zig:32
+msgid ""
+"Only the latest signature can be removed. The signatures made after this one "
+"cover it, and removing it would break them."
+msgstr ""
+"只能移除最新的签名。在此之后签署的签名会覆盖此签名，移除它将导致后续签名失"
+"效。"
+
+#: src/gtk/signatures/remove.zig:34
+msgid ""
+"The document was first saved with this signature, so there's no version "
+"without it to go back to."
+msgstr ""
+"文档首次保存时即包含此签名，因此没有不含此签名的版本可供恢复。"
+
+#. Translators: who made the signature
+#: src/gtk/signatures/remove.zig:40
+#, c-format
+msgid "The document goes back to how it was before %s signed it."
+msgstr "文档将恢复至 %s 签名之前的状态。"
+
+#: src/gtk/signatures/remove.zig:41
+msgid "What was added to it after the signature goes too."
+msgstr "签名之后添加的内容也将一并移除。"
+
+#: src/gtk/signatures/remove.zig:42
+msgid "Unsaved changes are lost."
+msgstr "未保存的更改将会丢失。"
+
+#: src/gtk/signatures/remove.zig:43
+msgid "This can't be undone."
+msgstr "此操作无法撤销。"
+
+#: src/gtk/signatures/remove.zig:45
+msgid "Remove Signature?"
+msgstr "移除签名？"
+
+#: src/gtk/signatures/remove.zig:85 src/gtk/signatures/remove.zig:127
+msgid "Couldn't save the document"
+msgstr "无法保存文档"
+
+#: src/gtk/signatures/remove.zig:89
+msgid "Removing Signature"
+msgstr "正在移除签名"
+
+#: src/gtk/signatures/remove.zig:125
+msgid "The version before the signature can't be found in the file"
+msgstr "无法在文件中找到签名之前的版本"
+
+#: src/gtk/signatures/remove.zig:126
+msgid "The file can't be read"
+msgstr "无法读取文件"
+
+#: src/gtk/signatures/remove.zig:131
+msgid "Signature removed"
+msgstr "已移除签名"
+
+#: src/gtk/signatures/Signing.zig:55 src/gtk/signatures/status.zig:93
+msgid "Couldn't sign the document"
+msgstr "无法对文档签名"
+
+#: src/gtk/signatures/Signing.zig:83
+msgid "Signing"
+msgstr "正在签名"
+
+#: src/gtk/signatures/Signing.zig:157 src/gtk/Window/Tools/Job.zig:41
+msgid "Signing stopped"
+msgstr "已停止签名"
+
+#: src/gtk/signatures/Signing.zig:177 src/gtk/Window/Tools/Runner.zig:316
+msgid "Document signed"
+msgstr "文档已签名"
+
+#: src/gtk/signatures/SignWithCertificate.zig:74
+msgid "Signature and Details"
+msgstr "签名与详细信息"
+
+#: src/gtk/signatures/SignWithCertificate.zig:75
+msgid "Signature Only"
+msgstr "仅签名"
+
+#: src/gtk/signatures/SignWithCertificate.zig:76
+msgid "Details Only"
+msgstr "仅详细信息"
+
+#: src/gtk/signatures/SignWithCertificate.zig:77
+msgid "Invisible"
+msgstr "不可见"
+
+#: src/gtk/signatures/SignWithCertificate.zig:238
+msgid ""
+"The signed copy is saved as a new file, with the changes not yet saved here."
+msgstr "已签名副本将保存为新文件，并包含此处尚未保存的更改。"
+
+#: src/gtk/signatures/SignWithCertificate.zig:240
+#: src/gtk/signatures/SignWithCertificate.zig:241
+msgid "The signed copy is saved as a new file."
+msgstr "已签名副本将保存为新文件。"
+
+#: src/gtk/signatures/SignWithCertificate.zig:241
+msgid "The signed copies are saved as new files."
+msgstr "已签名副本将保存为新文件。"
+
+#. Translators: two sentences, the second of which says how the signed copy is saved
+#: src/gtk/signatures/SignWithCertificate.zig:246
+#, c-format
+msgid ""
+"The signature shows on no page; apps list it with the document's signatures. "
+"%s"
+msgstr "签名不会显示在任何页面上，但应用会将其列在文档的签名列表中。%s"
+
+#: src/gtk/signatures/SignWithCertificate.zig:249
+msgid "Sign with Certificate"
+msgstr "使用证书签名"
+
+#: src/gtk/signatures/SignWithCertificate.zig:251
+msgid "_Sign…"
+msgstr "签名(_S)…"
+
+#: src/gtk/signatures/SignWithCertificate.zig:261
+msgid "Sign With"
+msgstr "签名方式"
+
+#: src/gtk/signatures/SignWithCertificate.zig:264
+msgid "_Choose…"
+msgstr "选择(_C)…"
+
+#: src/gtk/signatures/SignWithCertificate.zig:267
+#: src/gtk/signatures/SignWithCertificate.zig:566 src/gtk/tools/password.zig:86
+msgid "Password"
+msgstr "密码"
+
+#: src/gtk/signatures/SignWithCertificate.zig:268
+msgid "Unlock"
+msgstr "解锁"
+
+#: src/gtk/signatures/SignWithCertificate.zig:275
+msgid "Lock"
+msgstr "锁定"
+
+#: src/gtk/signatures/SignWithCertificate.zig:308
+msgid "Signature"
+msgstr "签名"
+
+#. Translators: why the document is signed, as "Approval"
+#: src/gtk/signatures/SignWithCertificate.zig:315
+msgid "Reason"
+msgstr "原因"
+
+#. Translators: where the document is signed, as a city
+#: src/gtk/signatures/SignWithCertificate.zig:317
+msgid "Location"
+msgstr "地点"
+
+#: src/gtk/signatures/SignWithCertificate.zig:319
+msgid "Lock Form Fields"
+msgstr "锁定表单字段"
+
+#: src/gtk/signatures/SignWithCertificate.zig:319
+msgid "The fields can't be changed after signing"
+msgstr "签名后将无法修改字段内容"
+
+#: src/gtk/signatures/SignWithCertificate.zig:350
+msgid "Appearance"
+msgstr "外观"
+
+#: src/gtk/signatures/SignWithCertificate.zig:404
+msgid "Your Name"
+msgstr "您的姓名"
+
+#: src/gtk/signatures/SignWithCertificate.zig:433
+#: src/gtk/signatures/SignWithCertificate.zig:442
+msgid "The certificate file can't be read"
+msgstr "无法读取证书文件"
+
+#: src/gtk/signatures/SignWithCertificate.zig:438
+msgid "Wrong password"
+msgstr "密码错误"
+
+#: src/gtk/signatures/SignWithCertificate.zig:439
+msgid "Not a certificate file"
+msgstr "不是有效的证书文件"
+
+#: src/gtk/signatures/SignWithCertificate.zig:440
+msgid "The file has no private key to sign with"
+msgstr "该文件不含用于签名的私钥"
+
+#: src/gtk/signatures/SignWithCertificate.zig:441
+msgid "The file has no certificate"
+msgstr "该文件不含证书"
+
+#: src/gtk/signatures/SignWithCertificate.zig:451
+msgid "The certificate can't be read"
+msgstr "无法读取证书"
+
+#: src/gtk/signatures/SignWithCertificate.zig:469
+msgid "This certificate isn't for signing"
+msgstr "此证书不可用于签名"
+
+#: src/gtk/signatures/SignWithCertificate.zig:471
+#, c-format
+msgid "This certificate expired on %s"
+msgstr "此证书已于 %s 过期"
+
+#: src/gtk/signatures/SignWithCertificate.zig:473
+msgid "This certificate isn't valid yet"
+msgstr "此证书尚未生效"
+
+#: src/gtk/signatures/SignWithCertificate.zig:481
+msgid "This certificate is for logging in"
+msgstr "此证书仅用于登录认证"
+
+#: src/gtk/signatures/SignWithCertificate.zig:481
+msgid ""
+"Signatures made with it aren't qualified: choose the signing certificate for "
+"documents"
+msgstr "使用此证书生成的签名并非合格签名：请为文档选择签名证书"
+
+#. Translators: the certificate's issuer, then the date it expires
+#: src/gtk/signatures/SignWithCertificate.zig:486
+#, c-format
+msgid "Issued by %s, valid until %s"
+msgstr "由 %s 签发，有效期至 %s"
+
+#: src/gtk/signatures/SignWithCertificate.zig:549
+#, c-format
+msgid "Signed %d of the %d PDFs already: it's skipped"
+msgid_plural "Signed %d of the %d PDFs already: they're skipped"
+msgstr[0] "已有 %d/%d 个 PDF 签过名：将跳过"
+
+#. Translators: the date it signed the document
+#: src/gtk/signatures/SignWithCertificate.zig:552
+#, c-format
+msgid "Signed this document already, on %s"
+msgstr "已于 %s 签署过此文档"
+
+#: src/gtk/signatures/SignWithCertificate.zig:554
+msgid "Signed this document already"
+msgstr "已签署过此文档"
+
+#: src/gtk/signatures/SignWithCertificate.zig:566
+msgid "PIN"
+msgstr "PIN 码"
+
+#: src/gtk/signatures/SignWithCertificate.zig:612
+msgid "Choose Certificate"
+msgstr "选择证书"
+
+#. Translators: the signed copy's file name, from the document's
+#: src/gtk/signatures/SignWithCertificate.zig:728
+#, c-format
+msgid "%s-signed.pdf"
+msgstr "%s-已签名.pdf"
+
+#: src/gtk/signatures/SignWithCertificate.zig:732 src/gtk/Window/Tools.zig:452
+msgid "Save Signed Copy"
+msgstr "保存已签名副本"
+
+#: src/gtk/signatures/SignWithCertificate.zig:748
+#, c-format
+msgid "Digitally signed by %s"
+msgstr "由 %s 数字签名"
+
+#. Translators: when the document was signed
+#: src/gtk/signatures/SignWithCertificate.zig:752
+#, c-format
+msgid "Date: %s"
+msgstr "日期：%s"
+
+#: src/gtk/signatures/SignWithCertificate.zig:757
+#: src/gtk/signatures/status.zig:47
+#, c-format
+msgid "Reason: %s"
+msgstr "原因：%s"
+
+#: src/gtk/signatures/SignWithCertificate.zig:761
+#: src/gtk/signatures/status.zig:48
+#, c-format
+msgid "Location: %s"
+msgstr "地点：%s"
+
+#: src/gtk/signatures/SignWithCertificate.zig:773
+msgid "Handwritten Signature"
+msgstr "手写签名"
+
+#. Translators: shown for the handwritten signature while none is saved, as the
+#. holder's name is then written in its place
+#: src/gtk/signatures/SignWithCertificate.zig:797
+msgid "Typed Name"
+msgstr "键入的姓名"
+
+#: src/gtk/signatures/status.zig:11
+msgid "Unknown Signer"
+msgstr "未知签名者"
+
+#: src/gtk/signatures/status.zig:20
+msgid "Broken: the signed content was altered"
+msgstr "已损坏：已签名的内容遭到篡改"
+
+#. Translators: %s is when, as "20 May 2025, 13:02"
+#: src/gtk/signatures/status.zig:25
+#, c-format
+msgid "Not valid: the certificate was revoked %s"
+msgstr "无效：证书已于 %s 被吊销"
+
+#: src/gtk/signatures/status.zig:26
+msgid "Not valid: the certificate was revoked"
+msgstr "无效：证书已被吊销"
+
+#. Translators: %s is who issued the signer's certificate, as "AC FNMT Usuarios"
+#: src/gtk/signatures/status.zig:29
+#, c-format
+msgid "Valid, certified by %s"
+msgstr "有效，由 %s 认证"
+
+#. Translators: %s is who issued the signer's certificate, as "AC FNMT Usuarios"
+#: src/gtk/signatures/status.zig:31
+#, c-format
+msgid "Valid, but %s isn't a trusted authority"
+msgstr "有效，但 %s 不是受信任的机构"
+
+#: src/gtk/signatures/status.zig:32
+msgid "Valid, but the certificate is self-signed"
+msgstr "有效，但证书为自签名"
+
+#: src/gtk/signatures/status.zig:33
+msgid "Valid, but the certificate has expired"
+msgstr "有效，但证书已过期"
+
+#: src/gtk/signatures/status.zig:34
+msgid "Valid, but the certificate isn't valid yet"
+msgstr "有效，但证书尚未生效"
+
+#: src/gtk/signatures/status.zig:35
+msgid "Valid, but the certificate can't be checked"
+msgstr "有效，但无法验证证书"
+
+#: src/gtk/signatures/status.zig:44 src/gtk/Window/Tools/Runner.zig:314
+#, c-format
+msgid "Signed %s"
+msgstr "已签名：%s"
+
+#: src/gtk/signatures/status.zig:53
+msgid "Its timestamp can't be trusted"
+msgstr "时间戳不可信"
+
+#: src/gtk/signatures/status.zig:55
+msgid "Timestamped"
+msgstr "已添加时间戳"
+
+#. Translators: %s is when, then the timestamp server's name, as "DigiCert Timestamp 2025"
+#: src/gtk/signatures/status.zig:57
+#, c-format
+msgid "Timestamped %s by %s"
+msgstr "已于 %s 添加时间戳（%s）"
+
+#: src/gtk/signatures/status.zig:58
+#, c-format
+msgid "Timestamped %s"
+msgstr "已于 %s 添加时间戳"
+
+#: src/gtk/signatures/status.zig:66
+msgid "The certificate was revoked after this signature"
+msgstr "证书在此签名之后被吊销"
+
+#. Translators: %s is when, as "20 May 2025, 13:02"
+#: src/gtk/signatures/status.zig:68
+#, c-format
+msgid "The certificate was revoked %s, after this signature"
+msgstr "证书已于 %s（此签名之后）被吊销"
+
+#: src/gtk/signatures/status.zig:70
+msgid ""
+"Not revoked when signed; the file keeps its issuer's word, so it can be "
+"checked later"
+msgstr "签名时未被吊销；文件中保留了签发机构的确认记录，以便日后验证"
+
+#: src/gtk/signatures/status.zig:71
+msgid "Not revoked, as its issuer says"
+msgstr "签发机构确认未被吊销"
+
+#: src/gtk/signatures/status.zig:72
+msgid "Whether the certificate was revoked couldn't be checked"
+msgstr "无法检查证书是否已被吊销"
+
+#: src/gtk/signatures/status.zig:73
+msgid "Whether the certificate was revoked wasn't checked"
+msgstr "尚未检查证书是否已被吊销"
+
+#: src/gtk/signatures/status.zig:79
+msgid ""
+"Signed without the certificate's revocation status, as its issuer couldn't "
+"be reached"
+msgstr "已完成签名，但因无法连接签发机构，未嵌入证书吊销状态"
+
+#: src/gtk/signatures/status.zig:84
+msgid "Signed without a timestamp, as the timestamp server couldn't be reached"
+msgstr "已完成签名，但因无法连接时间戳服务器，未添加时间戳"
+
+#: src/gtk/signatures/status.zig:90
+msgid "This document can only be saved whole, which would break its signatures"
+msgstr "此文档只能完整保存，这将破坏现有签名"
+
+#: src/gtk/signatures/status.zig:91
+msgid "Couldn't save the signed copy"
+msgstr "无法保存已签名副本"
+
+#: src/gtk/signatures/status.zig:92
+msgid "The certificate was revoked by its issuer, so it can't sign"
+msgstr "证书已被签发机构吊销，无法用于签名"
+
+#: src/gtk/signatures/status.zig:99
+msgid "The document was changed after this signature"
+msgstr "文档在此签名之后已被修改"
+
+#: src/gtk/signatures/status.zig:101
+msgid "The document is unchanged since this signature"
+msgstr "文档在此签名之后未被修改"
+
+#: src/gtk/signatures/status.zig:153
+msgid ""
+"Signed, but the signature is broken: the document was altered after signing"
+msgstr "已签名，但签名已损坏：文档在签名后遭到篡改"
+
+#: src/gtk/signatures/status.zig:155
+#, c-format
+msgid ""
+"Signed, but %d signature is broken: the document was altered after signing"
+msgid_plural ""
+"Signed, but %d signatures are broken: the document was altered after signing"
+msgstr[0] "已签名，但有 %d 个签名已损坏：文档在签名后遭到篡改"
+
+#: src/gtk/signatures/status.zig:157
+msgid "Signed, but the signer's certificate was revoked"
+msgstr "已签名，但签名者的证书已被吊销"
+
+#: src/gtk/signatures/status.zig:159
+#, c-format
+msgid "Signed, but %d signer's certificate was revoked"
+msgid_plural "Signed, but %d signers' certificates were revoked"
+msgstr[0] "已签名，但有 %d 位签名者的证书已被吊销"
+
+#: src/gtk/signatures/status.zig:161
+msgid "Signed, but the signature can't be checked"
+msgstr "已签名，但无法验证签名"
+
+#: src/gtk/signatures/status.zig:163
+#, c-format
+msgid "Signed, but %d signature can't be checked"
+msgid_plural "Signed, but %d signatures can't be checked"
+msgstr[0] "已签名，但有 %d 个签名无法验证"
+
+#: src/gtk/signatures/status.zig:165
+msgid "Signed, but the signer isn't certified by a trusted authority"
+msgstr "已签名，但签名者未获受信任机构认证"
+
+#: src/gtk/signatures/status.zig:167
+#, c-format
+msgid "Signed, but %d signer isn't certified by a trusted authority"
+msgid_plural "Signed, but %d signers aren't certified by a trusted authority"
+msgstr[0] "已签名，但有 %d 位签名者未获受信任机构认证"
+
+#: src/gtk/signatures/status.zig:168
+msgid "Signed and valid, but the document was changed after signing"
+msgstr "签名有效，但文档在签名后已被修改"
+
+#: src/gtk/signatures/status.zig:170
+msgid "Signed, and the signature is valid"
+msgstr "已签名，且签名有效"
+
+#: src/gtk/signatures/status.zig:172
+msgid "Signed, and all signatures are valid"
+msgstr "已签名，且所有签名均有效"
+
+#: src/gtk/signatures.zig:237
+msgid "Draw a Signature"
+msgstr "绘制签名"
+
+#: src/gtk/signatures.zig:238
+msgid "Import a Picture"
+msgstr "导入图片"
+
+#: src/gtk/signatures.zig:243
+msgid "Manage Signatures"
+msgstr "管理签名"
+
+#: src/gtk/signatures.zig:255
+msgid "Delete Signature"
+msgstr "删除签名"
+
+#: src/gtk/signatures.zig:273
+msgid "Draw a signature or import a picture of one"
+msgstr "绘制签名或导入签名图片"
+
+#: src/gtk/signatures.zig:290
+msgid "Black"
+msgstr "黑色"
+
+#: src/gtk/signatures.zig:293
+msgid "Dark Green"
+msgstr "深绿色"
+
+#: src/gtk/signatures.zig:329
+msgid "As Drawn"
+msgstr "保持原色"
+
+#: src/gtk/signatures.zig:408
+msgid "Import Signature"
+msgstr "导入签名"
+
+#: src/gtk/signatures.zig:412
+msgid "Couldn't Import the Picture"
+msgstr "无法导入图片"
+
+#: src/gtk/signatures.zig:412
+msgid "The picture is unreadable or blank."
+msgstr "图片无法读取或为空白。"
+
+#: src/gtk/tools/compare.zig:51
+msgid "Compare Files"
+msgstr "比较文件"
+
+#: src/gtk/tools/compare.zig:51
+msgid "_Compare"
+msgstr "比较(_C)"
+
+#: src/gtk/tools/compare.zig:53
+msgid "Deletions appear on the left, insertions on the right"
+msgstr "删除的内容显示在左侧，插入的内容显示在右侧"
+
+#: src/gtk/tools/compare.zig:54
+msgid "Swap Old and New"
+msgstr "交换新旧版本"
+
+#: src/gtk/tools/compare.zig:57
+msgid "Old Version"
+msgstr "旧版本"
+
+#: src/gtk/tools/compare.zig:58
+msgid "New Version"
+msgstr "新版本"
+
+#: src/gtk/tools/compare.zig:67
+msgid "Choose Old Version"
+msgstr "选择旧版本"
+
+#: src/gtk/tools/compare.zig:68
+msgid "Choose New Version"
+msgstr "选择新版本"
+
+#: src/gtk/tools/compare.zig:84
+msgid "No file chosen"
+msgstr "未选择文件"
+
+#: src/gtk/tools/compress.zig:16
+msgid "Keep every object"
+msgstr "保留所有对象"
+
+#: src/gtk/tools/compress.zig:17
+msgid "Remove unused objects"
+msgstr "移除未使用的对象"
+
+#: src/gtk/tools/compress.zig:18
+msgid "Remove unused objects and renumber the rest"
+msgstr "移除未使用的对象并对其余对象重新编号"
+
+#: src/gtk/tools/compress.zig:19
+msgid "Also merge duplicate objects"
+msgstr "同时合并重复的对象"
+
+#: src/gtk/tools/compress.zig:20
+msgid "Also merge duplicate streams, slowest"
+msgstr "同时合并重复的数据流，最慢"
+
+#: src/gtk/tools/compress.zig:32
+msgid "Lossless"
+msgstr "无损"
+
+#: src/gtk/tools/compress.zig:32
+msgid "Balanced"
+msgstr "均衡"
+
+#: src/gtk/tools/compress.zig:32
+msgid "Smallest"
+msgstr "最小体积"
+
+#. Translators: a position chosen by dragging the mark in the preview
+#: src/gtk/tools/compress.zig:32 src/gtk/watermarks.zig:60
+msgid "Custom"
+msgstr "自定义"
+
+#: src/gtk/tools/compress.zig:36
+msgid "Pages look the same"
+msgstr "页面外观保持不变"
+
+#: src/gtk/tools/compress.zig:37
+msgid "Images at 150 dpi"
+msgstr "图像分辨率 150 dpi"
+
+#: src/gtk/tools/compress.zig:38
+msgid "Images at 100 dpi, in lower quality"
+msgstr "图像分辨率 100 dpi，较低质量"
+
+#: src/gtk/tools/compress.zig:39
+msgid "Choose each step"
+msgstr "手动选择各项设置"
+
+#: src/gtk/tools/compress.zig:108
+msgid "Compress PDF"
+msgstr "压缩 PDF"
+
+#: src/gtk/tools/compress.zig:108
+msgid "C_ompress…"
+msgstr "压缩(_O)…"
+
+#: src/gtk/tools/compress.zig:111
+msgid "Compression"
+msgstr "压缩"
+
+#: src/gtk/tools/compress.zig:112
+msgid "Grayscale"
+msgstr "灰度"
+
+#: src/gtk/tools/compress.zig:112
+msgid "Turn colors gray, for black and white printing"
+msgstr "将彩色转为灰度，适用于黑白打印"
+
+#: src/gtk/tools/compress.zig:114
+msgid "Objects"
+msgstr "对象"
+
+#: src/gtk/tools/compress.zig:115
+msgid "Garbage Collection"
+msgstr "垃圾回收"
+
+#: src/gtk/tools/compress.zig:128
+msgid "Object Streams"
+msgstr "对象流"
+
+#: src/gtk/tools/compress.zig:128
+msgid "Pack objects into compressed streams"
+msgstr "将对象打包到压缩流中"
+
+#: src/gtk/tools/compress.zig:129
+msgid "Maximum Effort"
+msgstr "最高压缩强度"
+
+#: src/gtk/tools/compress.zig:129
+msgid "Slower, slightly smaller"
+msgstr "较慢，体积略小"
+
+#: src/gtk/tools/compress.zig:132
+msgid "Clean Content Streams"
+msgstr "清理内容流"
+
+#: src/gtk/tools/compress.zig:132
+msgid "Rewrite page drawing more compactly"
+msgstr "以更紧凑的方式重写页面绘图内容"
+
+#: src/gtk/tools/compress.zig:133
+msgid "Remove Invisible Content"
+msgstr "移除不可见内容"
+
+#: src/gtk/tools/compress.zig:133
+msgid "Drop drawing that isn't seen"
+msgstr "丢弃不可见的绘图内容"
+
+#: src/gtk/tools/compress.zig:134
+msgid "Subset Fonts"
+msgstr "字体子集化"
+
+#: src/gtk/tools/compress.zig:134
+msgid "Keep only the characters used, experimental"
+msgstr "仅保留用到的字符，实验性功能"
+
+#: src/gtk/tools/compress.zig:136
+msgid "An image is replaced only if the new one is smaller"
+msgstr "仅在新图像体积更小时才替换原图"
+
+#: src/gtk/tools/compress.zig:137
+msgid "Downsample"
+msgstr "降采样"
+
+#: src/gtk/tools/compress.zig:137
+msgid "Reduce images to a resolution"
+msgstr "将图像降低到指定分辨率"
+
+#: src/gtk/tools/compress.zig:138 src/gtk/tools/convert.zig:113
+msgid "Resolution"
+msgstr "分辨率"
+
+#: src/gtk/tools/compress.zig:138
+msgid "Dots per inch, for images above 1.5× this"
+msgstr "每英寸点数，适用于高于此值 1.5 倍的图像"
+
+#: src/gtk/tools/compress.zig:139
+msgid "Recompress as JPEG"
+msgstr "重新压缩为 JPEG"
+
+#: src/gtk/tools/compress.zig:139
+msgid "Lossy, for color and gray images"
+msgstr "有损压缩，适用于彩色和灰度图像"
+
+#: src/gtk/tools/compress.zig:140
+msgid "Quality"
+msgstr "质量"
+
+#: src/gtk/tools/compress.zig:140
+msgid "1 is the smallest, 100 the best"
+msgstr "1 体积最小，100 质量最佳"
+
+#: src/gtk/tools/convert.zig:21
+msgid "Images (PNG)"
+msgstr "图像 (PNG)"
+
+#: src/gtk/tools/convert.zig:22
+msgid "Vector Images (SVG)"
+msgstr "矢量图像 (SVG)"
+
+#: src/gtk/tools/convert.zig:23
+msgid "Comic Book (CBZ)"
+msgstr "漫画书 (CBZ)"
+
+#: src/gtk/tools/convert.zig:24
+msgid "Plain Text"
+msgstr "纯文本"
+
+#: src/gtk/tools/convert.zig:25
+msgid "Web Page (HTML)"
+msgstr "网页 (HTML)"
+
+#: src/gtk/tools/convert.zig:26
+msgid "Word (DOCX)"
+msgstr "Word (DOCX)"
+
+#: src/gtk/tools/convert.zig:27
+msgid "OpenDocument (ODT)"
+msgstr "OpenDocument (ODT)"
+
+#: src/gtk/tools/convert.zig:32
+msgid "Pages as they are, with links, forms and annotations"
+msgstr "保持页面原样，包含链接、表单和批注"
+
+#: src/gtk/tools/convert.zig:34
+msgid "Pages as laid out now"
+msgstr "按当前布局保留页面"
+
+#: src/gtk/tools/convert.zig:35
+msgid "One image per page, in a folder"
+msgstr "每页一张图像，保存到文件夹中"
+
+#: src/gtk/tools/convert.zig:36
+msgid "One scalable image per page, in a folder"
+msgstr "每页一张可缩放图像，保存到文件夹中"
+
+#: src/gtk/tools/convert.zig:37
+msgid "Page images in one file, for comic readers"
+msgstr "将页面图像打包为单个文件，适用于漫画阅读器"
+
+#: src/gtk/tools/convert.zig:38
+msgid "Text without the layout"
+msgstr "不含排版的文本"
+
+#: src/gtk/tools/convert.zig:39
+msgid "Text and layout, for browsers"
+msgstr "包含文本和排版，适用于浏览器"
+
+#: src/gtk/tools/convert.zig:40
+msgid "Editable, with an approximate layout"
+msgstr "可编辑，保留大致排版"
+
+#: src/gtk/tools/convert.zig:105 src/gtk/Window/Tools.zig:635
+#: src/gtk/Window/Tools.zig:668 src/gtk/Window/Tools.zig:671
+msgid "Export"
+msgstr "导出"
+
+#: src/gtk/tools/convert.zig:113
+msgid "Dots per inch"
+msgstr "每英寸点数"
+
+#. Translators: how pages are cut: each in two, across its longer side
+#: src/gtk/tools/cut.zig:18
+msgid "In Half"
+msgstr "对半裁切"
+
+#. Translators: how pages are cut: into the columns and rows chosen
+#: src/gtk/tools/cut.zig:20
+msgid "Into a Grid"
+msgstr "按网格裁切"
+
+#: src/gtk/tools/cut.zig:58
+msgid "Cut Pages"
+msgstr "裁切页面"
+
+#: src/gtk/tools/cut.zig:58
+msgid "_Cut…"
+msgstr "裁切(_C)…"
+
+#: src/gtk/tools/cut.zig:61
+msgid ""
+"Each piece becomes a page of its own. In half cuts wide pages down the "
+"middle and tall ones across."
+msgstr ""
+"裁切后的每一部分都会成为独立的一页。对半裁切会沿中间垂直裁切横向页面，水平裁"
+"切纵向页面。"
+
+#: src/gtk/tools/cut.zig:62
+msgid "Cut"
+msgstr "裁切"
+
+#: src/gtk/tools/cut.zig:63
+msgid "Columns"
+msgstr "列数"
+
+#: src/gtk/tools/cut.zig:64
+msgid "Rows"
+msgstr "行数"
+
+#: src/gtk/tools/cut.zig:65 src/gtk/tools/poster.zig:75
+msgid "Overlap"
+msgstr "重叠区域"
+
+#: src/gtk/tools/cut.zig:65
+msgid "Kept on both sides of each cut"
+msgstr "每条裁切线两侧均保留的区域"
+
+#: src/gtk/tools/cut.zig:67
+msgid "Right to Left"
+msgstr "从右到左"
+
+#: src/gtk/tools/cut.zig:67
+msgid "The right piece first, as for books read right to left"
+msgstr "右侧部分排在前面，适用于从右向左阅读的书籍"
+
+#: src/gtk/tools/flatten.zig:36
+msgid "Flatten PDF"
+msgstr "拼合 PDF"
+
+#: src/gtk/tools/flatten.zig:37
+msgid "Flattened items look the same but can't be edited"
+msgstr "拼合后的项目外观不变，但无法再编辑"
+
+#: src/gtk/tools/flatten.zig:42
+msgid "Highlights, notes, drawings, pictures and signatures"
+msgstr "高亮、附注、绘图、图片和签名"
+
+#: src/gtk/tools/flatten.zig:43
+msgid "Form Fields"
+msgstr "表单字段"
+
+#: src/gtk/tools/flatten.zig:43
+msgid "With their values"
+msgstr "连同已填写的值"
+
+#: src/gtk/tools/merge.zig:37
+msgid "Merge PDFs"
+msgstr "合并 PDF"
+
+#: src/gtk/tools/merge.zig:37
+msgid "_Merge…"
+msgstr "合并(_M)…"
+
+#: src/gtk/tools/merge.zig:45
+msgid "Merged in the order shown below"
+msgstr "按以下显示的顺序合并"
+
+#: src/gtk/tools/merge.zig:46
+msgid "Add PDFs to Merge"
+msgstr "添加要合并的 PDF"
+
+#: src/gtk/tools/merge.zig:46
+msgid "Add at least two PDFs to merge"
+msgstr "请至少添加两个要合并的 PDF"
+
+#. Translators: the sheets are as large as the pages put on them
+#: src/gtk/tools/n_up.zig:21
+msgid "Same as the Pages"
+msgstr "与页面相同"
+
+#: src/gtk/tools/n_up.zig:58 src/gtk/tools/n_up.zig:62
+msgid "Pages per Sheet"
+msgstr "每张纸页数"
+
+#: src/gtk/tools/n_up.zig:58
+msgid "_Arrange…"
+msgstr "排列(_A)…"
+
+#: src/gtk/tools/n_up.zig:61
+msgid "Each page is scaled to fit, in rows from the top left"
+msgstr "每个页面均按比例缩放以适应，从左上角起逐行排列"
+
+#: src/gtk/tools/n_up.zig:63 src/gtk/tools/poster.zig:68
+msgid "Sheet Size"
+msgstr "纸张尺寸"
+
+#: src/gtk/tools/n_up.zig:64 src/gtk/tools/poster.zig:73
+msgid "Margins"
+msgstr "页边距"
+
+#: src/gtk/tools/n_up.zig:64
+msgid "Around and between the pages"
+msgstr "页面四周及页面之间的留白"
+
+#: src/gtk/tools/n_up.zig:66
+msgid "Borders"
+msgstr "边框"
+
+#: src/gtk/tools/n_up.zig:66
+msgid "A thin line around each page"
+msgstr "在每个页面周围绘制细线"
+
+#: src/gtk/tools/n_up.zig:115
+#, c-format
+msgid "Sheet %d"
+msgstr "第 %d 张"
+
+#: src/gtk/tools/password.zig:81
+msgid "Protect PDF"
+msgstr "保护 PDF"
+
+#: src/gtk/tools/password.zig:81
+msgid "_Protect…"
+msgstr "保护(_P)…"
+
+#: src/gtk/tools/password.zig:83
+msgid "Opening"
+msgstr "打开文档"
+
+#: src/gtk/tools/password.zig:84
+msgid "Require a Password"
+msgstr "需要密码"
+
+#: src/gtk/tools/password.zig:84
+msgid "Needed to open the PDF"
+msgstr "打开此 PDF 时需要输入密码"
+
+#: src/gtk/tools/password.zig:87
+msgid "Confirm Password"
+msgstr "确认密码"
+
+#: src/gtk/tools/password.zig:89
+msgid "Restrictions"
+msgstr "权限限制"
+
+#: src/gtk/tools/password.zig:89
+msgid "Some apps ignore them"
+msgstr "部分应用会忽略这些限制"
+
+#: src/gtk/tools/password.zig:90
+msgid "Restrict Permissions"
+msgstr "限制权限"
+
+#: src/gtk/tools/password.zig:90
+msgid "A password lifts them"
+msgstr "输入密码可解除限制"
+
+#: src/gtk/tools/password.zig:92
+msgid "Allow Printing"
+msgstr "允许打印"
+
+#: src/gtk/tools/password.zig:93
+msgid "Allow Copying"
+msgstr "允许复制"
+
+#: src/gtk/tools/password.zig:93
+msgid "Text and images"
+msgstr "文本和图像"
+
+#: src/gtk/tools/password.zig:94
+msgid "Allow Editing"
+msgstr "允许编辑"
+
+#: src/gtk/tools/password.zig:94
+msgid "Annotations, forms and pages"
+msgstr "批注、表单和页面"
+
+#: src/gtk/tools/password.zig:95
+msgid "Permissions Password"
+msgstr "权限密码"
+
+#. Translators: how large a poster is: by a percentage of the page
+#: src/gtk/tools/poster.zig:19
+msgid "By Scale"
+msgstr "按缩放比例"
+
+#. Translators: how large a poster is: as many sheets across as chosen
+#: src/gtk/tools/poster.zig:21
+msgid "By Sheets Across"
+msgstr "按横向纸张数"
+
+#. Translators: how large a poster is: as many sheets down as chosen
+#: src/gtk/tools/poster.zig:23
+msgid "By Sheets Down"
+msgstr "按纵向纸张数"
+
+#: src/gtk/tools/poster.zig:64
+msgid "Poster"
+msgstr "海报"
+
+#: src/gtk/tools/poster.zig:64
+msgid "_Make…"
+msgstr "制作(_M)…"
+
+#: src/gtk/tools/poster.zig:67
+msgid ""
+"Each page is printed larger, over as few sheets as fit, to trim and glue "
+"together"
+msgstr "每页将放大并分布在尽可能少的纸张上打印，以便裁切后拼接粘贴"
+
+#: src/gtk/tools/poster.zig:70
+msgid "Scale"
+msgstr "缩放比例"
+
+#: src/gtk/tools/poster.zig:72 src/gtk/tools/poster.zig:157
+msgid "Sheets Across"
+msgstr "横向纸张数"
+
+#: src/gtk/tools/poster.zig:73
+msgid "Left blank, where most printers can't print"
+msgstr "留出空白，避开大多数打印机无法打印的边缘区域"
+
+#: src/gtk/tools/poster.zig:75
+msgid "Printed on both neighboring sheets, to glue one over the other"
+msgstr "在相邻两张纸上重复打印，方便重叠粘贴"
+
+#: src/gtk/tools/poster.zig:77
+msgid "Cut Marks and Labels"
+msgstr "裁切标记与标签"
+
+#: src/gtk/tools/poster.zig:77
+msgid "Where to trim, and each sheet's place, in the margins"
+msgstr "在页边距中标出裁切位置和每张纸的排列位置"
+
+#. Translators: the poster's scale, its size, and how many sheets it takes
+#: src/gtk/tools/poster.zig:147
+#, c-format
+msgid "%d%%, %d × %d mm, on %d sheet"
+msgid_plural "%d%%, %d × %d mm, on %d sheets"
+msgstr[0] "%d%%，%d × %d 毫米，共 %d 张纸"
+
+#: src/gtk/tools/poster.zig:149
+#, c-format
+msgid "%d × %d mm, on %d sheet"
+msgid_plural "%d × %d mm, on %d sheets"
+msgstr[0] "%d × %d 毫米，共 %d 张纸"
+
+#: src/gtk/tools/poster.zig:157
+msgid "Sheets Down"
+msgstr "纵向纸张数"
+
+#: src/gtk/tools/preview.zig:95 src/gtk/watermarks.zig:485
+#, c-format
+msgid "Page %d"
+msgstr "第 %d 页"
+
+#: src/gtk/tools/preview.zig:193
+msgid "Previewed Page"
+msgstr "预览页面"
+
+#: src/gtk/tools/repair.zig:38
+msgid "Repair PDF"
+msgstr "修复 PDF"
+
+#: src/gtk/tools/repair.zig:38
+msgid "_Repair…"
+msgstr "修复(_R)…"
+
+#: src/gtk/tools/repair.zig:42
+msgid "File Is Damaged"
+msgstr "文件已损坏"
+
+#: src/gtk/tools/repair.zig:42
+msgid "No Damage Found"
+msgstr "未发现损坏"
+
+#: src/gtk/tools/repair.zig:42
+msgid "The repaired copy opens in other apps too"
+msgstr "修复后的副本也能在其他应用中正常打开"
+
+#: src/gtk/tools/repair.zig:42
+msgid "The file is intact"
+msgstr "文件完好无损"
+
+#: src/gtk/tools/repair.zig:48
+msgid "Forms"
+msgstr "表单"
+
+#: src/gtk/tools/repair.zig:49
+msgid "Redraw Form Fields"
+msgstr "重绘表单字段"
+
+#: src/gtk/tools/repair.zig:49
+msgid "For apps that show fields blank"
+msgstr "适用于将表单字段显示为空白的应用"
+
+#: src/gtk/tools/split.zig:59
+msgid "Split PDF"
+msgstr "拆分 PDF"
+
+#: src/gtk/tools/split.zig:59
+msgid "_Split…"
+msgstr "拆分(_S)…"
+
+#: src/gtk/tools/split.zig:67
+msgid "Extract Page Range"
+msgstr "提取页面范围"
+
+#: src/gtk/tools/split.zig:68
+msgid "Split Every Few Pages"
+msgstr "按固定页数拆分"
+
+#: src/gtk/tools/split.zig:69
+msgid "One PDF per Page"
+msgstr "每页拆分为单独的 PDF"
+
+#: src/gtk/tools/split.zig:71
+msgid "Method"
+msgstr "拆分方式"
+
+#: src/gtk/tools/split.zig:82
+msgid "Pages per File"
+msgstr "每个文件的页数"
+
+#: src/gtk/tools/split.zig:82
+msgid "Written into a chosen folder"
+msgstr "写入到选定的文件夹中"
+
+#. Translators: US Letter paper
+#: src/gtk/tools.zig:26
+msgid "Letter"
+msgstr "信纸"
+
+#. Translators: US Legal paper
+#: src/gtk/tools.zig:28
+msgid "Legal"
+msgstr "法律用纸"
+
+#: src/gtk/tools.zig:63
+msgid "Unsaved changes will be saved first"
+msgstr "未保存的更改将先被保存"
+
+#. Translators: a date and time as g_date_time_format() takes it, here "20 May 2025, 13:02"
+#: src/gtk/ui.zig:680
+msgid "%-e %B %Y, %H:%M"
+msgstr "%Y年%-m月%-e日 %H:%M"
+
+#: src/gtk/watermarks.zig:51
+msgid "Across the Page"
+msgstr "斜跨页面"
+
+#: src/gtk/watermarks.zig:53
+msgid "Top Left"
+msgstr "左上角"
+
+#: src/gtk/watermarks.zig:54
+msgid "Top Center"
+msgstr "顶部居中"
+
+#: src/gtk/watermarks.zig:55
+msgid "Top Right"
+msgstr "右上角"
+
+#: src/gtk/watermarks.zig:56
+msgid "Bottom Left"
+msgstr "左下角"
+
+#: src/gtk/watermarks.zig:57
+msgid "Bottom Center"
+msgstr "底部居中"
+
+#: src/gtk/watermarks.zig:58
+msgid "Bottom Right"
+msgstr "右下角"
+
+#: src/gtk/watermarks.zig:222
+msgid "Add Watermark"
+msgstr "添加水印"
+
+#: src/gtk/watermarks.zig:223
+msgid "Add Bates Numbers"
+msgstr "添加贝茨编号"
+
+#: src/gtk/watermarks.zig:236
+msgid "DRAFT"
+msgstr "草稿"
+
+#: src/gtk/watermarks.zig:242
+msgid "Digits"
+msgstr "位数"
+
+#: src/gtk/watermarks.zig:242
+msgid "Zeros fill in before the number"
+msgstr "位数不足时在编号前补零"
+
+#: src/gtk/watermarks.zig:247
+msgid "Position"
+msgstr "位置"
+
+#: src/gtk/watermarks.zig:250
+msgid "Color"
+msgstr "颜色"
+
+#: src/gtk/watermarks.zig:251
+msgid "Opacity"
+msgstr "不透明度"
+
+#: src/gtk/watermarks.zig:279
+msgid "Drag to Place the Mark"
+msgstr "拖动以放置标记"
+
+#: src/gtk/watermarks.zig:294
+msgid "Numbered in the order shown below, running on from one to the next"
+msgstr "按以下显示的顺序依次连续编号"
+
+#: src/gtk/watermarks.zig:295
+msgid "Add PDFs"
+msgstr "添加 PDF"
+
+#: src/gtk/watermarks.zig:295
+msgid "Add PDFs to mark"
+msgstr "添加要标记的 PDF"
+
+#. Translators: the first Bates number, e.g. "ABC000001", numbering files one after another
+#: src/gtk/watermarks.zig:331
+#, c-format
+msgid "%s on, through the files in turn"
+msgstr "从 %s 起，按文件顺序依次编号"
+
+#. Translators: the first and last Bates numbers, e.g. "ABC000001 to ABC000012"
+#: src/gtk/watermarks.zig:340
+#, c-format
+msgid "%s to %s"
+msgstr "%s 至 %s"
+
+#: src/gtk/Window/Comparing.zig:220
+msgid "Comparing…"
+msgstr "正在对比…"
+
+#: src/gtk/Window/Comparing.zig:235 src/gtk/Window/Comparing.zig:262
+msgid "Couldn't compare the PDFs"
+msgstr "无法对比 PDF"
+
+#. Translators: the old file's name, then the new one's
+#: src/gtk/Window/Comparing.zig:247
+#, c-format
+msgid "The text of “%s” and “%s” is the same."
+msgstr "“%s”和“%s”的文本内容相同。"
+
+#: src/gtk/Window/Comparing.zig:249 src/gtk/Window/Tools/Runner.zig:280
+msgid "No Differences"
+msgstr "没有差异"
+
+#. Translators: over the old version's pages while comparing; %s is its file name
+#: src/gtk/Window/Comparing.zig:346
+#, c-format
+msgid "Old · %s"
+msgstr "旧版本 · %s"
+
+#. Translators: over the new version's pages while comparing; %s is its file name
+#: src/gtk/Window/Comparing.zig:350
+#, c-format
+msgid "New · %s"
+msgstr "新版本 · %s"
+
+#: src/gtk/Window/Comparing.zig:486
+msgid "All Changes"
+msgstr "全部更改"
+
+#: src/gtk/Window/Comparing.zig:486
+msgid "Insertions"
+msgstr "插入内容"
+
+#: src/gtk/Window/Comparing.zig:486
+msgid "Deletions"
+msgstr "删除内容"
+
+#: src/gtk/Window/Comparing.zig:486
+msgid "Replacements"
+msgstr "替换内容"
+
+#: src/gtk/Window/Comparing.zig:486
+msgid "Not Reviewed"
+msgstr "未审阅"
+
+#: src/gtk/Window/Comparing.zig:492
+msgid "Comment on the selected change in this document"
+msgstr "为本文档中选中的更改添加批注"
+
+#: src/gtk/Window/Comparing.zig:495
+msgid "Save Comparison Report"
+msgstr "保存对比报告"
+
+#: src/gtk/Window/Comparing.zig:512
+msgid "Changes"
+msgstr "更改"
+
+#: src/gtk/Window/Comparing.zig:535
+msgid "Reviewed"
+msgstr "已审阅"
+
+#: src/gtk/Window/Comparing.zig:557
+#, c-format
+msgid "%d change, %d reviewed"
+msgid_plural "%d changes, %d reviewed"
+msgstr[0] "%d 处更改，已审阅 %d 处"
+
+#: src/gtk/Window/Comparing.zig:658
+msgid "Select a change first"
+msgstr "请先选择一处更改"
+
+#: src/gtk/Window/ContextActions.zig:73
+msgid "Couldn't copy the area"
+msgstr "无法复制该区域"
+
+#: src/gtk/Window/ContextActions.zig:76 src/gtk/Window/ContextActions.zig:114
+msgid "Image copied"
+msgstr "已复制图像"
+
+#: src/gtk/Window/ContextActions.zig:84
+msgid "Save Area as Image"
+msgstr "将区域保存为图像"
+
+#: src/gtk/Window/ContextActions.zig:88 src/gtk/Window/ContextActions.zig:90
+msgid "Couldn't save the area"
+msgstr "无法保存该区域"
+
+#: src/gtk/Window/ContextActions.zig:91 src/gtk/Window/ContextActions.zig:139
+msgid "Image saved"
+msgstr "已保存图像"
+
+#: src/gtk/Window/ContextActions.zig:98
+msgid "Couldn't extract the image"
+msgstr "无法提取图像"
+
+#: src/gtk/Window/ContextActions.zig:109
+msgid "Couldn't read the image"
+msgstr "无法读取图像"
+
+#: src/gtk/Window/ContextActions.zig:124
+msgid "Save Image As"
+msgstr "图像另存为"
+
+#: src/gtk/Window/ContextActions.zig:139
+msgid "Couldn't save the image"
+msgstr "无法保存图像"
+
+#: src/gtk/Window/ContextActions.zig:246 src/gtk/Window/ContextActions.zig:248
+msgid "Couldn't copy the table"
+msgstr "无法复制表格"
+
+#: src/gtk/Window/ContextActions.zig:259
+msgid "Table copied"
+msgstr "已复制表格"
+
+#: src/gtk/Window/ContextActions.zig:267
+msgid "Save Table as CSV"
+msgstr "将表格保存为 CSV"
+
+#: src/gtk/Window/ContextActions.zig:273 src/gtk/Window/ContextActions.zig:275
+msgid "Couldn't save the table"
+msgstr "无法保存表格"
+
+#: src/gtk/Window/ContextActions.zig:275
+msgid "Table saved"
+msgstr "已保存表格"
+
+#: src/gtk/Window/ContextActions.zig:285
+msgid "Export Form Data"
+msgstr "导出表单数据"
+
+#: src/gtk/Window/ContextActions.zig:293 src/gtk/Window/ContextActions.zig:295
+msgid "Couldn't export the form data"
+msgstr "无法导出表单数据"
+
+#: src/gtk/Window/ContextActions.zig:295
+msgid "Form data exported"
+msgstr "已导出表单数据"
+
+#: src/gtk/Window/ContextActions.zig:300
+msgid "Import Form Data"
+msgstr "导入表单数据"
+
+#: src/gtk/Window/ContextActions.zig:307
+msgid "Couldn't import the form data"
+msgstr "无法导入表单数据"
+
+#: src/gtk/Window/ContextActions.zig:308
+msgid "No values in the file match this form's fields"
+msgstr "文件中没有任何值与此表单的字段匹配"
+
+#: src/gtk/Window/ContextActions.zig:312
+#, c-format
+msgid "Filled %d field"
+msgid_plural "Filled %d fields"
+msgstr[0] "已填写 %d 个字段"
+
+#: src/gtk/Window/ContextActions.zig:314
+#, c-format
+msgid "Filled %d field; some values match no field in this form"
+msgid_plural "Filled %d fields; some values match no field in this form"
+msgstr[0] "已填写 %d 个字段；部分值与此表单中的任何字段都不匹配"
+
+#: src/gtk/Window/ContextActions.zig:332
+msgid "Add Bookmark"
+msgstr "添加书签"
+
+#: src/gtk/Window/ContextActions.zig:346 src/gtk/Window/ContextActions.zig:364
+msgid "Couldn't edit the bookmarks"
+msgstr "无法编辑书签"
+
+#: src/gtk/Window/ContextActions.zig:355
+msgid "Rename Bookmark"
+msgstr "重命名书签"
+
+#: src/gtk/Window/Cropping.zig:33 src/gtk/Window/Cropping.zig:37
+#: src/gtk/Window/Cropping.zig:84 src/gtk/Window/Cropping.zig:101
+msgid "Couldn't crop the pages"
+msgstr "无法裁剪页面"
+
+#: src/gtk/Window/Cropping.zig:47
+msgid "Cropping…"
+msgstr "正在裁剪…"
+
+#: src/gtk/Window/Cropping.zig:55
+msgid "Stopped cropping"
+msgstr "已停止裁剪"
+
+#: src/gtk/Window/Cropping.zig:77 src/gtk/Window/Cropping.zig:99
+msgid "Pages changed. Crop again."
+msgstr "页面已更改，请重新裁剪。"
+
+#: src/gtk/Window/Cropping.zig:92
+#, c-format
+msgid "Cropping page %d of %d…"
+msgstr "正在裁剪第 %d/%d 页…"
+
+#: src/gtk/Window/Progress.zig:51
+msgid "Work in Progress"
+msgstr "正在处理"
+
+#: src/gtk/Window/Progress.zig:112
+msgid "Stop"
+msgstr "停止"
+
+#: src/gtk/Window/Recognizing.zig:102 src/gtk/Window/Recognizing.zig:109
+#: src/gtk/Window/Recognizing.zig:146 src/gtk/Window/Recognizing.zig:150
+msgid "Couldn't recognize the text"
+msgstr "无法识别文本"
+
+#: src/gtk/Window/Recognizing.zig:104 src/gtk/Window/Tools/Runner.zig:147
+msgid "Recognizing text…"
+msgstr "正在识别文本…"
+
+#: src/gtk/Window/Recognizing.zig:120 src/gtk/Window/Tools/Job.zig:39
+msgid "Stopped recognizing text"
+msgstr "已停止识别文本"
+
+#: src/gtk/Window/Recognizing.zig:127 src/gtk/Window/Recognizing.zig:148
+msgid "Pages changed. Recognize the text again."
+msgstr "页面已更改，请重新识别文本。"
+
+#: src/gtk/Window/Recognizing.zig:136
+#, c-format
+msgid "Recognizing page %d of %d…"
+msgstr "正在识别第 %d/%d 页…"
+
+#: src/gtk/Window/Recognizing.zig:155
+msgid "No text found"
+msgstr "未找到文本"
+
+#: src/gtk/Window/Recognizing.zig:155
+msgid "This page has text already"
+msgstr "此页面已包含文本"
+
+#: src/gtk/Window/Recognizing.zig:155
+msgid "These pages have text already"
+msgstr "这些页面已包含文本"
+
+#: src/gtk/Window/Recognizing.zig:156
+msgid "Couldn't add the text"
+msgstr "无法添加文本"
+
+#: src/gtk/Window/Recognizing.zig:157
+msgid "Text recognized in the area"
+msgstr "已识别该区域的文本"
+
+#: src/gtk/Window/Recognizing.zig:160
+#, c-format
+msgid "Text recognized on %d page"
+msgid_plural "Text recognized on %d pages"
+msgstr[0] "已识别 %d 页上的文本"
+
+#: src/gtk/Window/Search.zig:17
+msgid "_Case Sensitive"
+msgstr "区分大小写(_C)"
+
+#: src/gtk/Window/Search.zig:18
+msgid "_Whole Words Only"
+msgstr "全字匹配(_W)"
+
+#: src/gtk/Window/Search.zig:19
+msgid "Ignore _Accents"
+msgstr "忽略重音符号(_A)"
+
+#: src/gtk/Window/Search.zig:20
+msgid "_Regular Expression"
+msgstr "正则表达式(_R)"
+
+#: src/gtk/Window/Search.zig:77
+msgid "Search Options"
+msgstr "搜索选项"
+
+#: src/gtk/Window/Search.zig:163
+msgid "Search document…"
+msgstr "搜索文档…"
+
+#: src/gtk/Window/Search.zig:199
+msgid "Searching…"
+msgstr "正在搜索…"
+
+#: src/gtk/Window/Search.zig:199
+msgid "No matches"
+msgstr "无匹配项"
+
+#. Translators: the match shown and how many; "+" while more are being searched for
+#: src/gtk/Window/Search.zig:205
+#, c-format
+msgid "%d of %d+"
+msgstr "第 %d/%d+ 项"
+
+#: src/gtk/Window/Search.zig:205
+#, c-format
+msgid "%d of %d"
+msgstr "第 %d/%d 项"
+
+#: src/gtk/Window/Search.zig:225 src/gtk/Window/StartPage.zig:635
+msgid "Invalid pattern"
+msgstr "无效的匹配模式"
+
+#: src/gtk/Window/Session.zig:125
+msgid "Incorrect password. Try again."
+msgstr "密码不正确，请重试。"
+
+#: src/gtk/Window/Session.zig:127
+msgid "Enter the password to open this document."
+msgstr "请输入密码以打开此文档。"
+
+#: src/gtk/Window/Session.zig:138 src/gtk/Window.zig:485 src/gtk/Window.zig:498
+msgid "Couldn't open the document"
+msgstr "无法打开文档"
+
+#: src/gtk/Window/Session.zig:336
+msgid "File changed on disk. Your edits are kept."
+msgstr "磁盘上的文件已更改，您的编辑已保留。"
+
+#: src/gtk/Window/Session.zig:390
+msgid "Only PDFs can be saved"
+msgstr "仅可保存 PDF 文件"
+
+#: src/gtk/Window/Session.zig:413 src/gtk/Window/Session.zig:426
+#: src/gtk/Window/Session.zig:456
+msgid "Couldn't save the PDF"
+msgstr "无法保存 PDF"
+
+#: src/gtk/Window/Session.zig:445
+msgid "Save PDF As"
+msgstr "将 PDF 另存为"
+
+#: src/gtk/Window/StartPage/Details.zig:72 src/gtk/Window/StartPage.zig:254
+msgid "PDFs"
+msgstr "PDF"
+
+#: src/gtk/Window/StartPage/Details.zig:73 src/gtk/Window/StartPage.zig:255
+msgid "Books & Comics"
+msgstr "书籍与漫画"
+
+#: src/gtk/Window/StartPage/Details.zig:74 src/gtk/Window/StartPage.zig:257
+msgid "In Progress"
+msgstr "阅读中"
+
+#: src/gtk/Window/StartPage/Details.zig:115
+#: src/gtk/Window/StartPage/Details.zig:159 src/gtk/Window/StartPage.zig:927
+#: src/gtk/Window/StartPage.zig:931 src/gtk/Window.zig:841
+msgid "_Open"
+msgstr "打开(_O)"
+
+#: src/gtk/Window/StartPage/Details.zig:123
+msgid "Written into the file"
+msgstr "直接写入文件"
+
+#: src/gtk/Window/StartPage/Details.zig:132
+msgid "_Look Up Details…"
+msgstr "查找详细信息(_L)…"
+
+#: src/gtk/Window/StartPage/Details.zig:132
+msgid "From its DOI or arXiv identifier"
+msgstr "通过 DOI 或 arXiv 标识符查找"
+
+#: src/gtk/Window/StartPage/Details.zig:165
+msgid "Contents"
+msgstr "内容"
+
+#: src/gtk/Window/StartPage/Details.zig:181 src/gtk/Window/StartPage.zig:933
+msgid "Open in File _Manager"
+msgstr "在文件管理器中打开(_M)"
+
+#: src/gtk/Window/StartPage/Details.zig:231 src/gtk/Window/StartPage.zig:939
+msgid "_Edit Details…"
+msgstr "编辑详细信息(_E)…"
+
+#: src/gtk/Window/StartPage/Details.zig:261
+msgid "No Recent Documents"
+msgstr "没有最近打开的文档"
+
+#: src/gtk/Window/StartPage/Details.zig:262
+msgid "Documents you open show here"
+msgstr "您打开的文档会显示在这里"
+
+#: src/gtk/Window/StartPage/Details.zig:266
+msgid "No Document Selected"
+msgstr "未选择文档"
+
+#: src/gtk/Window/StartPage/Details.zig:267
+msgid "Select one to preview it, or several to work on them all"
+msgstr "选择一份文档以预览，或选择多份文档进行批量处理"
+
+#: src/gtk/Window/StartPage/Details.zig:408
+msgid "Change a Signed Document?"
+msgstr "更改已签名的文档？"
+
+#: src/gtk/Window/StartPage/Details.zig:409
+msgid ""
+"Its signatures stay valid, but they will show that the file was changed "
+"after it was signed."
+msgstr "其签名仍保持有效，但会显示文件在签名后已被更改。"
+
+#. Translators: the reading position, then how far through in percent
+#: src/gtk/Window/StartPage/Details.zig:480
+#, c-format
+msgid "Page %d of %d · %d%%"
+msgstr "第 %d/%d 页 · %d%%"
+
+#: src/gtk/Window/StartPage/Details.zig:526
+#, c-format
+msgid "For Its %d Document"
+msgid_plural "For Its %d Documents"
+msgstr[0] "针对其中的 %d 份文档"
+
+#: src/gtk/Window/StartPage/Details.zig:563
+#, c-format
+msgid "%d Document Selected"
+msgid_plural "%d Documents Selected"
+msgstr[0] "已选择 %d 份文档"
+
+#: src/gtk/Window/StartPage/Details.zig:569
+#, c-format
+msgid "%d PDF"
+msgid_plural "%d PDFs"
+msgstr[0] "%d 份 PDF"
+
+#: src/gtk/Window/StartPage/Details.zig:571
+msgid "PDF tools need a PDF"
+msgstr "PDF 工具需要 PDF 文件"
+
+#. Translators: how many of the documents selected are PDFs, then how many aren't
+#: src/gtk/Window/StartPage/Details.zig:574
+#, c-format
+msgid "%d PDF · %d other"
+msgid_plural "%d PDFs · %d other"
+msgstr[0] "%d 份 PDF · %d 份其他文档"
+
+#. Translators: a time today, as strftime's %R
+#: src/gtk/Window/StartPage/Details.zig:611
+msgid "Today, %R"
+msgstr "今天 %R"
+
+#. Translators: a time yesterday, as strftime's %R
+#: src/gtk/Window/StartPage/Details.zig:613
+msgid "Yesterday, %R"
+msgstr "昨天 %R"
+
+#. Translators: a date this year and its time, in g_date_time_format's codes
+#: src/gtk/Window/StartPage/Details.zig:616
+msgid "%-e %B, %R"
+msgstr "%-m月%-e日 %R"
+
+#. Translators: a date in another year, in g_date_time_format's codes
+#: src/gtk/Window/StartPage/Details.zig:619
+msgid "%-e %B %Y"
+msgstr "%Y年%-m月%-e日"
+
+#: src/gtk/Window/StartPage/Folders.zig:211
+msgid "Library"
+msgstr "文档库"
+
+#: src/gtk/Window/StartPage/Listing.zig:128
+msgid "No Matching Documents"
+msgstr "没有匹配的文档"
+
+#: src/gtk/Window/StartPage/Listing.zig:129
+msgid "Try a different search or filter"
+msgstr "请尝试其他搜索条件或筛选条件"
+
+#: src/gtk/Window/StartPage/Listing.zig:130
+msgid "_Reset Filters"
+msgstr "重置筛选条件(_R)"
+
+#: src/gtk/Window/StartPage/Listing.zig:132
+msgid "Search _Content"
+msgstr "搜索内容(_C)"
+
+#: src/gtk/Window/StartPage/Listing.zig:157
+msgid "No Documents"
+msgstr "无文档"
+
+#: src/gtk/Window/StartPage/Listing.zig:158
+msgid "_Choose Folder…"
+msgstr "选择文件夹(_C)…"
+
+#: src/gtk/Window/StartPage/Listing.zig:506
+#, c-format
+msgid "Documents in %s show here, with those in its folders"
+msgstr "%s 及其子文件夹中的文档将显示在此处"
+
+#: src/gtk/Window/StartPage/Listing.zig:514
+#, c-format
+msgid "Changing details: %d of %d"
+msgstr "正在更改详情：%d/%d"
+
+#: src/gtk/Window/StartPage/Listing.zig:518
+#, c-format
+msgid "Reading documents: %d of %d"
+msgstr "正在读取文档：%d/%d"
+
+#: src/gtk/Window/StartPage/Listing.zig:522
+msgid "Looking for documents…"
+msgstr "正在查找文档…"
+
+#: src/gtk/Window/StartPage/Listing.zig:825
+#, c-format
+msgid "%d match"
+msgid_plural "%d matches"
+msgstr[0] "%d 处匹配"
+
+#: src/gtk/Window/StartPage/Listing.zig:858
+#: src/gtk/Window/StartPage/Listing.zig:1094
+#, c-format
+msgid "%d document"
+msgid_plural "%d documents"
+msgstr[0] "%d 个文档"
+
+#: src/gtk/Window/StartPage/Listing.zig:939 src/gtk/Window/StartPage.zig:241
+msgid "Last Opened"
+msgstr "最近打开"
+
+#. Translators: a file's date in the start page's list, as strftime writes it
+#: src/gtk/Window/StartPage/Listing.zig:1128
+msgid "%-d %b %Y"
+msgstr "%Y/%m/%d"
+
+#: src/gtk/Window/StartPage/Listing.zig:1374
+msgid "Choose a Folder of Documents"
+msgstr "选择文档文件夹"
+
+#: src/gtk/Window/StartPage.zig:145
+msgid "Open a Document"
+msgstr "打开文档"
+
+#: src/gtk/Window/StartPage.zig:146
+msgid "Drop a PDF, ebook or comic here"
+msgstr "将 PDF、电子书或漫画拖放到此处"
+
+#: src/gtk/Window/StartPage.zig:165
+msgid "Search In"
+msgstr "搜索范围"
+
+#: src/gtk/Window/StartPage.zig:171
+msgid "_Names"
+msgstr "名称(_N)"
+
+#: src/gtk/Window/StartPage.zig:172
+msgid "C_ontent"
+msgstr "内容(_O)"
+
+#: src/gtk/Window/StartPage.zig:182
+msgid "View Options"
+msgstr "视图选项"
+
+#: src/gtk/Window/StartPage.zig:188
+msgid "Smaller Covers"
+msgstr "缩小封面"
+
+#: src/gtk/Window/StartPage.zig:189
+msgid "Larger Covers"
+msgstr "放大封面"
+
+#: src/gtk/Window/StartPage.zig:234
+msgid "Cover Size"
+msgstr "封面大小"
+
+#: src/gtk/Window/StartPage.zig:239
+msgid "A–Z"
+msgstr "A–Z"
+
+#: src/gtk/Window/StartPage.zig:240
+msgid "Z–A"
+msgstr "Z–A"
+
+#: src/gtk/Window/StartPage.zig:242
+msgid "Last Modified"
+msgstr "最近修改"
+
+#: src/gtk/Window/StartPage.zig:243
+msgid "First Modified"
+msgstr "最早修改"
+
+#: src/gtk/Window/StartPage.zig:248
+msgid "Sort"
+msgstr "排序"
+
+#: src/gtk/Window/StartPage.zig:253
+msgid "All Documents"
+msgstr "所有文档"
+
+#: src/gtk/Window/StartPage.zig:256
+msgid "Annotated"
+msgstr "已注释"
+
+#: src/gtk/Window/StartPage.zig:259
+msgid "Show"
+msgstr "显示"
+
+#: src/gtk/Window/StartPage.zig:264
+msgid "_Open Document…"
+msgstr "打开文档(_O)…"
+
+#: src/gtk/Window/StartPage.zig:496
+msgid "Search document content…"
+msgstr "搜索文档内容…"
+
+#: src/gtk/Window/StartPage.zig:496
+msgid "Search document names…"
+msgstr "搜索文档名称…"
+
+#: src/gtk/Window/StartPage.zig:638
+#, c-format
+msgid "Searching %d of %d…"
+msgstr "正在搜索 %d/%d…"
+
+#: src/gtk/Window/StartPage.zig:641
+#, c-format
+msgid "%d document couldn't be searched"
+msgid_plural "%d documents couldn't be searched"
+msgstr[0] "有 %d 个文档无法搜索"
+
+#: src/gtk/Window/StartPage.zig:939 src/gtk/Window/StartPage.zig:940
+msgid "Re_name From Details…"
+msgstr "根据详情重命名(_N)…"
+
+#: src/gtk/Window/StartPage.zig:941
+msgid "Open File _Location"
+msgstr "打开文件位置(_L)"
+
+#: src/gtk/Window/StartPage.zig:942
+msgid "_Remove From Recent"
+msgstr "从最近使用中移除(_R)"
+
+#: src/gtk/Window/Tabs.zig:103
+msgid "Move _Left"
+msgstr "左移(_L)"
+
+#: src/gtk/Window/Tabs.zig:104
+msgid "Move _Right"
+msgstr "右移(_R)"
+
+#: src/gtk/Window/Tabs.zig:105
+msgid "Move to New _Window"
+msgstr "移至新窗口(_W)"
+
+#: src/gtk/Window/Tabs.zig:226
+msgid "Already open in a tab"
+msgstr "已在标签页中打开"
+
+#: src/gtk/Window/Tabs.zig:248
+msgid "Open Document"
+msgstr "打开文档"
+
+#: src/gtk/Window/Tabs.zig:785
+msgid "There are unsaved changes"
+msgstr "有未保存的更改"
+
+#: src/gtk/Window/Tab.zig:123
+msgid "The document"
+msgstr "此文档"
+
+#: src/gtk/Window/Tab.zig:130 src/gtk/Window.zig:1051
+msgid "Recent Documents"
+msgstr "最近文档"
+
+#: src/gtk/Window/Tools/Export.zig:47 src/gtk/Window/Tools/Export.zig:121
+#: src/gtk/Window/Tools.zig:714
+msgid "Couldn't export"
+msgstr "无法导出"
+
+#: src/gtk/Window/Tools/Export.zig:57 src/gtk/Window/Tools/Runner.zig:159
+msgid "Exporting…"
+msgstr "正在导出…"
+
+#: src/gtk/Window/Tools/Export.zig:66
+msgid "Stopped exporting"
+msgstr "已停止导出"
+
+#: src/gtk/Window/Tools/Export.zig:102
+#, c-format
+msgid "Exporting page %d of %d…"
+msgstr "正在导出第 %d/%d 页…"
+
+#: src/gtk/Window/Tools/Job.zig:40
+msgid "Stopped comparing"
+msgstr "已停止比较"
+
+#: src/gtk/Window/Tools/Runner.zig:60
+#, c-format
+msgid "Enter the password to open %s."
+msgstr "请输入密码以打开 %s。"
+
+#: src/gtk/Window/Tools/Runner.zig:80
+msgid "Incorrect password"
+msgstr "密码不正确"
+
+#: src/gtk/Window/Tools/Runner.zig:89
+msgid "Choose Output Folder"
+msgstr "选择输出文件夹"
+
+#: src/gtk/Window/Tools/Runner.zig:117
+msgid "Couldn't run the tool"
+msgstr "无法运行该工具"
+
+#: src/gtk/Window/Tools/Runner.zig:143
+msgid "Merging PDFs…"
+msgstr "正在合并 PDF…"
+
+#: src/gtk/Window/Tools/Runner.zig:144
+msgid "Splitting PDF…"
+msgstr "正在拆分 PDF…"
+
+#: src/gtk/Window/Tools/Runner.zig:145
+msgid "Comparing PDFs…"
+msgstr "正在比较 PDF…"
+
+#: src/gtk/Window/Tools/Runner.zig:149
+#, c-format
+msgid "Recognizing text in %d PDF…"
+msgid_plural "Recognizing text in %d PDFs…"
+msgstr[0] "正在识别 %d 个 PDF 中的文字…"
+
+#: src/gtk/Window/Tools/Runner.zig:151
+msgid "Removing recognized text…"
+msgstr "正在移除已识别的文字…"
+
+#: src/gtk/Window/Tools/Runner.zig:153
+#, c-format
+msgid "Removing recognized text from %d PDF…"
+msgid_plural "Removing recognized text from %d PDFs…"
+msgstr[0] "正在从 %d 个 PDF 中移除已识别的文字…"
+
+#: src/gtk/Window/Tools/Runner.zig:155
+msgid "Signing…"
+msgstr "正在签名…"
+
+#: src/gtk/Window/Tools/Runner.zig:157
+#, c-format
+msgid "Signing %d PDF…"
+msgid_plural "Signing %d PDFs…"
+msgstr[0] "正在为 %d 个 PDF 签名…"
+
+#: src/gtk/Window/Tools/Runner.zig:161
+#, c-format
+msgid "Exporting %d document…"
+msgid_plural "Exporting %d documents…"
+msgstr[0] "正在导出 %d 个文档…"
+
+#: src/gtk/Window/Tools/Runner.zig:213
+#, c-format
+msgid "Recognizing text in PDF %d of %d…"
+msgstr "正在识别第 %d/%d 个 PDF 中的文字…"
+
+#: src/gtk/Window/Tools/Runner.zig:242
+msgid "Couldn't write the file"
+msgstr "无法写入文件"
+
+#: src/gtk/Window/Tools/Runner.zig:269
+#, c-format
+msgid "Merged %d PDF into %s"
+msgid_plural "Merged %d PDFs into %s"
+msgstr[0] "已将 %d 个 PDF 合并为 %s"
+
+#: src/gtk/Window/Tools/Runner.zig:271 src/gtk/Window/Tools/Runner.zig:275
+#: src/gtk/Window/Tools/Runner.zig:296 src/gtk/Window/Tools/Runner.zig:302
+#, c-format
+msgid "Saved %s"
+msgstr "已保存 %s"
+
+#: src/gtk/Window/Tools/Runner.zig:273
+#, c-format
+msgid "Created %d PDF in %s"
+msgid_plural "Created %d PDFs in %s"
+msgstr[0] "已生成 %d 个 PDF，保存至 %s"
+
+#. Translators: the old file's name, then the new one's
+#: src/gtk/Window/Tools/Runner.zig:279
+#, c-format
+msgid "The text of “%s” and “%s” is the same. No report was saved."
+msgstr "“%s”与“%s”的文本内容相同。未保存报告。"
+
+#: src/gtk/Window/Tools/Runner.zig:288
+msgid "No differences in the text"
+msgstr "文本内容无差异"
+
+#: src/gtk/Window/Tools/Runner.zig:290
+#, c-format
+msgid "Found %d change"
+msgid_plural "Found %d changes"
+msgstr[0] "发现 %d 处变更"
+
+#: src/gtk/Window/Tools/Runner.zig:294
+#, c-format
+msgid "Recognized text in %d of %d PDF"
+msgid_plural "Recognized text in %d of %d PDFs"
+msgstr[0] "已识别 %d/%d 个 PDF 中的文字"
+
+#: src/gtk/Window/Tools/Runner.zig:298
+#, c-format
+msgid "Recognized text in %d PDF in %s"
+msgid_plural "Recognized text in %d PDFs in %s"
+msgstr[0] "已识别 %d 个 PDF 中的文字，保存至 %s"
+
+#: src/gtk/Window/Tools/Runner.zig:300
+#, c-format
+msgid "Removed recognized text from %d of %d PDF"
+msgid_plural "Removed recognized text from %d of %d PDFs"
+msgstr[0] "已从 %d/%d 个 PDF 中移除已识别的文字"
+
+#: src/gtk/Window/Tools/Runner.zig:304
+#, c-format
+msgid "Removed recognized text from %d PDF in %s"
+msgid_plural "Removed recognized text from %d PDFs in %s"
+msgstr[0] "已从 %d 个 PDF 中移除已识别的文字，保存至 %s"
+
+#: src/gtk/Window/Tools/Runner.zig:310
+#, c-format
+msgid "Skipped %d PDF signed with this certificate already"
+msgid_plural "Skipped %d PDFs signed with this certificate already"
+msgstr[0] "已跳过 %d 个已使用此证书签名的 PDF"
+
+#: src/gtk/Window/Tools/Runner.zig:312
+#, c-format
+msgid "Signed %d of %d PDF"
+msgid_plural "Signed %d of %d PDFs"
+msgstr[0] "已为 %d/%d 个 PDF 签名"
+
+#: src/gtk/Window/Tools/Runner.zig:313
+#, c-format
+msgid "Signed %d PDF in %s"
+msgid_plural "Signed %d PDFs in %s"
+msgstr[0] "已为 %d 个 PDF 签名，保存至 %s"
+
+#: src/gtk/Window/Tools/Runner.zig:319 src/gtk/Window/Tools.zig:682
+#: src/gtk/Window/Tools.zig:703
+#, c-format
+msgid "Exported %s"
+msgstr "已导出 %s"
+
+#: src/gtk/Window/Tools/Runner.zig:322
+#, c-format
+msgid "Exported %d of %d document"
+msgid_plural "Exported %d of %d documents"
+msgstr[0] "已导出 %d/%d 个文档"
+
+#: src/gtk/Window/Tools/Runner.zig:324
+#, c-format
+msgid "Exported images to %s"
+msgstr "已将图片导出到 %s"
+
+#: src/gtk/Window/Tools/Runner.zig:326
+#, c-format
+msgid "Exported %d document to %s"
+msgid_plural "Exported %d documents to %s"
+msgstr[0] "已将 %d 个文档导出到 %s"
+
+#: src/gtk/Window/Tools/Runner.zig:341 src/gtk/Window/Tools.zig:52
+msgid "Compressed PDF"
+msgstr "已压缩 PDF"
+
+#. Translators: the sizes before and after, then how much smaller in percent
+#: src/gtk/Window/Tools/Runner.zig:350
+#, c-format
+msgid "Compressed from %s to %s, %d%% smaller"
+msgstr "已从 %s 压缩至 %s，体积减小 %d%%"
+
+#: src/gtk/Window/Tools/Runner.zig:352
+msgid "Couldn't make it smaller"
+msgstr "无法进一步减小体积"
+
+#: src/gtk/Window/Tools/Runner.zig:354
+#, c-format
+msgid "Compressed to %s"
+msgstr "已压缩至 %s"
+
+#: src/gtk/Window/Tools.zig:51
+msgid "Compressing…"
+msgstr "正在压缩…"
+
+#: src/gtk/Window/Tools.zig:53
+#, c-format
+msgid "Compressing %d PDF…"
+msgid_plural "Compressing %d PDFs…"
+msgstr[0] "正在压缩 %d 个 PDF…"
+
+#: src/gtk/Window/Tools.zig:54
+#, c-format
+msgid "Compressed %d of %d PDF"
+msgid_plural "Compressed %d of %d PDFs"
+msgstr[0] "已压缩 %d/%d 个 PDF"
+
+#: src/gtk/Window/Tools.zig:55
+#, c-format
+msgid "Compressed %d PDF in %s"
+msgid_plural "Compressed %d PDFs in %s"
+msgstr[0] "已压缩 %d 个 PDF，保存至 %s"
+
+#: src/gtk/Window/Tools.zig:56
+msgid "Save Compressed PDF"
+msgstr "保存压缩后的 PDF"
+
+#: src/gtk/Window/Tools.zig:60
+msgid "Flattening…"
+msgstr "正在拼合…"
+
+#: src/gtk/Window/Tools.zig:61
+msgid "Flattened PDF"
+msgstr "已拼合 PDF"
+
+#: src/gtk/Window/Tools.zig:62
+#, c-format
+msgid "Flattening %d PDF…"
+msgid_plural "Flattening %d PDFs…"
+msgstr[0] "正在拼合 %d 个 PDF…"
+
+#: src/gtk/Window/Tools.zig:63
+#, c-format
+msgid "Flattened %d of %d PDF"
+msgid_plural "Flattened %d of %d PDFs"
+msgstr[0] "已拼合 %d/%d 个 PDF"
+
+#: src/gtk/Window/Tools.zig:64
+#, c-format
+msgid "Flattened %d PDF in %s"
+msgid_plural "Flattened %d PDFs in %s"
+msgstr[0] "已拼合 %d 个 PDF，保存至 %s"
+
+#: src/gtk/Window/Tools.zig:65
+msgid "Save Flattened PDF"
+msgstr "保存拼合后的 PDF"
+
+#: src/gtk/Window/Tools.zig:69
+msgid "Repairing…"
+msgstr "正在修复…"
+
+#: src/gtk/Window/Tools.zig:70
+msgid "Repaired PDF"
+msgstr "已修复 PDF"
+
+#: src/gtk/Window/Tools.zig:71
+#, c-format
+msgid "Repairing %d PDF…"
+msgid_plural "Repairing %d PDFs…"
+msgstr[0] "正在修复 %d 个 PDF…"
+
+#: src/gtk/Window/Tools.zig:72
+#, c-format
+msgid "Repaired %d of %d PDF"
+msgid_plural "Repaired %d of %d PDFs"
+msgstr[0] "已修复 %d/%d 个 PDF"
+
+#: src/gtk/Window/Tools.zig:73
+#, c-format
+msgid "Repaired %d PDF in %s"
+msgid_plural "Repaired %d PDFs in %s"
+msgstr[0] "已修复 %d 个 PDF，保存至 %s"
+
+#: src/gtk/Window/Tools.zig:74
+msgid "Save Repaired PDF"
+msgstr "保存修复后的 PDF"
+
+#: src/gtk/Window/Tools.zig:78
+msgid "Protecting…"
+msgstr "正在保护…"
+
+#: src/gtk/Window/Tools.zig:79
+msgid "Protected PDF"
+msgstr "已保护 PDF"
+
+#: src/gtk/Window/Tools.zig:80
+#, c-format
+msgid "Protecting %d PDF…"
+msgid_plural "Protecting %d PDFs…"
+msgstr[0] "正在保护 %d 个 PDF…"
+
+#: src/gtk/Window/Tools.zig:81
+#, c-format
+msgid "Protected %d of %d PDF"
+msgid_plural "Protected %d of %d PDFs"
+msgstr[0] "已保护 %d/%d 个 PDF"
+
+#: src/gtk/Window/Tools.zig:82
+#, c-format
+msgid "Protected %d PDF in %s"
+msgid_plural "Protected %d PDFs in %s"
+msgstr[0] "已保护 %d 个 PDF，保存至 %s"
+
+#: src/gtk/Window/Tools.zig:83
+msgid "Save Protected PDF"
+msgstr "保存受保护的 PDF"
+
+#: src/gtk/Window/Tools.zig:87
+msgid "Removing the password…"
+msgstr "正在移除密码…"
+
+#: src/gtk/Window/Tools.zig:88
+msgid "Removed the password"
+msgstr "已移除密码"
+
+#: src/gtk/Window/Tools.zig:89
+#, c-format
+msgid "Removing the password from %d PDF…"
+msgid_plural "Removing the password from %d PDFs…"
+msgstr[0] "正在移除 %d 个 PDF 的密码…"
+
+#: src/gtk/Window/Tools.zig:90
+#, c-format
+msgid "Unlocked %d of %d PDF"
+msgid_plural "Unlocked %d of %d PDFs"
+msgstr[0] "已解锁 %d/%d 个 PDF"
+
+#: src/gtk/Window/Tools.zig:91
+#, c-format
+msgid "Unlocked %d PDF in %s"
+msgid_plural "Unlocked %d PDFs in %s"
+msgstr[0] "已解锁 %d 个 PDF，保存至 %s"
+
+#: src/gtk/Window/Tools.zig:92
+msgid "Save PDF Without Password"
+msgstr "保存无密码的 PDF"
+
+#: src/gtk/Window/Tools.zig:96
+msgid "Adding the watermark…"
+msgstr "正在添加水印…"
+
+#: src/gtk/Window/Tools.zig:97
+msgid "Added the watermark"
+msgstr "已添加水印"
+
+#: src/gtk/Window/Tools.zig:98
+#, c-format
+msgid "Adding the watermark to %d PDF…"
+msgid_plural "Adding the watermark to %d PDFs…"
+msgstr[0] "正在为 %d 个 PDF 添加水印…"
+
+#: src/gtk/Window/Tools.zig:99
+#, c-format
+msgid "Watermarked %d of %d PDF"
+msgid_plural "Watermarked %d of %d PDFs"
+msgstr[0] "已为 %d/%d 个 PDF 添加水印"
+
+#: src/gtk/Window/Tools.zig:100
+#, c-format
+msgid "Watermarked %d PDF in %s"
+msgid_plural "Watermarked %d PDFs in %s"
+msgstr[0] "已为 %d 个 PDF 添加水印，保存至 %s"
+
+#: src/gtk/Window/Tools.zig:101
+msgid "Save Watermarked PDF"
+msgstr "保存带水印的 PDF"
+
+#: src/gtk/Window/Tools.zig:105
+msgid "Adding Bates numbers…"
+msgstr "正在添加贝茨编号…"
+
+#: src/gtk/Window/Tools.zig:106
+msgid "Added Bates numbers"
+msgstr "已添加贝茨编号"
+
+#: src/gtk/Window/Tools.zig:107
+#, c-format
+msgid "Numbering %d PDF…"
+msgid_plural "Numbering %d PDFs…"
+msgstr[0] "正在为 %d 个 PDF 编号…"
+
+#: src/gtk/Window/Tools.zig:108
+#, c-format
+msgid "Numbered %d of %d PDF"
+msgid_plural "Numbered %d of %d PDFs"
+msgstr[0] "已为 %d/%d 个 PDF 编号"
+
+#: src/gtk/Window/Tools.zig:109
+#, c-format
+msgid "Numbered %d PDF in %s"
+msgid_plural "Numbered %d PDFs in %s"
+msgstr[0] "已为 %d 个 PDF 编号，保存至 %s"
+
+#: src/gtk/Window/Tools.zig:110
+msgid "Save Numbered PDF"
+msgstr "保存带编号的 PDF"
+
+#: src/gtk/Window/Tools.zig:114
+msgid "Arranging the pages…"
+msgstr "正在排布页面…"
+
+#: src/gtk/Window/Tools.zig:115
+msgid "Arranged the pages"
+msgstr "已排布页面"
+
+#: src/gtk/Window/Tools.zig:116
+#, c-format
+msgid "Arranging %d PDF…"
+msgid_plural "Arranging %d PDFs…"
+msgstr[0] "正在排布 %d 个 PDF…"
+
+#: src/gtk/Window/Tools.zig:117
+#, c-format
+msgid "Arranged %d of %d PDF"
+msgid_plural "Arranged %d of %d PDFs"
+msgstr[0] "已排布 %d/%d 个 PDF"
+
+#: src/gtk/Window/Tools.zig:118
+#, c-format
+msgid "Arranged %d PDF in %s"
+msgid_plural "Arranged %d PDFs in %s"
+msgstr[0] "已排布 %d 个 PDF，保存至 %s"
+
+#: src/gtk/Window/Tools.zig:119
+msgid "Save Arranged PDF"
+msgstr "保存排布后的 PDF"
+
+#: src/gtk/Window/Tools.zig:123
+msgid "Cutting the pages…"
+msgstr "正在切分页面…"
+
+#: src/gtk/Window/Tools.zig:124
+msgid "Cut the pages"
+msgstr "已切分页面"
+
+#: src/gtk/Window/Tools.zig:125
+#, c-format
+msgid "Cutting %d PDF…"
+msgid_plural "Cutting %d PDFs…"
+msgstr[0] "正在切分 %d 个 PDF…"
+
+#: src/gtk/Window/Tools.zig:126
+#, c-format
+msgid "Cut %d of %d PDF"
+msgid_plural "Cut %d of %d PDFs"
+msgstr[0] "已切分 %d/%d 个 PDF"
+
+#: src/gtk/Window/Tools.zig:127
+#, c-format
+msgid "Cut %d PDF in %s"
+msgid_plural "Cut %d PDFs in %s"
+msgstr[0] "已切分 %d 个 PDF，保存至 %s"
+
+#: src/gtk/Window/Tools.zig:128
+msgid "Save Cut PDF"
+msgstr "保存切分后的 PDF"
+
+#: src/gtk/Window/Tools.zig:132
+msgid "Making the poster…"
+msgstr "正在制作海报…"
+
+#: src/gtk/Window/Tools.zig:133
+msgid "Made the poster"
+msgstr "已制作海报"
+
+#: src/gtk/Window/Tools.zig:134
+#, c-format
+msgid "Making %d poster…"
+msgid_plural "Making %d posters…"
+msgstr[0] "正在制作 %d 份海报…"
+
+#: src/gtk/Window/Tools.zig:135
+#, c-format
+msgid "Made %d of %d poster"
+msgid_plural "Made %d of %d posters"
+msgstr[0] "已制作 %d/%d 份海报"
+
+#: src/gtk/Window/Tools.zig:136
+#, c-format
+msgid "Made %d poster in %s"
+msgid_plural "Made %d posters in %s"
+msgstr[0] "已制作 %d 份海报，保存至 %s"
+
+#: src/gtk/Window/Tools.zig:137
+msgid "Save Poster"
+msgstr "保存海报"
+
+#: src/gtk/Window/Tools.zig:306
+msgid "Couldn't read the PDF"
+msgstr "无法读取 PDF"
+
+#: src/gtk/Window/Tools.zig:361
+msgid "Enter the permissions password to change the protection."
+msgstr "请输入权限密码以更改保护设置。"
+
+#: src/gtk/Window/Tools.zig:369
+msgid "Incorrect permissions password"
+msgstr "权限密码不正确"
+
+#: src/gtk/Window/Tools.zig:418
+msgid "Save Searchable PDF"
+msgstr "保存可搜索的 PDF"
+
+#: src/gtk/Window/Tools.zig:429
+msgid "Save PDF Without Recognized Text"
+msgstr "保存无已识别文字的 PDF"
+
+#: src/gtk/Window/Tools.zig:474
+msgid "Save Merged PDF"
+msgstr "保存合并后的 PDF"
+
+#: src/gtk/Window/Tools.zig:494 src/gtk/Window/Tools.zig:564
+#: src/gtk/Window/Tools.zig:584
+msgid "Couldn't open the PDF"
+msgstr "无法打开 PDF"
+
+#: src/gtk/Window/Tools.zig:499
+msgid "Couldn't read the PDF. It may be password protected."
+msgstr "无法读取 PDF。文件可能受密码保护。"
+
+#: src/gtk/Window/Tools.zig:503
+msgid "The PDF has no pages"
+msgstr "此 PDF 没有页面"
+
+#: src/gtk/Window/Tools.zig:512
+msgid "Save Extracted Pages"
+msgstr "保存提取的页面"
+
+#: src/gtk/Window/Tools.zig:578
+msgid "Save Comparison"
+msgstr "保存比较结果"
+
+#: src/gtk/Window/Tools.zig:585
+msgid "One of the PDFs has no text to compare. Recognize Text first."
+msgstr "其中一个 PDF 没有可供比较的文本。请先识别文字。"
+
+#: src/gtk/Window/Tools.zig:586
+msgid "These PDFs are too different to compare"
+msgstr "这两个 PDF 差异过大，无法比较"
+
+#. Translators: %s is words quoted from the document
+#: src/gtk/Window/Tools.zig:595
+#, c-format
+msgid "Deleted: \"%s\""
+msgstr "已删除：“%s”"
+
+#. Translators: %s is words quoted from the document
+#: src/gtk/Window/Tools.zig:597
+#, c-format
+msgid "Inserted: \"%s\""
+msgstr "已插入：“%s”"
+
+#. Translators: the old words, then the new
+#: src/gtk/Window/Tools.zig:599
+#, c-format
+msgid "Replaced \"%s\" with \"%s\""
+msgstr "已将“%s”替换为“%s”"
+
+#. Translators: the old page's number, then the new one's
+#: src/gtk/Window/Tools.zig:601
+#, c-format
+msgid "Page %d → %d"
+msgstr "第 %d 页 → 第 %d 页"
+
+#. Translators: a page of the old version, missing from the new
+#: src/gtk/Window/Tools.zig:603
+#, c-format
+msgid "Page %d (removed)"
+msgstr "第 %d 页（已移除）"
+
+#. Translators: a page of the new version, not in the old
+#: src/gtk/Window/Tools.zig:605
+#, c-format
+msgid "Page %d (added)"
+msgstr "第 %d 页（已添加）"
+
+#. Translators: the comparison's title; the old file's name, then the new one's
+#: src/gtk/Window/Tools.zig:607
+#, c-format
+msgid "Comparison of %s and %s"
+msgstr "%s 与 %s 的比较结果"
+
+#: src/gtk/Window/Tools.zig:679
+msgid "Choose a file other than the open one"
+msgstr "请选择一个未在当前打开的文件"
+
+#: src/gtk/Window/Tools.zig:680
+msgid "Couldn't export the pages"
+msgstr "无法导出页面"
+
+#: src/gtk/Window/Tools.zig:694 src/gtk/Window.zig:1615 src/gtk/Window.zig:1632
+#: src/gtk/Window.zig:1684
+msgid "Pages no longer exist"
+msgstr "页面已不存在"
+
+#: src/gtk/Window/Tools.zig:720
+#, c-format
+msgid "Exported %d image to %s"
+msgid_plural "Exported %d images to %s"
+msgstr[0] "已将 %d 张图片导出到 %s"
+
+#: src/gtk/Window/Viewport.zig:386
+msgid "Zoom"
+msgstr "缩放"
+
+#. Translators: the zoom button's tooltip, e.g. "Fit Width 85%, Next: Fit Page"
+#: src/gtk/Window/Viewport.zig:389
+#, c-format
+msgid "%s %d%%, Next: %s"
+msgstr "%s %d%%，下一项：%s"
+
+#: src/gtk/Window.zig:214
+msgid "Recents"
+msgstr "最近使用"
+
+#: src/gtk/Window.zig:262
+msgid "Present (F5)"
+msgstr "演示（F5）"
+
+#: src/gtk/Window.zig:267 src/gtk/Window.zig:272
+msgid "_Done"
+msgstr "完成(_D)"
+
+#: src/gtk/Window.zig:276
+msgid "Sync Views"
+msgstr "同步视图"
+
+#: src/gtk/Window.zig:580
+msgid "Couldn't start presentation"
+msgstr "无法开始演示"
+
+#: src/gtk/Window.zig:842
+msgid "_Open Folder"
+msgstr "打开文件夹(_O)"
+
+#: src/gtk/Window.zig:868
+msgid "_Undo"
+msgstr "撤销(_U)"
+
+#. Translators: the page number beside its printed label, as in "iv (4 of 120)"
+#: src/gtk/Window.zig:993
+#, c-format
+msgid "(%d of %d)"
+msgstr "（%d/%d）"
+
+#: src/gtk/Window.zig:1192
+msgid "Couldn't show the changed pages"
+msgstr "无法显示更改后的页面"
+
+#: src/gtk/Window.zig:1307
+msgid "Text copied"
+msgstr "已复制文本"
+
+#: src/gtk/Window.zig:1461
+msgid "Press Ctrl+H to show the header bar"
+msgstr "按 Ctrl+H 显示标题栏"
+
+#: src/gtk/Window.zig:1481
+msgid "Dual-page view"
+msgstr "双页视图"
+
+#: src/gtk/Window.zig:1481
+msgid "Single-page view"
+msgstr "单页视图"
+
+#: src/gtk/Window.zig:1482
+msgid "Continuous scrolling"
+msgstr "连续滚动"
+
+#: src/gtk/Window.zig:1482
+msgid "One page at a time"
+msgstr "单页翻页"
+
+#: src/gtk/Window.zig:1483
+msgid "Odd pages on the left"
+msgstr "奇数页居左"
+
+#: src/gtk/Window.zig:1483
+msgid "Odd pages on the right"
+msgstr "奇数页居右"
+
+#: src/gtk/Window.zig:1484
+msgid "Right to left"
+msgstr "从右到左"
+
+#: src/gtk/Window.zig:1484
+msgid "Left to right"
+msgstr "从左到右"
+
+#: src/gtk/Window.zig:1546
+msgid "Link copied"
+msgstr "已复制链接"
+
+#: src/gtk/Window.zig:1587 src/gtk/Window.zig:1594
+msgid "Couldn't print the document"
+msgstr "无法打印文档"
+
+#: src/gtk/Window.zig:1652 src/gtk/Window.zig:1666
+msgid "Couldn't remove the text"
+msgstr "无法移除文字"
+
+#: src/gtk/Window.zig:1653
+msgid "No recognized text in the area"
+msgstr "该区域内没有已识别的文字"
+
+#: src/gtk/Window.zig:1654
+msgid "Removed recognized text from the area"
+msgstr "已移除该区域内已识别的文字"
+
+#: src/gtk/Window.zig:1667
+msgid "No recognized text on this page"
+msgstr "此页面上没有已识别的文字"
+
+#: src/gtk/Window.zig:1667
+msgid "No recognized text"
+msgstr "没有已识别的文字"
+
+#: src/gtk/Window.zig:1669
+#, c-format
+msgid "Removed recognized text from %d page"
+msgid_plural "Removed recognized text from %d pages"
+msgstr[0] "已移除 %d 页中已识别的文字"
+
+#: src/gtk/Window.zig:1689
+msgid "Couldn't add the watermark"
+msgstr "无法添加水印"
+
+#: src/gtk/Window.zig:1697
+msgid "Couldn't rotate the pages"
+msgstr "无法旋转页面"
+
+#: src/gtk/Window.zig:1704
+msgid "A document needs at least one page"
+msgstr "文档至少需要保留一页"
+
+#: src/gtk/Window.zig:1708
+msgid "Couldn't delete the pages"
+msgstr "无法删除页面"
+
+#: src/gtk/Window.zig:1719
+msgid "Insert Pages From"
+msgstr "从文件插入页面"
+
+#: src/gtk/Window.zig:1737
+msgid "Couldn't insert the PDFs"
+msgstr "无法插入 PDF"
+
+#: src/gtk/Window.zig:1756
+#, c-format
+msgid "Page %d deleted"
+msgstr "已删除第 %d 页"
+
+#: src/gtk/Window.zig:1990
+msgid "_Show Signatures"
+msgstr "显示签名(_S)"
+
+#: src/gtk/writeback.zig:164
+msgid "Details couldn't be changed in an open document"
+msgstr "无法更改已打开文档的详情"
+
+#: src/gtk/writeback.zig:201
+#, c-format
+msgid "And %d more"
+msgid_plural "And %d more"
+msgstr[0] "以及另外 %d 项"
+
+#: src/gtk/writeback.zig:208
+msgid "A Document Couldn't Be Changed"
+msgid_plural "Some Documents Couldn't Be Changed"
+msgstr[0] "无法更改文档"
+
+#: src/gtk/writeback.zig:214
+msgid "its format's details can't be changed"
+msgstr "此格式的详情无法更改"
+
+#: src/gtk/writeback.zig:215
+msgid "it is signed, and can't be changed without breaking its signatures"
+msgstr "文档已签名，更改会破坏其签名"
+
+#: src/gtk/writeback.zig:216
+msgid "it is protected by a password"
+msgstr "文档受密码保护"
+
+#: src/gtk/writeback.zig:217
+msgid "it couldn't be opened"
+msgstr "无法打开"
+
+#: src/gtk/writeback.zig:218
+msgid "it couldn't be saved"
+msgstr "无法保存"
+
+#: src/gtk/writeback.zig:219
+msgid "not enough memory"
+msgstr "内存不足"
+
+#: data/io.arrufat.trapezist.desktop:2 data/io.arrufat.trapezist.metainfo.xml:7
+msgid "Trapezist"
+msgstr "Trapezist"
+
+#: data/io.arrufat.trapezist.desktop:3
+msgid "Document Viewer"
+msgstr "文档查看器"
+
+#: data/io.arrufat.trapezist.desktop:10
+msgid "pdf;epub;ebook;xps;cbz;comic;document;viewer;reader;mupdf;tpz;"
+msgstr "pdf;epub;ebook;xps;cbz;comic;document;viewer;reader;mupdf;tpz;电子书;漫画;文档;查看器;阅读器;"
+
+#: data/io.arrufat.trapezist.metainfo.xml:10
+msgid "Adrià Arrufat"
+msgstr "Adrià Arrufat"
+
+#: data/io.arrufat.trapezist.metainfo.xml:14
+msgid ""
+"Trapezist is a fast viewer for PDF, EPUB, MOBI, FB2, XPS and CBZ files, "
+"built on MuPDF. Besides reading and annotating, it edits PDFs:"
+msgstr ""
+"Trapezist 是一款基于 MuPDF 构建的高速文档查看器，支持 PDF、EPUB、MOBI、FB2、"
+"XPS 和 CBZ 文件。除阅读和注释外，还支持编辑 PDF："
+
+#: data/io.arrufat.trapezist.metainfo.xml:19
+msgid "Redaction that deletes the text, images and drawings under a mark"
+msgstr "密文处理：彻底删除标记下方的文字、图像和矢量图形"
+
+#: data/io.arrufat.trapezist.metainfo.xml:20
+msgid "Reordering, rotating, deleting, extracting and inserting pages"
+msgstr "页面重排、旋转、删除、提取和插入"
+
+#: data/io.arrufat.trapezist.metainfo.xml:21
+msgid "Cropping pages to their content or edges, and removing crops"
+msgstr "按内容或边缘裁剪页面，以及移除裁剪"
+
+#: data/io.arrufat.trapezist.metainfo.xml:22
+msgid "Compressing, repairing and password protecting files"
+msgstr "压缩、修复以及使用密码保护文件"
+
+#: data/io.arrufat.trapezist.metainfo.xml:23
+msgid "Flattening annotations and form fields into the page"
+msgstr "将注释和表单字段拼合到页面中"
+
+#: data/io.arrufat.trapezist.metainfo.xml:24
+msgid "Editing bookmarks and document properties"
+msgstr "编辑书签和文档属性"
+
+#: data/io.arrufat.trapezist.metainfo.xml:25
+msgid "Exporting to Word, OpenDocument, HTML, text or images"
+msgstr "导出为 Word、OpenDocument、HTML、纯文本或图像"
+
+#: data/io.arrufat.trapezist.metainfo.xml:27
+msgid ""
+"It highlights and comments, fills in forms, places saved signatures, and has "
+"a dark mode that keeps colors recognizable."
+msgstr ""
+"支持高亮与批注、填写表单、放置已保存的签名，并提供可保持色彩辨识度的深色模式。"
+
+#: data/io.arrufat.trapezist.metainfo.xml:35
+msgid "A document, with its pages in the sidebar"
+msgstr "文档视图，侧边栏显示页面缩略图"
+
+#: data/io.arrufat.trapezist.metainfo.xml:39
+msgid "Organizing the pages of a PDF"
+msgstr "整理 PDF 页面"
+
+#: data/io.arrufat.trapezist.metainfo.xml:71
+msgid ""
+"Sign with certificates and smart cards, open documents in tabs, and keep a "
+"library of your documents."
+msgstr "支持使用证书和智能卡签名、在标签页中打开文档，并管理个人文档库。"
+
+#: data/io.arrufat.trapezist.metainfo.xml:73
+msgid ""
+"Sign PDFs with certificate files or smart cards, with timestamps and long-"
+"term validation"
+msgstr "支持使用证书文件或智能卡为 PDF 签名，并支持时间戳与长期验证"
+
+#: data/io.arrufat.trapezist.metainfo.xml:74
+msgid ""
+"Check signatures against the EU Trusted Lists, and remove the latest "
+"signature"
+msgstr "对照欧盟信任列表验证签名，并支持移除最新签名"
+
+#: data/io.arrufat.trapezist.metainfo.xml:75
+msgid ""
+"Place handwritten and certificate signatures on the page, and manage them in "
+"Preferences"
+msgstr "在页面上放置手写签名和证书签名，并在首选项中进行管理"
+
+#: data/io.arrufat.trapezist.metainfo.xml:76
+msgid "Open documents in tabs, and move a tab to a window of its own"
+msgstr "在标签页中打开文档，并可将标签页移至独立窗口"
+
+#: data/io.arrufat.trapezist.metainfo.xml:77
+msgid ""
+"A collection of every document in your library folders, browsed folder by "
+"folder"
+msgstr "汇集文档库文件夹中的所有文档，支持按文件夹逐级浏览"
+
+#: data/io.arrufat.trapezist.metainfo.xml:78
+msgid ""
+"Edit documents' details, fill them from a DOI or arXiv identifier, and "
+"rename files from them"
+msgstr "编辑文档详情，通过 DOI 或 arXiv 标识符自动填充，并可根据详情重命名文件"
+
+#: data/io.arrufat.trapezist.metainfo.xml:79
+msgid "Download OCR languages when needed, also in the Flatpak"
+msgstr "按需下载 OCR 语言包，同样支持 Flatpak 版本"
+
+#: data/io.arrufat.trapezist.metainfo.xml:80
+msgid "Uses much less memory with several documents and tabs open"
+msgstr "同时打开多个文档和标签页时大幅降低内存占用"
+
+#: data/io.arrufat.trapezist.metainfo.xml:86
+msgid ""
+"Compare PDFs, recognize text on scanned pages, and build and fill forms."
+msgstr "支持比较 PDF、识别扫描页面中的文字，以及创建和填写表单。"
+
+#: data/io.arrufat.trapezist.metainfo.xml:88
+msgid ""
+"Compare two versions of a PDF side by side, with a Changes tab and saved "
+"report"
+msgstr "并排比较两个版本的 PDF，提供变更标签页并可保存比较报告"
+
+#: data/io.arrufat.trapezist.metainfo.xml:89
+msgid "Recognize, edit and remove OCR text on scanned pages and selected areas"
+msgstr "在扫描页面和选定区域中识别、编辑和移除 OCR 文字"
+
+#: data/io.arrufat.trapezist.metainfo.xml:90
+msgid ""
+"Create text fields, checkboxes, radio buttons and drop-downs, and copy/paste "
+"form fields"
+msgstr "创建文本框、复选框、单选按钮和下拉列表，并支持复制/粘贴表单字段"
+
+#: data/io.arrufat.trapezist.metainfo.xml:91
+msgid "Export and import form data (FDF, XFDF)"
+msgstr "导出和导入表单数据（FDF、XFDF）"
+
+#: data/io.arrufat.trapezist.metainfo.xml:92
+msgid "Run every document tool from the start page on multiple files"
+msgstr "在起始页中对多个文件批量运行任意文档工具"
+
+#: data/io.arrufat.trapezist.metainfo.xml:93
+msgid "Snap and align annotations while moving and resizing"
+msgstr "移动和调整注释大小时支持吸附对齐"
+
+#: data/io.arrufat.trapezist.metainfo.xml:94
+msgid "Microsoft Store MSIX packaging for Windows"
+msgstr "提供适用于 Windows 的 Microsoft Store MSIX 安装包"
+
+#: data/io.arrufat.trapezist.metainfo.xml:100
+msgid ""
+"Edit the text already on a page, and new tools for laying out, marking and "
+"redacting pages."
+msgstr "支持编辑页面上已有的文本，并新增用于页面排版、标记与密文处理的工具。"
+
+#: data/io.arrufat.trapezist.metainfo.xml:102
+msgid ""
+"Retype lines and whole paragraphs in their own fonts, re-wrapped as you type"
+msgstr "使用原有字体重新输入单行或整段文字，并随输入自动换行"
+
+#: data/io.arrufat.trapezist.metainfo.xml:103
+msgid ""
+"Watermarks and Bates numbers, placed by dragging them in a preview, on one "
+"document or several from the start page"
+msgstr "支持在预览中拖动放置水印和贝茨编号，可应用于单个文档或从起始页批量应用于多个文档"
+
+#: data/io.arrufat.trapezist.metainfo.xml:104
+msgid ""
+"Several pages on each sheet, and pages cut into pieces to print as posters"
+msgstr "支持多页合一排版，以及将页面切分打印为海报"
+
+#: data/io.arrufat.trapezist.metainfo.xml:105
+msgid ""
+"Redactions in a color of your choice, with overlay text such as \"REDACTED\""
+msgstr "可自选颜色的密文处理，并支持添加如“密文”等覆盖文字"
+
+#: data/io.arrufat.trapezist.metainfo.xml:106
+msgid ""
+"Copy tables from a page or save them as CSV, and copy or save any area as an "
+"image"
+msgstr "从页面复制表格或另存为 CSV，以及将任意区域复制或保存为图像"
+
+#: data/io.arrufat.trapezist.metainfo.xml:107
+msgid "Attach files to a PDF, and save the files it carries"
+msgstr "向 PDF 添加附件文件，并保存其中包含的附件"
+
+#: data/io.arrufat.trapezist.metainfo.xml:108
+msgid "Who signed a PDF, and whether it changed since, in Properties"
+msgstr "在属性中查看 PDF 的签名者以及签名后文档是否被修改"
+
+#: data/io.arrufat.trapezist.metainfo.xml:109
+msgid ""
+"Page numbering as i, ii, iii or with a prefix, links on selected text, and "
+"export as SVG"
+msgstr "支持 i、ii、iii 或带前缀的页码编号、为所选文字添加链接，以及导出为 SVG"
+
+#: data/io.arrufat.trapezist.metainfo.xml:110
+msgid "Drop-down and list form fields"
+msgstr "下拉菜单和列表表单字段"
+
+#: data/io.arrufat.trapezist.metainfo.xml:111
+msgid ""
+"Annotations move and change only in edit mode, so reading can't change a "
+"document by mistake"
+msgstr "仅在编辑模式下才可移动和修改注释，避免阅读时误改文档"
+
+#: data/io.arrufat.trapezist.metainfo.xml:112
+msgid ""
+"Context menus by long press, the Menu key or Shift+F10, and better screen "
+"reader support"
+msgstr "支持长按、菜单键或 Shift+F10 调出右键菜单，并改进屏幕阅读器支持"
+
+#: data/io.arrufat.trapezist.metainfo.xml:118
+msgid "A start page with your recent documents, and two new PDF tools."
+msgstr "新增显示最近文档的起始页，以及两款全新 PDF 工具。"
+
+#: data/io.arrufat.trapezist.metainfo.xml:120
+msgid "Recent documents as cards, reopened where you stopped reading"
+msgstr "以卡片形式展示最近文档，重新打开时自动回到上次阅读位置"
+
+#: data/io.arrufat.trapezist.metainfo.xml:121
+msgid "Search recent documents by name or by their text, filter and sort them"
+msgstr "按名称或文本内容搜索最近文档，并支持筛选与排序"
+
+#: data/io.arrufat.trapezist.metainfo.xml:122
+msgid ""
+"Merge PDFs, and split a PDF by range, every few pages or into single pages"
+msgstr "合并 PDF，以及按页面范围、固定页数间隔或逐页拆分 PDF"
+
+#: data/io.arrufat.trapezist.metainfo.xml:123
+msgid "Tools that work on several documents selected on the start page"
+msgstr "支持对起始页中选中的多个文档批量使用工具"
+
+#: data/io.arrufat.trapezist.metainfo.xml:124
+msgid "Compression by level, reporting how much smaller the file got"
+msgstr "按级别压缩文件，并报告体积减小的幅度"
+
+#: data/io.arrufat.trapezist.metainfo.xml:125
+msgid "Printing that sends a PDF's own pages rather than pictures of them"
+msgstr "打印时直接发送 PDF 原始页面而非页面图像"
+
+#: data/io.arrufat.trapezist.metainfo.xml:126
+msgid "Interface text ready for translation"
+msgstr "界面文本已支持多语言翻译"
+
+#: data/io.arrufat.trapezist.metainfo.xml:132
+msgid "First release."
+msgstr "首个正式版本。"
+
+#: data/io.arrufat.trapezist.metainfo.xml:142
+msgid "PDF"
+msgstr "PDF"
+
+#: data/io.arrufat.trapezist.metainfo.xml:143
+msgid "EPUB"
+msgstr "EPUB"
+
+#: data/io.arrufat.trapezist.metainfo.xml:144
+msgid "ebook"
+msgstr "电子书"
+
+#: data/io.arrufat.trapezist.metainfo.xml:145
+msgid "comic"
+msgstr "漫画"
+
+#: data/io.arrufat.trapezist.metainfo.xml:146
+msgid "annotate"
+msgstr "注释"
+
+#: data/io.arrufat.trapezist.metainfo.xml:147
+msgid "redact"
+msgstr "密文"

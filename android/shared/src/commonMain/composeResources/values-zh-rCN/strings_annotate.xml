@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Annotation Tools (GTK 4 groups) -->
+    <string name="select_tool">选择</string>
+    <string name="select_area_tool">选择区域</string>
+    <string name="caret_tool">插入符号</string>
+    <string name="form_field_tool">添加表单字段</string>
+    <string name="edit_text_tool">编辑文本</string>
+    <string name="polygon">多边形</string>
+
+    <!-- Polygon Draft Controls -->
+    <string name="undo_corner">撤销顶点</string>
+    <string name="close_polygon">闭合多边形</string>
+
+    <!-- Form Field Kinds -->
+    <string name="field_kind_text">文本字段</string>
+    <string name="field_kind_checkbox">复选框</string>
+    <string name="field_kind_radio">单选按钮</string>
+    <string name="field_kind_dropdown">下拉列表</string>
+    <string name="field_kind_signature">签名字段</string>
+
+    <!-- Field Properties & Drop-Down Picker -->
+    <string name="field_properties">字段属性</string>
+    <string name="field_properties_action">字段属性…</string>
+    <string name="field_name">名称</string>
+    <string name="field_group_name">组名</string>
+    <string name="field_tooltip">工具提示</string>
+    <string name="field_required">必填</string>
+    <string name="field_required_detail">发送表单前必须填写</string>
+    <string name="field_read_only">只读</string>
+    <string name="field_read_only_detail">填写表单时无法更改</string>
+    <string name="field_multiline">多行</string>
+    <string name="field_multiline_detail">文本自动换行显示为多行</string>
+    <string name="field_radio_value">按钮值</string>
+    <string name="field_entries">条目</string>
+    <string name="field_entry">条目</string>
+    <string name="field_add_entry">添加条目</string>
+    <string name="field_remove_entry">移除条目</string>
+    <string name="field_choose_option">选择一个选项</string>
+    <string name="field_no_options">此下拉列表没有选项</string>
+
+    <!-- Redact Options -->
+    <string name="overlay_text">覆盖文本</string>
+    <string name="overlay_text_hint">密文区域显示的文本</string>
+    <string name="repeat_overlay_text">重复文本以填充区域</string>
+    <string name="redact_selection">密文</string>
+
+    <!-- Stamp / Image & Clipboard Actions -->
+    <string name="change_image">更改图片…</string>
+    <string name="cut">剪切</string>
+    <string name="paste">粘贴</string>
+    <string name="annot_copied">已复制注释</string>
+    <string name="annot_cut">已剪切注释</string>
+    <string name="annot_pasted">已粘贴注释</string>
+
+    <!-- Select Area & Table Extraction -->
+    <string name="copy_text">复制文本</string>
+    <string name="copy_image">复制图片</string>
+    <string name="save_image">保存图片…</string>
+    <string name="redact_area">密文</string>
+    <string name="copy_table">复制表格</string>
+    <string name="save_csv">保存 CSV…</string>
+    <string name="image_copied">已复制图片</string>
+    <string name="image_saved">已保存图片</string>
+    <string name="table_copied">已复制表格</string>
+    <string name="table_saved">已保存表格</string>
+    <string name="no_text_in_area">所选区域中没有文本</string>
+    <string name="copy_image_unsupported">此平台不支持复制图片</string>
+
+    <!-- Add Link Dialog -->
+    <string name="add_link">添加链接…</string>
+    <string name="add_link_title">添加链接</string>
+    <string name="link_url_label">URL</string>
+    <string name="link_url_placeholder">https://example.com</string>
+    <string name="link_added">已添加链接</string>
+
+    <!-- Edit Text on Page -->
+    <string name="edit_text_title">编辑页面文本</string>
+    <string name="edit_text_recognized_hint">正在编辑不可见的识别文本图层</string>
+    <string name="edit_text_none_here">此处没有可编辑的文本</string>
+    <string name="edit_text_overflows">文本已超出页面范围</string>
+    <string name="add_whole_font_title">添加完整字体？</string>
+    <string name="add_whole_font_body">“%1$s”无法精简为仅包含所用字符的子集，因此将把完整字体添加到文档中，约 %2$s。</string>
+    <string name="add_font">添加字体</string>
+    <string name="bold">粗体</string>
+    <string name="italic">斜体</string>
+    <string name="strikethrough">删除线</string>
+    <string name="font">字体</string>
+    <string name="fonts_in_text">当前文本中</string>
+    <string name="fonts_in_document">当前文档中</string>
+    <string name="fonts_installed">已安装</string>
+    <string name="search_fonts">搜索字体</string>
+    <string name="no_highlight">无</string>
+    <string name="align_left">左对齐</string>
+    <string name="align_center">居中</string>
+    <string name="align_right">右对齐</string>
+    <string name="justify">两端对齐</string>
+    <string name="line_spacing">行距</string>
+    <string name="bulleted_list">项目符号列表</string>
+    <string name="numbered_list">编号列表</string>
+
+    <!-- Caret / Notes Enhancements -->
+    <string name="new_caret">插入符号</string>
+    <string name="caret_hint">要在此处插入的文本</string>
+    <plurals name="reply_count">
+        <item quantity="other">%1$d 条回复</item>
+    </plurals>
+
+    <!-- Page-Level Attachment Annotation -->
+    <string name="attachment">附件</string>
+    <string name="save_attachment">保存附件…</string>
+    <string name="attach_file">附加文件…</string>
+
+    <!-- Font size controls -->
+    <string name="decrease_font_size">减小字号</string>
+    <string name="increase_font_size">增大字号</string>
+</resources>

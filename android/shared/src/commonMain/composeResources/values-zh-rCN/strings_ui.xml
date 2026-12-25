@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Reader Chrome & Form Data -->
+    <string name="actual_size">实际大小（100%）</string>
+    <string name="zoom_percent">%1$d%%</string>
+    <string name="forward">前进</string>
+    <string name="forward_to">前进到 %1$s</string>
+    <string name="fullscreen">全屏</string>
+    <string name="keyboard_shortcuts">键盘快捷键</string>
+    <string name="about_trapezist">关于 Trapezist</string>
+    <string name="export_form_data">导出表单数据…</string>
+    <string name="import_form_data">导入表单数据…</string>
+    <string name="export_form_data_title">导出表单数据</string>
+    <string name="export_form_data_prompt">请选择导出表单值的文件格式。</string>
+    <string name="form_format_fdf">FDF（表单数据格式）</string>
+    <string name="form_format_xfdf">XFDF（XML 表单数据）</string>
+
+    <!-- Search -->
+    <string name="regular_expression">正则表达式</string>
+    <string name="invalid_regex">无效的正则表达式</string>
+
+    <!-- Sidebar Signatures & Thumbnail Context Menu -->
+    <string name="no_signatures_doc">此文档没有证书签名</string>
+    <string name="remove_latest_signature">移除最新签名…</string>
+    <string name="remove_signature_title">移除最新签名？</string>
+    <string name="remove_signature_body">将创建一个未签名副本，并移除最近一次签名修订版。</string>
+    <string name="sig_status_valid">签名有效</string>
+    <string name="sig_status_warning">有效，但存在警告</string>
+    <string name="sig_status_invalid">无效</string>
+    <string name="sig_status_unchecked">未验证</string>
+    <string name="sig_status_checking">正在检查…</string>
+    <string name="sig_unknown_signer">未知签名者</string>
+    <string name="sig_signed_on">于 %1$s 签名</string>
+    <string name="sig_reason">原因：%1$s</string>
+    <string name="sig_location">位置：%1$s</string>
+    <string name="sig_verdict_broken">已损坏：签名内容已被篡改</string>
+    <string name="sig_verdict_revoked">无效：证书已被吊销</string>
+    <string name="sig_verdict_revoked_on">无效：证书已于 %1$s 被吊销</string>
+    <string name="sig_verdict_trusted">有效，由 %1$s 认证</string>
+    <string name="sig_verdict_untrusted">有效，但 %1$s 不是受信任的机构</string>
+    <string name="sig_verdict_self_signed">有效，但证书为自签名</string>
+    <string name="sig_verdict_expired">有效，但证书已过期</string>
+    <string name="sig_verdict_not_yet_valid">有效，但证书尚未生效</string>
+    <string name="sig_verdict_invalid_chain">有效，但无法验证该证书</string>
+    <string name="sig_timestamp_untrusted">其时间戳不可信</string>
+    <string name="sig_timestamped_bare">已添加时间戳</string>
+    <string name="sig_timestamped">于 %1$s 添加时间戳</string>
+    <string name="sig_timestamped_by">于 %1$s 由 %2$s 添加时间戳</string>
+    <string name="sig_revoked_after">证书在此签名之后被吊销</string>
+    <string name="sig_revoked_after_on">证书已于 %1$s（此签名之后）被吊销</string>
+    <string name="sig_not_revoked_stored">签名时未被吊销；文件保留了颁发者的状态记录，可供日后核验</string>
+    <string name="sig_not_revoked">经颁发者确认未被吊销</string>
+    <string name="sig_revocation_unknown">无法检查证书是否已被吊销</string>
+    <string name="sig_revocation_unchecked">未检查证书是否已被吊销</string>
+    <string name="sig_changed_after">文档在此签名之后已被修改</string>
+    <string name="sig_unchanged_since">文档自此签名以来未被修改</string>
+    <string name="delete_page">删除页面</string>
+    <string name="crop_page">裁剪页面…</string>
+    <string name="number_from_here">从此处开始编号…</string>
+    <string name="extract_page">提取页面…</string>
+    <string name="insert_pages_here">在此处插入页面…</string>
+    <string name="page_options">页面选项</string>
+
+    <!-- Properties (3 tabs: Details, Fonts, Attachments) -->
+    <string name="prop_tab_details">详细信息</string>
+    <string name="prop_tab_fonts">字体</string>
+    <string name="prop_tab_attachments">附件</string>
+    <string name="orientation_portrait">纵向</string>
+    <string name="orientation_landscape">横向</string>
+    <string name="orientation_square">正方形</string>
+    <string name="size_mm_named">%1$d × %2$d 毫米（%3$s，%4$s）</string>
+    <string name="size_mm_oriented">%1$d × %2$d 毫米（%3$s）</string>
+    <string name="date_hint">YYYY-MM-DD（留空以清除）</string>
+    <string name="date_invalid">请使用 YYYY-MM-DD 格式</string>
+    <string name="no_fonts">此文档未列出任何字体</string>
+    <string name="font_embedded">已嵌入</string>
+    <string name="font_subset">子集</string>
+    <string name="font_not_embedded">未嵌入</string>
+    <string name="no_attachments">没有附件文件</string>
+    <string name="attachment_document">文档附件</string>
+    <string name="attachment_page">第 %1$d 页附件</string>
+    <string name="remove_attachment">移除附件</string>
+    <string name="attachment_added">已附加文件</string>
+    <string name="attachment_removed">已移除附件</string>
+
+    <!-- Organize -->
+    <string name="insert_blank_page">插入空白页</string>
+
+    <!-- Keyboard Shortcuts & About Dialogs -->
+    <string name="shortcuts_nav">导航</string>
+    <string name="shortcuts_view">视图与缩放</string>
+    <string name="shortcuts_search">搜索</string>
+    <string name="shortcuts_annotate">编辑与注释</string>
+    <string name="shortcuts_document">文档与窗口</string>
+    <string name="shortcut_scroll">向上/向下滚动</string>
+    <string name="shortcut_page_turn">上一页/下一页或上一屏/下一屏</string>
+    <string name="shortcut_first_last">第一页/最后一页</string>
+    <string name="shortcut_go_to">转到页面</string>
+    <string name="shortcut_history">后退/前进跳转历史</string>
+    <string name="shortcut_zoom">放大/缩小</string>
+    <string name="shortcut_actual_size">实际大小（100%）</string>
+    <string name="shortcut_rotate">顺时针/逆时针旋转视图</string>
+    <string name="shortcut_links">切换链接高亮显示</string>
+    <string name="shortcut_chrome">切换顶部栏显示</string>
+    <string name="shortcut_fullscreen">切换全屏</string>
+    <string name="shortcut_find">在文档中搜索</string>
+    <string name="shortcut_find_next">下一个/上一个匹配项</string>
+    <string name="shortcut_toggle_annotate">切换注释模式</string>
+    <string name="shortcut_undo_redo">撤销/重做</string>
+    <string name="shortcut_clipboard">复制/剪切/粘贴注释</string>
+    <string name="shortcut_text_style">对编辑中的文本应用粗体/斜体/下划线/删除线</string>
+    <string name="shortcut_delete_annot">删除所选注释</string>
+    <string name="shortcut_open">打开文档</string>
+    <string name="shortcut_save">保存更改</string>
+    <string name="shortcut_organize">整理页面</string>
+    <string name="shortcut_close">关闭文档</string>
+    <string name="shortcut_dismiss">退出当前模式或关闭对话框</string>
+    <string name="shortcut_help">显示键盘快捷键</string>
+    <string name="about_description">基于 MuPDF 引擎的快速、简洁文档阅读器和 PDF 编辑器。</string>
+    <string name="about_version">版本 %1$s</string>
+    <string name="about_license_label">许可证</string>
+    <string name="about_license_value">GNU Affero 通用公共许可证第 3.0 版（AGPL-3.0）</string>
+    <string name="about_engine_label">渲染引擎</string>
+    <string name="about_engine_value">MuPDF（Artifex Software）</string>
+
+    <!-- Home Screen Layout, Filters, Cover Size & Sort -->
+    <string name="home_layout">布局</string>
+    <string name="home_layout_covers">封面</string>
+    <string name="home_layout_list">列表</string>
+    <string name="home_cover_size">封面大小</string>
+    <string name="cover_size_small">小</string>
+    <string name="cover_size_medium">中</string>
+    <string name="cover_size_large">大</string>
+    <string name="sort_name_asc">名称（A–Z）</string>
+    <string name="sort_name_desc">名称（Z–A）</string>
+    <string name="filter_all">全部</string>
+    <string name="filter_pdfs">PDF</string>
+    <string name="filter_books">书籍</string>
+    <string name="filter_in_progress">阅读中</string>
+    <string name="no_filter_matches">此分类中没有最近打开的文档</string>
+
+    <!-- Preferences -->
+    <string name="signature_ink">签名墨水颜色</string>
+    <string name="signature_ink_as_drawn">按绘制原色</string>
+    <string name="signature_ink_black">黑色</string>
+    <string name="signature_ink_blue">蓝色</string>
+    <string name="signature_ink_dark_blue">深蓝色</string>
+    <string name="ocr_heading">文字识别</string>
+    <string name="ocr_default_language">默认 OCR 语言</string>
+    <string name="about_heading">关于</string>
+
+    <!-- Desktop File Dialogs & Notifications -->
+    <string name="dialog_open_document">打开文档</string>
+    <string name="dialog_open_documents">打开多个文档</string>
+    <string name="dialog_save_file">保存文件</string>
+    <string name="dialog_choose_file">选择文件</string>
+    <string name="dialog_choose_image">选择图片</string>
+    <string name="print_failed">打印失败</string>
+    <string name="copied_to_clipboard">已复制到剪贴板</string>
+</resources>
