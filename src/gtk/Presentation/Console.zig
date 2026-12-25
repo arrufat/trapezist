@@ -521,6 +521,7 @@ pub fn resetStrip(self: *Console, allocator: std.mem.Allocator, p: *Presentation
 fn onStripThumbSnapshot(userdata: ?*anyopaque, snap: draw.Snapshot, width: c_int, height: c_int) void {
     const item = cast(*const StripThumb, userdata orelse return);
     const p = item.pres;
+    if (p.closing) return;
     const con = p.console orelse return;
     if (item.slide >= p.page_count) return;
     const w: f32 = @floatFromInt(width);
@@ -532,11 +533,14 @@ fn onStripThumbSnapshot(userdata: ?*anyopaque, snap: draw.Snapshot, width: c_int
 }
 
 fn onCanvasResize(userdata: ?*anyopaque, _: c_int, _: c_int) void {
-    cast(*Presentation, userdata orelse return).queueRenders();
+    const p = cast(*Presentation, userdata orelse return);
+    if (p.closing) return;
+    p.queueRenders();
 }
 
 fn onScaleChanged(userdata: ?*anyopaque, scale: f64) void {
     const p = cast(*Presentation, userdata orelse return);
+    if (p.closing) return;
     const con = p.console orelse return;
     if (@abs(con.surface_scale - scale) < 1e-4) return;
     con.surface_scale = scale;
@@ -545,6 +549,7 @@ fn onScaleChanged(userdata: ?*anyopaque, scale: f64) void {
 
 fn onCurrentSnapshot(userdata: ?*anyopaque, snap: draw.Snapshot, width: c_int, height: c_int) void {
     const p = cast(*Presentation, userdata orelse return);
+    if (p.closing) return;
     const con = p.console orelse return;
     const w: f32 = @floatFromInt(width);
     const h: f32 = @floatFromInt(height);
@@ -574,6 +579,7 @@ pub fn currentSlideBox(p: *const Presentation, w: f32, h: f32) SlideBox {
 
 fn onNextSnapshot(userdata: ?*anyopaque, snap: draw.Snapshot, width: c_int, height: c_int) void {
     const p = cast(*Presentation, userdata orelse return);
+    if (p.closing) return;
     const con = p.console orelse return;
     const w: f32 = @floatFromInt(width);
     const h: f32 = @floatFromInt(height);

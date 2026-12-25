@@ -229,6 +229,11 @@ pub fn destroy(self: *Presentation) void {
     }
     self.audience.deinit();
 
+    // Ensure no GLib timeout could have been re-armed during window teardown
+    ui.removeSource(&self.clock_timer);
+    ui.removeSource(&self.idle_hide_timer);
+    ui.removeSource(&self.jump_timer);
+
     self.renderer.deinit();
     self.cache.deinit();
     self.drawing.deinit();
@@ -710,6 +715,7 @@ fn hidePointer(self: *Presentation) void {
 
 fn onSlideEnter(ctrl: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const self = cast(*Presentation, userdata orelse return);
+    if (self.closing) return;
     const canvas = c.gtk_event_controller_get_widget(cast(*c.GtkEventController, ctrl)) orelse return;
     // Record entry position without waking the laser (avoids synthetic enter on map/focus/slide change)
     self.last_pointer_canvas = canvas;
@@ -720,6 +726,7 @@ fn onSlideEnter(ctrl: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*a
 
 fn onSlideMotion(ctrl: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const self = cast(*Presentation, userdata orelse return);
+    if (self.closing) return;
     const canvas = c.gtk_event_controller_get_widget(cast(*c.GtkEventController, ctrl)) orelse return;
     if (canvas == self.audience.canvas and self.blank != .none) return;
 
@@ -755,6 +762,7 @@ fn onSlideMotion(ctrl: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*
 
 fn onSlideLeave(_: *c.GtkEventControllerMotion, userdata: ?*anyopaque) callconv(.c) void {
     const self = cast(*Presentation, userdata orelse return);
+    if (self.closing) return;
     self.has_last_pointer = false;
     self.last_pointer_canvas = null;
     self.laser.hide();
@@ -763,6 +771,7 @@ fn onSlideLeave(_: *c.GtkEventControllerMotion, userdata: ?*anyopaque) callconv(
 
 fn onLeftBegin(gesture: *c.GtkGestureDrag, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const self = cast(*Presentation, userdata orelse return);
+    if (self.closing) return;
     const canvas = c.gtk_event_controller_get_widget(cast(*c.GtkEventController, gesture)) orelse return;
     if (canvas == self.audience.canvas and self.blank != .none) return;
     self.drag_canvas = canvas;
@@ -826,6 +835,7 @@ fn onLeftEnd(_: *c.GtkGestureDrag, _: f64, _: f64, userdata: ?*anyopaque) callco
 
 fn onRightBegin(gesture: *c.GtkGestureDrag, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const self = cast(*Presentation, userdata orelse return);
+    if (self.closing) return;
     const canvas = c.gtk_event_controller_get_widget(cast(*c.GtkEventController, gesture)) orelse return;
     if (canvas == self.audience.canvas and self.blank != .none) return;
     self.right_start_x = x;
@@ -864,6 +874,7 @@ fn onRightEnd(_: *c.GtkGestureDrag, off_x: f64, off_y: f64, userdata: ?*anyopaqu
 
 fn onSlideScroll(_: *c.GtkEventControllerScroll, _: f64, dy: f64, userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const self = cast(*Presentation, userdata orelse return 0);
+    if (self.closing) return 0;
     if (@abs(dy) < 0.05) return 0;
     const now = c.g_get_monotonic_time();
     if (now - self.last_scroll_us < SCROLL_DEBOUNCE_US) return 1;
@@ -900,6 +911,7 @@ pub fn onKeyPressed(
     userdata: ?*anyopaque,
 ) callconv(.c) c.gboolean {
     const self = cast(*Presentation, userdata orelse return 0);
+    if (self.closing) return 0;
     // Don't hijack typing inside the jump-to-slide popover entry
     if (c.gtk_event_controller_get_widget(cast(*c.GtkEventController, ctrl))) |w| {
         if (ui.isA(w, c.gtk_window_get_type())) {

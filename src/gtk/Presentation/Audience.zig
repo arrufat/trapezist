@@ -152,6 +152,8 @@ pub fn deinit(self: *Audience) void {
     if (self.last_tex) |t| c.g_object_unref(t);
     self.last_tex = null;
     c.gtk_window_destroy(self.window);
+    // Re-clear in case any GTK teardown signal fired during destroy
+    ui.removeSource(&self.hud_hide_timer);
 }
 
 pub fn rememberTexture(self: *Audience, tex: *c.GdkTexture, box: SlideBox) void {
@@ -244,6 +246,7 @@ fn onHudHideTimeout(userdata: ?*anyopaque) callconv(.c) c.gboolean {
 
 fn onOverlayMotion(_: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const p = cast(*Presentation, userdata orelse return);
+    if (p.closing) return;
     const a = &p.audience;
     if (!a.hud_has_pos) {
         a.hud_last_x = x;
@@ -267,17 +270,20 @@ fn onOverlayMotion(_: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*a
 
 fn onOverlayLeave(_: *c.GtkEventControllerMotion, userdata: ?*anyopaque) callconv(.c) void {
     const p = cast(*Presentation, userdata orelse return);
+    if (p.closing) return;
     p.audience.hud_has_pos = false;
     if (p.audience.hud_shown) p.audience.hideHudLater(HUD_HIDE_MS);
 }
 
 fn onResize(userdata: ?*anyopaque, _: c_int, _: c_int) void {
     const p = cast(*Presentation, userdata orelse return);
+    if (p.closing) return;
     p.queueRenders();
 }
 
 fn onScaleChanged(userdata: ?*anyopaque, scale: f64) void {
     const p = cast(*Presentation, userdata orelse return);
+    if (p.closing) return;
     if (@abs(p.audience.surface_scale - scale) < 1e-4) return;
     p.audience.surface_scale = scale;
     p.queueRenders();
@@ -285,6 +291,7 @@ fn onScaleChanged(userdata: ?*anyopaque, scale: f64) void {
 
 fn onSnapshot(userdata: ?*anyopaque, snap: draw.Snapshot, width: c_int, height: c_int) void {
     const p = cast(*Presentation, userdata orelse return);
+    if (p.closing) return;
     const w: f32 = @floatFromInt(width);
     const h: f32 = @floatFromInt(height);
 
@@ -333,7 +340,7 @@ fn onNextClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
 
 fn onLaserToggled(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv(.c) void {
     const p = cast(*Presentation, userdata orelse return);
-    if (p.audience.syncing_ui) return;
+    if (p.closing or p.audience.syncing_ui) return;
     p.setLaserEnabled(c.gtk_toggle_button_get_active(btn) != 0);
 }
 
