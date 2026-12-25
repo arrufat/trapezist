@@ -15,6 +15,7 @@ const connect = ui.connect;
 
 const Presentation = @import("../Presentation.zig");
 const Popovers = @import("Popovers.zig");
+const Overview = @import("Overview.zig");
 const Notes = @import("Notes.zig");
 const Timer = @import("Timer.zig");
 const SlideBox = @import("Transitions.zig").SlideBox;
@@ -28,6 +29,7 @@ const StripThumb = struct {
 };
 
 window: *c.AdwWindow,
+overview_canvas: *c.GtkWidget,
 current_canvas: *c.GtkWidget,
 next_canvas: *c.GtkWidget,
 next_title: *c.GtkLabel,
@@ -81,8 +83,8 @@ pub fn create(p: *Presentation, app: *c.GtkApplication) !*Console {
     c.gtk_box_append(nav_box, next_btn);
     c.adw_header_bar_pack_start(header, cast(*c.GtkWidget, nav_box));
 
-    const strip_toggle = ui.iconToggle("view-grid-symbolic", tr("Slide Strip"));
-    c.adw_header_bar_pack_start(header, strip_toggle);
+    const overview_btn = ui.iconButton("view-grid-symbolic", tr("Slide Overview (Tab)"), &.{});
+    c.adw_header_bar_pack_start(header, overview_btn);
 
     // Center: Wall Clock + Talk Timer + Pause/Reset/Target
     const timer_box = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 8));
@@ -258,11 +260,17 @@ pub fn create(p: *Presentation, app: *c.GtkApplication) !*Console {
     c.gtk_paned_set_end_child(vpaned, cast(*c.GtkWidget, notes_pane));
 
     c.gtk_paned_set_end_child(hpaned, cast(*c.GtkWidget, vpaned));
-    c.adw_toolbar_view_set_content(toolbar_view, cast(*c.GtkWidget, hpaned));
+
+    const content_overlay = cast(*c.GtkOverlay, c.gtk_overlay_new());
+    c.gtk_overlay_set_child(content_overlay, cast(*c.GtkWidget, hpaned));
+    const overview_canvas = Overview.createCanvas(p);
+    c.gtk_overlay_add_overlay(content_overlay, overview_canvas);
+    c.adw_toolbar_view_set_content(toolbar_view, cast(*c.GtkWidget, content_overlay));
     c.adw_window_set_content(win, cast(*c.GtkWidget, toolbar_view));
 
     self.* = .{
         .window = win,
+        .overview_canvas = overview_canvas,
         .current_canvas = current_canvas,
         .next_canvas = next_canvas,
         .next_title = next_title,
@@ -284,7 +292,7 @@ pub fn create(p: *Presentation, app: *c.GtkApplication) !*Console {
 
     connect(prev_btn, "clicked", &onPrevClicked, p);
     connect(next_btn, "clicked", &onNextClicked, p);
-    connect(strip_toggle, "toggled", &onStripToggled, p);
+    connect(overview_btn, "clicked", &onOverviewClicked, p);
     connect(timer_toggle_btn, "clicked", &onTimerToggleClicked, p);
     connect(timer_reset_btn, "clicked", &onTimerResetClicked, p);
     connect(laser_btn, "toggled", &onLaserToggled, p);
@@ -577,6 +585,16 @@ pub fn currentSlideBox(p: *const Presentation, w: f32, h: f32) SlideBox {
     return .{ .x = inner.x + pad, .y = inner.y + pad, .w = inner.w, .h = inner.h };
 }
 
+/// Current slide preview bounds expressed in `overview_canvas`'s coordinates for zoom animation.
+pub fn heroBoxInOverview(self: *const Console, p: *const Presentation) SlideBox {
+    const vp = self.currentViewport();
+    const local = currentSlideBox(p, vp.w, vp.h);
+    const origin: c.graphene_point_t = .{ .x = local.x, .y = local.y };
+    var mapped: c.graphene_point_t = .{ .x = local.x, .y = local.y };
+    _ = c.gtk_widget_compute_point(self.current_canvas, self.overview_canvas, &origin, &mapped);
+    return .{ .x = mapped.x, .y = mapped.y, .w = local.w, .h = local.h };
+}
+
 fn onNextSnapshot(userdata: ?*anyopaque, snap: draw.Snapshot, width: c_int, height: c_int) void {
     const p = cast(*Presentation, userdata orelse return);
     if (p.closing) return;
@@ -608,15 +626,8 @@ fn onNextClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
     cast(*Presentation, userdata orelse return).step(1);
 }
 
-fn onStripToggled(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv(.c) void {
-    const p = cast(*Presentation, userdata orelse return);
-    const con = p.console orelse return;
-    const show = c.gtk_toggle_button_get_active(btn) != 0;
-    if (show) {
-        con.ensureStripBuilt(p);
-        p.queueStripThumbs();
-    }
-    c.gtk_revealer_set_reveal_child(con.strip_revealer, @intFromBool(show));
+fn onOverviewClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
+    cast(*Presentation, userdata orelse return).toggleOverview();
 }
 
 fn onStripSlideClicked(btn: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {

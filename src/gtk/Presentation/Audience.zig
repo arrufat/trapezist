@@ -14,6 +14,7 @@ const connect = ui.connect;
 
 const Presentation = @import("../Presentation.zig");
 const Popovers = @import("Popovers.zig");
+const Overview = @import("Overview.zig");
 const SlideBox = @import("Transitions.zig").SlideBox;
 
 const HUD_TRIGGER_PX: f64 = 84.0;
@@ -21,6 +22,7 @@ const HUD_HIDE_MS: c.guint = 1500;
 
 window: *c.GtkWindow,
 canvas: *c.GtkWidget,
+overview_canvas: *c.GtkWidget,
 hud: *c.GtkWidget,
 hud_shown: bool = false,
 hud_hide_timer: c.guint = 0,
@@ -98,6 +100,7 @@ pub fn create(p: *Presentation, app: *c.GtkApplication) Audience {
     c.gtk_widget_set_sensitive(clear_btn, 0);
     const blank_btn = Popovers.blankButton(p, flat);
     const trans_btn = Popovers.transitionsButton(p, flat);
+    const overview_btn = ui.iconButton("view-grid-symbolic", tr("Slide Overview (Tab)"), flat);
     const console_btn = ui.iconButton("sticky-note-symbolic", tr("Speaker Notes View (S)"), flat);
     const exit_btn = ui.iconButton("window-close-symbolic", tr("Exit Presentation (Esc)"), flat);
 
@@ -110,10 +113,14 @@ pub fn create(p: *Presentation, app: *c.GtkApplication) Audience {
     c.gtk_box_append(hud_box, clear_btn);
     c.gtk_box_append(hud_box, blank_btn);
     c.gtk_box_append(hud_box, trans_btn);
+    c.gtk_box_append(hud_box, overview_btn);
     c.gtk_box_append(hud_box, console_btn);
     c.gtk_box_append(hud_box, c.gtk_separator_new(c.GTK_ORIENTATION_VERTICAL));
     c.gtk_box_append(hud_box, exit_btn);
     c.gtk_overlay_add_overlay(overlay, hud);
+
+    const overview_canvas = Overview.createCanvas(p);
+    c.gtk_overlay_add_overlay(overlay, overview_canvas);
 
     c.gtk_window_set_child(win, cast(*c.GtkWidget, overlay));
 
@@ -121,6 +128,7 @@ pub fn create(p: *Presentation, app: *c.GtkApplication) Audience {
     connect(next_btn, "clicked", &onNextClicked, p);
     connect(laser_btn, "toggled", &onLaserToggled, p);
     connect(clear_btn, "clicked", &onClearClicked, p);
+    connect(overview_btn, "clicked", &onOverviewClicked, p);
     connect(console_btn, "clicked", &onConsoleClicked, p);
     connect(exit_btn, "clicked", &onExitClicked, p);
     connect(win, "close-request", &onCloseRequest, p);
@@ -138,6 +146,7 @@ pub fn create(p: *Presentation, app: *c.GtkApplication) Audience {
     return .{
         .window = win,
         .canvas = canvas,
+        .overview_canvas = overview_canvas,
         .hud = hud,
         .slide_label = slide_label,
         .laser_btn = laser_btn,
@@ -218,6 +227,14 @@ fn showHud(self: *Audience) void {
     c.gtk_widget_set_can_target(self.hud, 1);
 }
 
+pub fn hideHudNow(self: *Audience) void {
+    ui.removeSource(&self.hud_hide_timer);
+    if (!self.hud_shown) return;
+    self.hud_shown = false;
+    c.gtk_widget_add_css_class(self.hud, "tpz-hidden");
+    c.gtk_widget_set_can_target(self.hud, 0);
+}
+
 fn hideHudLater(self: *Audience, delay_ms: c.guint) void {
     ui.removeSource(&self.hud_hide_timer);
     self.hud_hide_timer = c.g_timeout_add(delay_ms, &onHudHideTimeout, self);
@@ -246,7 +263,7 @@ fn onHudHideTimeout(userdata: ?*anyopaque) callconv(.c) c.gboolean {
 
 fn onOverlayMotion(_: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const p = cast(*Presentation, userdata orelse return);
-    if (p.closing) return;
+    if (p.closing or p.overview.isOpen()) return;
     const a = &p.audience;
     if (!a.hud_has_pos) {
         a.hud_last_x = x;
@@ -346,6 +363,10 @@ fn onLaserToggled(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv(.c) v
 
 fn onClearClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
     cast(*Presentation, userdata orelse return).clearDrawings();
+}
+
+fn onOverviewClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
+    cast(*Presentation, userdata orelse return).toggleOverview();
 }
 
 fn onConsoleClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {

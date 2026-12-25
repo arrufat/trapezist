@@ -25,6 +25,7 @@ pub const Laser = @import("Presentation/Laser.zig");
 pub const Drawing = @import("Presentation/Drawing.zig");
 pub const Timer = @import("Presentation/Timer.zig");
 pub const Notes = @import("Presentation/Notes.zig");
+pub const Overview = @import("Presentation/Overview.zig");
 pub const Audience = @import("Presentation/Audience.zig");
 pub const Console = @import("Presentation/Console.zig");
 
@@ -71,6 +72,7 @@ pending_transition: ?PendingTransition = null,
 laser: Laser = .{},
 drawing: Drawing,
 timer: Timer = .{},
+overview: Overview = .{},
 
 audience: Audience,
 console: ?*Console = null,
@@ -221,6 +223,7 @@ pub fn destroy(self: *Presentation) void {
         self.monitors_model = null;
     }
 
+    self.overview.deinit();
     self.clearPendingTransition();
     self.transitions.deinit();
     if (self.console) |con| {
@@ -251,6 +254,7 @@ pub fn documentChanged(self: *Presentation) void {
     if (new_count == 0) return self.requestExit();
     self.page_count = new_count;
     if (self.current_slide >= new_count) self.current_slide = new_count - 1;
+    self.overview.stop();
     self.clearPendingTransition();
     self.transitions.stop();
     self.cache.invalidateAll();
@@ -471,9 +475,46 @@ pub fn toggleConsole(self: *Presentation) void {
 
 pub fn closeConsole(self: *Presentation) void {
     if (self.console) |con| {
+        if (self.overview.host == con.overview_canvas) self.overview.stop();
         self.console = null;
         con.destroy(self.allocator);
     }
+}
+
+pub fn toggleOverview(self: *Presentation) void {
+    if (self.overview.isOpen()) {
+        self.closeOverview(self.current_slide, false);
+    } else {
+        self.openOverview();
+    }
+}
+
+pub fn openOverview(self: *Presentation) void {
+    self.hidePointer();
+    self.audience.hideHudNow();
+    self.transitions.stop();
+    self.clearPendingTransition();
+    // Dual-monitor (Console open): keep Audience untouched and open overview in Console
+    if (self.console) |con| {
+        const hero = con.heroBoxInOverview(self);
+        self.overview.open(self, con.overview_canvas, hero);
+    } else {
+        const vp = self.audience.viewport();
+        const hero = self.slideRect(self.current_slide, vp.w, vp.h);
+        self.overview.open(self, self.audience.overview_canvas, hero);
+    }
+}
+
+pub fn closeOverview(self: *Presentation, target: usize, commit: bool) void {
+    const hero: SlideBox = if (self.console) |con| blk: {
+        if (self.overview.host == con.overview_canvas) break :blk con.heroBoxInOverview(self);
+        const vp = self.audience.viewport();
+        break :blk self.slideRect(target, vp.w, vp.h);
+    } else blk: {
+        const vp = self.audience.viewport();
+        break :blk self.slideRect(target, vp.w, vp.h);
+    };
+    self.overview.close(self, target, commit, hero);
 }
 
 pub fn monitorCount(self: *const Presentation) usize {
@@ -628,7 +669,10 @@ fn onRenderedIdle(userdata: ?*anyopaque) callconv(.c) void {
     const res = PagePane.drainCompleted(self.renderer, &self.completed, &self.cache, &self.cache, {}, null);
     if (res.dropped_stale) self.queueRenders();
     if (res.view) self.maybeStartPendingTransition();
-    if (res.view or res.thumbs) self.queueDrawAll();
+    if (res.view or res.thumbs) {
+        self.queueDrawAll();
+        self.overview.queueDraw();
+    }
 }
 
 pub fn queueDrawAll(self: *Presentation) void {
@@ -912,6 +956,7 @@ pub fn onKeyPressed(
 ) callconv(.c) c.gboolean {
     const self = cast(*Presentation, userdata orelse return 0);
     if (self.closing) return 0;
+    if (self.overview.handleKey(self, keyval)) return 1;
     // Don't hijack typing inside the jump-to-slide popover entry
     if (c.gtk_event_controller_get_widget(cast(*c.GtkEventController, ctrl))) |w| {
         if (ui.isA(w, c.gtk_window_get_type())) {
@@ -955,6 +1000,10 @@ pub fn onKeyPressed(
     }
 
     switch (keyval) {
+        c.GDK_KEY_Tab, c.GDK_KEY_ISO_Left_Tab => {
+            self.toggleOverview();
+            return 1;
+        },
         c.GDK_KEY_Escape, c.GDK_KEY_F5, c.GDK_KEY_q, c.GDK_KEY_Q => {
             self.requestExit();
             return 1;
@@ -1058,4 +1107,5 @@ test {
     _ = Drawing;
     _ = Timer;
     _ = Notes;
+    _ = Overview;
 }

@@ -472,6 +472,7 @@ pub const shortcut_sections = [_]struct { [*:0]const u8, []const Shortcut }{
         .{ .title = i18n.mark("Undo Stroke"), .accel = "<Control>z" },
         .{ .title = i18n.mark("Clear Slide Drawings"), .accel = "c" },
         .{ .title = i18n.mark("Black / White Screen"), .accel = "b w" },
+        .{ .title = i18n.mark("Slide Overview"), .accel = "Tab" },
         .{ .title = i18n.mark("Speaker Notes View"), .accel = "s" },
         .{ .title = i18n.mark("Swap Screens"), .accel = "x" },
         .{ .title = i18n.mark("Pause / Reset Timer"), .accel = "t r" },
