@@ -41,6 +41,11 @@ such as Adobe Acrobat Pro:
 - **Certificate signatures**: sign with a certificate file or a smart card (PKCS#11, such as
   the Spanish DNIe), with timestamps and long-term validation, and check signatures against
   the EU Trusted Lists.
+- **On-page text editing**: retype paragraphs in the document's own fonts (including
+  embedded Type 1 and CFF fonts), restyle, align, adjust spacing, and format lists;
+  growing paragraphs push text below them down the page.
+- **Presentation mode**: present PDF slides with an audience window, speaker notes console,
+  PDF page transitions, laser pointer, live drawing, timer, and a slide overview grid.
 - **Comparison**: two versions of a PDF side by side, with a list of the changes and a
   saved report.
 - **Text recognition (OCR)** on scanned pages or a selected area, with languages downloaded
@@ -62,9 +67,13 @@ And for everyday reading and review:
   arrows, rectangles, ellipses, polygons, freehand drawing, pictures and stamps, with
   replies to comments.
 - Forms filled in from the keyboard, and saved handwritten signatures placed on the page.
-- Documents in tabs, moved between windows by dragging them.
+- Documents in tabs (opened in the background on middle-click), moved between windows by
+  dragging them, with Back and Forward navigation buttons.
 - A collection of every document in your library folders, browsed folder by folder, with
   details such as authors or a DOI written into the files and used to rename them.
+- Optional GNOME Shell search provider for finding documents from the desktop overview.
+- Interface translated into Catalan, German, Spanish, French, Italian, Japanese, Korean,
+  Brazilian Portuguese, and Simplified Chinese.
 - A dark mode that keeps colours recognizable.
 - Ebooks with a choice of typeface and text size.
 - Editable document metadata, PDF layers, dual pages and right-to-left reading.
