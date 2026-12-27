@@ -183,7 +183,7 @@ internal fun PanelPane(
                     }
                 }
             }
-            Body(content, tab, onJump, onResult, onAnnot, Modifier.weight(1f))
+            Body(content, tab, onJump, onResult, onAnnot, compact = false, Modifier.weight(1f))
         }
     }
 }
@@ -220,6 +220,7 @@ internal fun PanelSheet(
                 onAnnot(it)
                 hide()
             },
+            compact = true,
             Modifier.fillMaxHeight(),
         )
     }
@@ -262,7 +263,15 @@ private fun Tabs(content: PanelContent, tab: PanelTab, onTab: (PanelTab) -> Unit
 }
 
 @Composable
-private fun Body(content: PanelContent, tab: PanelTab, onJump: Jump, onResult: (Int) -> Unit, onAnnot: (Listed) -> Unit, modifier: Modifier = Modifier) {
+private fun Body(
+    content: PanelContent,
+    tab: PanelTab,
+    onJump: Jump,
+    onResult: (Int) -> Unit,
+    onAnnot: (Listed) -> Unit,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+) {
     val search = content.search
     val annots = content.annots
     when {
@@ -271,7 +280,7 @@ private fun Body(content: PanelContent, tab: PanelTab, onJump: Jump, onResult: (
         tab == PanelTab.Layers && content.layers.isNotEmpty() -> LayerList(content.layers, content.onToggleLayer, modifier)
         tab == PanelTab.Signatures && content.signatures.isNotEmpty() -> SignatureList(content, onJump = { onJump(it, 0f) }, modifier)
         tab == PanelTab.Results && search != null -> Results(search, content::label, onResult, modifier)
-        else -> Contents(content, onJump = { onJump(it.page, it.y) }, modifier)
+        else -> Contents(content, onJump = { onJump(it.page, it.y) }, compact = compact, modifier)
     }
 }
 
@@ -358,31 +367,29 @@ private fun Thumbnail(content: PanelContent, page: Int, current: Boolean, onClic
                 Image(it, contentDescription = null, contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize())
             }
         }
-        Row(
-            Modifier.fillMaxWidth().padding(top = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-        ) {
+        Box(Modifier.fillMaxWidth().padding(top = 4.dp)) {
             Text(
                 content.label(page),
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (current) FontWeight.Bold else null,
                 color = if (current) colors.primary else colors.onSurfaceVariant,
                 maxLines = 1,
-                modifier = if (pageMenu != null) Modifier.padding(start = 24.dp) else Modifier,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .then(if (pageMenu != null) Modifier.padding(horizontal = 36.dp) else Modifier),
             )
             if (pageMenu != null) {
-                Box {
+                Box(Modifier.align(Alignment.CenterEnd)) {
                     Tooltip(Res.string.page_options, enabled = !menuOpen) {
                         IconButton(
                             onClick = { menuOpen = true },
                             shapes = IconButtonDefaults.shapes(),
-                            modifier = Modifier.size(28.dp),
+                            modifier = Modifier.size(40.dp),
                         ) {
                             Icon(
                                 painterResource(Res.drawable.ic_more_vert),
                                 contentDescription = stringResource(Res.string.page_options),
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(18.dp),
                                 tint = colors.onSurfaceVariant,
                             )
                         }
@@ -623,7 +630,12 @@ private fun SignatureList(content: PanelContent, onJump: (Int) -> Unit, modifier
 /** The outline as a tree, opened down to the section being read, which stands out */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun Contents(content: PanelContent, onJump: (OutlineItem) -> Unit, modifier: Modifier = Modifier) {
+private fun Contents(
+    content: PanelContent,
+    onJump: (OutlineItem) -> Unit,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+) {
     val items = content.outline
     if (items == null) {
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingIndicator() }
@@ -638,6 +650,7 @@ private fun Contents(content: PanelContent, onJump: (OutlineItem) -> Unit, modif
         return
     }
     val tree = remember(items) { Tree(items) }
+    val hasBranches = remember(tree) { items.indices.any(tree::hasChildren) }
     val current = remember(tree, content.page) { tree.current(content.page) }
     // Where a bookmark just added or edited went, which stays in view
     val edited = bookmarks?.last?.invoke()?.takeIf { it in items.indices }
@@ -669,6 +682,8 @@ private fun Contents(content: PanelContent, onJump: (OutlineItem) -> Unit, modif
                 item = item,
                 label = if (item.page < 0) null else content.label(item.page),
                 branch = tree.hasChildren(i),
+                hasBranches = hasBranches,
+                compact = compact,
                 isOpen = isOpen,
                 current = i == current,
                 onToggle = toggle,
@@ -687,6 +702,8 @@ private fun Entry(
     item: OutlineItem,
     label: String?,
     branch: Boolean,
+    hasBranches: Boolean,
+    compact: Boolean,
     isOpen: Boolean,
     current: Boolean,
     onToggle: () -> Unit,
@@ -699,6 +716,7 @@ private fun Entry(
     val colors = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
     var menu by remember { mutableStateOf(false) }
+    val indent = if (compact) (item.depth.coerceAtMost(5) * 12).dp else (item.depth.coerceAtMost(8) * 16).dp
     Row(
         modifier
             .fillMaxWidth()
@@ -714,7 +732,7 @@ private fun Entry(
                     }
                 },
             )
-            .padding(start = (item.depth.coerceAtMost(8) * 16).dp, end = 16.dp),
+            .padding(start = indent, end = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (bookmarks != null) Box { BookmarkMenu(index, bookmarks, menu, onDismiss = { menu = false }) }
@@ -731,7 +749,15 @@ private fun Entry(
                 }
             }
         } else {
-            Spacer(Modifier.size(48.dp))
+            Spacer(
+                Modifier.width(
+                    when {
+                        !hasBranches -> 16.dp
+                        compact -> 36.dp
+                        else -> 48.dp
+                    },
+                ),
+            )
         }
         Text(
             item.title,

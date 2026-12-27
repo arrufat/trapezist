@@ -18,6 +18,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.OutputTransformation
+import androidx.compose.foundation.text.input.TextFieldBuffer
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -41,6 +45,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -72,10 +77,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.OffsetMapping
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.TransformedText
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -196,7 +197,8 @@ internal fun EditTextSheet(
     val initial = remember(key) { RichText(block.text, block.looks()) }
     val fallback = remember(key) { Look(block.family, null, block.fontSize, block.color, block.bold, block.italic) }
     var rich by remember(key) { mutableStateOf(initial) }
-    var field by remember(key) { mutableStateOf(TextFieldValue(block.text, TextRange(block.text.length))) }
+    val fieldState = remember(key) { TextFieldState(block.text, TextRange(block.text.length)) }
+    var lastSelection by remember(key) { mutableStateOf(TextRange(block.text.length)) }
     var typing by remember(key) { mutableStateOf<Look?>(null) }
     var touched by remember(key) { mutableStateOf(false) }
     val initialAlignment = block.wrap?.alignment ?: TextWrap.Alignment.Left
@@ -211,20 +213,27 @@ internal fun EditTextSheet(
         dropped.take()?.let { kept ->
             rich = kept.rich
             typing = kept.typing
-            field = field.copy(selection = TextRange(kept.rich.start, kept.rich.end))
+            val restored = TextRange(kept.rich.start, kept.rich.end)
+            lastSelection = restored
+            fieldState.edit { selection = restored }
         }
     }
 
-    fun onField(value: TextFieldValue) {
-        if (value.text == rich.text && value.selection.collapsed && !rich.collapsed) dropped.drop(rich, typing)
-        val next = rich.edited(value.text, value.selection.min, value.selection.max, typing)
-        if (value.text != rich.text && typing != null) touched = true
-        if (value.text != rich.text || value.selection != field.selection) typing = null
-        rich = next
-        field = if (next.text == value.text && next.start == value.selection.min && next.end == value.selection.max) {
-            value
-        } else {
-            TextFieldValue(next.text, TextRange(next.start, next.end))
+    LaunchedEffect(fieldState) {
+        snapshotFlow { fieldState.text.toString() to fieldState.selection }.collect { (newText, newSel) ->
+            if (newText == rich.text && newSel.collapsed && !rich.collapsed) dropped.drop(rich, typing)
+            val next = rich.edited(newText, newSel.min, newSel.max, typing)
+            if (newText != rich.text && typing != null) touched = true
+            if (newText != rich.text || newSel != lastSelection) typing = null
+            rich = next
+            val nextSel = TextRange(next.start, next.end)
+            lastSelection = nextSel
+            if (next.text != newText || nextSel != newSel) {
+                fieldState.edit {
+                    if (next.text != newText) replace(0, length, next.text)
+                    selection = nextSel
+                }
+            }
         }
     }
 
@@ -232,7 +241,12 @@ internal fun EditTextSheet(
 
     fun showing(next: RichText) {
         rich = next
-        field = TextFieldValue(next.text, TextRange(next.start, next.end))
+        val nextSel = TextRange(next.start, next.end)
+        lastSelection = nextSel
+        fieldState.edit {
+            replace(0, length, next.text)
+            selection = nextSel
+        }
         refocus()
     }
 
@@ -279,7 +293,7 @@ internal fun EditTextSheet(
     val base = MaterialTheme.typography.bodyLarge
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val transformation = if (!styled) VisualTransformation.None else remember(rich, alignment, spacing, faces, base, measurer, density) {
+    val transformation: OutputTransformation? = if (!styled) null else remember(rich, alignment, spacing, faces, base, measurer, density) {
         RichPreview(rich, alignment, spacing, block.fontSize.takeIf { it > 0f } ?: 12f, base, faces, measurer, density)
     }
 
@@ -292,20 +306,18 @@ internal fun EditTextSheet(
             )
         }
         OutlinedTextField(
-            value = field,
-            onValueChange = ::onField,
+            state = fieldState,
             textStyle = base.copy(
                 fontFamily = if (block.recognized) base.fontFamily else block.family.family(),
                 color = if (block.recognized) MaterialTheme.colorScheme.onSurface else Color(block.color),
             ),
-            visualTransformation = transformation,
+            outputTransformation = transformation,
             colors = if (block.recognized) OutlinedTextFieldDefaults.colors() else OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = Color.White,
                 unfocusedContainerColor = Color.White,
                 cursorColor = Color.Black,
             ),
-            minLines = 2,
-            maxLines = 8,
+            lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 2, maxHeightInLines = 8),
             modifier = Modifier
                 .fillMaxWidth()
                 .focusRequester(focus)
@@ -449,25 +461,27 @@ private class RichPreview(
     val faces: Map<String, FontFamily>,
     val measurer: TextMeasurer,
     val density: Density,
-) : VisualTransformation {
-    override fun filter(text: AnnotatedString): TransformedText {
-        if (text.text != rich.text) return TransformedText(text, OffsetMapping.Identity)
-        val spans = AnnotatedString.Builder(text.text)
+) : OutputTransformation {
+    override fun TextFieldBuffer.transformOutput() {
+        val text = asCharSequence().toString()
+        if (text != rich.text) return
+        val spans = AnnotatedString.Builder(text)
         val looks = rich.looks
         var i = 0
         while (i < looks.size) {
             val look = looks[i]
             var j = i
             while (j < looks.size && looks[j] == look) j++
-            spans.addStyle(spanStyle(look), i, j)
+            val span = spanStyle(look)
+            spans.addStyle(span, i, j)
+            addStyle(span, i, j)
             i = j
         }
         val spanned = spans.toAnnotatedString()
-        val styled = AnnotatedString.Builder(spanned)
         if (text.isNotEmpty()) {
-            for (p in paragraphs(text.text)) {
-                val marker = listMarker(text.text, p.first, p.last + 1)?.length ?: 0
-                styled.addStyle(
+            for (p in paragraphs(text)) {
+                val marker = listMarker(text, p.first, p.last + 1)?.length ?: 0
+                addStyle(
                     ParagraphStyle(
                         textAlign = alignment.textAlign,
                         lineHeight = spacing.em,
@@ -478,7 +492,6 @@ private class RichPreview(
                 )
             }
         }
-        return TransformedText(styled.toAnnotatedString(), OffsetMapping.Identity)
     }
 
     private fun markerWidth(text: AnnotatedString, start: Int, length: Int): TextUnit {

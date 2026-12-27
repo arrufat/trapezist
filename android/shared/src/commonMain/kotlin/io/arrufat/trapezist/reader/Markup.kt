@@ -12,12 +12,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -301,7 +303,7 @@ internal fun FieldKindButtons(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MarkupChoices(kind: Markup, color: Int, onKind: (Markup) -> Unit, onColor: (Int) -> Unit, modifier: Modifier = Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         MarkupKindButtons(kind, onKind)
         ColorChoices(AnnotColors, color, onColor)
     }
@@ -310,7 +312,7 @@ internal fun MarkupChoices(kind: Markup, color: Int, onKind: (Markup) -> Unit, o
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun InkChoices(width: Float, color: Int, onWidth: (Float) -> Unit, onColor: (Int) -> Unit, modifier: Modifier = Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         StrokeWidthButtons(width, onWidth)
         ColorChoices(PenColors, color, onColor)
     }
@@ -358,7 +360,7 @@ internal fun connectedChoiceShapes(index: Int, lastIndex: Int) = when (index) {
 @Composable
 internal fun ColorChoices(colors: List<Int>, color: Int, onColor: (Int) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 2.dp)) {
-        for (choice in colors) Swatch(choice, choice == color, 36.dp) { onColor(choice) }
+        for (choice in colors) Swatch(choice, choice == color, 40.dp) { onColor(choice) }
     }
 }
 
@@ -371,7 +373,7 @@ private fun Swatch(color: Int, chosen: Boolean, size: Dp, onClick: () -> Unit) {
             .clip(CircleShape)
             .then(if (chosen) Modifier.border(2.dp, ring, CircleShape) else Modifier)
             .selectable(selected = chosen, role = Role.RadioButton, onClick = onClick)
-            .padding(6.dp)
+            .padding(8.dp)
             .clip(CircleShape)
             .background(Color(color))
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
@@ -478,22 +480,25 @@ internal fun BoxScope.MarkupPicker(
     onDelete: () -> Unit,
 ) {
     FloatingBar(placement, picked.rects, clearTop, padding = PaddingValues(8.dp)) {
-        if (picked.kind != null) {
-            MarkupChoices(picked.kind, picked.color, onKind, onColor)
-        } else if (picked.styled && picked.annotType != Annot.REDACT && picked.annotType != Annot.FREE_TEXT) {
-            InkChoices(picked.width, picked.color, onWidth, onColor)
-        }
-        Column(Modifier.padding(start = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Row {
-                AnnotCommentButton(TooltipAnchorPosition.Above, onComment)
-                AnnotCopyButton(TooltipAnchorPosition.Above, onCopy)
+        val showChoices = picked.kind != null || (picked.styled && picked.annotType != Annot.REDACT && picked.annotType != Annot.FREE_TEXT)
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (picked.kind != null) {
+                MarkupChoices(picked.kind, picked.color, onKind, onColor)
+            } else if (showChoices) {
+                InkChoices(picked.width, picked.color, onWidth, onColor)
             }
-            if (!picked.readonly) {
-                Row {
-                    AnnotCutButton(TooltipAnchorPosition.Above, onCut)
-                    AnnotDeleteButton(TooltipAnchorPosition.Above, onDelete)
-                }
+            if (showChoices) {
+                HorizontalDivider(Modifier.width(180.dp), color = MaterialTheme.colorScheme.outlineVariant)
             }
+            SelectedActionsRow(
+                includeComment = true,
+                readonly = picked.readonly,
+                tooltipPosition = TooltipAnchorPosition.Above,
+                onComment = onComment,
+                onCopy = onCopy,
+                onCut = onCut,
+                onDelete = onDelete,
+            )
         }
     }
 }

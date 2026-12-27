@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -33,6 +32,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -117,7 +117,8 @@ internal fun parseIsoDateToEpochSeconds(input: String): Long? {
 }
 
 /**
- * Three-tab document Properties sheet: Details (metadata and page size), Fonts, and Attachments.
+ * Document Properties sheet: Details (metadata and page size), Fonts, and Attachments (shown only
+ * when the PDF contains attached files).
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -129,19 +130,45 @@ internal fun PropertiesSheet(
     val opened = editor.opened
     val document = opened.document
     var tab by remember { mutableStateOf(PropertiesTab.Details) }
-    val tabs = remember(document.isPdf) {
-        if (document.isPdf) PropertiesTab.entries else listOf(PropertiesTab.Details)
+    val attachments by produceState<List<AttachmentInfo>?>(null, document, opened.edits.changes) {
+        value = if (!document.isPdf) {
+            emptyList()
+        } else {
+            try {
+                document.attachments()
+            } catch (_: IOException) {
+                emptyList()
+            }
+        }
+    }
+    val hasAttachments = !attachments.isNullOrEmpty()
+    val tabs = remember(document.isPdf, hasAttachments) {
+        when {
+            !document.isPdf -> listOf(PropertiesTab.Details)
+            hasAttachments -> PropertiesTab.entries
+            else -> listOf(PropertiesTab.Details, PropertiesTab.Fonts)
+        }
+    }
+    LaunchedEffect(tabs) {
+        if (tab !in tabs) tab = PropertiesTab.Details
+    }
+    val activeTab = if (tab in tabs) tab else PropertiesTab.Details
+    val pickAttachment = rememberPickFile(listOf("*/*")) { picked ->
+        if (picked != null) {
+            editor.addAttachment(picked.name, picked.bytes)
+            tab = PropertiesTab.Attachments
+        }
     }
 
     ReaderSheet(stringResource(Res.string.properties), onDismiss) {
         if (tabs.size > 1) {
             PrimaryTabRow(
-                selectedTabIndex = tabs.indexOf(tab).coerceAtLeast(0),
+                selectedTabIndex = tabs.indexOf(activeTab).coerceAtLeast(0),
                 containerColor = Color.Transparent,
             ) {
                 for (each in tabs) {
                     Tab(
-                        selected = tab == each,
+                        selected = activeTab == each,
                         onClick = { tab = each },
                         text = { Text(stringResource(each.label), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     )
@@ -151,14 +178,18 @@ internal fun PropertiesSheet(
         Column(
             Modifier
                 .fillMaxWidth()
-                .heightIn(max = 480.dp)
+                .weight(1f, fill = false)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            when (tab) {
-                PropertiesTab.Details -> DetailsTab(opened, onSave)
+            when (activeTab) {
+                PropertiesTab.Details -> DetailsTab(
+                    opened = opened,
+                    onSave = onSave,
+                    onAttachFile = if (document.isPdf && !hasAttachments) pickAttachment else null,
+                )
                 PropertiesTab.Fonts -> FontsTab(document)
-                PropertiesTab.Attachments -> AttachmentsTab(editor)
+                PropertiesTab.Attachments -> AttachmentsTab(editor, attachments, pickAttachment)
             }
         }
     }
@@ -169,6 +200,7 @@ internal fun PropertiesSheet(
 private fun DetailsTab(
     opened: Opened,
     onSave: (suspend (textChanged: Map<String, String>, dateChanged: Map<String, Long?>) -> Unit)?,
+    onAttachFile: (() -> Unit)? = null,
 ) {
     val document = opened.document
     val platform = LocalPlatform.current
@@ -281,26 +313,36 @@ private fun DetailsTab(
     }
     Property(stringResource(Res.string.file_name), document.name)
     opened.stamp.size?.let { Property(stringResource(Res.string.file_size), byteSize(it)) }
-    if (onSave != null) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            FilledTonalButton(
-                onClick = {
-                    scope.launch {
-                        val nowText = TextFields.associate { (_, key) -> key to document.metadata(key)?.trim().orEmpty() }
-                        val nowDates = DateFields.associate { (_, key) ->
-                            val epoch = document.metadataDate(key)
-                            key to (epoch?.let(::epochSecondsToIsoDate) ?: "")
+    if (onSave != null || onAttachFile != null) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (onAttachFile != null) {
+                TextButton(onClick = onAttachFile, shapes = ButtonDefaults.shapes()) {
+                    Icon(painterResource(Res.drawable.ic_attach_file), contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text(stringResource(Res.string.attach_file))
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            if (onSave != null) {
+                FilledTonalButton(
+                    onClick = {
+                        scope.launch {
+                            val nowText = TextFields.associate { (_, key) -> key to document.metadata(key)?.trim().orEmpty() }
+                            val nowDates = DateFields.associate { (_, key) ->
+                                val epoch = document.metadataDate(key)
+                                key to (epoch?.let(::epochSecondsToIsoDate) ?: "")
+                            }
+                            wasText = nowText
+                            wasDates = nowDates
+                            invalidDateKeys = emptySet()
+                            editingText = nowText.mapValues { TextFieldState(it.value) }
+                            editingDates = nowDates.mapValues { TextFieldState(it.value) }
                         }
-                        wasText = nowText
-                        wasDates = nowDates
-                        invalidDateKeys = emptySet()
-                        editingText = nowText.mapValues { TextFieldState(it.value) }
-                        editingDates = nowDates.mapValues { TextFieldState(it.value) }
-                    }
-                },
-                shapes = ButtonDefaults.shapes(),
-            ) {
-                Text(stringResource(Res.string.edit))
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text(stringResource(Res.string.edit))
+                }
             }
         }
     }
@@ -389,21 +431,13 @@ private fun FontsTab(document: Document) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun AttachmentsTab(editor: DocumentEditor) {
-    val document = editor.document
-    val attachments by produceState<List<AttachmentInfo>?>(null, document, editor.opened.edits.changes) {
-        value = try {
-            document.attachments()
-        } catch (_: IOException) {
-            emptyList()
-        }
-    }
-    val pickFile = rememberPickFile(listOf("*/*")) { picked ->
-        if (picked != null) editor.addAttachment(picked.name, picked.bytes)
-    }
-
+private fun AttachmentsTab(
+    editor: DocumentEditor,
+    attachments: List<AttachmentInfo>?,
+    onAttachFile: () -> Unit,
+) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        FilledTonalButton(onClick = pickFile, shapes = ButtonDefaults.shapes()) {
+        FilledTonalButton(onClick = onAttachFile, shapes = ButtonDefaults.shapes()) {
             Icon(painterResource(Res.drawable.ic_attach_file), contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.size(8.dp))
             Text(stringResource(Res.string.attach_file))

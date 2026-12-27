@@ -30,7 +30,9 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
@@ -204,7 +206,8 @@ fun Home(
     fullText: FullText,
     onPickFound: (Recent, String, SearchOptions, Int) -> Unit,
 ) {
-    val short = rememberWindowLayout().isCompactHeight
+    val window = rememberWindowLayout()
+    val short = window.isCompactHeight
     val bar = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val grid = rememberLazyGridState()
     val list = rememberLazyListState()
@@ -285,12 +288,10 @@ fun Home(
             }
         }
         HomeMenu(
-            layout = settings.homeLayout,
+            showCoverSizes = settings.homeLayout == HomeLayout.Covers,
             coverSize = settings.coverSize,
-            sort = settings.homeSort,
-            onLayout = { layout -> onSettings { it.copy(homeLayout = layout) } },
+            showShortcuts = !window.isPhone,
             onCoverSize = { size -> onSettings { it.copy(coverSize = size) } },
-            onSort = { sort -> onSettings { it.copy(homeSort = sort) } },
             onPreferences = { preferences = true },
             onShortcuts = { showShortcuts = true },
             onAbout = { showAbout = true },
@@ -348,16 +349,18 @@ fun Home(
         val filterRow: @Composable () -> Unit = {
             HomeFilterRow(
                 selected = settings.homeFilter,
+                sort = settings.homeSort,
                 onSelect = { filter -> onSettings { it.copy(homeFilter = filter) } },
+                onSort = { sort -> onSettings { it.copy(homeSort = sort) } },
             )
         }
         val openRecent: (Recent, Found?) -> Unit = { recent, found ->
             if (found != null && textQuery != null) onPickFound(recent, textQuery, options, found.firstPage) else onPick(recent)
         }
         val cellMinWidth = when (settings.coverSize) {
-            CoverSize.Small -> if (short) 104.dp else 120.dp
-            CoverSize.Medium -> if (short) 128.dp else 160.dp
-            CoverSize.Large -> if (short) 168.dp else 216.dp
+            CoverSize.Small -> if (short) 96.dp else 112.dp
+            CoverSize.Medium -> if (short) 120.dp else 144.dp
+            CoverSize.Large -> if (short) 156.dp else 196.dp
         }
         when (settings.homeLayout) {
             HomeLayout.Covers -> LazyVerticalGrid(
@@ -427,14 +430,29 @@ private fun EmptyRecents(message: StringResource) {
     }
 }
 
+private val SortEntries: List<Pair<HomeSort, StringResource>> = listOf(
+    HomeSort.Recent to Res.string.sort_recent,
+    HomeSort.Name to Res.string.sort_name_asc,
+    HomeSort.NameDesc to Res.string.sort_name_desc,
+)
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun HomeFilterRow(selected: HomeFilter, onSelect: (HomeFilter) -> Unit) {
+private fun HomeFilterRow(
+    selected: HomeFilter,
+    sort: HomeSort,
+    onSelect: (HomeFilter) -> Unit,
+    onSort: (HomeSort) -> Unit,
+) {
+    var sortMenu by remember { mutableStateOf(false) }
+    val sortLabel = SortEntries.firstOrNull { it.first == sort }?.second ?: Res.string.sort_recent
     Row(
         Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
             .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         for ((filter, label) in FilterEntries) {
             val isSelected = selected == filter
@@ -449,25 +467,47 @@ private fun HomeFilterRow(selected: HomeFilter, onSelect: (HomeFilter) -> Unit) 
                 },
             )
         }
+        Box {
+            AssistChip(
+                onClick = { sortMenu = true },
+                label = { Text(stringResource(sortLabel)) },
+                trailingIcon = {
+                    Icon(painterResource(Res.drawable.ic_arrow_drop_down), contentDescription = stringResource(Res.string.sort_by), modifier = Modifier.size(18.dp))
+                },
+            )
+            DropdownMenuPopup(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+                    SortEntries.forEachIndexed { index, (value, label) ->
+                        SelectableDropdownMenuItem(
+                            selected = sort == value,
+                            onClick = {
+                                sortMenu = false
+                                onSort(value)
+                            },
+                            text = { Text(stringResource(label)) },
+                            shapes = MenuDefaults.itemShape(index, SortEntries.size),
+                            selectedLeadingIcon = { Icon(painterResource(Res.drawable.ic_check), contentDescription = null) },
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun HomeMenu(
-    layout: HomeLayout,
+    showCoverSizes: Boolean,
     coverSize: CoverSize,
-    sort: HomeSort,
-    onLayout: (HomeLayout) -> Unit,
+    showShortcuts: Boolean,
     onCoverSize: (CoverSize) -> Unit,
-    onSort: (HomeSort) -> Unit,
     onPreferences: () -> Unit,
     onShortcuts: () -> Unit,
     onAbout: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
-    val showCoverSizes = layout == HomeLayout.Covers
-    val groupCount = if (showCoverSizes) 4 else 3
+    val groupCount = if (showCoverSizes) 2 else 1
     var g = 0
 
     Box {
@@ -477,27 +517,7 @@ private fun HomeMenu(
             }
         }
         DropdownMenuPopup(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuGroup(shapes = MenuDefaults.groupShape(g++, groupCount)) {
-                val layouts = listOf(
-                    Triple(HomeLayout.Covers, Res.string.home_layout_covers, Res.drawable.ic_grid_view),
-                    Triple(HomeLayout.List, Res.string.home_layout_list, Res.drawable.ic_list),
-                )
-                layouts.forEachIndexed { index, (value, label, icon) ->
-                    SelectableDropdownMenuItem(
-                        selected = layout == value,
-                        onClick = {
-                            menu = false
-                            onLayout(value)
-                        },
-                        text = { Text(stringResource(label)) },
-                        shapes = MenuDefaults.itemShape(index, layouts.size),
-                        leadingIcon = { Icon(painterResource(icon), contentDescription = null) },
-                        selectedLeadingIcon = { Icon(painterResource(Res.drawable.ic_check), contentDescription = null) },
-                    )
-                }
-            }
             if (showCoverSizes) {
-                Spacer(Modifier.height(MenuDefaults.GroupSpacing))
                 DropdownMenuGroup(shapes = MenuDefaults.groupShape(g++, groupCount)) {
                     val sizes = listOf(
                         CoverSize.Small to Res.string.cover_size_small,
@@ -517,28 +537,10 @@ private fun HomeMenu(
                         )
                     }
                 }
+                Spacer(Modifier.height(MenuDefaults.GroupSpacing))
             }
-            Spacer(Modifier.height(MenuDefaults.GroupSpacing))
-            DropdownMenuGroup(shapes = MenuDefaults.groupShape(g++, groupCount)) {
-                val sorts = listOf(
-                    HomeSort.Recent to Res.string.sort_recent,
-                    HomeSort.Name to Res.string.sort_name_asc,
-                    HomeSort.NameDesc to Res.string.sort_name_desc,
-                )
-                sorts.forEachIndexed { index, (value, label) ->
-                    SelectableDropdownMenuItem(
-                        selected = sort == value,
-                        onClick = {
-                            menu = false
-                            onSort(value)
-                        },
-                        text = { Text(stringResource(label)) },
-                        shapes = MenuDefaults.itemShape(index, sorts.size),
-                        selectedLeadingIcon = { Icon(painterResource(Res.drawable.ic_check), contentDescription = null) },
-                    )
-                }
-            }
-            Spacer(Modifier.height(MenuDefaults.GroupSpacing))
+            val infoCount = if (showShortcuts) 3 else 2
+            var itemIndex = 0
             DropdownMenuGroup(shapes = MenuDefaults.groupShape(g, groupCount)) {
                 DropdownMenuItem(
                     onClick = {
@@ -547,17 +549,19 @@ private fun HomeMenu(
                     },
                     text = { Text(stringResource(Res.string.preferences)) },
                     leadingIcon = { Icon(painterResource(Res.drawable.ic_tune), contentDescription = null) },
-                    shape = MenuDefaults.itemShape(0, 3).shape,
+                    shape = MenuDefaults.itemShape(itemIndex++, infoCount).shape,
                 )
-                DropdownMenuItem(
-                    onClick = {
-                        menu = false
-                        onShortcuts()
-                    },
-                    text = { Text(stringResource(Res.string.keyboard_shortcuts)) },
-                    leadingIcon = { Icon(painterResource(Res.drawable.ic_keyboard), contentDescription = null) },
-                    shape = MenuDefaults.itemShape(1, 3).shape,
-                )
+                if (showShortcuts) {
+                    DropdownMenuItem(
+                        onClick = {
+                            menu = false
+                            onShortcuts()
+                        },
+                        text = { Text(stringResource(Res.string.keyboard_shortcuts)) },
+                        leadingIcon = { Icon(painterResource(Res.drawable.ic_keyboard), contentDescription = null) },
+                        shape = MenuDefaults.itemShape(itemIndex++, infoCount).shape,
+                    )
+                }
                 DropdownMenuItem(
                     onClick = {
                         menu = false
@@ -565,7 +569,7 @@ private fun HomeMenu(
                     },
                     text = { Text(stringResource(Res.string.about_trapezist)) },
                     leadingIcon = { Icon(painterResource(Res.drawable.ic_info), contentDescription = null) },
-                    shape = MenuDefaults.itemShape(2, 3).shape,
+                    shape = MenuDefaults.itemShape(itemIndex, infoCount).shape,
                 )
             }
         }
@@ -606,6 +610,19 @@ private fun RecentSearch(
                     colors = BarTextFieldColors,
                     modifier = Modifier.weight(1f).focusRequester(focus),
                 )
+                if (query.isNotEmpty()) {
+                    Tooltip(Res.string.clear, TooltipAnchorPosition.Below) {
+                        IconButton(
+                            onClick = {
+                                onQuery("")
+                                focus.requestFocus()
+                            },
+                            shapes = IconButtonDefaults.shapes(),
+                        ) {
+                            Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.clear))
+                        }
+                    }
+                }
                 if (inText) SearchOptionsMenu(options, onOptions)
             }
             Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {

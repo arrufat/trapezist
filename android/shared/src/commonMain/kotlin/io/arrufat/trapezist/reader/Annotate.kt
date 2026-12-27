@@ -5,11 +5,16 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,7 +25,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenuGroup
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -32,7 +41,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TooltipAnchorPosition
@@ -41,18 +52,35 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.VerticalFloatingToolbar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.Tooltip
 import io.arrufat.trapezist.core.Annot
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.Selection
+import io.arrufat.trapezist.core.Shape
 import io.arrufat.trapezist.data.AnnotColors
 import io.arrufat.trapezist.data.PenColors
 import io.arrufat.trapezist.data.Settings
@@ -234,7 +262,21 @@ internal fun Tool.label(settings: Settings): StringResource = when (this) {
     Tool.Redact -> Res.string.redact
 }
 
-/** Top app bar shown during annotation mode with active tool, attach, undo/redo, paste, and save. */
+internal fun AnnotToolbarItem.icon(settings: Settings): DrawableResource =
+    tool?.icon(settings) ?: when (this) {
+        AnnotToolbarItem.Image -> Res.drawable.ic_add_photo_alternate
+        AnnotToolbarItem.Signature -> Res.drawable.ic_signature
+        else -> Res.drawable.ic_draw
+    }
+
+internal fun AnnotToolbarItem.label(settings: Settings): StringResource =
+    tool?.label(settings) ?: when (this) {
+        AnnotToolbarItem.Image -> Res.string.picture
+        AnnotToolbarItem.Signature -> Res.string.signature
+        else -> Res.string.annotate
+    }
+
+/** Top app bar shown during annotation mode with active tool, undo/redo, paste, and save. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun AnnotateTopBar(
@@ -250,16 +292,28 @@ internal fun AnnotateTopBar(
     onAttachFile: () -> Unit = {},
     pendingAttachmentName: String? = null,
     onCancelAttachment: () -> Unit = {},
+    onDone: (() -> Unit)? = null,
+    showOverflowAttach: Boolean = true,
     onSave: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val placingAttachment = pendingAttachmentName != null
     val label = pendingAttachmentName ?: stringResource(tool.label(settings))
     val active = placingAttachment || tool != Tool.Select
+    var overflow by remember { mutableStateOf(false) }
     TopAppBar(
         modifier = modifier,
         windowInsets = WindowInsets.statusBarsAlways,
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        navigationIcon = {
+            if (onDone != null) {
+                Tooltip(Res.string.done, TooltipAnchorPosition.Below) {
+                    IconButton(onClick = onDone, shapes = IconButtonDefaults.shapes()) {
+                        Icon(painterResource(Res.drawable.ic_check), contentDescription = stringResource(Res.string.done))
+                    }
+                }
+            }
+        },
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(
@@ -284,12 +338,6 @@ internal fun AnnotateTopBar(
                         Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.cancel))
                     }
                 }
-            } else {
-                Tooltip(Res.string.attach_file, TooltipAnchorPosition.Below) {
-                    IconButton(onClick = onAttachFile, shapes = IconButtonDefaults.shapes()) {
-                        Icon(painterResource(Res.drawable.ic_attach_file), contentDescription = stringResource(Res.string.attach_file))
-                    }
-                }
             }
             Tooltip(Res.string.undo, TooltipAnchorPosition.Below) {
                 IconButton(onClick = onUndo, enabled = canUndo, shapes = IconButtonDefaults.shapes()) {
@@ -309,8 +357,291 @@ internal fun AnnotateTopBar(
                 }
             }
             SaveButton(edits, onSave)
+            if (!placingAttachment && showOverflowAttach) {
+                Box {
+                    Tooltip(Res.string.more_options, TooltipAnchorPosition.Below, enabled = !overflow) {
+                        IconButton(onClick = { overflow = true }, shapes = IconButtonDefaults.shapes()) {
+                            Icon(painterResource(Res.drawable.ic_more_vert), contentDescription = stringResource(Res.string.more_options))
+                        }
+                    }
+                    DropdownMenuPopup(expanded = overflow, onDismissRequest = { overflow = false }) {
+                        DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+                            DropdownMenuItem(
+                                onClick = {
+                                    overflow = false
+                                    onAttachFile()
+                                },
+                                text = { Text(stringResource(Res.string.attach_file)) },
+                                leadingIcon = { Icon(painterResource(Res.drawable.ic_attach_file), contentDescription = null) },
+                                shape = MenuDefaults.itemShape(0, 1).shape,
+                            )
+                        }
+                    }
+                }
+            }
         },
     )
+}
+
+private sealed interface CollapsedMenuEntry {
+    val tool: Tool?
+
+    data class ToolItem(val item: AnnotToolbarItem) : CollapsedMenuEntry {
+        override val tool: Tool? get() = item.tool
+    }
+
+    data class ShapeItem(val shape: Shape) : CollapsedMenuEntry {
+        override val tool: Tool get() = Tool.Shape
+    }
+}
+
+private fun collapsedPhoneGroups(hasSignatures: Boolean): List<List<CollapsedMenuEntry>> = listOf(
+    AnnotationToolGroups.selection.map(CollapsedMenuEntry::ToolItem),
+    AnnotationToolGroups.commenting.map(CollapsedMenuEntry::ToolItem),
+    listOfNotNull(
+        AnnotToolbarItem.Text,
+        AnnotToolbarItem.Image,
+        AnnotToolbarItem.Signature.takeIf { hasSignatures },
+        AnnotToolbarItem.FormField,
+    ).map(CollapsedMenuEntry::ToolItem),
+    listOf(CollapsedMenuEntry.ToolItem(AnnotToolbarItem.Pen)) + Shape.entries.map(CollapsedMenuEntry::ShapeItem),
+    AnnotationToolGroups.pageModification.map(CollapsedMenuEntry::ToolItem),
+)
+
+/**
+ * Bottom-anchored horizontal annotation toolbar. Expands the 4 GTK groups horizontally when
+ * [expanded] is `true`; otherwise collapses into 5 thumb-friendly groups (separating Insert from
+ * Draw, with Pen and individual Shapes at the same level) showing each group's last-used tool
+ * with a bottom-right corner triangle indicator that opens the group's labeled menu upwards on
+ * long-press or active re-tap.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun PhoneAnnotateToolbar(
+    tool: Tool,
+    onTool: (Tool) -> Unit,
+    settings: Settings,
+    onSign: (() -> Unit)?,
+    onPicture: () -> Unit,
+    onShapeKind: (Shape) -> Unit = {},
+    expanded: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val expandedGroups = remember(onSign != null) { AnnotationToolGroups.groups(hasSignatures = onSign != null) }
+    val collapsedGroups = remember(onSign != null) { collapsedPhoneGroups(hasSignatures = onSign != null) }
+    val remembered = remember {
+        mutableStateListOf(Tool.Select, Tool.Marker, Tool.Text, Tool.Pen, Tool.EditText)
+    }
+    val activeGroup = collapsedGroups.indexOfFirst { items -> items.any { it.tool == tool } }.coerceAtLeast(0)
+    LaunchedEffect(tool, activeGroup) {
+        if (remembered.getOrNull(activeGroup) != tool) {
+            remembered[activeGroup] = tool
+        }
+    }
+    var openGroup by remember { mutableStateOf<Int?>(null) }
+
+    HorizontalFloatingToolbar(
+        expanded = true,
+        modifier = modifier,
+        colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
+    ) {
+        if (expanded) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                expandedGroups.forEachIndexed { groupIndex, items ->
+                    if (groupIndex > 0) {
+                        VerticalDivider(
+                            modifier = Modifier.height(24.dp).padding(horizontal = 4.dp),
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.24f),
+                        )
+                    }
+                    for (item in items) {
+                        val itemTool = item.tool
+                        if (itemTool != null) {
+                            val icon = itemTool.icon(settings)
+                            val label = itemTool.label(settings)
+                            Tooltip(label, TooltipAnchorPosition.Above) {
+                                VibrantToggleButton(
+                                    checked = tool == itemTool,
+                                    onCheckedChange = { checked -> onTool(if (checked) itemTool else Tool.Select) },
+                                    icon = icon,
+                                    contentDescription = label,
+                                )
+                            }
+                        } else if (item == AnnotToolbarItem.Image) {
+                            Tooltip(Res.string.picture, TooltipAnchorPosition.Above) {
+                                IconButton(onClick = onPicture, shapes = IconButtonDefaults.shapes()) {
+                                    Icon(
+                                        painterResource(Res.drawable.ic_add_photo_alternate),
+                                        contentDescription = stringResource(Res.string.picture),
+                                    )
+                                }
+                            }
+                        } else if (item == AnnotToolbarItem.Signature && onSign != null) {
+                            Tooltip(Res.string.signature, TooltipAnchorPosition.Above) {
+                                IconButton(onClick = onSign, shapes = IconButtonDefaults.shapes()) {
+                                    Icon(
+                                        painterResource(Res.drawable.ic_signature),
+                                        contentDescription = stringResource(Res.string.signature),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                collapsedGroups.forEachIndexed { groupIndex, items ->
+                    val slotTool = remembered.getOrElse(groupIndex) { items.firstNotNullOf { it.tool } }
+                    val isActive = activeGroup == groupIndex
+                    CollapsedToolGroupButton(
+                        slotTool = slotTool,
+                        currentTool = tool,
+                        items = items,
+                        settings = settings,
+                        active = isActive,
+                        menuOpen = openGroup == groupIndex,
+                        onSelect = onTool,
+                        onPickTool = { picked ->
+                            remembered[groupIndex] = picked
+                            onTool(picked)
+                        },
+                        onPickShape = { shape ->
+                            remembered[groupIndex] = Tool.Shape
+                            onShapeKind(shape)
+                            if (tool != Tool.Shape) onTool(Tool.Shape)
+                        },
+                        onPicture = onPicture,
+                        onSign = onSign,
+                        onExpand = { openGroup = groupIndex },
+                        onDismissMenu = { if (openGroup == groupIndex) openGroup = null },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun CollapsedToolGroupButton(
+    slotTool: Tool,
+    currentTool: Tool,
+    items: List<CollapsedMenuEntry>,
+    settings: Settings,
+    active: Boolean,
+    menuOpen: Boolean,
+    onSelect: (Tool) -> Unit,
+    onPickTool: (Tool) -> Unit,
+    onPickShape: (Shape) -> Unit,
+    onPicture: () -> Unit,
+    onSign: (() -> Unit)?,
+    onExpand: () -> Unit,
+    onDismissMenu: () -> Unit,
+) {
+    val haptics = LocalHapticFeedback.current
+    val shape = if (active) MaterialTheme.shapes.medium else CircleShape
+    val containerColor = if (active) MaterialTheme.colorScheme.onPrimaryContainer else Color.Transparent
+    val contentColor = if (active) MaterialTheme.colorScheme.primaryContainer else LocalContentColor.current
+    val desc = stringResource(slotTool.label(settings))
+    Box {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(shape)
+                .background(containerColor)
+                .combinedClickable(
+                    onClick = { if (active) onExpand() else onSelect(slotTool) },
+                    onLongClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onExpand()
+                    },
+                )
+                .semantics {
+                    contentDescription = desc
+                    role = Role.Button
+                    selected = active
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painterResource(slotTool.icon(settings)),
+                contentDescription = null,
+                tint = contentColor,
+            )
+            if (items.size > 1) {
+                Canvas(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 6.dp, bottom = 6.dp)
+                        .size(6.dp),
+                ) {
+                    val triangle = Path().apply {
+                        moveTo(size.width, 0f)
+                        lineTo(size.width, size.height)
+                        lineTo(0f, size.height)
+                        close()
+                    }
+                    drawPath(triangle, color = contentColor.copy(alpha = 0.8f))
+                }
+            }
+        }
+        DropdownMenuPopup(expanded = menuOpen, onDismissRequest = onDismissMenu) {
+            DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+                items.forEachIndexed { index, entry ->
+                    when (entry) {
+                        is CollapsedMenuEntry.ToolItem -> {
+                            val item = entry.item
+                            val itemTool = item.tool
+                            val isSelected = itemTool != null && currentTool == itemTool
+                            DropdownMenuItem(
+                                onClick = {
+                                    onDismissMenu()
+                                    when {
+                                        itemTool != null -> onPickTool(itemTool)
+                                        item == AnnotToolbarItem.Image -> onPicture()
+                                        item == AnnotToolbarItem.Signature -> onSign?.invoke()
+                                    }
+                                },
+                                text = { Text(stringResource(item.label(settings))) },
+                                leadingIcon = { Icon(painterResource(item.icon(settings)), contentDescription = null) },
+                                trailingContent = if (isSelected) {
+                                    { Icon(painterResource(Res.drawable.ic_check), contentDescription = null) }
+                                } else {
+                                    null
+                                },
+                                shape = MenuDefaults.itemShape(index, items.size).shape,
+                            )
+                        }
+                        is CollapsedMenuEntry.ShapeItem -> {
+                            val shape = entry.shape
+                            val isSelected = currentTool == Tool.Shape && settings.shapeKind == shape
+                            DropdownMenuItem(
+                                onClick = {
+                                    onDismissMenu()
+                                    onPickShape(shape)
+                                },
+                                text = { Text(stringResource(shape.label)) },
+                                leadingIcon = { Icon(painterResource(shape.icon), contentDescription = null) },
+                                trailingContent = if (isSelected) {
+                                    { Icon(painterResource(Res.drawable.ic_check), contentDescription = null) }
+                                } else {
+                                    null
+                                },
+                                shape = MenuDefaults.itemShape(index, items.size).shape,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** Right-anchored vertical floating toolbar listing all four annotation tool groups and Done FAB. */
@@ -399,6 +730,7 @@ internal fun AnnotateOptionsBar(
     polygonCorners: Int,
     fromTop: Boolean,
     session: AnnotationSession? = null,
+    showShapeKinds: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val motion = MaterialTheme.motionScheme
@@ -439,19 +771,14 @@ internal fun AnnotateOptionsBar(
                         OptionsDivider()
                         ColorChoices(PenColors, picked?.color ?: settings.freeTextColor) { session?.setFreeTextColor(it) }
                     }
-                    OptionsKind.Pen -> {
-                        StrokeWidthButtons(picked?.width ?: settings.penWidth, { session?.setPenWidth(it) }, tipPos)
-                        OptionsDivider()
-                        ColorChoices(PenColors, picked?.color ?: settings.penColor) { session?.setPenColor(it) }
-                    }
-                    OptionsKind.Shape -> {
-                        if (picked == null && tool == Tool.Shape) {
+                    OptionsKind.Pen, OptionsKind.Shape -> {
+                        if (activeKind == OptionsKind.Shape && showShapeKinds && picked == null && tool == Tool.Shape) {
                             ShapeKindButtons(settings.shapeKind, { session?.setShapeKind(it) }, tipPos)
                             OptionsDivider()
                         }
-                        StrokeWidthButtons(picked?.width ?: settings.shapeWidth, { session?.setShapeWidth(it) }, tipPos)
+                        StrokeWidthButtons(picked?.width ?: settings.penWidth, { session?.setStrokeWidth(it) }, tipPos)
                         OptionsDivider()
-                        ColorChoices(PenColors, picked?.color ?: settings.shapeColor) { session?.setShapeColor(it) }
+                        ColorChoices(PenColors, picked?.color ?: settings.penColor) { session?.setStrokeColor(it) }
                     }
                     OptionsKind.PolygonDraft -> {
                         OutlinedButton(

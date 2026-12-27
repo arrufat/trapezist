@@ -12,8 +12,10 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,7 +26,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
@@ -39,10 +43,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -324,9 +330,9 @@ internal class MenuActions(
     val exportFormData: (() -> Unit)?,
     val importFormData: (() -> Unit)?,
     val tools: (() -> Unit)?,
-    val actualSize: () -> Unit,
+    val actualSize: (() -> Unit)?,
     val properties: () -> Unit,
-    val shortcuts: () -> Unit,
+    val shortcuts: (() -> Unit)?,
     val about: () -> Unit,
 )
 
@@ -336,12 +342,58 @@ private data class MenuEntry(
     val action: () -> Unit,
 )
 
-@Composable
-private fun MoreMenu(actions: MenuActions, withOpen: Boolean = true) = MoreMenuAbove(actions, withOpen)
+private fun MenuActions.groups(withOpen: Boolean, toggleFullscreen: (() -> Unit)?): List<List<MenuEntry>> {
+    val fileGroup = buildList {
+        if (withOpen) add(MenuEntry(Res.string.open, Res.drawable.ic_folder_open, open))
+        saveCopy?.let { add(MenuEntry(Res.string.save_copy, Res.drawable.ic_save_as, it)) }
+        share?.let { add(MenuEntry(Res.string.share, Res.drawable.ic_share, it)) }
+        print?.let { add(MenuEntry(Res.string.print, Res.drawable.ic_print, it)) }
+    }
+    val documentGroup = buildList {
+        organize?.let { add(MenuEntry(Res.string.organize_pages, Res.drawable.ic_edit_document, it)) }
+        exportFormData?.let { add(MenuEntry(Res.string.export_form_data, Res.drawable.ic_download, it)) }
+        importFormData?.let { add(MenuEntry(Res.string.import_form_data, Res.drawable.ic_upload, it)) }
+        tools?.let { add(MenuEntry(Res.string.tools, Res.drawable.ic_build, it)) }
+    }
+    val infoGroup = buildList {
+        actualSize?.let { add(MenuEntry(Res.string.actual_size, Res.drawable.ic_zoom_reset, it)) }
+        if (toggleFullscreen != null) {
+            add(MenuEntry(Res.string.fullscreen, Res.drawable.ic_fullscreen, toggleFullscreen))
+        }
+        add(MenuEntry(Res.string.properties, Res.drawable.ic_description, properties))
+        shortcuts?.let { add(MenuEntry(Res.string.keyboard_shortcuts, Res.drawable.ic_keyboard, it)) }
+        add(MenuEntry(Res.string.about_trapezist, Res.drawable.ic_info, about))
+    }
+    return listOf(fileGroup, documentGroup, infoGroup).filter { it.isNotEmpty() }
+}
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Bottom sheet rendering [actions] in grouped Material 3 Expressive cards on phones. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun MoreMenuAbove(actions: MenuActions, withOpen: Boolean) = MoreMenu(actions, withOpen, TooltipAnchorPosition.Above)
+internal fun ReaderMoreSheet(
+    actions: MenuActions,
+    withOpen: Boolean,
+    onDismiss: () -> Unit,
+) {
+    val groups = actions.groups(withOpen, LocalToggleFullscreen.current)
+    ReaderSheet(stringResource(Res.string.more_options), onDismiss, Modifier.verticalScroll(rememberScrollState())) { close ->
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            groups.forEach { entries ->
+                Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                    entries.forEachIndexed { itemIndex, entry ->
+                        SegmentedListItem(
+                            onClick = { close(entry.action) },
+                            shapes = ListItemDefaults.segmentedShapes(itemIndex, entries.size),
+                            colors = ListItemDefaults.segmentedColors(),
+                            leadingContent = { Icon(painterResource(entry.icon), contentDescription = null) },
+                            content = { Text(stringResource(entry.text)) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -351,29 +403,7 @@ private fun MoreMenu(
     tooltipPosition: TooltipAnchorPosition,
 ) {
     var menu by remember { mutableStateOf(false) }
-    val toggleFullscreen = LocalToggleFullscreen.current
-    val fileGroup = buildList {
-        if (withOpen) add(MenuEntry(Res.string.open, Res.drawable.ic_folder_open, actions.open))
-        actions.saveCopy?.let { add(MenuEntry(Res.string.save_copy, Res.drawable.ic_save_as, it)) }
-        actions.share?.let { add(MenuEntry(Res.string.share, Res.drawable.ic_share, it)) }
-        actions.print?.let { add(MenuEntry(Res.string.print, Res.drawable.ic_print, it)) }
-    }
-    val documentGroup = buildList {
-        actions.organize?.let { add(MenuEntry(Res.string.organize_pages, Res.drawable.ic_edit_document, it)) }
-        actions.exportFormData?.let { add(MenuEntry(Res.string.export_form_data, Res.drawable.ic_download, it)) }
-        actions.importFormData?.let { add(MenuEntry(Res.string.import_form_data, Res.drawable.ic_upload, it)) }
-        actions.tools?.let { add(MenuEntry(Res.string.tools, Res.drawable.ic_build, it)) }
-    }
-    val infoGroup = buildList {
-        add(MenuEntry(Res.string.actual_size, Res.drawable.ic_zoom_reset, actions.actualSize))
-        if (toggleFullscreen != null) {
-            add(MenuEntry(Res.string.fullscreen, Res.drawable.ic_fullscreen, toggleFullscreen))
-        }
-        add(MenuEntry(Res.string.properties, Res.drawable.ic_description, actions.properties))
-        add(MenuEntry(Res.string.keyboard_shortcuts, Res.drawable.ic_keyboard, actions.shortcuts))
-        add(MenuEntry(Res.string.about_trapezist, Res.drawable.ic_info, actions.about))
-    }
-    val groups = listOf(fileGroup, documentGroup, infoGroup).filter { it.isNotEmpty() }
+    val groups = actions.groups(withOpen, LocalToggleFullscreen.current)
 
     Box {
         Tooltip(Res.string.more_options, tooltipPosition, enabled = !menu) {
@@ -402,7 +432,7 @@ private fun MoreMenu(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun Toolbar(
     page: Int,
@@ -415,6 +445,7 @@ internal fun Toolbar(
     onDisplay: () -> Unit,
     onAnnotate: (() -> Unit)?,
     menu: MenuActions,
+    onMore: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     HorizontalFloatingToolbar(
@@ -445,8 +476,8 @@ internal fun Toolbar(
                 onClick = onCounter,
                 shapes = ButtonDefaults.shapes(),
                 colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current),
-                contentPadding = PaddingValues(horizontal = 10.dp),
-                modifier = Modifier.widthIn(max = 128.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                modifier = Modifier.widthIn(max = 112.dp),
             ) {
                 Text(
                     pageText(page, label, pageCount),
@@ -466,7 +497,15 @@ internal fun Toolbar(
                 Icon(painterResource(Res.drawable.ic_tune), contentDescription = stringResource(Res.string.display_options))
             }
         }
-        MoreMenu(menu, withOpen = onAnnotate != null)
+        if (onMore != null) {
+            Tooltip(Res.string.more_options) {
+                IconButton(onClick = onMore, shapes = IconButtonDefaults.shapes()) {
+                    Icon(painterResource(Res.drawable.ic_more_vert), contentDescription = stringResource(Res.string.more_options))
+                }
+            }
+        } else {
+            MoreMenu(menu, withOpen = onAnnotate != null, tooltipPosition = TooltipAnchorPosition.Above)
+        }
     }
 }
 

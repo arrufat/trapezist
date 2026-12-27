@@ -12,10 +12,14 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -83,6 +87,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import org.jetbrains.compose.resources.stringResource
 
 private val ToolbarRoom = 96.dp
@@ -286,7 +291,7 @@ fun Reader(
             insertPagesPicker()
         },
     )
-    val menu = menuActions(session, host, onExportFormAction, onImportFormAction)
+    val menu = menuActions(session, host, onExportFormAction, onImportFormAction, isTablet = tablet)
 
     // Restore Compare tool when document reloads after saving changes to compare.
     LaunchedEffect(host.toolsHost) {
@@ -337,17 +342,19 @@ fun Reader(
                         .fillMaxHeight()
                         .then(if (tablet) Modifier else Modifier.nestedScroll(hideOnScroll)),
                 ) {
-                    val hasBottomBar = if (tablet) {
-                        search.showsToolbar
+                    val bottomBarClearance = if (tablet) {
+                        if (search.showsToolbar) ToolbarClearance else 0.dp
+                    } else if (!session.chromeVisible) {
+                        0.dp
                     } else {
-                        session.chromeVisible && when (session.chromeMode) {
-                            ChromeMode.Searching -> search.showsToolbar
-                            ChromeMode.Annotating -> annotations.activeOptionsKind != null
-                            ChromeMode.Reading -> true
+                        when (session.chromeMode) {
+                            ChromeMode.Searching -> if (search.showsToolbar) ToolbarClearance else 0.dp
+                            ChromeMode.Annotating -> if (annotations.activeOptionsKind != null) ToolbarClearance * 2 else ToolbarClearance
+                            ChromeMode.Reading -> ToolbarClearance
                         }
                     }
                     val backPillBottom by animateDpAsState(
-                        bottomInset + FloatingToolbarDefaults.ScreenOffset + if (hasBottomBar) ToolbarClearance else 0.dp,
+                        bottomInset + FloatingToolbarDefaults.ScreenOffset + bottomBarClearance,
                         MaterialTheme.motionScheme.defaultSpatialSpec(),
                         label = "backPillBottom",
                     )
@@ -397,7 +404,7 @@ fun Reader(
 }
 
 @Composable
-private fun ReaderAnnotateTopBar(session: ReaderSession, onSave: () -> Unit) {
+private fun ReaderAnnotateTopBar(session: ReaderSession, tablet: Boolean, onSave: () -> Unit) {
     val annotations = session.annotations
     AnnotateTopBar(
         tool = annotations.tool,
@@ -412,6 +419,8 @@ private fun ReaderAnnotateTopBar(session: ReaderSession, onSave: () -> Unit) {
         onAttachFile = { session.pickers.pickAttachment() },
         pendingAttachmentName = annotations.pendingAttachment?.name,
         onCancelAttachment = { annotations.pendingAttachment = null },
+        onDone = if (tablet) null else annotations::stopAnnotating,
+        showOverflowAttach = true,
         onSave = onSave,
     )
 }
@@ -446,58 +455,88 @@ private fun BoxScope.AnnotationOverlays(
     val annotations = session.annotations
     val settings = session.settings
     val motion = MaterialTheme.motionScheme
-
-    val optionsModifier = if (tablet) {
-        Modifier
-            .align(Alignment.TopCenter)
-            .padding(top = 12.dp, start = 16.dp, end = RightToolbarClearance)
-    } else {
-        Modifier
-            .align(Alignment.BottomCenter)
-            .padding(bottom = bottomInset + FloatingToolbarDefaults.ScreenOffset, start = 12.dp, end = RightToolbarClearance)
+    val onSign: (() -> Unit)? = {
+        annotations.settle()
+        session.modal = ReaderModal.SignaturePicker
+    }.takeIf { session.platform.signatures != null }
+    val onPicture = {
+        annotations.changingStampImage = null
+        session.pickers.pickPicture()
     }
-    AnnotateOptionsBar(
-        visible = annotations.annotating,
-        kind = annotations.activeOptionsKind,
-        tool = annotations.tool,
-        settings = settings,
-        picked = annotations.picked,
-        selectedField = annotations.selectedField,
-        polygonCorners = annotations.polygonDraft?.corners?.size ?: 0,
-        fromTop = tablet,
-        session = annotations,
-        modifier = optionsModifier,
-    )
 
-    val mainToolbarPadding = if (tablet) {
-        Modifier.padding(top = 12.dp, bottom = bottomInset + 12.dp, end = FloatingToolbarDefaults.ScreenOffset)
-    } else {
-        Modifier.padding(
-            top = statusBar + 64.dp + 8.dp,
-            bottom = bottomInset + 84.dp,
-            end = FloatingToolbarDefaults.ScreenOffset,
-        )
-    }
-    AnimatedVisibility(
-        visible = annotations.annotating,
-        modifier = Modifier.align(Alignment.CenterEnd).then(mainToolbarPadding),
-        enter = slideInHorizontally(motion.defaultSpatialSpec()) { it } + fadeIn(motion.defaultEffectsSpec()),
-        exit = slideOutHorizontally(motion.fastSpatialSpec()) { it } + fadeOut(motion.fastEffectsSpec()),
-    ) {
-        AnnotateMainToolbar(
+    if (tablet) {
+        AnnotateOptionsBar(
+            visible = annotations.annotating,
+            kind = annotations.activeOptionsKind,
             tool = annotations.tool,
-            onTool = annotations::switchTool,
             settings = settings,
-            onSign = {
-                annotations.settle()
-                session.modal = ReaderModal.SignaturePicker
-            }.takeIf { session.platform.signatures != null },
-            onPicture = {
-                annotations.changingStampImage = null
-                session.pickers.pickPicture()
-            },
-            onDone = annotations::stopAnnotating,
+            picked = annotations.picked,
+            selectedField = annotations.selectedField,
+            polygonCorners = annotations.polygonDraft?.corners?.size ?: 0,
+            fromTop = true,
+            session = annotations,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 12.dp, start = 16.dp, end = RightToolbarClearance),
         )
+        AnimatedVisibility(
+            visible = annotations.annotating,
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(top = 12.dp, bottom = bottomInset + 12.dp, end = FloatingToolbarDefaults.ScreenOffset),
+            enter = slideInHorizontally(motion.defaultSpatialSpec()) { it } + fadeIn(motion.defaultEffectsSpec()),
+            exit = slideOutHorizontally(motion.fastSpatialSpec()) { it } + fadeOut(motion.fastEffectsSpec()),
+        ) {
+            AnnotateMainToolbar(
+                tool = annotations.tool,
+                onTool = annotations::switchTool,
+                settings = settings,
+                onSign = onSign,
+                onPicture = onPicture,
+                onDone = annotations::stopAnnotating,
+            )
+        }
+    } else {
+        BoxWithConstraints(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = bottomInset + FloatingToolbarDefaults.ScreenOffset, start = 12.dp, end = 12.dp),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            val expandedBar = maxWidth >= 700.dp
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AnnotateOptionsBar(
+                    visible = annotations.annotating,
+                    kind = annotations.activeOptionsKind,
+                    tool = annotations.tool,
+                    settings = settings,
+                    picked = annotations.picked,
+                    selectedField = annotations.selectedField,
+                    polygonCorners = annotations.polygonDraft?.corners?.size ?: 0,
+                    fromTop = false,
+                    session = annotations,
+                    showShapeKinds = expandedBar,
+                )
+                AnimatedVisibility(
+                    visible = annotations.annotating,
+                    enter = slideInVertically(motion.defaultSpatialSpec()) { it } + fadeIn(motion.defaultEffectsSpec()),
+                    exit = slideOutVertically(motion.fastSpatialSpec()) { it } + fadeOut(motion.fastEffectsSpec()),
+                ) {
+                    PhoneAnnotateToolbar(
+                        tool = annotations.tool,
+                        onTool = annotations::switchTool,
+                        settings = settings,
+                        onSign = onSign,
+                        onPicture = onPicture,
+                        onShapeKind = annotations::setShapeKind,
+                        expanded = expandedBar,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -517,6 +556,7 @@ private fun BoxScope.PhoneChrome(
     val labels = session.labels
     val focusManager = LocalFocusManager.current
     val chromeVisible = session.chromeVisible
+    var showMoreSheet by rememberSaveable { mutableStateOf(false) }
 
     StatusBarScrim(statusBar, chromeVisible)
 
@@ -556,7 +596,7 @@ private fun BoxScope.PhoneChrome(
             ) { mode ->
                 when (mode) {
                     ChromeMode.Searching -> SearchTopBar(search, document.pageCount, onSubmit = { focusManager.clearFocus() })
-                    ChromeMode.Annotating -> ReaderAnnotateTopBar(session, onSave)
+                    ChromeMode.Annotating -> ReaderAnnotateTopBar(session, tablet = false, onSave = onSave)
                     ChromeMode.Reading -> ReaderTopBar(document.name, nav.chapter.value, session.opened.edits, onBack, onSave)
                 }
             }
@@ -584,11 +624,19 @@ private fun BoxScope.PhoneChrome(
                         onDisplay = { session.modal = ReaderModal.Display },
                         onAnnotate = if (document.isPdf) ({ session.annotations.annotating = true }) else null,
                         menu = menu,
+                        onMore = { showMoreSheet = true },
                         modifier = toolbarModifier,
                     )
                 }
             }
         }
+    }
+    if (showMoreSheet) {
+        ReaderMoreSheet(
+            actions = menu,
+            withOpen = document.isPdf,
+            onDismiss = { showMoreSheet = false },
+        )
     }
 }
 
@@ -611,7 +659,7 @@ private fun TabletBar(
     ) { mode ->
         when (mode) {
             ChromeMode.Searching -> SearchTopBar(search, document.pageCount, onSubmit = { focusManager.clearFocus() })
-            ChromeMode.Annotating -> ReaderAnnotateTopBar(session, onSave)
+            ChromeMode.Annotating -> ReaderAnnotateTopBar(session, tablet = true, onSave = onSave)
             ChromeMode.Reading -> {
                 val page = nav.currentPage.value
                 TabletTopBar(
@@ -671,8 +719,11 @@ private fun ReaderModals(
     when (val modal = session.modal) {
         null -> {}
         ReaderModal.GoToPage -> GoToPage(
-            document.pageCount,
-            session.labels,
+            currentPage = nav.currentPage.value,
+            pageCount = document.pageCount,
+            labels = session.labels,
+            outline = session.outline,
+            autoFocusInput = window.isTablet,
             onGo = {
                 dismiss()
                 nav.jump(it, 0f)
@@ -899,6 +950,7 @@ private fun menuActions(
     host: ViewerHost,
     onExportFormData: (() -> Unit)?,
     onImportFormData: (() -> Unit)?,
+    isTablet: Boolean,
 ): MenuActions {
     val document = session.document
     return MenuActions(
@@ -910,9 +962,9 @@ private fun menuActions(
         exportFormData = onExportFormData,
         importFormData = onImportFormData,
         tools = if (host.toolsHost != null) ({ session.modal = ReaderModal.Tools(ToolsTarget()) }) else null,
-        actualSize = { session.nav.zoomStep(1 / session.nav.zoom.zoom) },
+        actualSize = { session.nav.zoomStep(1 / session.nav.zoom.zoom) }.takeIf { abs(session.nav.zoom.zoom - 1f) > 0.01f },
         properties = { session.modal = ReaderModal.Properties },
-        shortcuts = { session.modal = ReaderModal.Shortcuts },
+        shortcuts = { session.modal = ReaderModal.Shortcuts }.takeIf { isTablet },
         about = { session.modal = ReaderModal.About },
     )
 }

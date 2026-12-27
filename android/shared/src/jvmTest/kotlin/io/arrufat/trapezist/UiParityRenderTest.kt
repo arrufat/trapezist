@@ -1,7 +1,9 @@
 package io.arrufat.trapezist
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -65,11 +67,16 @@ import io.arrufat.trapezist.data.Recovery
 import io.arrufat.trapezist.data.Settings
 import io.arrufat.trapezist.reader.AnnotateMainToolbar
 import io.arrufat.trapezist.reader.AnnotateOptionsBar
+import io.arrufat.trapezist.reader.AnnotateTopBar
+import io.arrufat.trapezist.reader.PhoneAnnotateToolbar
+import io.arrufat.trapezist.reader.PropertiesSheet
 import io.arrufat.trapezist.reader.ReaderToolsCallbacks
+import io.arrufat.trapezist.reader.Rows
 import io.arrufat.trapezist.reader.Tool
 import io.arrufat.trapezist.reader.ToolsHost
 import io.arrufat.trapezist.reader.ToolsSheet
 import io.arrufat.trapezist.reader.optionsKindFor
+import io.arrufat.trapezist.reader.rememberReaderSession
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -232,67 +239,188 @@ class UiParityRenderTest {
 
     @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Test
-    fun annotationUiRendersRightToolbarAndBottomOptionsBarOnPhone() {
-        val width = 412
-        val height = 915
-        var mainBounds: Rect? = null
-        var optionsBounds: Rect? = null
+    fun annotationUiRendersBottomToolbarAndOptionsBarOnPhone() {
+        val viewports = listOf(
+            Triple(360, 800, "annotate_phone_360x800.png"),
+            Triple(412, 915, "annotate_phone_412x915.png"),
+            Triple(800, 360, "annotate_phone_800x360.png"),
+        )
+        for ((width, height, screenshot) in viewports) {
+            var mainBounds: Rect? = null
+            var optionsBounds: Rect? = null
 
+            val scene = ImageComposeScene(width = width, height = height, density = Density(1f)) {
+                TrapezistTheme {
+                    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = FloatingToolbarDefaults.ScreenOffset, start = 12.dp, end = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            AnnotateOptionsBar(
+                                visible = true,
+                                kind = optionsKindFor(Tool.Redact),
+                                tool = Tool.Redact,
+                                settings = Settings(),
+                                picked = null,
+                                selectedField = null,
+                                polygonCorners = 0,
+                                fromTop = false,
+                                modifier = Modifier.onGloballyPositioned { optionsBounds = it.boundsInRoot() },
+                            )
+                            PhoneAnnotateToolbar(
+                                tool = Tool.Redact,
+                                onTool = {},
+                                settings = Settings(),
+                                onSign = {},
+                                onPicture = {},
+                                expanded = width >= 700,
+                                modifier = Modifier.onGloballyPositioned { mainBounds = it.boundsInRoot() },
+                            )
+                        }
+                    }
+                }
+            }
+            try {
+                val image = renderSettled(scene)
+                saveScreenshot(image, screenshot)
+                val main = assertNotNull(mainBounds, "Phone main toolbar bounds missing for ${width}x$height")
+                val opts = assertNotNull(optionsBounds, "Phone options bar bounds missing for ${width}x$height")
+
+                assertTrue(main.width > 0f && main.height > 0f, "Phone main toolbar must have non-zero size ($main)")
+                assertTrue(opts.width > 0f && opts.height > 0f, "Phone options bar must have non-zero size ($opts)")
+                assertTrue(
+                    main.left >= 0f && main.right <= width && main.top >= 0f && main.bottom <= height,
+                    "Phone main toolbar $main must stay inside ${width}x$height viewport",
+                )
+                assertTrue(
+                    opts.left >= 0f && opts.right <= width && opts.top >= 0f && opts.bottom <= height,
+                    "Phone options bar $opts must stay inside ${width}x$height viewport",
+                )
+                assertTrue(opts.bottom <= main.top, "Phone options bar $opts must sit above toolbar $main")
+                assertFalse(main.overlaps(opts), "Phone main toolbar $main and options bar $opts must not overlap")
+                if (width < 700) {
+                    assertTrue(main.width < 320f, "Collapsed 5-group toolbar must be compact on ${width}x$height, got $main")
+                } else {
+                    assertTrue(main.width > 400f, "Expanded toolbar must show all 4 groups on ${width}x$height, got $main")
+                }
+                assertNonBlank(image, "Phone annotation UI (${width}x$height)")
+                assertRegionHasContent(
+                    image = image,
+                    left = main.left.toInt().coerceIn(0, width - 1),
+                    top = main.top.toInt().coerceIn(0, height - 1),
+                    right = main.right.toInt().coerceIn(1, width),
+                    bottom = main.bottom.toInt().coerceIn(1, height),
+                    label = "Phone bottom annotation toolbar (${width}x$height)",
+                )
+                assertRegionHasContent(
+                    image = image,
+                    left = opts.left.toInt().coerceIn(0, width - 1),
+                    top = opts.top.toInt().coerceIn(0, height - 1),
+                    right = opts.right.toInt().coerceIn(1, width),
+                    bottom = opts.bottom.toInt().coerceIn(1, height),
+                    label = "Phone annotation options bar (${width}x$height)",
+                )
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
+    @Test
+    fun annotateTopBarRendersCleanlyOnNarrowPhone() = runBlocking {
+        val width = 360
+        val height = 80
+        val fakeDoc = FakePdfDocument()
+        val opened = Opened.create(fakeDoc, Place("memory://sample.pdf"), Position(), Stamp(null, null))
+        var barBounds: Rect? = null
         val scene = ImageComposeScene(width = width, height = height, density = Density(1f)) {
             TrapezistTheme {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-                    AnnotateOptionsBar(
-                        visible = true,
-                        kind = optionsKindFor(Tool.Redact),
-                        tool = Tool.Redact,
+                    AnnotateTopBar(
+                        tool = Tool.Marker,
                         settings = Settings(),
-                        picked = null,
-                        selectedField = null,
-                        polygonCorners = 0,
-                        fromTop = false,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = FloatingToolbarDefaults.ScreenOffset, start = 12.dp, end = 88.dp)
-                            .onGloballyPositioned { optionsBounds = it.boundsInRoot() },
-                    )
-                    AnnotateMainToolbar(
-                        tool = Tool.Redact,
-                        onTool = {},
-                        settings = Settings(),
-                        onSign = {},
-                        onPicture = {},
+                        edits = opened.edits,
+                        canUndo = true,
+                        canRedo = false,
+                        canPaste = false,
+                        onUndo = {},
+                        onRedo = {},
+                        onPaste = {},
                         onDone = {},
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .padding(top = 72.dp, bottom = 84.dp, end = FloatingToolbarDefaults.ScreenOffset)
-                            .onGloballyPositioned { mainBounds = it.boundsInRoot() },
+                        showOverflowAttach = true,
+                        onSave = {},
+                        modifier = Modifier.onGloballyPositioned { barBounds = it.boundsInRoot() },
                     )
                 }
             }
         }
         try {
             val image = renderSettled(scene)
-            saveScreenshot(image, "annotate_phone_412x915.png")
-            val main = assertNotNull(mainBounds, "Phone main toolbar bounds missing")
-            val opts = assertNotNull(optionsBounds, "Phone options bar bounds missing")
-
-            assertTrue(main.width > 0f && main.height > 0f, "Phone main toolbar must have non-zero size ($main)")
-            assertTrue(opts.width > 0f && opts.height > 0f, "Phone options bar must have non-zero size ($opts)")
-            assertTrue(opts.height < 120f, "Phone options bar must be a compact horizontal pill, got $opts")
-            assertTrue(main.left > width / 2f, "Phone main toolbar must sit on right half: $main")
-            assertTrue(opts.top > height / 2f, "Phone options bar must sit near bottom: $opts (main=$main)")
-            assertFalse(main.overlaps(opts), "Phone main toolbar $main and bottom options bar $opts must not overlap")
-            assertNonBlank(image, "Phone annotation UI")
-            assertRegionHasContent(
-                image = image,
-                left = main.left.toInt().coerceIn(0, width - 1),
-                top = (main.top + main.height * 0.15f).toInt().coerceIn(0, height - 1),
-                right = main.right.toInt().coerceIn(1, width),
-                bottom = (main.top + main.height * 0.65f).toInt().coerceIn(1, height),
-                label = "Phone right annotation toolbar icons",
-            )
+            saveScreenshot(image, "annotate_topbar_360x80.png")
+            val bar = assertNotNull(barBounds, "AnnotateTopBar bounds missing")
+            assertTrue(bar.width > 0f && bar.height > 0f, "AnnotateTopBar must have non-zero size ($bar)")
+            assertNonBlank(image, "AnnotateTopBar (360x80)")
         } finally {
             scene.close()
+            opened.close()
+        }
+    }
+
+    @Test
+    fun propertiesSheetRendersWithoutEmptyAttachmentsTab() = runBlocking {
+        val fakePlatform = FakePlatform()
+        val fakeDoc = FakePdfDocument()
+        val opened = Opened.create(fakeDoc, Place("memory://sample.pdf"), Position(), Stamp(null, null))
+        val host = ViewerHost(
+            onUpdateSettings = {},
+            onBack = {},
+            onOpen = {},
+            onSave = {},
+            onSaveCopy = {},
+            onShare = null,
+            onMoved = {},
+            onBookLayout = { _, _ -> },
+            onOrganize = {},
+            onPagesChanged = { _, _ -> },
+        )
+        val rows = Rows(fakeDoc.pageSizes, dual = false, coverAlone = false, rightToLeft = false, rotation = 0)
+        val scene = ImageComposeScene(width = 360, height = 640, density = Density(1f)) {
+            CompositionLocalProvider(LocalPlatform provides fakePlatform) {
+                TrapezistTheme {
+                    val session = rememberReaderSession(
+                        opened = opened,
+                        settings = Settings(),
+                        rows = rows,
+                        host = host,
+                        fitsPage = false,
+                        paged = false,
+                        rightToLeft = false,
+                        tablet = false,
+                        clearTopPx = 0,
+                        clearBottomTabletPx = 0,
+                        clearBottomToolbarPx = 0,
+                        onRotateBy = {},
+                    )
+                    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+                        PropertiesSheet(
+                            editor = session.editor,
+                            onSave = null,
+                            onDismiss = {},
+                        )
+                    }
+                }
+            }
+        }
+        try {
+            val image = renderSettled(scene)
+            saveScreenshot(image, "properties_no_attachments_360x640.png")
+            assertNonBlank(image, "PropertiesSheet (no attachments)")
+        } finally {
+            scene.close()
+            opened.close()
         }
     }
 

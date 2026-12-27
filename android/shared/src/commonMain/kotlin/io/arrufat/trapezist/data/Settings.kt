@@ -105,8 +105,6 @@ data class Settings(
     val freeTextSize: Float = 12f,
     val freeTextColor: Int = PenColors[0],
     val shapeKind: Shape = Shape.Arrow,
-    val shapeWidth: Float = PenWidths[1],
-    val shapeColor: Int = PenColors[1],
 ) {
     /** Tuple of reflowable layout options that require reopening a book when changed. */
     val bookLayout: Triple<Float, BookFont, Boolean> get() = Triple(textSize, bookFont, publisherStyles)

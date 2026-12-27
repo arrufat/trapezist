@@ -167,29 +167,19 @@ internal class AnnotationSession(
         if (cur != null) restyleFreeText(cur.font, cur.fontSize, color) else updateSettings { it.copy(freeTextColor = color) }
     }
 
-    fun setPenWidth(width: Float) {
-        val cur = picked?.takeIf { it.annotType == Annot.INK }
-        if (cur != null) restyle(null, cur.color, width) else updateSettings { it.copy(penWidth = width) }
-    }
-
-    fun setPenColor(color: Int) {
-        val cur = picked?.takeIf { it.annotType == Annot.INK }
-        if (cur != null) restyle(null, color, cur.width) else updateSettings { it.copy(penColor = color) }
-    }
-
     fun setShapeKind(shape: Shape) {
         finishPolygon()
         updateSettings { it.copy(shapeKind = shape) }
     }
 
-    fun setShapeWidth(width: Float) {
-        val cur = picked?.takeIf { it.shape }
-        if (cur != null) restyle(null, cur.color, width) else updateSettings { it.copy(shapeWidth = width) }
+    fun setStrokeWidth(width: Float) {
+        val cur = picked?.takeIf { it.annotType == Annot.INK || it.shape }
+        if (cur != null) restyle(null, cur.color, width) else updateSettings { it.copy(penWidth = width) }
     }
 
-    fun setShapeColor(color: Int) {
-        val cur = picked?.takeIf { it.shape }
-        if (cur != null) restyle(null, color, cur.width) else updateSettings { it.copy(shapeColor = color) }
+    fun setStrokeColor(color: Int) {
+        val cur = picked?.takeIf { it.annotType == Annot.INK || it.shape }
+        if (cur != null) restyle(null, color, cur.width) else updateSettings { it.copy(penColor = color) }
     }
 
     fun setFieldKind(kind: FieldKind) {
@@ -256,7 +246,6 @@ internal class AnnotationSession(
         val was = picked
         when {
             kind != null -> updateSettings { it.copy(markKind = kind, markColor = color) }
-            was?.shape == true -> updateSettings { it.copy(shapeColor = color, shapeWidth = width) }
             was?.annotType == Annot.NOTE -> updateSettings { it.copy(noteColor = color) }
             was?.annotType == Annot.CARET -> updateSettings { it.copy(caretColor = color) }
             was?.annotType == Annot.REDACT -> updateSettings { it.copy(redactColor = color) }
@@ -450,7 +439,7 @@ internal class AnnotationSession(
             }
         } else {
             if (cur != null) finishPolygon()
-            val fresh = PolygonDraft(point.page, settings.shapeColor, settings.shapeWidth)
+            val fresh = PolygonDraft(point.page, settings.penColor, settings.penWidth)
             fresh.corners += pt
             polygonDraft = fresh
         }
@@ -703,7 +692,7 @@ internal class AnnotationSession(
                     Tool.SelectArea -> Draft(start.page, DraftKind.SelectArea, from = on.toPoints(from))
                     Tool.FormField -> Draft(start.page, DraftKind.FormField, fieldKind = settings.fieldKind, from = on.toPoints(from))
                     Tool.Redact -> Draft(start.page, DraftKind.Redact, color = settings.redactColor, from = on.toPoints(from))
-                    else -> Draft(start.page, DraftKind.Shape, shape = settings.shapeKind, color = settings.shapeColor, width = settings.shapeWidth, from = on.toPoints(from))
+                    else -> Draft(start.page, DraftKind.Shape, shape = settings.shapeKind, color = settings.penColor, width = settings.penWidth, from = on.toPoints(from))
                 }
                 draft = active
             }

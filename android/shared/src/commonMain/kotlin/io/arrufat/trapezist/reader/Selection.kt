@@ -5,7 +5,6 @@ import org.jetbrains.compose.resources.StringResource
 import io.arrufat.trapezist.resources.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,20 +17,30 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenuGroup
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuPopup
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import io.arrufat.trapezist.Tooltip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -131,7 +140,7 @@ internal fun DrawScope.drawSelection(rects: FloatArray, scale: Float, color: Col
  * A handle at each end of [selection] to drag it, and above, unless a handle is held, an M3
  * Expressive floating toolbar with what can be done with the text
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun BoxScope.SelectionOverlay(
     selection: Selection,
@@ -161,6 +170,15 @@ internal fun BoxScope.SelectionOverlay(
     Handle(start, end = false, line = startLine, placement, onDrag, onDragging)
     Handle(end, end = true, line = endLine, placement, onDrag, onDragging)
     if (!dragging) {
+        var menu by remember { mutableStateOf(false) }
+        val overflow = buildList {
+            if (onHighlight != null) add(Triple(Res.string.search, Res.drawable.ic_search, onSearch))
+            add(Triple(Res.string.select_page, Res.drawable.ic_select_all, onSelectPage))
+            onAddLink?.let { add(Triple(Res.string.add_link, Res.drawable.ic_add_link, it)) }
+            onRedact?.let { add(Triple(Res.string.redact_selection, Res.drawable.ic_redact, it)) }
+            onCopyTable?.let { add(Triple(Res.string.copy_table, Res.drawable.ic_table, it)) }
+            onSaveTableCsv?.let { add(Triple(Res.string.save_csv, Res.drawable.ic_download, it)) }
+        }
         FloatingBar(
             placement,
             r,
@@ -168,17 +186,36 @@ internal fun BoxScope.SelectionOverlay(
             below = HandleSize,
             shape = FloatingToolbarDefaults.ContainerShape,
             padding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-            rowModifier = Modifier.horizontalScroll(rememberScrollState()),
         ) {
-            if (onHighlight != null) FloatingAction(Res.string.highlight, Res.drawable.ic_ink_highlighter, onHighlight)
             FloatingAction(Res.string.copy, Res.drawable.ic_content_copy, onCopy)
-            if (onAddLink != null) FloatingAction(Res.string.add_link, Res.drawable.ic_add_link, onAddLink)
-            if (onRedact != null) FloatingAction(Res.string.redact_selection, Res.drawable.ic_redact, onRedact)
-            if (onCopyTable != null) FloatingAction(Res.string.copy_table, Res.drawable.ic_table, onCopyTable)
-            if (onSaveTableCsv != null) FloatingAction(Res.string.save_csv, Res.drawable.ic_download, onSaveTableCsv)
+            if (onHighlight != null) {
+                FloatingAction(Res.string.highlight, Res.drawable.ic_ink_highlighter, onHighlight)
+            } else {
+                FloatingAction(Res.string.search, Res.drawable.ic_search, onSearch)
+            }
             FloatingAction(Res.string.share, Res.drawable.ic_share, onShare)
-            FloatingAction(Res.string.select_page, Res.drawable.ic_select_all, onSelectPage)
-            FloatingAction(Res.string.search, Res.drawable.ic_search, onSearch)
+            Box {
+                Tooltip(Res.string.more_options, enabled = !menu) {
+                    IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
+                        Icon(painterResource(Res.drawable.ic_more_vert), contentDescription = stringResource(Res.string.more_options))
+                    }
+                }
+                DropdownMenuPopup(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+                        overflow.forEachIndexed { index, (label, icon, action) ->
+                            DropdownMenuItem(
+                                onClick = {
+                                    menu = false
+                                    action()
+                                },
+                                text = { Text(stringResource(label)) },
+                                leadingIcon = { Icon(painterResource(icon), contentDescription = null) },
+                                shape = MenuDefaults.itemShape(index, overflow.size).shape,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
