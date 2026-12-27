@@ -2416,6 +2416,65 @@ test "a selection snaps to the word or the line around a point" {
     }
 }
 
+test "word and line snapping stays on its cell with tight leading, columns, line ends and rotated text" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_snap_columns_test.pdf");
+    // 8pt Helvetica on a 595x842 page: multi-column row at y_pdf=580.57 (y_down=261.43)
+    // with a wrapped label tightly below it at y_pdf=571.26 (y_down=270.74), plus a
+    // standalone word above another line and a 90-degree rotated margin line.
+    const content =
+        "BT /F1 8 Tf 31 580.57 Td (Label text) Tj ET " ++
+        "BT /F1 8 Tf 31 571.26 Td (wrapped:) Tj ET " ++
+        "BT /F1 8 Tf 101 580.57 Td (ABC12345X) Tj ET " ++
+        "BT /F1 8 Tf 305 580.57 Td (Name:) Tj ET " ++
+        "BT /F1 8 Tf 375 580.57 Td (JANE DOE .) Tj ET " ++
+        "BT /F1 8 Tf 56 225.57 Td (ID987654Z) Tj ET " ++
+        "BT /F1 8 Tf 51 206.57 Td (NEXT LINE) Tj ET " ++
+        "BT /F1 7 Tf 0 1 -1 0 14.42 126 Tm (Margin Code) Tj ET";
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ content.len, content }),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    const cases = [_]struct { x: f32, y: f32, mode: Document.SnapMode, expected: []const u8 }{
+        // Center, left edge, right half of last char, top edge, and bottom descender edge of ABC12345X
+        .{ .x = 121.0, .y = 258.3, .mode = .words, .expected = "ABC12345X" },
+        .{ .x = 101.2, .y = 258.3, .mode = .words, .expected = "ABC12345X" },
+        .{ .x = 143.0, .y = 258.3, .mode = .words, .expected = "ABC12345X" },
+        .{ .x = 121.0, .y = 253.0, .mode = .words, .expected = "ABC12345X" },
+        .{ .x = 121.0, .y = 263.6, .mode = .words, .expected = "ABC12345X" },
+        .{ .x = 121.0, .y = 258.3, .mode = .lines, .expected = "ABC12345X" },
+        // Sibling columns on the same row
+        .{ .x = 315.0, .y = 258.3, .mode = .words, .expected = "Name:" },
+        .{ .x = 403.0, .y = 258.3, .mode = .words, .expected = "DOE" },
+        .{ .x = 403.0, .y = 258.3, .mode = .lines, .expected = "JANE DOE ." },
+        // Right half of the final char on a standalone line must not jump to the next line
+        .{ .x = 95.0, .y = 613.3, .mode = .words, .expected = "ID987654Z" },
+        // Rotated vertical text
+        .{ .x = 12.0, .y = 705.0, .mode = .words, .expected = "Margin" },
+    };
+    for (cases) |tc| {
+        var a: geometry.PointPt = .{ .x = tc.x, .y = tc.y };
+        var b = a;
+        doc.snapSelection(0, &a, &b, tc.mode);
+        const rects = try doc.highlightSelection(alloc, 0, a.x, a.y, b.x, b.y, .flow);
+        defer alloc.free(rects);
+        try std.testing.expectEqual(@as(usize, 1), rects.len);
+        const text = (try doc.copySelection(alloc, 0, a.x, a.y, b.x, b.y, .flow)) orelse return error.TestUnexpectedResult;
+        defer alloc.free(text);
+        try std.testing.expectEqualStrings(tc.expected, text);
+    }
+}
+
 /// Four pages 100, 200, 300 and 400 pt wide; the third has a word at (72, 700)
 fn writePagesPdf(io: std.Io, path: []const u8) !void {
     const content = "BT /F1 24 Tf 72 700 Td (Third) Tj ET";

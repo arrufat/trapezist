@@ -574,8 +574,180 @@ pub const SelectMode = enum(c_int) {
     lines = c.FZ_SELECT_LINES,
 };
 
-pub fn snapSelection(ctx: *Ctx, page: *StextPage, a: *Point, b: *Point, mode: SelectMode) void {
-    _ = c.fz_snap_selection(context(ctx), page, a, b, @backingInt(mode));
+fn dot(a: Point, b: Point) f32 {
+    return a.x * b.x + a.y * b.y;
+}
+
+fn midPoint(a: Point, b: Point) Point {
+    return .{ .x = (a.x + b.x) * 0.5, .y = (a.y + b.y) * 0.5 };
+}
+
+fn lineDir(line: *const StextLine) Point {
+    return if (dot(line.dir, line.dir) > 1e-6) line.dir else .{ .x = 1, .y = 0 };
+}
+
+fn intervalDist(x: f32, lo: f32, hi: f32) f32 {
+    return @max(0, @max(lo - x, x - hi));
+}
+
+fn charSpan(ch: *const StextChar) [2]Point {
+    const l = midPoint(ch.quad.ll, ch.quad.ul);
+    const r = midPoint(ch.quad.lr, ch.quad.ur);
+    return if (ch.bidi & 1 != 0) .{ r, l } else .{ l, r };
+}
+
+fn isRuneBlank(rune: c_int) bool {
+    return isBlank(std.math.cast(u21, rune) orelse return false);
+}
+
+const LineDist = struct {
+    v: f32 = std.math.inf(f32),
+    h: f32 = std.math.inf(f32),
+    mid: f32 = std.math.inf(f32),
+
+    fn closerThan(a: LineDist, b: LineDist) bool {
+        const tol: f32 = 1e-2;
+        if ((a.v == 0) != (b.v == 0)) return a.v == 0;
+        if (a.v == 0 and (a.h == 0) != (b.h == 0)) return a.h == 0;
+        if (@abs(a.v - b.v) > tol) return a.v < b.v;
+        if (@abs(a.h - b.h) > tol) return a.h < b.h;
+        return a.mid < b.mid;
+    }
+};
+
+const CharHit = struct { line: *StextLine, ch: *StextChar, idx: usize };
+
+/// Nearest character to `q`, ranking exact line-box hits before same-row columns before vertical distance.
+fn closestChar(page: *StextPage, q: Point) ?CharHit {
+    var best_line: ?*StextLine = null;
+    var best_idx: usize = 0;
+    var best_len: usize = 0;
+    var best_rel: i2 = 0;
+    var best_dist: LineDist = .{};
+    var idx: usize = 0;
+
+    var blocks: Blocks = .init(page);
+    while (blocks.next()) |block| {
+        if (block.type != c.FZ_STEXT_BLOCK_TEXT) continue;
+        var line = block.u.t.first_line;
+        while (line != null) : (line = line.*.next) {
+            if (line.*.first_char == null) continue;
+            const hdir = lineDir(line.?);
+            const vdir: Point = .{ .x = -hdir.y, .y = hdir.x };
+            var h0: f32 = std.math.inf(f32);
+            var h1: f32 = -std.math.inf(f32);
+            var v0: f32 = std.math.inf(f32);
+            var v1: f32 = -std.math.inf(f32);
+            var len: usize = 0;
+            var ch = line.*.first_char;
+            while (ch != null) : (ch = ch.*.next) {
+                for ([4]Point{ ch.*.quad.ul, ch.*.quad.ur, ch.*.quad.ll, ch.*.quad.lr }) |pt| {
+                    h0 = @min(h0, dot(pt, hdir));
+                    h1 = @max(h1, dot(pt, hdir));
+                    v0 = @min(v0, dot(pt, vdir));
+                    v1 = @max(v1, dot(pt, vdir));
+                }
+                len += 1;
+            }
+            const hq = dot(q, hdir);
+            const vq = dot(q, vdir);
+            const dist: LineDist = .{
+                .v = intervalDist(vq, v0, v1),
+                .h = intervalDist(hq, h0, h1),
+                .mid = @abs(vq - (v0 + v1) * 0.5),
+            };
+            if (best_line == null or dist.closerThan(best_dist)) {
+                best_line = line;
+                best_idx = idx;
+                best_len = len;
+                best_rel = if (vq < v0) -1 else if (vq > v1) 1 else 0;
+                best_dist = dist;
+            }
+            idx += len;
+        }
+    }
+
+    const line = best_line orelse return null;
+    if (best_rel < 0) return .{ .line = line, .ch = line.first_char, .idx = best_idx };
+    if (best_rel > 0) return .{ .line = line, .ch = line.last_char, .idx = best_idx + best_len - 1 };
+
+    const hdir = lineDir(line);
+    const hq = dot(q, hdir);
+    var best_ch: *StextChar = line.first_char;
+    var best_ch_idx: usize = best_idx;
+    var best_d: f32 = std.math.inf(f32);
+    var best_c: f32 = std.math.inf(f32);
+    var i = best_idx;
+    var ch = line.first_char;
+    while (ch != null) : (ch = ch.*.next) {
+        const ends = charSpan(ch.?);
+        const a = dot(ends[0], hdir);
+        const b = dot(ends[1], hdir);
+        const lo = @min(a, b);
+        const hi = @max(a, b);
+        const d = intervalDist(hq, lo, hi);
+        const c_dist = @abs(hq - (lo + hi) * 0.5);
+        if (d < best_d or (d == best_d and c_dist < best_c)) {
+            best_d = d;
+            best_c = c_dist;
+            best_ch = ch.?;
+            best_ch_idx = i;
+        }
+        i += 1;
+    }
+    return .{ .line = line, .ch = best_ch, .idx = best_ch_idx };
+}
+
+/// Point on `line`'s midline just inside `ch`'s start or end edge, so MuPDF's
+/// `fz_highlight_selection`/`fz_copy_selection` resolve it back to `ch`'s boundary.
+fn snappedEdge(line: *const StextLine, ch: *const StextChar, is_end: bool) Point {
+    const hdir = lineDir(line);
+    const origin = midPoint(line.first_char.*.quad.ll, line.first_char.*.quad.ul);
+    const ends = charSpan(ch);
+    const h0 = dot(.{ .x = ends[0].x - origin.x, .y = ends[0].y - origin.y }, hdir);
+    const h1 = dot(.{ .x = ends[1].x - origin.x, .y = ends[1].y - origin.y }, hdir);
+    const eps = @min(0.01, @abs(h1 - h0) * 0.05);
+    const dir: f32 = if (h1 >= h0) 1.0 else -1.0;
+    const h = if (is_end) h1 - dir * eps else h0 + dir * eps;
+    return .{ .x = origin.x + hdir.x * h, .y = origin.y + hdir.y * h };
+}
+
+/// Replaces `fz_snap_selection`, whose end-of-line `quad.lr` falls outside its own
+/// line's `size / 2` band on tall fonts and whose caret lookup jumps off final glyphs.
+pub fn snapSelection(page: *StextPage, a: *Point, b: *Point, mode: SelectMode) void {
+    var start = closestChar(page, a.*) orelse return;
+    var end = if (a.x == b.x and a.y == b.y) start else closestChar(page, b.*) orelse return;
+    if (start.idx > end.idx) std.mem.swap(CharHit, &start, &end);
+
+    const start_ch: *StextChar = switch (mode) {
+        .chars => start.ch,
+        .lines => start.line.first_char,
+        .words => blk: {
+            var cur: *StextChar = start.line.first_char;
+            var run = cur;
+            var blank = isRuneBlank(run.c);
+            while (cur != start.ch) {
+                cur = cur.next;
+                if (isRuneBlank(cur.c) != blank) {
+                    run = cur;
+                    blank = !blank;
+                }
+            }
+            break :blk run;
+        },
+    };
+    const end_ch: *StextChar = switch (mode) {
+        .chars => end.ch,
+        .lines => end.line.last_char,
+        .words => blk: {
+            var cur = end.ch;
+            const blank = isRuneBlank(cur.c);
+            while (cur.next != null and isRuneBlank(cur.next.*.c) == blank) cur = cur.next;
+            break :blk cur;
+        },
+    };
+    a.* = snappedEdge(start.line, start_ch, false);
+    b.* = snappedEdge(end.line, end_ch, true);
 }
 
 pub fn highlightSelection(allocator: Allocator, ctx: *Ctx, page: *StextPage, a: Point, b: Point) Allocator.Error![]Rect {

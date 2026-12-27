@@ -1467,7 +1467,7 @@ pub const SnapMode = mupdf.SelectMode;
 /// Widen `a`..`b` in place to whole words or lines
 pub fn snapSelection(self: *Document, page_index: usize, a: *geometry.PointPt, b: *geometry.PointPt, mode: SnapMode) void {
     const stext = self.stextFor(page_index) orelse return;
-    mupdf.snapSelection(self.root_ctx, stext, @ptrCast(a), @ptrCast(b), mode);
+    mupdf.snapSelection(stext, @ptrCast(a), @ptrCast(b), mode);
 }
 
 /// Text in reading order between the points, or within the box they span
