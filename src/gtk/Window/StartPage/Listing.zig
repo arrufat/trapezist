@@ -685,6 +685,7 @@ fn onRecountTimeout(data: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *Listing = cast(*Listing, data orelse return 0);
     self.recount_source = 0;
     self.folders.rebuild();
+    self.syncMatches();
     self.ensureSelected();
     return 0;
 }
