@@ -406,8 +406,6 @@ const Scan = struct {
                 if (draw.textureFromRgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, true, &Document.freeSamples)) |texture| {
                     defer draw.unref(texture);
                     covers.save(io, path, .cover, texture);
-                } else {
-                    pix.deinit();
                 }
             }
             ch.send(.{ .probed = .{ .path = gpa.dupeSentinel(u8, path, 0) catch {
