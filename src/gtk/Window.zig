@@ -666,8 +666,8 @@ pub fn detachDocument(self: *Window, update_ui: bool) ?*Document {
         r.deinit();
         self.renderer = null;
     }
-    self.cache.clear();
-    self.thumbs.clear();
+    self.cache.trimTo(0);
+    self.thumbs.trimTo(0);
     self.layout.clear();
     const doc = self.doc;
     self.doc = null;
@@ -1276,7 +1276,7 @@ pub fn leaveOrganize(self: *Window, page: ?usize) void {
     if (sb.visible and sb.thumbnails.layout.pageCount() > 0)
         self.thumbs.dropOtherScales(sb.thumbnails.layout.scaleKey(sb.thumbnails.surface_scale))
     else
-        self.thumbs.clear();
+        self.thumbs.trimTo(0);
     ui.trimHeap();
     c.gtk_widget_set_visible(self.organize_done, 0);
     menus.setToggle(self.window, "organize-pages", false, if (self.doc) |d| d.isPdf() else false);
@@ -1785,6 +1785,10 @@ fn onSplitViewShowSidebarNotify(sv: *c.AdwOverlaySplitView, _: ?*c.GParamSpec, u
     const shown = c.adw_overlay_split_view_get_show_sidebar(sv) != 0;
     self.sidebar.setVisible(shown and self.doc != null);
     self.preview.setVisible(shown and self.doc == null);
+    if (!shown and !self.organizing() and self.thumbs.used_bytes > 0) {
+        self.thumbs.trimTo(0);
+        ui.trimHeap();
+    }
 }
 
 fn onSplitViewCollapsedNotify(sv: *c.AdwOverlaySplitView, _: ?*c.GParamSpec, _: ?*anyopaque) callconv(.c) void {

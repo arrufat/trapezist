@@ -90,7 +90,12 @@ pub fn release(self: *Preview) void {
 
 pub fn setVisible(self: *Preview, visible: bool) void {
     self.sidebar.setVisible(visible);
-    if (visible) self.openIfShown();
+    if (visible) {
+        self.openIfShown();
+    } else if (self.thumbs.used_bytes > 0) {
+        self.thumbs.trimTo(0);
+        ui.trimHeap();
+    }
 }
 
 /// Transfer ownership of the currently previewed document for `path`, if open.
@@ -179,7 +184,7 @@ fn close(self: *Preview, update_ui: bool) void {
     self.sidebar.clear(update_ui);
     if (self.renderer) |r| r.deinit();
     self.renderer = null;
-    self.thumbs.clear();
+    self.thumbs.trimTo(0);
     if (self.doc) |d| {
         d.deinit();
         ui.trimHeap();

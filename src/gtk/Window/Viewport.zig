@@ -195,7 +195,7 @@ pub fn viewKey(w: *const Window, page_index: usize, scale_key: u32) CacheKey {
 pub fn pageDrawn(w: *Window, page_index: usize) bool {
     const size = w.layout.pagePixelSize(page_index, w.surface_scale);
     const key = viewKey(w, page_index, w.layout.scaleKey(w.surface_scale));
-    if (!size.needsTiles()) return w.cache.get(key) != null;
+    if (!size.needsTiles()) return w.cache.contains(key);
     const scroll = scrollPos(w);
     return PagePane.tilesDrawn(&w.cache, key, w.layout.visibleTiles(page_index, size, scroll.x, scroll.y));
 }

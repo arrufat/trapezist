@@ -257,7 +257,11 @@ pub fn setPageLayout(self: *Sidebar, dual: bool, odd_left: bool, rtl: bool) void
 
 pub fn setVisible(self: *Sidebar, visible: bool) void {
     self.visible = visible;
-    if (visible) self.thumbnails.followPage();
+    if (!visible) {
+        if (self.renderer) |r| r.dropTarget(.thumb);
+        return;
+    }
+    self.thumbnails.followPage();
     self.thumbnails.refreshIfVisible();
     self.outline.rebuildIfShown();
     self.rebuildAnnotationsIfShown();
@@ -632,7 +636,9 @@ pub fn selectedRowCenter(list: *c.GtkListBox) ?[2]f64 {
 pub fn setSearchMode(self: *Sidebar, on: bool) void {
     c.gtk_stack_set_visible_child_name(self.content, if (on) "search" else "views");
     c.adw_toolbar_view_set_reveal_bottom_bars(self.toolbar_view, @intFromBool(!on));
-    if (!on) {
+    if (on) {
+        if (self.renderer) |r| r.dropTarget(.thumb);
+    } else {
         self.thumbnails.followPage();
         self.thumbnails.refreshIfVisible();
         self.outline.rebuildIfShown();
@@ -730,6 +736,9 @@ fn setResultText(label: *c.GtkLabel, line: [:0]const u8, match_start: usize, mat
 
 fn onStackVisibleChildNotify(_: *c.AdwViewStack, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Sidebar = cast(*Sidebar, userdata orelse return);
+    if (!self.tabShown(.pages)) {
+        if (self.renderer) |r| r.dropTarget(.thumb);
+    }
     self.outline.rebuildIfShown();
     self.rebuildAnnotationsIfShown();
     self.thumbnails.followPage();

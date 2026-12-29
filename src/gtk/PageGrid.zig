@@ -251,6 +251,7 @@ pub fn open(self: *PageGrid, current: usize) void {
 
 /// Hide the grid and release its thumbnails
 pub fn close(self: *PageGrid) void {
+    if (self.shown) if (self.window.renderer) |r| r.dropTarget(.grid);
     self.shown = false;
     self.reveal_pending = false;
     // The canvas may already be gone (window teardown), and a hidden grid needs no redraw
