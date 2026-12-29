@@ -45,6 +45,9 @@ rtl: bool = false,
 
 total_width: f64 = 0.0,
 total_height: f64 = 0.0,
+/// Unrotated page-size maxima cached by `setPages` to avoid O(N) scans in `recompute`.
+max_w_pt: f32 = 0.0,
+max_h_pt: f32 = 0.0,
 /// Bumped by every `recompute`, to detect stale cached data
 generation: u32 = 0,
 
@@ -59,15 +62,29 @@ pub fn deinit(self: *Layout) void {
     self.page_sizes_pt = &.{};
     self.page_rects = &.{};
     self.page_slots = &.{};
+    self.max_w_pt = 0.0;
+    self.max_h_pt = 0.0;
 }
 
 pub fn setPages(self: *Layout, sizes: []const PageSizePt) !void {
-    self.deinit();
-    errdefer self.deinit();
+    if (sizes.len == self.page_sizes_pt.len and sizes.len > 0) {
+        @memmove(self.page_sizes_pt, sizes);
+    } else {
+        self.deinit();
+        errdefer self.deinit();
 
-    self.page_sizes_pt = try self.allocator.dupe(PageSizePt, sizes);
-    self.page_rects = try self.allocator.alloc(PageRect, sizes.len);
-    self.page_slots = try self.allocator.alloc(Band, sizes.len);
+        self.page_sizes_pt = try self.allocator.dupe(PageSizePt, sizes);
+        self.page_rects = try self.allocator.alloc(PageRect, sizes.len);
+        self.page_slots = try self.allocator.alloc(Band, sizes.len);
+    }
+    var max_w: f32 = 0.0;
+    var max_h: f32 = 0.0;
+    for (self.page_sizes_pt) |sz| {
+        if (sz.width > max_w) max_w = sz.width;
+        if (sz.height > max_h) max_h = sz.height;
+    }
+    self.max_w_pt = max_w;
+    self.max_h_pt = max_h;
     self.recompute();
 }
 
@@ -82,8 +99,11 @@ pub fn pageCount(self: *const Layout) usize {
 }
 
 pub fn setViewport(self: *Layout, width: f64, height: f64) void {
-    self.viewport_width = @max(1.0, width);
-    self.viewport_height = @max(1.0, height);
+    const new_w = @max(1.0, width);
+    const new_h = @max(1.0, height);
+    if (self.generation > 0 and new_w == self.viewport_width and new_h == self.viewport_height) return;
+    self.viewport_width = new_w;
+    self.viewport_height = new_h;
     self.recompute();
 }
 
@@ -210,15 +230,9 @@ pub fn recompute(self: *Layout) void {
         return;
     }
 
-    var max_w_css: f64 = 1.0;
-    var max_h_css: f64 = 1.0;
-    for (self.page_sizes_pt) |raw_sz| {
-        const sz = self.rotatedSizePt(raw_sz);
-        const w = @as(f64, sz.width) * PT_TO_CSS_PX;
-        const h = @as(f64, sz.height) * PT_TO_CSS_PX;
-        if (w > max_w_css) max_w_css = w;
-        if (h > max_h_css) max_h_css = h;
-    }
+    const max_sz = self.rotatedSizePt(.{ .width = self.max_w_pt, .height = self.max_h_pt });
+    const max_w_css: f64 = @max(1.0, @as(f64, max_sz.width) * PT_TO_CSS_PX);
+    const max_h_css: f64 = @max(1.0, @as(f64, max_sz.height) * PT_TO_CSS_PX);
 
     const side_pad = if (self.zoom_mode == .fit_width) self.fit_width_padding else OUTER_PADDING;
     const avail_w = @max(64.0, self.viewport_width - 2.0 * side_pad);

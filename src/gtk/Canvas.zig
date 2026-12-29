@@ -20,6 +20,8 @@ virtual_width: f64 = 0,
 virtual_height: f64 = 0,
 /// When set, vertical scrolling stays within this span of the virtual area
 band: ?Band = null,
+batching_scroll: bool = false,
+scroll_dirty: bool = false,
 cb: ?Callbacks = null,
 userdata: ?*anyopaque = null,
 /// Child drawn over the pages, positioned by `place`
@@ -171,8 +173,19 @@ fn setAdjustment(self: *Instance, slot: *?*c.GtkAdjustment, adj: ?*c.GtkAdjustme
 
 fn configureAdjustment(adj: ?*c.GtkAdjustment, lower: f64, upper: f64, viewport: f64, step: f64) void {
     const a = adj orelse return;
+    const new_upper = @max(upper, lower + viewport);
+    const new_page_inc = viewport * 0.9;
+    const cur_val = c.gtk_adjustment_get_value(a);
+    const new_val = std.math.clamp(cur_val, lower, new_upper - viewport);
+    if (new_val == cur_val and
+        c.gtk_adjustment_get_lower(a) == lower and
+        c.gtk_adjustment_get_upper(a) == new_upper and
+        c.gtk_adjustment_get_step_increment(a) == step and
+        c.gtk_adjustment_get_page_increment(a) == new_page_inc and
+        c.gtk_adjustment_get_page_size(a) == viewport)
+        return;
     // This clamps the value to [lower, upper - page_size]
-    c.gtk_adjustment_configure(a, c.gtk_adjustment_get_value(a), lower, @max(upper, lower + viewport), step, viewport * 0.9, viewport);
+    c.gtk_adjustment_configure(a, cur_val, lower, new_upper, step, new_page_inc, viewport);
 }
 
 fn updateAdjustments(self: *Instance) void {
@@ -188,12 +201,21 @@ fn adjustmentValue(adj: ?*c.GtkAdjustment) f64 {
     return if (adj) |a| c.gtk_adjustment_get_value(a) else 0.0;
 }
 
-fn onAdjustmentValueChanged(_: *c.GtkAdjustment, data: ?*anyopaque) callconv(.c) void {
-    const self = ui.cast(*Instance, data.?);
+fn notifyScroll(self: *Instance) void {
     const s = self.get();
     if (s.cb) |cb| cb.on_scroll(s.userdata, adjustmentValue(s.hadjustment), adjustmentValue(s.vadjustment));
     if (s.overlay != null) c.gtk_widget_queue_allocate(&self.parent);
     c.gtk_widget_queue_draw(&self.parent);
+}
+
+fn onAdjustmentValueChanged(_: *c.GtkAdjustment, data: ?*anyopaque) callconv(.c) void {
+    const self = ui.cast(*Instance, data.?);
+    const s = self.get();
+    if (s.batching_scroll) {
+        s.scroll_dirty = true;
+        return;
+    }
+    notifyScroll(self);
 }
 
 fn onSurfaceScaleNotify(surface: *c.GdkSurface, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
@@ -269,6 +291,7 @@ pub fn create(cb: Callbacks, userdata: ?*anyopaque) *c.GtkWidget {
 /// Size of the area to scroll through, in widget pixels
 pub fn setVirtualSize(canvas: *c.GtkWidget, width: f64, height: f64) void {
     const s = stateOf(canvas);
+    if (s.virtual_width == width and s.virtual_height == height) return;
     s.virtual_width = width;
     s.virtual_height = height;
     updateAdjustments(instanceOf(canvas));
@@ -277,6 +300,11 @@ pub fn setVirtualSize(canvas: *c.GtkWidget, width: f64, height: f64) void {
 /// Keep vertical scrolling within `band`, or the whole virtual area with null
 pub fn setBand(canvas: *c.GtkWidget, band: ?Band) void {
     const s = stateOf(canvas);
+    const same = if (s.band) |old|
+        if (band) |new| old.top == new.top and old.bottom == new.bottom else false
+    else
+        band == null;
+    if (same) return;
     s.band = band;
     updateAdjustments(instanceOf(canvas));
 }
@@ -293,9 +321,21 @@ pub fn getScroll(canvas: *c.GtkWidget) ScrollPos {
 
 /// Scroll to (x, y), clamped to the virtual area.
 pub fn setScroll(canvas: *c.GtkWidget, x: f64, y: f64) void {
-    const s = stateOf(canvas);
+    const self = instanceOf(canvas);
+    const s = self.get();
+    if (s.batching_scroll) {
+        if (s.hadjustment) |a| c.gtk_adjustment_set_value(a, x);
+        if (s.vadjustment) |a| c.gtk_adjustment_set_value(a, y);
+        return;
+    }
+    s.batching_scroll = true;
+    s.scroll_dirty = false;
     if (s.hadjustment) |a| c.gtk_adjustment_set_value(a, x);
     if (s.vadjustment) |a| c.gtk_adjustment_set_value(a, y);
+    const dirty = s.scroll_dirty;
+    s.batching_scroll = false;
+    s.scroll_dirty = false;
+    if (dirty) notifyScroll(self);
 }
 
 pub fn scrollBy(canvas: *c.GtkWidget, dx: f64, dy: f64) void {

@@ -67,15 +67,19 @@ pub fn acquire(self: *DisplayLists, ctx: *mupdf.Ctx, page_index: usize, builder:
 
     const created = builder.build(ctx, page_index);
 
-    self.mutex.lockUncancelable(self.io);
-    defer self.mutex.unlock(self.io);
-    if (claimed) {
-        if (std.mem.findScalar(usize, self.building.items, page_index)) |i| _ = self.building.swapRemove(i);
-        self.built.broadcast(self.io);
+    var evicted: ?*mc.fz_display_list = null;
+    {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        if (claimed) {
+            if (std.mem.findScalar(usize, self.building.items, page_index)) |i| _ = self.building.swapRemove(i);
+            self.built.broadcast(self.io);
+        }
+        const dl = created orelse return null;
+        if (epoch == self.epoch and self.find(page_index) == null) evicted = self.keep(ctx, page_index, dl);
     }
-    const dl = created orelse return null;
-    if (epoch == self.epoch and self.find(page_index) == null) self.keep(ctx, page_index, dl);
-    return dl;
+    if (evicted) |e| mupdf.dropDisplayList(ctx, e);
+    return created;
 }
 
 /// Null drops all pages
@@ -88,21 +92,60 @@ pub fn drop(self: *DisplayLists, ctx: *mupdf.Ctx, page_index: ?usize) void {
     }{ .page = page_index });
 }
 
+/// Drop the least-recently-used cached lists until at most `keep_max` remain;
+/// `0` drops all and releases the list buffer capacity.
+pub fn trim(self: *DisplayLists, ctx: *mupdf.Ctx, keep_max: usize) void {
+    var dropped: [max]*mc.fz_display_list = undefined;
+    var dropped_count: usize = 0;
+    {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        if (keep_max == 0) self.epoch += 1;
+        while (self.entries.items.len > keep_max) {
+            const oldest = std.sort.argMin(Entry, self.entries.items, {}, struct {
+                fn lessThan(_: void, a: Entry, b: Entry) bool {
+                    return a.last_used < b.last_used;
+                }
+            }.lessThan).?;
+            const dl = self.entries.swapRemove(oldest).dl;
+            if (dropped_count < dropped.len) {
+                dropped[dropped_count] = dl;
+                dropped_count += 1;
+            } else {
+                mupdf.dropDisplayList(ctx, dl);
+            }
+        }
+        if (keep_max == 0) self.entries.clearAndFree(self.allocator);
+    }
+    for (dropped[0..dropped_count]) |dl| mupdf.dropDisplayList(ctx, dl);
+}
+
 /// Move each list to page `map.to(page)`, dropping those it gives null
 pub fn remap(self: *DisplayLists, ctx: *mupdf.Ctx, map: anytype) void {
-    self.mutex.lockUncancelable(self.io);
-    defer self.mutex.unlock(self.io);
-    self.epoch += 1;
-    var i: usize = 0;
-    while (i < self.entries.items.len) {
-        const e = &self.entries.items[i];
-        if (map.to(e.page_index)) |p| {
-            e.page_index = p;
-            i += 1;
-        } else {
-            mupdf.dropDisplayList(ctx, self.entries.swapRemove(i).dl);
+    var dropped: [max]*mc.fz_display_list = undefined;
+    var dropped_count: usize = 0;
+    {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        self.epoch += 1;
+        var i: usize = 0;
+        while (i < self.entries.items.len) {
+            const e = &self.entries.items[i];
+            if (map.to(e.page_index)) |p| {
+                e.page_index = p;
+                i += 1;
+            } else {
+                const dl = self.entries.swapRemove(i).dl;
+                if (dropped_count < dropped.len) {
+                    dropped[dropped_count] = dl;
+                    dropped_count += 1;
+                } else {
+                    mupdf.dropDisplayList(ctx, dl);
+                }
+            }
         }
     }
+    for (dropped[0..dropped_count]) |dl| mupdf.dropDisplayList(ctx, dl);
 }
 
 /// Marks it most recently used. Requires the mutex
@@ -115,18 +158,20 @@ fn find(self: *DisplayLists, page_index: usize) ?*Entry {
     return null;
 }
 
-/// Adds a reference, dropping the oldest if full. Requires the mutex
-fn keep(self: *DisplayLists, ctx: *mupdf.Ctx, page_index: usize, dl: *mc.fz_display_list) void {
+/// Adds a reference, returning an evicted list to drop outside the mutex. Requires the mutex
+fn keep(self: *DisplayLists, ctx: *mupdf.Ctx, page_index: usize, dl: *mc.fz_display_list) ?*mc.fz_display_list {
+    var evicted: ?*mc.fz_display_list = null;
     if (self.entries.items.len >= max) {
         const oldest = std.sort.argMin(Entry, self.entries.items, {}, struct {
             fn lessThan(_: void, a: Entry, b: Entry) bool {
                 return a.last_used < b.last_used;
             }
         }.lessThan).?;
-        mupdf.dropDisplayList(ctx, self.entries.swapRemove(oldest).dl);
+        evicted = self.entries.swapRemove(oldest).dl;
     }
-    const ref = mupdf.keepDisplayList(ctx, dl) orelse return;
+    const ref = mupdf.keepDisplayList(ctx, dl) orelse return evicted;
     self.tick += 1;
     self.entries.append(self.allocator, .{ .page_index = page_index, .dl = ref, .last_used = self.tick }) catch
         mupdf.dropDisplayList(ctx, ref);
+    return evicted;
 }

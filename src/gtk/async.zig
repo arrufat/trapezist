@@ -161,6 +161,7 @@ pub fn BatchChannel(comptime Context: type, comptime Msg: type) type {
         mutex: std.Io.Mutex = .init,
         cond: std.Io.Condition = .init,
         queue: std.ArrayList(Msg) = .empty,
+        spare: std.ArrayList(Msg) = .empty,
         done: bool = false,
         canceled: bool = false,
         data_cleaned: bool = false,
@@ -215,10 +216,13 @@ pub fn BatchChannel(comptime Context: type, comptime Msg: type) type {
             self.idle_id = 0;
             var remaining = self.queue;
             self.queue = .empty;
+            var spare = self.spare;
+            self.spare = .empty;
             self.mutex.unlock(self.io);
             if (idle != 0) _ = c.g_source_remove(idle);
             for (remaining.items) |m| self.cb.free_msg(self.allocator, m);
             remaining.deinit(self.allocator);
+            spare.deinit(self.allocator);
             self.deinitData();
             self.release();
         }
@@ -233,6 +237,7 @@ pub fn BatchChannel(comptime Context: type, comptime Msg: type) type {
             if (self.refs.fetchSub(1, .acq_rel) == 1) {
                 for (self.queue.items) |m| self.cb.free_msg(self.allocator, m);
                 self.queue.deinit(self.allocator);
+                self.spare.deinit(self.allocator);
                 self.deinitData();
                 self.allocator.destroy(self);
             }
@@ -256,21 +261,31 @@ pub fn BatchChannel(comptime Context: type, comptime Msg: type) type {
             self.mutex.lockUncancelable(self.io);
             self.idle_id = 0;
             var batch = self.queue;
-            self.queue = .empty;
+            self.queue = self.spare;
+            self.spare = .empty;
             const finished = self.done;
             const canceled = self.canceled;
             self.mutex.unlock(self.io);
             const allocator = self.allocator;
-            defer batch.deinit(allocator);
             if (canceled) {
                 for (batch.items) |m| self.cb.free_msg(allocator, m);
+                batch.deinit(allocator);
                 return c.G_SOURCE_REMOVE;
             }
             self.cb.on_batch(&self.data, batch.items, finished);
             if (finished) {
+                batch.deinit(allocator);
                 self.deinitData();
                 self.release();
+                return c.G_SOURCE_REMOVE;
             }
+            batch.clearRetainingCapacity();
+            self.mutex.lockUncancelable(self.io);
+            if (!self.canceled and self.spare.capacity < batch.capacity) {
+                std.mem.swap(std.ArrayList(Msg), &self.spare, &batch);
+            }
+            self.mutex.unlock(self.io);
+            batch.deinit(allocator);
             return c.G_SOURCE_REMOVE;
         }
     };

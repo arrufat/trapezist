@@ -60,6 +60,7 @@ pub fn rect(snap: Snapshot, x: f32, y: f32, w: f32, h: f32, color: Color) void {
 }
 
 pub fn roundedRect(snap: Snapshot, x: f32, y: f32, w: f32, h: f32, radius: f32, color: Color) void {
+    if (radius <= 0) return rect(snap, x, y, w, h, color);
     const outline = roundedRectShape(x, y, w, h, radius);
     c.gtk_snapshot_push_rounded_clip(snap, &outline);
     rect(snap, x, y, w, h, color);
@@ -151,10 +152,15 @@ pub fn ellipse(snap: Snapshot, x: f32, y: f32, w: f32, h: f32, line_width: f32, 
 
 /// Square-cornered
 pub fn rectOutline(snap: Snapshot, x: f32, y: f32, w: f32, h: f32, line_width: f32, color: Color) void {
-    const builder = c.gsk_path_builder_new();
-    const r = bounds(x, y, w, h);
-    c.gsk_path_builder_add_rect(builder, &r);
-    strokePath(snap, builder, line_width, color, .miter);
+    const lw = if (line_width > 0.5) line_width else 1.0;
+    const half = lw * 0.5;
+    const rx = if (w >= 0) x else x + w;
+    const ry = if (h >= 0) y else y + h;
+    const outline = roundedRectShape(rx - half, ry - half, @abs(w) + lw, @abs(h) + lw, 0);
+    const widths = [4]f32{ lw, lw, lw, lw };
+    const col = rgba(color);
+    const colors = [4]c.GdkRGBA{ col, col, col, col };
+    c.gtk_snapshot_append_border(snap, &outline, &widths, &colors);
 }
 
 /// Mitred strokes have butt caps
