@@ -16,8 +16,34 @@ pub const Item = struct {
 /// in page order followed immediately by its reply thread (including replies to replies).
 /// Returned slices borrow strings owned by `annots`; caller frees the returned slice.
 pub fn collect(allocator: Allocator, annots: []const PageAnnot) Allocator.Error![]Item {
+    var has_notes = false;
+    var has_replies = false;
+    for (annots) |a| {
+        if (a.annot_type != .note) continue;
+        has_notes = true;
+        if (a.in_reply_to != 0) {
+            has_replies = true;
+            break;
+        }
+    }
+    if (!has_notes) return &.{};
+
     var out: std.ArrayList(Item) = .empty;
     errdefer out.deinit(allocator);
+
+    if (!has_replies) {
+        for (annots) |a| {
+            if (a.annot_type != .note) continue;
+            if (trimmed(a.contents)) |body| {
+                try out.append(allocator, .{
+                    .author = trimmed(a.author),
+                    .text = body,
+                    .is_reply = false,
+                });
+            }
+        }
+        return out.toOwnedSlice(allocator);
+    }
 
     // Track visited annotations to avoid duplicates and guard against cyclic /IRT chains.
     var visited: std.AutoHashMapUnmanaged(i32, void) = .empty;

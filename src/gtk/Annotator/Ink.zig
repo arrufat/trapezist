@@ -31,6 +31,15 @@ pub fn clear(self: *Ink) void {
     self.dragging = false;
 }
 
+/// Reset and release backing buffers (used after committing or closing a document).
+pub fn release(self: *Ink, allocator: Allocator) void {
+    self.page = null;
+    self.strokes.clearAndFree(allocator);
+    self.points.clearAndFree(allocator);
+    self.active_start = 0;
+    self.dragging = false;
+}
+
 pub fn hasPoints(self: *const Ink) bool {
     return self.points.items.len > 0;
 }

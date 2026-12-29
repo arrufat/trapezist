@@ -107,6 +107,8 @@ const State = struct {
     preview: Preview,
     /// Which of the chosen pages the preview shows
     preview_index: usize = 0,
+    /// Cached resolved preview page (recomputed in `updatePreview`, read in `onDraw`).
+    at_page: ?Shown = null,
     /// The page drawn under the preview's mark, as rendered for `shown_page` at `shown_px` wide
     shown: ?preview_pane.Page = null,
     shown_page: usize = 0,
@@ -170,6 +172,7 @@ fn onFilesChanged(data: ?*anyopaque) void {
     state.files = files[0..done];
     // Its place in the list may have changed
     dropShown(state);
+    state.at_page = null;
     if (state.file_doc) |d| d.deinit();
     state.file_doc = null;
     update(state);
@@ -393,7 +396,7 @@ fn onPlaceChanged(row: *c.AdwComboRow, _: ?*c.GParamSpec, data: ?*anyopaque) cal
 
 /// `at` where the mark is now drawn on the shown page, with the Position before
 fn startCustom(state: *State) void {
-    const at = shownPage(state);
+    const at = state.at_page orelse shownPage(state);
     const doc = previewDoc(state, at.file) orelse return;
     const text = previewText(state, at.index) orelse return;
     defer state.allocator.free(text);
@@ -420,7 +423,7 @@ fn placeAt(state: *State, x: f64, y: f64) void {
     if (c.adw_combo_row_get_selected(state.place) != custom) {
         // Its handler updates
         c.adw_combo_row_set_selected(state.place, @intCast(custom));
-    } else update(state);
+    } else c.gtk_widget_queue_draw(state.preview.area);
 }
 
 fn onDragBegin(_: *c.GtkGestureDrag, x: f64, y: f64, data: ?*anyopaque) callconv(.c) void {
@@ -477,6 +480,7 @@ fn shownPage(state: *State) Shown {
 fn updatePreview(state: *State) void {
     const pv = &state.preview;
     const at = shownPage(state);
+    state.at_page = at;
     c.gtk_widget_set_visible(pv.name, @intFromBool(state.files.len > 1));
     if (state.files.len > 1) {
         c.gtk_label_set_text(ui.cast(*c.GtkLabel, pv.name), ui.basename(state.files[at.file].path).ptr);
@@ -504,7 +508,7 @@ fn previewText(state: *State, index: usize) ?[:0]u8 {
 fn onDraw(area: ?*c.GtkDrawingArea, cr_opt: ?*c.cairo_t, width: c_int, height: c_int, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     const cr = cr_opt orelse return;
-    const at = shownPage(state);
+    const at = state.at_page orelse shownPage(state);
     const page = at.page;
     const doc = previewDoc(state, at.file) orelse return;
     if (page >= doc.pageCount()) return;

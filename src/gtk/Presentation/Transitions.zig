@@ -209,15 +209,28 @@ pub fn render(self: *const Transitions, snap: draw.Snapshot, vp_w: f32, vp_h: f3
             const cw = uw / @as(f32, @floatFromInt(cols));
             const ch = uh / @as(f32, @floatFromInt(rows));
             for (0..rows) |r| {
+                const y = uy0 + @as(f32, @floatFromInt(r)) * ch - 0.5;
+                var opaque_start: ?usize = null;
                 for (0..cols) |col| {
                     const alpha = std.math.clamp((t - dissolveThreshold(col, r)) / 0.28, 0.0, 1.0);
+                    if (alpha >= 0.999) {
+                        if (opaque_start == null) opaque_start = col;
+                        continue;
+                    }
+                    if (opaque_start) |run_start| {
+                        const x = ux0 + @as(f32, @floatFromInt(run_start)) * cw - 0.5;
+                        drawClipped(snap, to, tb, draw.bounds(x, y, @as(f32, @floatFromInt(col - run_start)) * cw + 1.0, ch + 1.0));
+                        opaque_start = null;
+                    }
                     if (alpha <= 0.001) continue;
                     const x = ux0 + @as(f32, @floatFromInt(col)) * cw - 0.5;
-                    const y = uy0 + @as(f32, @floatFromInt(r)) * ch - 0.5;
-                    const fading = alpha < 0.999;
-                    if (fading) c.gtk_snapshot_push_opacity(snap, alpha);
+                    c.gtk_snapshot_push_opacity(snap, alpha);
                     drawClipped(snap, to, tb, draw.bounds(x, y, cw + 1.0, ch + 1.0));
-                    if (fading) c.gtk_snapshot_pop(snap);
+                    c.gtk_snapshot_pop(snap);
+                }
+                if (opaque_start) |run_start| {
+                    const x = ux0 + @as(f32, @floatFromInt(run_start)) * cw - 0.5;
+                    drawClipped(snap, to, tb, draw.bounds(x, y, @as(f32, @floatFromInt(cols - run_start)) * cw + 1.0, ch + 1.0));
                 }
             }
         },

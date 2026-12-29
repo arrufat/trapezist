@@ -309,16 +309,31 @@ pub fn removeHang(tag: ?*c.GtkTextTag, data: ?*anyopaque) callconv(.c) void {
 
 /// Extract font, scale, and feature Pango attributes for applied tags in `a..b`.
 pub fn tagAttributes(a: *const c.GtkTextIter, b: *const c.GtkTextIter) *c.PangoAttrList {
+    return tagAttributesFor(a, b, null);
+}
+
+/// Like `tagAttributes`, reusing `utf8` (the text of `a..b`) to compute span byte lengths
+/// without allocating per-span substrings.
+pub fn tagAttributesFor(a: *const c.GtkTextIter, b: *const c.GtkTextIter, utf8: ?[*:0]const u8) *c.PangoAttrList {
     const attrs = c.pango_attr_list_new().?;
     var it = a.*;
     var byte: c_uint = 0;
+    var cursor: ?[*:0]const u8 = utf8;
     while (c.gtk_text_iter_compare(&it, b) < 0) {
         var next = it;
         _ = c.gtk_text_iter_forward_to_tag_toggle(&next, null);
         if (c.gtk_text_iter_compare(&next, b) > 0) next = b.*;
-        const seg = c.gtk_text_iter_get_text(&it, &next);
-        const len: c_uint = @intCast(std.mem.len(seg));
-        c.g_free(seg);
+        const len: c_uint = if (cursor) |ptr| blk: {
+            const chars = c.gtk_text_iter_get_offset(&next) - c.gtk_text_iter_get_offset(&it);
+            const end_ptr = c.g_utf8_offset_to_pointer(ptr, chars);
+            cursor = end_ptr;
+            break :blk @intCast(@intFromPtr(end_ptr) - @intFromPtr(ptr));
+        } else blk: {
+            const seg = c.gtk_text_iter_get_text(&it, &next);
+            const n: c_uint = @intCast(std.mem.len(seg));
+            c.g_free(seg);
+            break :blk n;
+        };
         const tags = c.gtk_text_iter_get_tags(&it);
         defer c.g_slist_free(tags);
         var node = tags;

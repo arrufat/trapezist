@@ -237,11 +237,9 @@ pub fn show(
         ui.fitPage(fonts_page);
         state.fonts_page = fonts_page;
         _ = c.adw_view_stack_add_titled_with_icon(stack, ui.cast(*c.GtkWidget, fonts_page), "fonts", tr("Fonts"), "font-x-generic-symbolic");
-        state.attachments = doc.attachments(allocator) catch &.{};
         const files_page = ui.cast(*c.AdwPreferencesPage, c.adw_preferences_page_new());
         c.adw_preferences_page_set_description(files_page, tr("Files carried in this document"));
         state.files_page = files_page;
-        fillAttachments(state);
         widen(files_page);
         ui.fitPage(files_page);
         _ = c.adw_view_stack_add_titled_with_icon(stack, ui.cast(*c.GtkWidget, files_page), "attachments", tr("Attachments"), "mail-attachment-symbolic");
@@ -286,12 +284,16 @@ pub fn show(
 fn onPageChanged(stack: *c.AdwViewStack, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     const name = std.mem.span(c.adw_view_stack_get_visible_child_name(stack) orelse return);
-    const on_fonts = std.mem.eql(u8, name, "fonts");
     if (state.edit_btn) |btn| c.gtk_widget_set_visible(btn, @intFromBool(std.mem.eql(u8, name, "document")));
-    if (on_fonts) if (state.fonts_page) |page| {
-        state.fonts_page = null;
-        fillFonts(page, state.doc);
-    };
+    if (std.mem.eql(u8, name, "fonts")) {
+        if (state.fonts_page) |page| {
+            state.fonts_page = null;
+            fillFonts(page, state.doc);
+        }
+    } else if (std.mem.eql(u8, name, "attachments") and state.files_group == null) {
+        state.attachments = state.doc.attachments(state.allocator) catch &.{};
+        fillAttachments(state);
+    }
 }
 
 /// Notes whether any font may show differently elsewhere

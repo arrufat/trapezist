@@ -830,19 +830,30 @@ fn updateHangs(self: *InlineText, force: bool) bool {
     defer gpa.free(text);
     const items = lists.markers(gpa, text) catch return false;
     defer gpa.free(items);
+    if (items.len == 0 and !self.hangs_tagged) {
+        self.hangs_hash = std.hash.Wyhash.hash(0, &.{});
+        return false;
+    }
     const widths = gpa.alloc(c_int, items.len) catch return false;
     defer gpa.free(widths);
     var hash: std.hash.Wyhash = .init(0);
-    for (items, widths) |m, *width| {
-        var a: c.GtkTextIter = undefined;
-        var b: c.GtkTextIter = undefined;
-        c.gtk_text_buffer_get_iter_at_offset(buf, &a, @intCast(m[0]));
-        c.gtk_text_buffer_get_iter_at_offset(buf, &b, @intCast(m[1]));
-        width.* = @intFromFloat(@round(self.measure(view, &a, &b, null).w));
-        const end = std.mem.findScalarPos(u21, text, m[1], '\n') orelse text.len;
-        hash.update(std.mem.asBytes(&m));
-        hash.update(std.mem.asBytes(&end));
-        hash.update(std.mem.asBytes(width));
+    if (items.len > 0) {
+        const pl = c.pango_layout_new(c.gtk_widget_get_pango_context(view)).?;
+        defer c.g_object_unref(pl);
+        const desc = self.fontDescription();
+        defer c.pango_font_description_free(desc);
+        c.pango_layout_set_font_description(pl, desc);
+        for (items, widths) |m, *width| {
+            var a: c.GtkTextIter = undefined;
+            var b: c.GtkTextIter = undefined;
+            c.gtk_text_buffer_get_iter_at_offset(buf, &a, @intCast(m[0]));
+            c.gtk_text_buffer_get_iter_at_offset(buf, &b, @intCast(m[1]));
+            width.* = @intFromFloat(@round(self.measureWith(pl, &a, &b, null).w));
+            const end = std.mem.findScalarPos(u21, text, m[1], '\n') orelse text.len;
+            hash.update(std.mem.asBytes(&m));
+            hash.update(std.mem.asBytes(&end));
+            hash.update(std.mem.asBytes(width));
+        }
     }
     const sum = hash.final();
     if (!force and sum == self.hangs_hash) return false;
@@ -1010,14 +1021,9 @@ fn fontDescription(self: *const InlineText) ?*c.PangoFontDescription {
     return desc;
 }
 
-fn measure(self: *const InlineText, view: *c.GtkWidget, a: *const c.GtkTextIter, b: *const c.GtkTextIter, width: ?f64) struct { w: f64, lines: usize } {
+fn measureWith(self: *const InlineText, pl: *c.PangoLayout, a: *const c.GtkTextIter, b: *const c.GtkTextIter, width: ?f64) struct { w: f64, lines: usize } {
     const text = c.gtk_text_iter_get_text(a, b);
     defer c.g_free(text);
-    const pl = c.pango_layout_new(c.gtk_widget_get_pango_context(view));
-    defer c.g_object_unref(pl);
-    const desc = self.fontDescription();
-    defer c.pango_font_description_free(desc);
-    c.pango_layout_set_font_description(pl, desc);
     c.pango_layout_set_text(pl, text, -1);
     if (width) |wd| {
         c.pango_layout_set_width(pl, @intFromFloat(wd * c.PANGO_SCALE));
@@ -1026,7 +1032,7 @@ fn measure(self: *const InlineText, view: *c.GtkWidget, a: *const c.GtkTextIter,
         const indent: f64 = if (hang > 0) -@as(f64, @floatFromInt(hang)) else if (self.wrapPx()) |wp| wp.indent else 0.0;
         c.pango_layout_set_indent(pl, @intFromFloat(indent * c.PANGO_SCALE));
     }
-    const attrs = RichTags.tagAttributes(a, b);
+    const attrs = RichTags.tagAttributesFor(a, b, @ptrCast(text));
     defer c.pango_attr_list_unref(attrs);
     c.pango_layout_set_attributes(pl, attrs);
     var w: c_int = 0;
@@ -1039,6 +1045,11 @@ fn textSize(self: *InlineText) Size {
     const view = self.view orelse return .{ .w = 0.0, .h = 0.0 };
     if (self.font_px <= 0.0) return .{ .w = 0.0, .h = 0.0 };
     if (self.cached_size) |size| return size;
+    const pl = c.pango_layout_new(c.gtk_widget_get_pango_context(view)).?;
+    defer c.g_object_unref(pl);
+    const desc = self.fontDescription();
+    defer c.pango_font_description_free(desc);
+    c.pango_layout_set_font_description(pl, desc);
     const buf = self.textBuffer();
     const width: ?f64 = if (self.wrapPx()) |wp| wp.width else null;
     var w: f64 = 0.0;
@@ -1048,7 +1059,7 @@ fn textSize(self: *InlineText) Size {
     while (true) {
         var end = start;
         if (c.gtk_text_iter_ends_line(&end) == 0) _ = c.gtk_text_iter_forward_to_line_end(&end);
-        const m = self.measure(view, &start, &end, width);
+        const m = self.measureWith(pl, &start, &end, width);
         w = @max(w, m.w);
         lines += m.lines;
         const line = c.gtk_text_iter_get_line(&start);

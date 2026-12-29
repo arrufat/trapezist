@@ -151,14 +151,17 @@ pub fn deinit(self: *Annotator, allocator: Allocator) void {
 
 /// Clear all active annotation/editor state when closing or switching documents.
 pub fn reset(self: *Annotator, update_ui: bool) void {
+    const allocator = self.window().allocator;
     Transform.cancelPaste(self);
     self.dropLinking();
-    self.field_editor.cancel(self.window().allocator, update_ui);
+    self.field_editor.cancel(allocator, update_ui);
     self.radio_join = null;
     self.comments.cancel();
     self.inline_text.cancel(update_ui);
     self.whole_font_then = null;
-    self.ink.clear();
+    self.ink.release(allocator);
+    self.ink_screen_scratch.clearAndFree(allocator);
+    self.snap_targets_scratch.clearAndFree(allocator);
     Transform.drop(self);
     self.area = null;
     self.signature_placement.cancel();
@@ -167,6 +170,7 @@ pub fn reset(self: *Annotator, update_ui: bool) void {
     self.last_edit = null;
     self.menu_markup = null;
     self.pending_file = null;
+    self.doc_families.deinit(allocator);
     self.doc_families_of = null;
 }
 
@@ -1406,7 +1410,7 @@ pub fn pointerMoved(self: *Annotator, x: f64, y: f64) enum { dragging, idle } {
     self.signature_placement.pointerMoved(x, y);
     if (self.polygon != null) Canvas.queueDraw(w.canvas);
     const dragging = if (self.xform) |t| !t.applied else false;
-    const handle = if (dragging) self.hover_handle else Transform.handleAt(self, x, y);
+    const handle = if (dragging) self.hover_handle else if (self.selected != null) Transform.handleAt(self, x, y) else null;
     if (!std.meta.eql(handle, self.hover_handle)) {
         const del: ?Transform.SelectionHandle = .delete;
         if (std.meta.eql(handle, del) or std.meta.eql(self.hover_handle, del)) Canvas.queueDraw(w.canvas);
@@ -1448,10 +1452,11 @@ fn drawInk(self: *Annotator, snapshot: draw.Snapshot, page_index: usize, rx: f32
     while (strokes.next()) |pts| {
         if (pts.len == 0) continue;
         self.ink_screen_scratch.clearRetainingCapacity();
+        self.ink_screen_scratch.ensureTotalCapacity(w.allocator, pts.len * 2) catch continue;
         for (pts) |pt| {
             const vp = w.layout.pagePtToViewPt(page_index, pt.x, pt.y);
-            self.ink_screen_scratch.append(w.allocator, rx + @as(f32, @floatCast(@as(f64, vp.x) * px_per_pt))) catch break;
-            self.ink_screen_scratch.append(w.allocator, ry + @as(f32, @floatCast(@as(f64, vp.y) * px_per_pt))) catch break;
+            self.ink_screen_scratch.appendAssumeCapacity(rx + @as(f32, @floatCast(@as(f64, vp.x) * px_per_pt)));
+            self.ink_screen_scratch.appendAssumeCapacity(ry + @as(f32, @floatCast(@as(f64, vp.y) * px_per_pt)));
         }
         if (self.ink_screen_scratch.items.len >= 2) {
             draw.polyline(snapshot, self.ink_screen_scratch.items, line_w, color);
@@ -1465,7 +1470,7 @@ pub const drawSelection = Transform.drawSelection;
 fn commitInk(self: *Annotator) void {
     const w = self.window();
     const page = self.ink.page orelse return;
-    defer self.ink.clear();
+    defer self.ink.release(w.allocator);
     const doc = w.doc orelse return;
     if (!self.ink.hasStrokes()) return;
 

@@ -520,8 +520,9 @@ pub fn showTextLook(self: *Bar, look: InlineText.Look) void {
     for (self.decoration_btns, std.enums.values(InlineText.Decoration)) |btn, d| {
         c.gtk_toggle_button_set_active(ui.cast(*c.GtkToggleButton, btn), @intFromBool(look.char.decorated(d)));
     }
+    const same_highlight = std.meta.eql(self.highlight, look.char.highlight);
     self.highlight = look.char.highlight;
-    for (self.highlight_swatches) |dot| c.gtk_widget_queue_draw(dot);
+    if (!same_highlight) for (self.highlight_swatches) |dot| c.gtk_widget_queue_draw(dot);
     c.adw_toggle_group_set_active(self.align_group, @backingInt(look.alignment));
     self.showSpacing(look.spacing);
     for (self.list_btns, [_]Document.lists.Kind{ .bullet, .numbered }) |btn, kind| {

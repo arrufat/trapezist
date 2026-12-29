@@ -48,6 +48,12 @@ surface_scale: f64 = 1.0,
 resize_timer: c.guint = 0,
 /// Past the resizes of opening, rendered for right away
 opened: bool = false,
+/// Cached display state to skip redundant per-second label, CSS, and icon updates.
+last_clock_min: i64 = -1,
+last_timer_text: [32]u8 = @splat(0),
+last_timer_len: usize = 0,
+last_timer_status: ?Timer.Status = null,
+last_timer_running: ?bool = null,
 
 pub fn create(p: *Presentation, app: *c.GtkApplication) !*Console {
     const self = try p.allocator.create(Console);
@@ -323,32 +329,48 @@ pub fn syncUi(self: *Console, p: *const Presentation) void {
 }
 
 pub fn updateClockAndTimer(self: *Console, p: *const Presentation) void {
-    // Wall clock
-    var clk_buf: [32]u8 = undefined;
+    // Wall clock only displays %H:%M, so skip updates within the same minute.
     const now_sec: i64 = @divTrunc(c.g_get_real_time(), 1_000_000);
-    if (ui.formatDateAs(now_sec, "%H:%M", &clk_buf)) |s| {
-        c.gtk_label_set_text(self.clock_label, s.ptr);
+    const now_min = @divFloor(now_sec, 60);
+    if (now_min != self.last_clock_min) {
+        var clk_buf: [32]u8 = undefined;
+        if (ui.formatDateAs(now_sec, "%H:%M", &clk_buf)) |s| {
+            c.gtk_label_set_text(self.clock_label, s.ptr);
+            self.last_clock_min = now_min;
+        }
     }
 
     // Talk timer
     const mono = c.g_get_monotonic_time();
     var t_buf: [32]u8 = undefined;
     const t_str = p.timer.formatDisplay(mono, &t_buf);
-    c.gtk_label_set_text(self.timer_label, t_str.ptr);
-
-    const lbl_w = cast(*c.GtkWidget, self.timer_label);
-    c.gtk_widget_remove_css_class(lbl_w, "warning");
-    c.gtk_widget_remove_css_class(lbl_w, "error");
-    switch (p.timer.status(mono)) {
-        .normal => {},
-        .warning => c.gtk_widget_add_css_class(lbl_w, "warning"),
-        .overtime => c.gtk_widget_add_css_class(lbl_w, "error"),
+    if (!std.mem.eql(u8, t_str, self.last_timer_text[0..self.last_timer_len])) {
+        c.gtk_label_set_text(self.timer_label, t_str.ptr);
+        const n = @min(t_str.len, self.last_timer_text.len);
+        @memcpy(self.last_timer_text[0..n], t_str[0..n]);
+        self.last_timer_len = n;
     }
 
-    c.gtk_button_set_icon_name(
-        cast(*c.GtkButton, self.timer_toggle_btn),
-        if (p.timer.running) "media-playback-pause-symbolic" else "media-playback-start-symbolic",
-    );
+    const status = p.timer.status(mono);
+    if (status != self.last_timer_status) {
+        const lbl_w = cast(*c.GtkWidget, self.timer_label);
+        c.gtk_widget_remove_css_class(lbl_w, "warning");
+        c.gtk_widget_remove_css_class(lbl_w, "error");
+        switch (status) {
+            .normal => {},
+            .warning => c.gtk_widget_add_css_class(lbl_w, "warning"),
+            .overtime => c.gtk_widget_add_css_class(lbl_w, "error"),
+        }
+        self.last_timer_status = status;
+    }
+
+    if (p.timer.running != self.last_timer_running) {
+        c.gtk_button_set_icon_name(
+            cast(*c.GtkButton, self.timer_toggle_btn),
+            if (p.timer.running) "media-playback-pause-symbolic" else "media-playback-start-symbolic",
+        );
+        self.last_timer_running = p.timer.running;
+    }
 }
 
 /// Reload speaker notes (PDF `.note` annotations + replies) for `p.current_slide`.
@@ -368,15 +390,21 @@ pub fn refreshNotes(self: *Console, p: *Presentation) void {
         c.gtk_widget_set_margin_top(empty, 8);
         c.gtk_box_append(self.notes_box, empty);
     } else {
+        const attrs = c.pango_attr_list_new();
+        defer c.pango_attr_list_unref(attrs);
+        c.pango_attr_list_insert(attrs, c.pango_attr_size_new(pt * c.PANGO_SCALE));
+        var str_buf: [512]u8 = undefined;
+
         for (items) |item| {
             const card = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 4));
             const card_w = cast(*c.GtkWidget, card);
             c.gtk_widget_add_css_class(card_w, if (item.is_reply) "tpz-present-note-reply" else "tpz-present-note");
 
             if (item.author) |author| {
-                const az = p.allocator.dupeSentinel(u8, author, 0) catch null;
-                defer if (az) |s| p.allocator.free(s);
-                if (az) |s| {
+                const stack = ui.copyZ(&str_buf, author);
+                const owned = if (stack == null) p.allocator.dupeSentinel(u8, author, 0) catch null else null;
+                defer if (owned) |s| p.allocator.free(s);
+                if (stack orelse owned) |s| {
                     const albl = c.gtk_label_new(s.ptr);
                     c.gtk_label_set_xalign(cast(*c.GtkLabel, albl), 0.0);
                     c.gtk_widget_add_css_class(albl, "caption");
@@ -385,17 +413,15 @@ pub fn refreshNotes(self: *Console, p: *Presentation) void {
                 }
             }
 
-            const tz = p.allocator.dupeSentinel(u8, item.text, 0) catch continue;
-            defer p.allocator.free(tz);
+            const stack = ui.copyZ(&str_buf, item.text);
+            const owned = if (stack == null) p.allocator.dupeSentinel(u8, item.text, 0) catch continue else null;
+            defer if (owned) |s| p.allocator.free(s);
+            const tz = stack orelse owned.?;
             const lbl = cast(*c.GtkLabel, c.gtk_label_new(tz.ptr));
             c.gtk_label_set_xalign(lbl, 0.0);
             c.gtk_label_set_wrap(lbl, 1);
             c.gtk_label_set_wrap_mode(lbl, c.PANGO_WRAP_WORD_CHAR);
             c.gtk_label_set_selectable(lbl, 1);
-
-            const attrs = c.pango_attr_list_new();
-            defer c.pango_attr_list_unref(attrs);
-            c.pango_attr_list_insert(attrs, c.pango_attr_size_new(pt * c.PANGO_SCALE));
             c.gtk_label_set_attributes(lbl, attrs);
 
             c.gtk_box_append(card, cast(*c.GtkWidget, lbl));
