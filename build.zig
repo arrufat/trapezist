@@ -467,8 +467,6 @@ fn androidNdk(b: *std.Build, target: std.Build.ResolvedTarget) ?AndroidNdk {
     return .{ .libc_file = b.addWriteFiles().add("android-libc.txt", contents), .lib_dir = lib_dir, .api_level = api_level };
 }
 
-/// build.zig.zon's version, plus `-dev.N+HASH` off a tag, where N counts commits since
-/// the last release tag (ending in .0)
 /// The languages translated, one per line in po/LINGUAS
 fn readLinguas(b: *std.Build) []const []const u8 {
     b.dependOnFileContents(b.path("po/LINGUAS"));
@@ -497,6 +495,8 @@ fn installTranslated(b: *std.Build, linguas: []const []const u8, mode: []const u
     b.getInstallStep().dependOn(&b.addInstallFile(out, dest).step);
 }
 
+/// build.zig.zon's version, plus `-dev.N+HASH` off a tag, where N counts commits since
+/// the last release tag (ending in .0)
 fn resolveVersion(b: *std.Build) std.SemanticVersion {
     const version_string = b.option([]const u8, "version-string", "Override the version of this build");
     if (version_string) |semver_string| {
@@ -506,6 +506,9 @@ fn resolveVersion(b: *std.Build) std.SemanticVersion {
     }
 
     if (trapezist_version.pre == null and trapezist_version.build == null) return trapezist_version;
+
+    // Git state is outside the configure cache
+    b.graph.poisonCache();
 
     if (runGit(b, &.{ "describe", "--tags", "--exact-match" }) != null) return trapezist_version;
 

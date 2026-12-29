@@ -27,7 +27,7 @@ _zig_build() {
 
 pkgver() {
   cd trapezist
-  _zig_build version | sed 's/-//'
+  _zig_build version | sed 's/-//g'
 }
 
 prepare() {
