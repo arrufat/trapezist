@@ -309,8 +309,9 @@ pub fn shown(self: *Listing) void {
     self.pending = .none;
     if (pending == .reload) {
         // Splicing sorts and binds everything anew
-        self.reload();
-        return self.relist(false);
+        self.replaceAll(self.store, collection.all()) catch {};
+        self.relist(false);
+        return self.syncState();
     }
     self.syncState();
     if (@backingInt(pending) >= @backingInt(Pending.refilter)) self.relist(pending == .resort);
@@ -471,8 +472,12 @@ fn onEvent(data: ?*anyopaque, event: collection.Event) void {
     switch (event) {
         .splice => |s| {
             if (self.waitFor(.reload)) return;
-            self.splice(self.store, s.pos, s.removed, collection.all()[s.pos..][0..s.added]) catch return self.reload();
+            self.splice(self.store, s.pos, s.removed, collection.all()[s.pos..][0..s.added]) catch
+                self.replaceAll(self.store, collection.all()) catch return;
+            ui.removeSource(&self.recount_source);
+            self.folders.rebuild();
             self.syncState();
+            self.ensureSelected();
         },
         .changed => |pos| {
             if (self.waitFor(.resort)) return;
@@ -684,6 +689,7 @@ fn recountSoon(self: *Listing) void {
 fn onRecountTimeout(data: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *Listing = cast(*Listing, data orelse return 0);
     self.recount_source = 0;
+    if (self.waitFor(.refilter)) return 0;
     self.folders.rebuild();
     self.syncMatches();
     self.ensureSelected();
