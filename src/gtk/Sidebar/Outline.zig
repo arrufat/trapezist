@@ -88,19 +88,9 @@ pub fn show(self: *Outline, doc: *Document) bool {
     const outline = doc.getOutline();
     c.gtk_stack_set_visible_child_name(self.stack, if (outline.len > 0) "list" else "empty");
     c.gtk_widget_set_visible(self.add_bookmark, @intFromBool(doc.isPdf() and !self.sidebar().preview));
-    if (outline.len == 0) {
-        self.stale = false;
-        self.targets.clearRetainingCapacity();
-        c.gtk_list_box_remove_all(self.list);
-        return false;
-    }
-    if (!self.sidebar().tabShown(.outline)) {
-        self.stale = true;
-        return true;
-    }
-    self.stale = false;
-    self.populate(outline, doc);
-    return true;
+    self.stale = outline.len > 0 and !self.sidebar().tabShown(.outline);
+    if (!self.stale) self.populate(outline, doc);
+    return outline.len > 0;
 }
 
 pub fn markStale(self: *Outline, behind: bool) void {
@@ -113,7 +103,6 @@ pub fn rebuildIfShown(self: *Outline) void {
     const sb = self.sidebar();
     if (!sb.tabShown(.outline)) return;
     if (self.stale) if (sb.doc) |doc| {
-        self.stale = false;
         _ = self.show(doc);
     };
     if (self.behind) self.showChapter();

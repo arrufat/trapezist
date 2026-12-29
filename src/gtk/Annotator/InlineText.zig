@@ -140,7 +140,6 @@ pending: [pending_kinds.len]?*c.GtkTextTag = @splat(null),
 hangs_hash: u64 = 0,
 hangs_idle: c.guint = 0,
 hangs_tagged: bool = false,
-has_hangs: bool = false,
 look_idle: c.guint = 0,
 steps: history.Stack(State) = .{},
 typing: history.Typing = .{},
@@ -823,7 +822,7 @@ fn keepName(allocator: Allocator, names: *std.ArrayList([:0]u8), name: []const u
     return copy;
 }
 
-fn updateHangs(self: *InlineText, force: bool) bool {
+fn updateHangs(self: *InlineText) bool {
     if (!self.rich or self.font_px <= 0.0) return false;
     const view = self.view orelse return false;
     const buf = self.textBuffer();
@@ -831,19 +830,12 @@ fn updateHangs(self: *InlineText, force: bool) bool {
     defer gpa.free(text);
     const items = lists.markers(gpa, text) catch return false;
     defer gpa.free(items);
-    if (items.len == 0 and !self.has_hangs) {
-        self.hangs_hash = std.hash.Wyhash.hash(0, &.{});
-        return false;
-    }
     const widths = gpa.alloc(c_int, items.len) catch return false;
     defer gpa.free(widths);
     var hash: std.hash.Wyhash = .init(0);
     if (items.len > 0) {
-        const pl = c.pango_layout_new(c.gtk_widget_get_pango_context(view)).?;
+        const pl = self.newLayout(view);
         defer c.g_object_unref(pl);
-        const desc = self.fontDescription();
-        defer c.pango_font_description_free(desc);
-        c.pango_layout_set_font_description(pl, desc);
         for (items, widths) |m, *width| {
             var a: c.GtkTextIter = undefined;
             var b: c.GtkTextIter = undefined;
@@ -857,14 +849,13 @@ fn updateHangs(self: *InlineText, force: bool) bool {
         }
     }
     const sum = hash.final();
-    if (!force and sum == self.hangs_hash) return false;
+    if (sum == self.hangs_hash) return false;
     self.hangs_hash = sum;
 
     const modified = c.gtk_text_buffer_get_modified(buf);
     defer c.gtk_text_buffer_set_modified(buf, modified);
     const table = c.gtk_text_buffer_get_tag_table(buf);
     c.gtk_text_tag_table_foreach(table, &RichTags.removeHang, buf);
-    var applied = false;
     for (items, widths) |m, width| {
         var a: c.GtkTextIter = undefined;
         var b: c.GtkTextIter = undefined;
@@ -881,9 +872,7 @@ fn updateHangs(self: *InlineText, force: bool) bool {
         _ = c.gtk_text_iter_forward_char(&b);
         c.gtk_text_buffer_get_iter_at_offset(buf, &a, @intCast(m[0]));
         c.gtk_text_buffer_apply_tag(buf, tag, &a, &b);
-        applied = true;
     }
-    self.has_hangs = applied;
     return true;
 }
 
@@ -895,7 +884,7 @@ fn updateHangsLater(self: *InlineText) void {
 fn onHangsIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *InlineText = ui.cast(*InlineText, userdata.?);
     self.hangs_idle = 0;
-    if (self.updateHangs(false)) {
+    if (self.updateHangs()) {
         self.cached_size = null;
         if (self.canvas) |canvas| Canvas.queueDraw(canvas);
     }
@@ -1025,6 +1014,15 @@ fn fontDescription(self: *const InlineText) ?*c.PangoFontDescription {
     return desc;
 }
 
+/// In the text's own font
+fn newLayout(self: *const InlineText, view: *c.GtkWidget) *c.PangoLayout {
+    const pl = c.pango_layout_new(c.gtk_widget_get_pango_context(view)).?;
+    const desc = self.fontDescription();
+    defer c.pango_font_description_free(desc);
+    c.pango_layout_set_font_description(pl, desc);
+    return pl;
+}
+
 fn measureWith(self: *const InlineText, pl: *c.PangoLayout, a: *const c.GtkTextIter, b: *const c.GtkTextIter, width: ?f64) struct { w: f64, lines: usize } {
     const text = c.gtk_text_iter_get_text(a, b);
     defer c.g_free(text);
@@ -1036,7 +1034,7 @@ fn measureWith(self: *const InlineText, pl: *c.PangoLayout, a: *const c.GtkTextI
         const indent: f64 = if (hang > 0) -@as(f64, @floatFromInt(hang)) else if (self.wrapPx()) |wp| wp.indent else 0.0;
         c.pango_layout_set_indent(pl, @intFromFloat(indent * c.PANGO_SCALE));
     }
-    const attrs = RichTags.tagAttributesFor(a, b, @ptrCast(text));
+    const attrs = RichTags.tagAttributes(a, b, @ptrCast(text));
     defer c.pango_attr_list_unref(attrs);
     c.pango_layout_set_attributes(pl, attrs);
     var w: c_int = 0;
@@ -1049,11 +1047,8 @@ fn textSize(self: *InlineText) Size {
     const view = self.view orelse return .{ .w = 0.0, .h = 0.0 };
     if (self.font_px <= 0.0) return .{ .w = 0.0, .h = 0.0 };
     if (self.cached_size) |size| return size;
-    const pl = c.pango_layout_new(c.gtk_widget_get_pango_context(view)).?;
+    const pl = self.newLayout(view);
     defer c.g_object_unref(pl);
-    const desc = self.fontDescription();
-    defer c.pango_font_description_free(desc);
-    c.pango_layout_set_font_description(pl, desc);
     const buf = self.textBuffer();
     const width: ?f64 = if (self.wrapPx()) |wp| wp.width else null;
     var w: f64 = 0.0;
@@ -1080,7 +1075,7 @@ fn textSize(self: *InlineText) Size {
 fn onBufferChanged(_: *c.GtkTextBuffer, userdata: ?*anyopaque) callconv(.c) void {
     const self: *InlineText = ui.cast(*InlineText, userdata orelse return);
     self.cached_size = null;
-    self.hangs_tagged = self.updateHangs(false);
+    self.hangs_tagged = self.updateHangs();
     if (self.canvas) |canvas| Canvas.queueDraw(canvas);
     if (!self.quiet) self.notifyLook();
 }
@@ -1247,7 +1242,6 @@ fn restore(self: *InlineText, s: State) void {
     self.family = s.family;
     self.typing.reset();
     self.hangs_hash = 0;
-    self.has_hangs = false;
     self.changed();
     c.gtk_text_buffer_set_modified(buf, @intFromBool(s.modified));
     c.gtk_text_buffer_get_iter_at_offset(buf, &a, s.sel[0]);

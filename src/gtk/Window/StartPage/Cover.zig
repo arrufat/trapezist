@@ -20,7 +20,6 @@ const distance = 4.0;
 const radius = 6.0;
 
 allocator: std.mem.Allocator,
-io: std.Io,
 widget: *c.GtkWidget,
 cover: *c.GdkTexture,
 /// The cover's, premultiplied RGBA with rounded corners, while it turns
@@ -41,7 +40,7 @@ held: bool = false,
 
 /// Drawn `width` by `height`; takes a reference to `cover`. `page_path` is the document's,
 /// if it has a picture of where reading stopped past the cover
-pub fn create(allocator: std.mem.Allocator, io: std.Io, cover: *c.GdkTexture, page_path: ?[]const u8, width: c_int, height: c_int) ?*Cover {
+pub fn create(allocator: std.mem.Allocator, cover: *c.GdkTexture, page_path: ?[]const u8, width: c_int, height: c_int) ?*Cover {
     const self = allocator.create(Cover) catch return null;
     const owned_path: ?[:0]u8 = if (page_path) |p| allocator.dupeSentinel(u8, p, 0) catch {
         allocator.destroy(self);
@@ -61,7 +60,6 @@ pub fn create(allocator: std.mem.Allocator, io: std.Io, cover: *c.GdkTexture, pa
     c.gtk_widget_add_css_class(widget, "tpz-cover");
     self.* = .{
         .allocator = allocator,
-        .io = io,
         .widget = widget,
         .cover = cast(*c.GdkTexture, c.g_object_ref(cover)),
         .page_path = owned_path,
@@ -82,16 +80,21 @@ fn freeTurnBuffers(self: *Cover) void {
     }
 }
 
-/// Drop transient turn/page buffers and snap shut (e.g. when the start page is hidden).
-pub fn releaseTransient(self: *Cover) void {
-    const was_open = self.angle != 0.0;
-    self.stopSwing();
-    self.angle = 0.0;
+/// All a shut cover can do without: the page too, unless held
+fn dropBuffers(self: *Cover) void {
     self.freeTurnBuffers();
     if (!self.held) if (self.page) |p| {
         c.g_object_unref(p);
         self.page = null;
     };
+}
+
+/// Drop transient turn/page buffers and snap shut (e.g. when the start page is hidden).
+pub fn releaseTransient(self: *Cover) void {
+    const was_open = self.angle != 0.0;
+    self.stopSwing();
+    self.angle = 0.0;
+    self.dropBuffers();
     if (was_open) c.gtk_widget_queue_draw(self.widget);
 }
 
@@ -123,7 +126,7 @@ fn onDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
 fn ensurePage(self: *Cover) ?*c.GdkTexture {
     if (self.page) |p| return p;
     const path = self.page_path orelse return null;
-    const loaded = covers.load(self.io, path, .page) orelse return null;
+    const loaded = covers.load(path, .page) orelse return null;
     self.page = loaded;
     return loaded;
 }
@@ -139,14 +142,14 @@ pub const Made = struct {
 };
 
 pub fn forDocument(allocator: std.mem.Allocator, io: std.Io, path: []const u8, page: bool, locked: bool, w: c_int, h: c_int) Made {
-    const texture = covers.load(io, path, .cover);
+    const texture = covers.load(path, .cover);
     defer if (texture) |t| c.g_object_unref(t);
     const has_page = page and covers.version(io, path, .page) != 0;
     if (texture) |t| {
         const size = fit(t, @floatFromInt(w), @floatFromInt(h)).size;
         const width: c_int = @intFromFloat(@round(size.width));
         const height: c_int = @intFromFloat(@round(size.height));
-        if (create(allocator, io, t, if (has_page) path else null, width, height)) |cover| {
+        if (create(allocator, t, if (has_page) path else null, width, height)) |cover| {
             c.gtk_widget_set_halign(cover.widget, c.GTK_ALIGN_CENTER);
             return .{ .widget = cover.widget, .width = width, .cover = cover };
         }
@@ -456,11 +459,7 @@ fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int, heig
     const h: f32 = @floatFromInt(height);
     const whole: c.graphene_rect_t = .{ .origin = .{ .x = 0, .y = 0 }, .size = .{ .width = w, .height = h } };
     if (self.page_path == null or self.angle <= 0.0) {
-        self.freeTurnBuffers();
-        if (!self.held) if (self.page) |p| {
-            c.g_object_unref(p);
-            self.page = null;
-        };
+        self.dropBuffers();
         return roundedPicture(snapshot, self.cover, whole);
     }
     const page = self.ensurePage() orelse return roundedPicture(snapshot, self.cover, whole);

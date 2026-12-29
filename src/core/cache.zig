@@ -82,23 +82,10 @@ pub fn PageCache(comptime Handle: type, comptime releaseFn: fn (Handle) void) ty
             self.lru_tail = none;
         }
 
-        /// Update the cache byte budget and immediately evict excess LRU entries.
-        pub fn setMaxBytes(self: *Self, max_bytes: usize) void {
-            self.max_bytes = max_bytes;
-            self.evictIfNeeded();
-        }
-
-        /// Evict least-recently-used entries until `used_bytes <= target_bytes`
-        /// (when 0, clears everything and frees the backing table).
-        pub fn trimTo(self: *Self, target_bytes: usize) void {
-            if (target_bytes == 0) {
-                self.clear();
-                self.entries.shrinkAndFree(self.allocator, 0);
-                return;
-            }
-            while (self.used_bytes > target_bytes and self.entries.count() > 0) {
-                self.removeAt(self.lru_tail);
-            }
+        /// Clear, and free the backing table too
+        pub fn clearAndFree(self: *Self) void {
+            self.clear();
+            self.entries.clearAndFree(self.allocator);
         }
 
         /// Mark every rendering of a page stale (e.g. after editing annotations); still drawn
@@ -118,55 +105,31 @@ pub fn PageCache(comptime Handle: type, comptime releaseFn: fn (Handle) void) ty
         /// map drops all. `map` must not send two pages to one
         pub fn remapPages(self: *Self, map: ?[]const ?usize) void {
             const m = map orelse return self.clear();
-            const keys = self.entries.keys();
-            const vals = self.entries.values();
-
-            var kept: usize = 0;
-            for (keys) |k| {
-                if (k.page_index < m.len and m[k.page_index] != null) kept += 1;
-            }
-            if (kept == 0) return self.clear();
-
             var moved: std.AutoArrayHashMapUnmanaged(CacheKey, Entry) = .empty;
-            moved.ensureTotalCapacity(self.allocator, kept) catch return self.clear();
+            moved.ensureTotalCapacity(self.allocator, self.entries.count()) catch return self.clear();
 
-            // Walk MRU -> LRU so the rebuilt cache keeps its eviction order.
-            var new_head: u32 = none;
-            var new_tail: u32 = none;
-            var cur = self.lru_head;
+            var old = self.entries;
+            defer old.deinit(self.allocator);
+            var cur = self.lru_tail;
+            self.entries = moved;
+            self.lru_head = none;
+            self.lru_tail = none;
+            // Least recently used first, so each goes in front of those before it
             while (cur != none) {
-                const idx: usize = cur;
-                const next = vals[idx].next;
-                const k = keys[idx];
-                const e = vals[idx];
-                const to = if (k.page_index < m.len) m[k.page_index] else null;
+                var key = old.keys()[cur];
+                const e = old.values()[cur];
+                cur = e.prev;
+                const to = if (key.page_index < m.len) m[key.page_index] else null;
                 if (to) |p| {
-                    var key = k;
                     key.page_index = p;
-                    const new_idx: u32 = @intCast(moved.count());
-                    moved.putAssumeCapacityNoClobber(key, .{
-                        .handle = e.handle,
-                        .byte_size = e.byte_size,
-                        .prev = new_tail,
-                        .next = none,
-                        .stale = true,
-                    });
-                    if (new_tail != none) {
-                        moved.values()[new_tail].next = new_idx;
-                    } else {
-                        new_head = new_idx;
-                    }
-                    new_tail = new_idx;
+                    const idx: u32 = @intCast(self.entries.count());
+                    self.entries.putAssumeCapacityNoClobber(key, .{ .handle = e.handle, .byte_size = e.byte_size, .stale = true });
+                    self.pushFront(idx);
                 } else {
                     releaseFn(e.handle);
                     self.used_bytes -= e.byte_size;
                 }
-                cur = next;
             }
-            self.entries.deinit(self.allocator);
-            self.entries = moved;
-            self.lru_head = new_head;
-            self.lru_tail = new_tail;
         }
 
         /// Drop every entry whose `scale_key` is not `keep`, freeing its handle
@@ -437,7 +400,7 @@ test "PageCache dropOtherScales frees non-matching scales and keeps matching ent
     try std.testing.expectEqual(@as(?usize, 3), cache.get(.{ .page_index = 2, .scale_key = 100 }));
 }
 
-test "PageCache O(1) LRU preserves order across swapRemove, remapPages, setMaxBytes, trimTo, and contains" {
+test "PageCache O(1) LRU preserves order across swapRemove, remapPages, and contains" {
     test_freed_count = 0;
     const Cache = PageCache(usize, mockRelease);
     var cache = Cache.init(std.testing.allocator, 100);
@@ -463,22 +426,18 @@ test "PageCache O(1) LRU preserves order across swapRemove, remapPages, setMaxBy
     try std.testing.expectEqual(@as(usize, 1), test_freed_count);
     try std.testing.expectEqual(@as(usize, 75), cache.used_bytes);
 
-    // Lower budget so the oldest (page 0) must be evicted immediately.
-    cache.setMaxBytes(50);
+    // The oldest (page 0) goes first, then page 2.
+    cache.max_bytes = 75;
+    try cache.put(.{ .page_index = 3, .scale_key = 100 }, 14, 25);
     try std.testing.expectEqual(@as(usize, 2), test_freed_count);
     try std.testing.expect(!cache.contains(.{ .page_index = 0, .scale_key = 100 }));
-    try std.testing.expect(cache.contains(.{ .page_index = 1, .scale_key = 100 }));
-    try std.testing.expect(cache.contains(.{ .page_index = 2, .scale_key = 100 }));
-
-    // Trim down to 25 evicts page 2 (older than page 1).
-    cache.trimTo(25);
+    try cache.put(.{ .page_index = 4, .scale_key = 100 }, 15, 25);
     try std.testing.expectEqual(@as(usize, 3), test_freed_count);
     try std.testing.expect(!cache.contains(.{ .page_index = 2, .scale_key = 100 }));
     try std.testing.expect(cache.contains(.{ .page_index = 1, .scale_key = 100 }));
 
-    // Trim to 0 empties cache completely (unlike evictIfNeeded which keeps 1).
-    cache.trimTo(0);
-    try std.testing.expectEqual(@as(usize, 4), test_freed_count);
+    cache.clearAndFree();
+    try std.testing.expectEqual(@as(usize, 6), test_freed_count);
     try std.testing.expectEqual(@as(usize, 0), cache.used_bytes);
     try std.testing.expectEqual(@as(usize, 0), cache.entries.count());
 }

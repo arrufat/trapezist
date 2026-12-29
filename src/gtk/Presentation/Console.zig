@@ -393,7 +393,6 @@ pub fn refreshNotes(self: *Console, p: *Presentation) void {
         const attrs = c.pango_attr_list_new();
         defer c.pango_attr_list_unref(attrs);
         c.pango_attr_list_insert(attrs, c.pango_attr_size_new(pt * c.PANGO_SCALE));
-        var str_buf: [512]u8 = undefined;
 
         for (items) |item| {
             const card = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 4));
@@ -401,22 +400,18 @@ pub fn refreshNotes(self: *Console, p: *Presentation) void {
             c.gtk_widget_add_css_class(card_w, if (item.is_reply) "tpz-present-note-reply" else "tpz-present-note");
 
             if (item.author) |author| {
-                const stack = ui.copyZ(&str_buf, author);
-                const owned = if (stack == null) p.allocator.dupeSentinel(u8, author, 0) catch null else null;
-                defer if (owned) |s| p.allocator.free(s);
-                if (stack orelse owned) |s| {
+                if (p.allocator.dupeSentinel(u8, author, 0)) |s| {
+                    defer p.allocator.free(s);
                     const albl = c.gtk_label_new(s.ptr);
                     c.gtk_label_set_xalign(cast(*c.GtkLabel, albl), 0.0);
                     c.gtk_widget_add_css_class(albl, "caption");
                     c.gtk_widget_add_css_class(albl, "dim-label");
                     c.gtk_box_append(card, albl);
-                }
+                } else |_| {}
             }
 
-            const stack = ui.copyZ(&str_buf, item.text);
-            const owned = if (stack == null) p.allocator.dupeSentinel(u8, item.text, 0) catch continue else null;
-            defer if (owned) |s| p.allocator.free(s);
-            const tz = stack orelse owned.?;
+            const tz = p.allocator.dupeSentinel(u8, item.text, 0) catch continue;
+            defer p.allocator.free(tz);
             const lbl = cast(*c.GtkLabel, c.gtk_label_new(tz.ptr));
             c.gtk_label_set_xalign(lbl, 0.0);
             c.gtk_label_set_wrap(lbl, 1);

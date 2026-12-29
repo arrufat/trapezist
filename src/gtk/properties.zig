@@ -291,8 +291,7 @@ fn onPageChanged(stack: *c.AdwViewStack, _: ?*c.GParamSpec, data: ?*anyopaque) c
             fillFonts(page, state.doc);
         }
     } else if (std.mem.eql(u8, name, "attachments") and state.files_group == null) {
-        state.attachments = state.doc.attachments(state.allocator) catch &.{};
-        fillAttachments(state);
+        loadAttachments(state);
     }
 }
 
@@ -463,12 +462,16 @@ fn attachmentError(state: *State, msg: [*:0]const u8) void {
     ui.toast(state.toasts, msg);
 }
 
-fn rereadAttachments(data: ?*anyopaque) callconv(.c) c.gboolean {
-    const state = ui.cast(*State, data.?);
-    state.reread_idle = 0;
+fn loadAttachments(state: *State) void {
     Document.freeAttachments(state.allocator, state.attachments);
     state.attachments = state.doc.attachments(state.allocator) catch &.{};
     fillAttachments(state);
+}
+
+fn rereadAttachments(data: ?*anyopaque) callconv(.c) c.gboolean {
+    const state = ui.cast(*State, data.?);
+    state.reread_idle = 0;
+    loadAttachments(state);
     return 0;
 }
 

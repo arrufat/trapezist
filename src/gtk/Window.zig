@@ -666,8 +666,8 @@ pub fn detachDocument(self: *Window, update_ui: bool) ?*Document {
         r.deinit();
         self.renderer = null;
     }
-    self.cache.trimTo(0);
-    self.thumbs.trimTo(0);
+    self.cache.clearAndFree();
+    self.thumbs.clearAndFree();
     self.layout.clear();
     const doc = self.doc;
     self.doc = null;
@@ -1276,7 +1276,7 @@ pub fn leaveOrganize(self: *Window, page: ?usize) void {
     if (sb.visible and sb.thumbnails.layout.pageCount() > 0)
         self.thumbs.dropOtherScales(sb.thumbnails.layout.scaleKey(sb.thumbnails.surface_scale))
     else
-        self.thumbs.trimTo(0);
+        self.thumbs.clearAndFree();
     ui.trimHeap();
     c.gtk_widget_set_visible(self.organize_done, 0);
     menus.setToggle(self.window, "organize-pages", false, if (self.doc) |d| d.isPdf() else false);
@@ -1786,7 +1786,7 @@ fn onSplitViewShowSidebarNotify(sv: *c.AdwOverlaySplitView, _: ?*c.GParamSpec, u
     self.sidebar.setVisible(shown and self.doc != null);
     self.preview.setVisible(shown and self.doc == null);
     if (!shown and !self.organizing() and self.thumbs.used_bytes > 0) {
-        self.thumbs.trimTo(0);
+        self.thumbs.clearAndFree();
         ui.trimHeap();
     }
 }
@@ -2071,7 +2071,7 @@ pub fn showContextMenu(self: *Window, x: f64, y: f64) void {
         if (annot_kind == null) {
             const sel = self.selection;
             const box: ?SelectionRect = if (sel.page == hit.page_index) sel.box() else null;
-            if (box) |b| if (hit.x_pt >= b.x0 and hit.x_pt <= b.x1 and hit.y_pt >= b.y0 and hit.y_pt <= b.y1) {
+            if (box) |b| if (b.contains(hit.x_pt, hit.y_pt, 0)) {
                 self.context.area = .{ .page = hit.page_index, .box = b };
             };
             self.context.findTable(self.allocator, doc, hit.page_index, .{ .x = hit.x_pt, .y = hit.y_pt }, box);

@@ -16,34 +16,8 @@ pub const Item = struct {
 /// in page order followed immediately by its reply thread (including replies to replies).
 /// Returned slices borrow strings owned by `annots`; caller frees the returned slice.
 pub fn collect(allocator: Allocator, annots: []const PageAnnot) Allocator.Error![]Item {
-    var has_notes = false;
-    var has_replies = false;
-    for (annots) |a| {
-        if (a.annot_type != .note) continue;
-        has_notes = true;
-        if (a.in_reply_to != 0) {
-            has_replies = true;
-            break;
-        }
-    }
-    if (!has_notes) return &.{};
-
     var out: std.ArrayList(Item) = .empty;
     errdefer out.deinit(allocator);
-
-    if (!has_replies) {
-        for (annots) |a| {
-            if (a.annot_type != .note) continue;
-            if (trimmed(a.contents)) |body| {
-                try out.append(allocator, .{
-                    .author = trimmed(a.author),
-                    .text = body,
-                    .is_reply = false,
-                });
-            }
-        }
-        return out.toOwnedSlice(allocator);
-    }
 
     // Track visited annotations to avoid duplicates and guard against cyclic /IRT chains.
     var visited: std.AutoHashMapUnmanaged(i32, void) = .empty;
@@ -52,13 +26,7 @@ pub fn collect(allocator: Allocator, annots: []const PageAnnot) Allocator.Error!
     for (annots) |a| {
         if (a.annot_type != .note or a.in_reply_to != 0) continue;
         try visited.put(allocator, a.obj_num, {});
-        if (trimmed(a.contents)) |body| {
-            try out.append(allocator, .{
-                .author = trimmed(a.author),
-                .text = body,
-                .is_reply = false,
-            });
-        }
+        try appendNote(allocator, &out, a, false);
         try appendReplies(allocator, annots, a.obj_num, &visited, &out, 0);
     }
 
@@ -67,13 +35,7 @@ pub fn collect(allocator: Allocator, annots: []const PageAnnot) Allocator.Error!
         if (a.annot_type != .note or a.in_reply_to == 0) continue;
         if (visited.contains(a.obj_num)) continue;
         try visited.put(allocator, a.obj_num, {});
-        if (trimmed(a.contents)) |body| {
-            try out.append(allocator, .{
-                .author = trimmed(a.author),
-                .text = body,
-                .is_reply = true,
-            });
-        }
+        try appendNote(allocator, &out, a, true);
         try appendReplies(allocator, annots, a.obj_num, &visited, &out, 0);
     }
 
@@ -93,15 +55,15 @@ fn appendReplies(
         if (r.annot_type != .note or r.in_reply_to != parent_obj) continue;
         if (visited.contains(r.obj_num)) continue;
         try visited.put(allocator, r.obj_num, {});
-        if (trimmed(r.contents)) |body| {
-            try out.append(allocator, .{
-                .author = trimmed(r.author),
-                .text = body,
-                .is_reply = true,
-            });
-        }
+        try appendNote(allocator, out, r, true);
         try appendReplies(allocator, annots, r.obj_num, visited, out, depth + 1);
     }
+}
+
+/// Skips notes without text
+fn appendNote(allocator: Allocator, out: *std.ArrayList(Item), a: PageAnnot, is_reply: bool) Allocator.Error!void {
+    const body = trimmed(a.contents) orelse return;
+    try out.append(allocator, .{ .author = trimmed(a.author), .text = body, .is_reply = is_reply });
 }
 
 fn trimmed(opt: ?[:0]const u8) ?[]const u8 {

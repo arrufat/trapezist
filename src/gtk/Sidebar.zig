@@ -257,10 +257,12 @@ pub fn setPageLayout(self: *Sidebar, dual: bool, odd_left: bool, rtl: bool) void
 
 pub fn setVisible(self: *Sidebar, visible: bool) void {
     self.visible = visible;
-    if (!visible) {
-        if (self.renderer) |r| r.dropTarget(.thumb);
-        return;
-    }
+    self.shownChanged();
+}
+
+/// Bring the tab now showing, if any, up to date, and stop rendering thumbnails if hidden
+fn shownChanged(self: *Sidebar) void {
+    if (!self.tabShown(.pages)) if (self.renderer) |r| r.dropTarget(.thumb);
     self.thumbnails.followPage();
     self.thumbnails.refreshIfVisible();
     self.outline.rebuildIfShown();
@@ -398,19 +400,8 @@ fn updateAnnotEmptyState(self: *Sidebar) void {
 fn insertPageRows(self: *Sidebar, doc: *Document, page_idx: usize, pos: usize) void {
     var at = pos;
     const annots = doc.getPageAnnots(page_idx);
-    var has_visible = false;
-    var has_markup = false;
-    for (annots) |a| {
-        if (a.annot_type == .widget or a.in_reply_to != 0) continue;
-        has_visible = true;
-        switch (a.annot_type) {
-            .highlight, .underline, .strike_out, .squiggly => has_markup = true,
-            else => {},
-        }
-    }
-    if (!has_visible) return;
-    const marked = if (has_markup) doc.markedTexts(self.allocator, page_idx) catch &.{} else &.{};
-    defer if (marked.len > 0) Document.freeMarkedTexts(self.allocator, marked);
+    const marked = doc.markedTexts(self.allocator, page_idx) catch &.{};
+    defer Document.freeMarkedTexts(self.allocator, marked);
     for (annots) |a| {
         if (a.annot_type == .widget) continue;
         if (a.in_reply_to != 0) continue;
@@ -636,14 +627,7 @@ pub fn selectedRowCenter(list: *c.GtkListBox) ?[2]f64 {
 pub fn setSearchMode(self: *Sidebar, on: bool) void {
     c.gtk_stack_set_visible_child_name(self.content, if (on) "search" else "views");
     c.adw_toolbar_view_set_reveal_bottom_bars(self.toolbar_view, @intFromBool(!on));
-    if (on) {
-        if (self.renderer) |r| r.dropTarget(.thumb);
-    } else {
-        self.thumbnails.followPage();
-        self.thumbnails.refreshIfVisible();
-        self.outline.rebuildIfShown();
-        self.rebuildAnnotationsIfShown();
-    }
+    self.shownChanged();
     if (self.preview) return;
     if ((c.gtk_toggle_button_get_active(self.search_toggle) != 0) != on) {
         c.gtk_toggle_button_set_active(self.search_toggle, @intFromBool(on));
@@ -736,13 +720,7 @@ fn setResultText(label: *c.GtkLabel, line: [:0]const u8, match_start: usize, mat
 
 fn onStackVisibleChildNotify(_: *c.AdwViewStack, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Sidebar = cast(*Sidebar, userdata orelse return);
-    if (!self.tabShown(.pages)) {
-        if (self.renderer) |r| r.dropTarget(.thumb);
-    }
-    self.outline.rebuildIfShown();
-    self.rebuildAnnotationsIfShown();
-    self.thumbnails.followPage();
-    self.thumbnails.refreshIfVisible();
+    self.shownChanged();
     self.emit(.tab_shown);
 }
 

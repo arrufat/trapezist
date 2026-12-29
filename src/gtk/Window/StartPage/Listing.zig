@@ -307,9 +307,13 @@ pub fn shown(self: *Listing) void {
     if (self.source == .collection) collection.ensureScanned();
     const pending = self.pending;
     self.pending = .none;
-    if (pending == .reload) self.reload();
+    if (pending == .reload) {
+        // Splicing sorts and binds everything anew
+        self.reload();
+        return self.relist(false);
+    }
     self.syncState();
-    if (@backingInt(pending) >= @backingInt(Pending.refilter)) self.relist(pending == .resort or pending == .reload);
+    if (@backingInt(pending) >= @backingInt(Pending.refilter)) self.relist(pending == .resort);
     if (pending != .none) self.rebindAll();
 }
 
@@ -362,12 +366,13 @@ pub fn scrollToTop(self: *Listing) void {
     }
 }
 
-fn samePaths(store: *c.GtkStringList, paths: []const [:0]const u8) bool {
+/// Whether `store` lists `items` (either `[:0]const u8` or structs with `.path`) already
+pub fn samePaths(store: *c.GtkStringList, items: anytype) bool {
     const model = cast(*c.GListModel, store);
-    if (c.g_list_model_get_n_items(model) != paths.len) return false;
-    for (paths, 0..) |p, i| {
+    if (c.g_list_model_get_n_items(model) != items.len) return false;
+    for (items, 0..) |item, i| {
         const s = c.gtk_string_list_get_string(store, @intCast(i)) orelse return false;
-        if (!std.mem.eql(u8, std.mem.span(s), p)) return false;
+        if (!std.mem.eql(u8, std.mem.span(s), itemPath(item))) return false;
     }
     return true;
 }
@@ -448,11 +453,15 @@ pub fn replaceAll(self: *Listing, store: *c.GtkStringList, items: anytype) error
     try self.splice(store, 0, c.g_list_model_get_n_items(cast(*c.GListModel, store)), items);
 }
 
+fn itemPath(item: anytype) [:0]const u8 {
+    return if (@TypeOf(item) == [:0]const u8) item else item.path;
+}
+
 fn splice(self: *Listing, store: *c.GtkStringList, pos: c.guint, removed: c.guint, items: anytype) error{OutOfMemory}!void {
     const a = self.owner.window().allocator;
     const strv = try a.alloc(?[*:0]const u8, items.len + 1);
     defer a.free(strv);
-    for (items, 0..) |item, i| strv[i] = if (@TypeOf(item) == [:0]const u8) item.ptr else item.path.ptr;
+    for (items, 0..) |item, i| strv[i] = itemPath(item).ptr;
     strv[items.len] = null;
     c.gtk_string_list_splice(store, pos, removed, @ptrCast(strv.ptr));
 }
@@ -868,7 +877,7 @@ fn coverStamp(io: std.Io, row: Row) ?*anyopaque {
     hash.update(std.mem.asBytes(&[_]bool{ row.reading_on, row.locked }));
     hash.update(std.mem.asBytes(&covers.version(io, row.path, .cover)));
     if (row.reading_on) hash.update(std.mem.asBytes(&covers.version(io, row.path, .page)));
-    return @ptrFromInt(@as(usize, @truncate(hash.final())) | 1);
+    return Folders.stampOf(&hash);
 }
 
 fn bindFolder(io: std.Io, card: *c.GObject, bar: *c.GtkWidget, f: *const Folder) void {
@@ -877,7 +886,7 @@ fn bindFolder(io: std.Io, card: *c.GObject, bar: *c.GtkWidget, f: *const Folder)
     if (c.g_object_get_data(card, COVER_STAMP_KEY) != s) {
         c.g_object_set_data(card, COVER_STAMP_KEY, s);
         const cover_box = cast(*c.GtkOverlay, c.g_object_get_data(card, COVER_BOX_KEY));
-        c.gtk_overlay_set_child(cover_box, Folders.picture(io, f, size.w, size.h));
+        c.gtk_overlay_set_child(cover_box, Folders.picture(f, size.w, size.h));
     } else {
         resizeCard(cast(*c.GtkWidget, card), size);
     }
@@ -909,7 +918,6 @@ fn onUnbind(_: *c.GtkSignalListItemFactory, obj: *c.GObject, data: ?*anyopaque) 
         if (c.g_object_get_data(obj_data, THUMB_KEY)) |t| {
             c.gtk_picture_set_paintable(cast(*c.GtkPicture, t), null);
         }
-        c.g_object_set_data(obj_data, THUMB_LOADED_KEY, null);
         if (c.g_object_get_data(obj_data, COVER_BOX_KEY)) |cb| {
             c.gtk_overlay_set_child(cast(*c.GtkOverlay, cb), null);
         }
@@ -933,6 +941,13 @@ fn rebind(self: *Listing, path: []const u8) void {
 pub fn rebindAll(self: *Listing) void {
     if (self.waitFor(.rebind)) return;
     for (self.bound.items) |list_item| self.bindAgain(list_item);
+}
+
+/// Rebind the realized folders, whose counts and samples may have changed
+pub fn rebindFolders(self: *Listing) void {
+    for (self.bound.items) |list_item| {
+        if (self.folderOfItem(list_item) != null) self.bindAgain(list_item);
+    }
 }
 
 /// Refresh only text captions on realized cards (e.g. search-match snippets).
@@ -997,7 +1012,6 @@ const LABEL_KEY = "tpz-label";
 const SLOT_KEY = "tpz-slot";
 const ICON_KEY = "tpz-icon";
 const THUMB_KEY = "tpz-thumb";
-const THUMB_LOADED_KEY = "tpz-thumb-loaded";
 
 fn onCellSetup(_: *c.GtkSignalListItemFactory, obj: *c.GObject, _: ?*anyopaque) callconv(.c) void {
     c.gtk_list_item_set_child(cast(*c.GtkListItem, obj), cellLabel());
@@ -1048,7 +1062,7 @@ fn thumbStamp(io: std.Io, path: []const u8) ?*anyopaque {
     var hash: std.hash.Wyhash = .init(0);
     hash.update(path);
     hash.update(std.mem.asBytes(&covers.version(io, path, .cover)));
-    return @ptrFromInt(@as(usize, @truncate(hash.final())) | 1);
+    return Folders.stampOf(&hash);
 }
 
 fn bindTitleVisual(self: *Listing, child: *c.GObject, is_folder: bool, path: ?[:0]const u8, reload_thumb: bool) void {
@@ -1062,14 +1076,8 @@ fn bindTitleVisual(self: *Listing, child: *c.GObject, is_folder: bool, path: ?[:
     c.gtk_widget_set_size_request(slot, size, size);
 
     if (is_folder or size == 16) {
-        if (is_folder) {
-            c.gtk_picture_set_paintable(thumb_pic, null);
-            c.g_object_set_data(child, THUMB_LOADED_KEY, null);
-            c.g_object_set_data(child, COVER_STAMP_KEY, null);
-        } else if (reload_thumb) {
-            c.g_object_set_data(child, THUMB_LOADED_KEY, null);
-            c.g_object_set_data(child, COVER_STAMP_KEY, null);
-        }
+        if (is_folder) c.gtk_picture_set_paintable(thumb_pic, null);
+        if (is_folder or reload_thumb) c.g_object_set_data(child, COVER_STAMP_KEY, null);
         c.gtk_image_set_from_icon_name(cast(*c.GtkImage, icon), if (is_folder) "folder-symbolic" else "x-office-document-symbolic");
         c.gtk_image_set_pixel_size(cast(*c.GtkImage, icon), if (size == 16) 16 else @min(size, 48));
         if (is_folder) c.gtk_widget_add_css_class(icon, "accent") else c.gtk_widget_remove_css_class(icon, "accent");
@@ -1078,18 +1086,14 @@ fn bindTitleVisual(self: *Listing, child: *c.GObject, is_folder: bool, path: ?[:
     }
 
     var tex: ?*c.GdkTexture = null;
-    const loaded_before = c.g_object_get_data(child, THUMB_LOADED_KEY) != null;
-    const io = self.owner.window().io;
-    const stamp = if (reload_thumb) (if (path) |p| thumbStamp(io, p) else null) else null;
-    const need_load = if (reload_thumb)
-        !loaded_before or c.g_object_get_data(child, COVER_STAMP_KEY) != stamp
-    else
-        !loaded_before;
-    if (need_load) {
-        c.g_object_set_data(child, THUMB_LOADED_KEY, @ptrFromInt(1));
+    const loaded_stamp = c.g_object_get_data(child, COVER_STAMP_KEY);
+    const stamp = if (loaded_stamp != null and !reload_thumb)
+        loaded_stamp
+    else if (path) |p| thumbStamp(self.owner.window().io, p) else null;
+    if (stamp == null or stamp != loaded_stamp) {
         c.g_object_set_data(child, COVER_STAMP_KEY, stamp);
         if (path) |p| {
-            if (covers.load(io, p, .cover)) |loaded| {
+            if (covers.load(p, .cover)) |loaded| {
                 tex = loaded;
                 c.gtk_picture_set_paintable(thumb_pic, cast(*c.GdkPaintable, loaded));
                 c.g_object_unref(loaded);

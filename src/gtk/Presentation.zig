@@ -211,7 +211,6 @@ pub fn documentChanged(self: *Presentation, change: Document.Change) void {
         .layout => if (!self.followPages()) return self.requestExit(),
         .metadata, .outline, .labels, .attachments => return,
     }
-    self.audience.shown_dirty = true;
     self.renderer.invalidateContent();
     if (change != .drawing) {
         if (self.console) |con| con.refreshNotes(self);
@@ -271,7 +270,6 @@ pub fn goTo(self: *Presentation, target: usize, animate: bool) void {
 
     self.transitions.stop();
     self.current_slide = target;
-    self.audience.shown_dirty = true;
     self.showCurrentSlide();
 
     self.timer.onSlideAdvanced(c.g_get_monotonic_time());
@@ -291,10 +289,7 @@ pub fn showCurrentSlide(self: *Presentation) void {
     const key = self.cacheKey(self.current_slide, self.effectiveScale(self.current_slide, vp.w, vp.h, self.audience.surface_scale));
     const exact = self.cache.get(key);
     const tex = exact orelse blk: {
-        const fb = self.cache.getBestFallback(key) orelse {
-            if (self.pending_transition == null) self.audience.shown_dirty = false;
-            return;
-        };
+        const fb = self.cache.getBestFallback(key) orelse return;
         // Not a thumbnail blown up to the whole screen, moving
         if (self.pending_transition != null and fb.scale_key * 2 < key.scale_key) return;
         break :blk fb.handle;
@@ -574,7 +569,6 @@ fn onRenderedIdle(userdata: ?*anyopaque) callconv(.c) void {
     if (res.dropped_stale) self.queueRenders();
     const need_audience = res.view or (res.thumbs and self.audience.shown == null);
     if (need_audience) {
-        self.audience.shown_dirty = true;
         if (self.pending_transition != null) self.showCurrentSlide();
         self.queueDrawAll();
     }
@@ -913,7 +907,6 @@ pub fn onKeyPressed(
         c.GDK_KEY_r, c.GDK_KEY_R => self.resetTimer(),
         c.GDK_KEY_i, c.GDK_KEY_I => {
             self.dark_mode = !self.dark_mode;
-            self.audience.shown_dirty = true;
             self.transitions.stop();
             self.queueRenders();
             self.queueDrawAll();

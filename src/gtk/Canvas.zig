@@ -300,11 +300,7 @@ pub fn setVirtualSize(canvas: *c.GtkWidget, width: f64, height: f64) void {
 /// Keep vertical scrolling within `band`, or the whole virtual area with null
 pub fn setBand(canvas: *c.GtkWidget, band: ?Band) void {
     const s = stateOf(canvas);
-    const same = if (s.band) |old|
-        if (band) |new| old.top == new.top and old.bottom == new.bottom else false
-    else
-        band == null;
-    if (same) return;
+    if (std.meta.eql(s.band, band)) return;
     s.band = band;
     updateAdjustments(instanceOf(canvas));
 }
@@ -323,11 +319,6 @@ pub fn getScroll(canvas: *c.GtkWidget) ScrollPos {
 pub fn setScroll(canvas: *c.GtkWidget, x: f64, y: f64) void {
     const self = instanceOf(canvas);
     const s = self.get();
-    if (s.batching_scroll) {
-        if (s.hadjustment) |a| c.gtk_adjustment_set_value(a, x);
-        if (s.vadjustment) |a| c.gtk_adjustment_set_value(a, y);
-        return;
-    }
     s.batching_scroll = true;
     s.scroll_dirty = false;
     if (s.hadjustment) |a| c.gtk_adjustment_set_value(a, x);

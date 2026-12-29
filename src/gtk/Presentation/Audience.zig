@@ -36,7 +36,6 @@ jump_badge: *c.GtkLabel,
 surface_scale: f64 = 1.0,
 /// What the canvas shows, or is moving to: the current slide, or the one before while it renders
 shown: ?Shown = null,
-shown_dirty: bool = true,
 
 const Shown = struct {
     /// Null once its page is deleted
@@ -172,17 +171,9 @@ pub fn deinit(self: *Audience) void {
 }
 
 pub fn show(self: *Audience, slide: usize, tex: *c.GdkTexture, box: SlideBox, scaled: bool) void {
-    if (self.shown) |*old| if (old.tex == tex) {
-        old.slide = slide;
-        old.box = box;
-        old.scaled = scaled;
-        self.shown_dirty = false;
-        return;
-    };
     _ = c.g_object_ref(tex);
     if (self.shown) |old| c.g_object_unref(old.tex);
     self.shown = .{ .slide = slide, .tex = tex, .box = box, .scaled = scaled };
-    self.shown_dirty = false;
 }
 
 pub fn hasAllocation(self: *const Audience) bool {
@@ -260,7 +251,6 @@ fn onOverlayLeave(_: *c.GtkEventControllerMotion, userdata: ?*anyopaque) callcon
 fn onResize(userdata: ?*anyopaque, _: c_int, _: c_int) void {
     const p = cast(*Presentation, userdata orelse return);
     if (p.closing) return;
-    p.audience.shown_dirty = true;
     p.queueRenders();
 }
 
@@ -269,7 +259,6 @@ fn onScaleChanged(userdata: ?*anyopaque, scale: f64) void {
     if (p.closing) return;
     if (@abs(p.audience.surface_scale - scale) < 1e-4) return;
     p.audience.surface_scale = scale;
-    p.audience.shown_dirty = true;
     p.queueRenders();
 }
 
@@ -293,7 +282,7 @@ fn onSnapshot(userdata: ?*anyopaque, snap: draw.Snapshot, width: c_int, height: 
         p.transitions.render(snap, w, h);
     } else {
         // Its transition starts out of here
-        if (p.pending_transition == null and p.audience.shown_dirty) p.showCurrentSlide();
+        if (p.pending_transition == null) p.showCurrentSlide();
         if (p.audience.shown) |s| draw.texture(snap, s.tex, s.box.x, s.box.y, s.box.w, s.box.h, s.scaled);
     }
     if (p.audience.shown) |s| if (s.slide) |slide| p.drawing.render(snap, slide, s.box);

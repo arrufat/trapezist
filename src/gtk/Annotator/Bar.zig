@@ -555,9 +555,7 @@ pub fn clearDocFamilies(self: *Bar, update_ui: bool) void {
     if (!update_ui) return;
     self.updating = true;
     defer self.updating = false;
-    const model = ui.cast(*c.GListModel, self.family_lists[1]);
-    const n = c.g_list_model_get_n_items(model);
-    if (n > 0) c.gtk_string_list_splice(self.family_lists[1], 0, n, null);
+    setStrings(self.family_lists[1], &.{}) catch {};
 }
 
 fn setStrings(list: *c.GtkStringList, strings: []const [:0]const u8) !void {

@@ -475,6 +475,15 @@ fn listPageInfoLater(w: *Window) void {
     if (w.viewport.page_info_idle == 0) w.viewport.page_info_idle = c.g_idle_add(&onPageInfoIdle, w);
 }
 
+/// Whether any of what's asked for had to be read
+fn loadPageInfo(doc: *Document, page: usize, annots: bool, links: bool) bool {
+    const read_annots = annots and doc.cachedPageAnnots(page) == null;
+    const read_links = links and doc.cachedPageLinks(page) == null;
+    if (read_annots) _ = doc.getPageAnnots(page);
+    if (read_links) _ = doc.getPageLinks(page);
+    return read_annots or read_links;
+}
+
 fn onPageInfoIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const w: *Window = cast(*Window, userdata orelse return c.G_SOURCE_REMOVE);
     w.viewport.page_info_idle = 0;
@@ -482,24 +491,10 @@ fn onPageInfoIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
     var loaded = false;
     const vis = w.layout.visibleRange(scrollPos(w).y, w.layout.viewport_height, 0);
     for (vis.start..vis.end) |p| {
-        if (doc.isPdf() and doc.cachedPageAnnots(p) == null) {
-            _ = doc.getPageAnnots(p);
-            loaded = true;
-        }
-        if (w.show_links and doc.cachedPageLinks(p) == null) {
-            _ = doc.getPageLinks(p);
-            loaded = true;
-        }
+        loaded = loadPageInfo(doc, p, doc.isPdf(), w.show_links) or loaded;
     }
     if (w.pointer_inside) if (hitTestViewport(w, w.pointer_x, w.pointer_y)) |at| {
-        if (doc.cachedPageAnnots(at.page_index) == null) {
-            _ = doc.getPageAnnots(at.page_index);
-            loaded = true;
-        }
-        if (doc.cachedPageLinks(at.page_index) == null) {
-            _ = doc.getPageLinks(at.page_index);
-            loaded = true;
-        }
+        loaded = loadPageInfo(doc, at.page_index, true, true) or loaded;
     };
     if (loaded) Canvas.queueDraw(w.canvas);
     if (w.pointer_inside) {

@@ -132,6 +132,8 @@ pub fn rebuild(self: *Folders) void {
             }
         }.lessThan);
     }
+    // Splicing makes every card load its covers again
+    if (Listing.samePaths(self.store, self.items.items)) return l.rebindFolders();
     const view: *c.GtkWidget = switch (l.layout()) {
         .covers => cast(*c.GtkWidget, l.grid),
         .list => cast(*c.GtkWidget, l.columns),
@@ -292,6 +294,11 @@ pub fn stamp(io: std.Io, f: *const Folder) ?*anyopaque {
         hash.update(path);
         hash.update(std.mem.asBytes(&covers.version(io, path, .cover)));
     }
+    return stampOf(&hash);
+}
+
+/// As object data, where null is no stamp
+pub fn stampOf(hash: *std.hash.Wyhash) *anyopaque {
     return @ptrFromInt(@as(usize, @truncate(hash.final())) | 1);
 }
 
@@ -306,7 +313,7 @@ pub fn resize(shape: *c.GtkWidget, w: c_int, h: c_int) bool {
 }
 
 /// Folder icon widget showing stacked sample document covers that fan open on hover.
-pub fn picture(io: std.Io, f: *const Folder, w: c_int, h: c_int) *c.GtkWidget {
+pub fn picture(f: *const Folder, w: c_int, h: c_int) *c.GtkWidget {
     const shape = c.gtk_overlay_new();
     c.gtk_widget_set_halign(shape, c.GTK_ALIGN_CENTER);
     c.gtk_widget_set_valign(shape, c.GTK_ALIGN_END);
@@ -328,7 +335,7 @@ pub fn picture(io: std.Io, f: *const Folder, w: c_int, h: c_int) *c.GtkWidget {
     var textures: [4]*c.GdkTexture = undefined;
     for (f.samples) |sample| {
         const path = sample orelse break;
-        textures[fan.n] = covers.load(io, path, .cover) orelse continue;
+        textures[fan.n] = covers.load(path, .cover) orelse continue;
         fan.n += 1;
     }
     const n = fan.n;

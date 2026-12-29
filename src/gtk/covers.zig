@@ -22,8 +22,7 @@ pub fn filePath(buf: []u8, path: []const u8, picture: Picture) ?[:0]const u8 {
 }
 
 /// Load cached `picture` for `path`, if present; caller owns the returned texture.
-pub fn load(io: std.Io, path: []const u8, picture: Picture) ?*c.GdkTexture {
-    _ = io;
+pub fn load(path: []const u8, picture: Picture) ?*c.GdkTexture {
     var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const file = filePath(&buf, path, picture) orelse return null;
     return c.gdk_texture_new_from_filename(file.ptr, null);

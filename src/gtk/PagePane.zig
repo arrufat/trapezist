@@ -242,28 +242,13 @@ pub fn drawPage(snapshot: draw.Snapshot, cache: *ui.TextureCache, layout: *const
         return .{ .x = rx, .y = ry };
     }
     const tiles = layout.visibleTiles(p, size, scroll.x, scroll.y);
-    var tex_buf: [64]?draw.Texture = undefined;
-    var count: usize = 0;
-    var missing = false;
-    var it = tiles;
-    while (it.next()) |t| : (count += 1) {
-        const tile_key = key.tile(t.x, t.y);
-        if (count < tex_buf.len) {
-            const found = cache.get(tile_key);
-            tex_buf[count] = found;
-            if (found == null) missing = true;
-        } else if (!cache.contains(tile_key)) {
-            missing = true;
-        }
-    }
-    if (missing) {
+    if (!tilesDrawn(cache, key, tiles)) {
         if (cache.getBestFallback(key)) |fb| draw.texture(snapshot, fb.handle, rx, ry, rw, rh, true);
     }
     const ds: f32 = @floatCast(surface_scale);
-    it = tiles;
-    var i: usize = 0;
-    while (it.next()) |t| : (i += 1) {
-        const tile_tex = (if (i < tex_buf.len) tex_buf[i] else cache.get(key.tile(t.x, t.y))) orelse continue;
+    var it = tiles;
+    while (it.next()) |t| {
+        const tile_tex = cache.get(key.tile(t.x, t.y)) orelse continue;
         // Snap tile edges to device pixels to prevent antialiased seams between adjacent tiles.
         const dx0 = snapToPixel(rx + @as(f32, @floatCast(t.dest_x0)), ds);
         const dy0 = snapToPixel(ry + @as(f32, @floatCast(t.dest_y0)), ds);

@@ -61,8 +61,6 @@ content_gen: u64 = 0,
 dropped_stale: bool = false,
 /// Main-loop source of the scheduled notification, removed on deinit (guarded by `mutex`)
 idle_source: c.guint = 0,
-/// Newly queued jobs awaiting wake-up at `endQueue` (guarded by `mutex`)
-pending_signals: usize = 0,
 stopping: bool = false,
 
 workers: Io.Group = .init,
@@ -129,18 +127,13 @@ pub fn deinit(self: *Renderer) void {
 pub fn dropQueued(self: *Renderer) void {
     self.mutex.lockUncancelable(self.io);
     self.pending.clearRetainingCapacity();
-    self.pending_signals = 0;
     self.mutex.unlock(self.io);
 }
 
 /// Drop queued jobs for a single `target` (e.g. when Sidebar or PageGrid is hidden).
 pub fn dropTarget(self: *Renderer, target: Target) void {
-    self.mutex.lockUncancelable(self.io);
-    defer self.mutex.unlock(self.io);
-    var i: usize = 0;
-    while (i < self.pending.count()) {
-        if (self.pending.values()[i].key.target == target) self.pending.swapRemoveAt(i) else i += 1;
-    }
+    self.beginQueue(target);
+    self.endQueue(target);
 }
 
 /// Discard in-flight renders when they finish, as they may predate an edit. Call after
@@ -198,13 +191,7 @@ fn endQueue(self: *Renderer, target: Target) void {
         if (job.key.target == target and !job.wanted) self.pending.swapRemoveAt(i) else i += 1;
     }
     // Wake workers once the whole batch is queued so priority 0 (center) runs before prefetch.
-    const wake = self.pending_signals;
-    self.pending_signals = 0;
-    if (wake == 1) {
-        self.cond.signal(self.io);
-    } else if (wake > 1) {
-        self.cond.broadcast(self.io);
-    }
+    if (self.pending.count() > 0) self.cond.broadcast(self.io);
 }
 
 fn enqueue(self: *Renderer, key: JobKey, effective_scale: f32, priority: u32, clip: ?Clip) void {
@@ -228,7 +215,6 @@ fn enqueue(self: *Renderer, key: JobKey, effective_scale: f32, priority: u32, cl
         .priority = priority,
         .clip = clip,
     };
-    self.pending_signals += 1;
 }
 
 /// Drain all completed renders on the GTK main thread. Returns true if stale renders

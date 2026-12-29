@@ -92,34 +92,6 @@ pub fn drop(self: *DisplayLists, ctx: *mupdf.Ctx, page_index: ?usize) void {
     }{ .page = page_index });
 }
 
-/// Drop the least-recently-used cached lists until at most `keep_max` remain;
-/// `0` drops all and releases the list buffer capacity.
-pub fn trim(self: *DisplayLists, ctx: *mupdf.Ctx, keep_max: usize) void {
-    var dropped: [max]*mc.fz_display_list = undefined;
-    var dropped_count: usize = 0;
-    {
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-        if (keep_max == 0) self.epoch += 1;
-        while (self.entries.items.len > keep_max) {
-            const oldest = std.sort.argMin(Entry, self.entries.items, {}, struct {
-                fn lessThan(_: void, a: Entry, b: Entry) bool {
-                    return a.last_used < b.last_used;
-                }
-            }.lessThan).?;
-            const dl = self.entries.swapRemove(oldest).dl;
-            if (dropped_count < dropped.len) {
-                dropped[dropped_count] = dl;
-                dropped_count += 1;
-            } else {
-                mupdf.dropDisplayList(ctx, dl);
-            }
-        }
-        if (keep_max == 0) self.entries.clearAndFree(self.allocator);
-    }
-    for (dropped[0..dropped_count]) |dl| mupdf.dropDisplayList(ctx, dl);
-}
-
 /// Move each list to page `map.to(page)`, dropping those it gives null
 pub fn remap(self: *DisplayLists, ctx: *mupdf.Ctx, map: anytype) void {
     var dropped: [max]*mc.fz_display_list = undefined;
@@ -135,13 +107,8 @@ pub fn remap(self: *DisplayLists, ctx: *mupdf.Ctx, map: anytype) void {
                 e.page_index = p;
                 i += 1;
             } else {
-                const dl = self.entries.swapRemove(i).dl;
-                if (dropped_count < dropped.len) {
-                    dropped[dropped_count] = dl;
-                    dropped_count += 1;
-                } else {
-                    mupdf.dropDisplayList(ctx, dl);
-                }
+                dropped[dropped_count] = self.entries.swapRemove(i).dl;
+                dropped_count += 1;
             }
         }
     }

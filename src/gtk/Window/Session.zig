@@ -376,14 +376,9 @@ pub fn setDirty(self: *Session, dirty: bool) void {
     self.dirty = dirty;
     if (changed) {
         w.tabs.syncInhibit();
-        if (!self.shown()) {
-            self.tab().updatePage();
-            return;
-        }
-        if (self.path != null) w.updateWindowTitle() else self.tab().updatePage();
-    } else if (!self.shown()) {
-        return;
+        if (self.shown() and self.path != null) w.updateWindowTitle() else self.tab().updatePage();
     }
+    if (!self.shown()) return;
     w.syncSave();
     w.annotator.updateUndoRedoState();
 }

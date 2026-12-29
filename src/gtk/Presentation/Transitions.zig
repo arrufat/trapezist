@@ -87,6 +87,10 @@ pub fn dissolveThreshold(col: usize, row: usize) f32 {
     return unit * 0.72;
 }
 
+fn dissolveAlpha(t: f32, col: usize, row: usize) f32 {
+    return std.math.clamp((t - dissolveThreshold(col, row)) / 0.28, 0.0, 1.0);
+}
+
 pub const SlideBox = @import("core").geometry.ViewRect;
 
 from_tex: ?*c.GdkTexture = null,
@@ -210,27 +214,19 @@ pub fn render(self: *const Transitions, snap: draw.Snapshot, vp_w: f32, vp_h: f3
             const ch = uh / @as(f32, @floatFromInt(rows));
             for (0..rows) |r| {
                 const y = uy0 + @as(f32, @floatFromInt(r)) * ch - 0.5;
-                var opaque_start: ?usize = null;
-                for (0..cols) |col| {
-                    const alpha = std.math.clamp((t - dissolveThreshold(col, r)) / 0.28, 0.0, 1.0);
-                    if (alpha >= 0.999) {
-                        if (opaque_start == null) opaque_start = col;
-                        continue;
-                    }
-                    if (opaque_start) |run_start| {
-                        const x = ux0 + @as(f32, @floatFromInt(run_start)) * cw - 0.5;
-                        drawClipped(snap, to, tb, draw.bounds(x, y, @as(f32, @floatFromInt(col - run_start)) * cw + 1.0, ch + 1.0));
-                        opaque_start = null;
-                    }
+                var col: usize = 0;
+                while (col < cols) {
+                    const first = col;
+                    const alpha = dissolveAlpha(t, col, r);
+                    col += 1;
                     if (alpha <= 0.001) continue;
-                    const x = ux0 + @as(f32, @floatFromInt(col)) * cw - 0.5;
-                    c.gtk_snapshot_push_opacity(snap, alpha);
-                    drawClipped(snap, to, tb, draw.bounds(x, y, cw + 1.0, ch + 1.0));
-                    c.gtk_snapshot_pop(snap);
-                }
-                if (opaque_start) |run_start| {
-                    const x = ux0 + @as(f32, @floatFromInt(run_start)) * cw - 0.5;
-                    drawClipped(snap, to, tb, draw.bounds(x, y, @as(f32, @floatFromInt(cols - run_start)) * cw + 1.0, ch + 1.0));
+                    // Opaque cells in a row are drawn as one
+                    const solid = alpha >= 0.999;
+                    if (solid) while (col < cols and dissolveAlpha(t, col, r) >= 0.999) : (col += 1) {};
+                    const x = ux0 + @as(f32, @floatFromInt(first)) * cw - 0.5;
+                    if (!solid) c.gtk_snapshot_push_opacity(snap, alpha);
+                    drawClipped(snap, to, tb, draw.bounds(x, y, @as(f32, @floatFromInt(col - first)) * cw + 1.0, ch + 1.0));
+                    if (!solid) c.gtk_snapshot_pop(snap);
                 }
             }
         },

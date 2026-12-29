@@ -93,7 +93,7 @@ pub fn setVisible(self: *Preview, visible: bool) void {
     if (visible) {
         self.openIfShown();
     } else if (self.thumbs.used_bytes > 0) {
-        self.thumbs.trimTo(0);
+        self.thumbs.clearAndFree();
         ui.trimHeap();
     }
 }
@@ -184,7 +184,7 @@ fn close(self: *Preview, update_ui: bool) void {
     self.sidebar.clear(update_ui);
     if (self.renderer) |r| r.deinit();
     self.renderer = null;
-    self.thumbs.trimTo(0);
+    self.thumbs.clearAndFree();
     if (self.doc) |d| {
         d.deinit();
         ui.trimHeap();

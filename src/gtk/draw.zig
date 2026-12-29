@@ -106,7 +106,10 @@ pub fn texture(snap: Snapshot, tex: Texture, x: f32, y: f32, w: f32, h: f32, tri
 
 /// Drawn inside (x, y, w, h)
 pub fn border(snap: Snapshot, x: f32, y: f32, w: f32, h: f32, thickness: f32, color: Color) void {
-    const outline = roundedRectShape(x, y, w, h, 3);
+    appendBorder(snap, roundedRectShape(x, y, w, h, 3), thickness, color);
+}
+
+fn appendBorder(snap: Snapshot, outline: c.GskRoundedRect, thickness: f32, color: Color) void {
     const widths = [4]f32{ thickness, thickness, thickness, thickness };
     const col = rgba(color);
     const colors = [4]c.GdkRGBA{ col, col, col, col };
@@ -156,11 +159,7 @@ pub fn rectOutline(snap: Snapshot, x: f32, y: f32, w: f32, h: f32, line_width: f
     const half = lw * 0.5;
     const rx = if (w >= 0) x else x + w;
     const ry = if (h >= 0) y else y + h;
-    const outline = roundedRectShape(rx - half, ry - half, @abs(w) + lw, @abs(h) + lw, 0);
-    const widths = [4]f32{ lw, lw, lw, lw };
-    const col = rgba(color);
-    const colors = [4]c.GdkRGBA{ col, col, col, col };
-    c.gtk_snapshot_append_border(snap, &outline, &widths, &colors);
+    appendBorder(snap, roundedRectShape(rx - half, ry - half, @abs(w) + lw, @abs(h) + lw, 0), lw, color);
 }
 
 /// Mitred strokes have butt caps
