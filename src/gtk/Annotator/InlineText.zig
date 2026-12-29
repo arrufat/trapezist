@@ -140,6 +140,7 @@ pending: [pending_kinds.len]?*c.GtkTextTag = @splat(null),
 hangs_hash: u64 = 0,
 hangs_idle: c.guint = 0,
 hangs_tagged: bool = false,
+has_hangs: bool = false,
 look_idle: c.guint = 0,
 steps: history.Stack(State) = .{},
 typing: history.Typing = .{},
@@ -830,7 +831,7 @@ fn updateHangs(self: *InlineText, force: bool) bool {
     defer gpa.free(text);
     const items = lists.markers(gpa, text) catch return false;
     defer gpa.free(items);
-    if (items.len == 0 and !self.hangs_tagged) {
+    if (items.len == 0 and !self.has_hangs) {
         self.hangs_hash = std.hash.Wyhash.hash(0, &.{});
         return false;
     }
@@ -863,6 +864,7 @@ fn updateHangs(self: *InlineText, force: bool) bool {
     defer c.gtk_text_buffer_set_modified(buf, modified);
     const table = c.gtk_text_buffer_get_tag_table(buf);
     c.gtk_text_tag_table_foreach(table, &RichTags.removeHang, buf);
+    var applied = false;
     for (items, widths) |m, width| {
         var a: c.GtkTextIter = undefined;
         var b: c.GtkTextIter = undefined;
@@ -879,7 +881,9 @@ fn updateHangs(self: *InlineText, force: bool) bool {
         _ = c.gtk_text_iter_forward_char(&b);
         c.gtk_text_buffer_get_iter_at_offset(buf, &a, @intCast(m[0]));
         c.gtk_text_buffer_apply_tag(buf, tag, &a, &b);
+        applied = true;
     }
+    self.has_hangs = applied;
     return true;
 }
 
@@ -1243,6 +1247,7 @@ fn restore(self: *InlineText, s: State) void {
     self.family = s.family;
     self.typing.reset();
     self.hangs_hash = 0;
+    self.has_hangs = false;
     self.changed();
     c.gtk_text_buffer_set_modified(buf, @intFromBool(s.modified));
     c.gtk_text_buffer_get_iter_at_offset(buf, &a, s.sel[0]);

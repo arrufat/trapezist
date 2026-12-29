@@ -170,6 +170,8 @@ pub fn reset(self: *Annotator, update_ui: bool) void {
     self.last_edit = null;
     self.menu_markup = null;
     self.pending_file = null;
+    self.inline_text.doc_families = &.{};
+    self.window().annot_bar.clearDocFamilies(update_ui);
     self.doc_families.deinit(allocator);
     self.doc_families_of = null;
 }
