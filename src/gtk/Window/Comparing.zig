@@ -280,19 +280,22 @@ fn resetView(self: *Comparing) void {
     w.allocator.free(self.changes);
     for ([_]?[:0]u8{ self.new_path, self.expected }) |p| if (p) |s| w.allocator.free(s);
     self.new_password.clear();
+    const had_view = self.comparison != null or self.pane != null;
     self.* = .{ .old_path = self.old_path, .old_password = self.old_password, .reviewed = self.reviewed };
-    Window.queueCanvasDraw(w);
+    if (had_view) Window.queueCanvasDraw(w);
 }
 
 /// Exit comparison mode and free all comparison state.
 pub fn stop(self: *Comparing) void {
     if (self.old_path == null) return;
     const w = self.window();
+    const had_resources = self.old_doc != null or self.pane != null or self.comparison != null;
     self.resetView();
     if (self.old_path) |p| w.allocator.free(p);
     self.old_password.clear();
     self.reviewed.deinit(w.allocator);
     self.* = .{};
+    if (had_resources) ui.trimHeap();
 }
 
 fn placeMarks(self: *Comparing) !void {

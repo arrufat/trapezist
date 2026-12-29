@@ -479,18 +479,33 @@ fn onPageInfoIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const w: *Window = cast(*Window, userdata orelse return c.G_SOURCE_REMOVE);
     w.viewport.page_info_idle = 0;
     const doc = w.doc orelse return c.G_SOURCE_REMOVE;
+    var loaded = false;
     const vis = w.layout.visibleRange(scrollPos(w).y, w.layout.viewport_height, 0);
     for (vis.start..vis.end) |p| {
-        if (doc.isPdf()) _ = doc.getPageAnnots(p);
-        if (w.show_links) _ = doc.getPageLinks(p);
+        if (doc.isPdf() and doc.cachedPageAnnots(p) == null) {
+            _ = doc.getPageAnnots(p);
+            loaded = true;
+        }
+        if (w.show_links and doc.cachedPageLinks(p) == null) {
+            _ = doc.getPageLinks(p);
+            loaded = true;
+        }
     }
-    if (hitTestViewport(w, w.pointer_x, w.pointer_y)) |at| {
-        _ = doc.getPageAnnots(at.page_index);
-        _ = doc.getPageLinks(at.page_index);
+    if (w.pointer_inside) if (hitTestViewport(w, w.pointer_x, w.pointer_y)) |at| {
+        if (doc.cachedPageAnnots(at.page_index) == null) {
+            _ = doc.getPageAnnots(at.page_index);
+            loaded = true;
+        }
+        if (doc.cachedPageLinks(at.page_index) == null) {
+            _ = doc.getPageLinks(at.page_index);
+            loaded = true;
+        }
+    };
+    if (loaded) Canvas.queueDraw(w.canvas);
+    if (w.pointer_inside) {
+        readHoveredText(w);
+        refreshHover(w);
     }
-    Canvas.queueDraw(w.canvas);
-    readHoveredText(w);
-    refreshHover(w);
     return c.G_SOURCE_REMOVE;
 }
 
@@ -618,7 +633,7 @@ pub fn linkAtViewport(w: *Window, vx: f64, vy: f64) ?PageLink {
     return linkAt(w, hitTestViewport(w, vx, vy) orelse return null);
 }
 
-fn linkAt(w: *Window, hit: Layout.HitResult) ?PageLink {
+pub fn linkAt(w: *Window, hit: Layout.HitResult) ?PageLink {
     const doc = w.doc orelse return null;
     return doc.linkAt(hit.page_index, hit.x_pt, hit.y_pt);
 }
@@ -661,10 +676,6 @@ fn hoverAt(w: *Window, at: Layout.HitResult) Window.Hover {
         listPageInfoLater(w);
         return w.hover;
     }
-    const content = doc.cachedContentAt(at.page_index, at.x_pt, at.y_pt) orelse .none;
-    const annot = w.annotator.annotAt(at, false);
-    const free_text = if (annot) |a| a.annot.annot_type == .free_text else false;
-    const moves = if (annot) |a| a.annot.annot_type.can(.move) and w.annotator.isSelected(a.ref()) else false;
     return switch (w.annotator.tool) {
         .select => blk: {
             if (w.annotator.annotAt(at, true)) |hit| {
@@ -673,21 +684,38 @@ fn hoverAt(w: *Window, at: Layout.HitResult) Window.Hover {
                 if (Annotator.isActionable(hit.annot))
                     break :blk if (hit.annot.widget_type == .text) .text else .clickable;
             }
-            break :blk if (linkAt(w, at) != null) .clickable else switch (content) {
+            if (linkAt(w, at) != null) break :blk .clickable;
+            break :blk switch (doc.cachedContentAt(at.page_index, at.x_pt, at.y_pt) orelse .none) {
                 .text => .text,
                 .image => .image,
                 .none => .none,
             };
         },
-        .freetext => if (free_text) .clickable else .none,
-        .edit_text => if (free_text or content == .text) .text else .none,
-        .redact => if (content == .text) .text else .none,
-        .form_field => if (w.annotator.annotAt(at, true)) |hit| if (hit.annot.annot_type == .widget) .movable else .none else .none,
-        else => if (moves) .movable else .none,
+        .freetext => if (w.annotator.annotAt(at, false)) |a|
+            if (a.annot.annot_type == .free_text) .clickable else .none
+        else
+            .none,
+        .edit_text => blk: {
+            if (w.annotator.annotAt(at, false)) |a| {
+                if (a.annot.annot_type == .free_text) break :blk .text;
+            }
+            const content = doc.cachedContentAt(at.page_index, at.x_pt, at.y_pt) orelse .none;
+            break :blk if (content == .text) .text else .none;
+        },
+        .redact => if ((doc.cachedContentAt(at.page_index, at.x_pt, at.y_pt) orelse .none) == .text) .text else .none,
+        .form_field => if (w.annotator.annotAt(at, true)) |hit|
+            if (hit.annot.annot_type == .widget) .movable else .none
+        else
+            .none,
+        else => if (w.annotator.annotAt(at, false)) |a|
+            if (a.annot.annot_type.can(.move) and w.annotator.isSelected(a.ref())) .movable else .none
+        else
+            .none,
     };
 }
 
 fn readHoveredText(w: *Window) void {
+    if (!w.pointer_inside) return;
     const doc = w.doc orelse return;
     const at = hitTestViewport(w, w.pointer_x, w.pointer_y) orelse return;
     if (doc.cachedContentAt(at.page_index, at.x_pt, at.y_pt) != null) return;

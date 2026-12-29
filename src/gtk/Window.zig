@@ -142,6 +142,7 @@ cache: ui.TextureCache,
 thumbs: ui.TextureCache,
 history: JumpHistory,
 position_timer: c.guint = 0,
+position_dirty: bool = false,
 /// Page index last rendered as the start-page hover preview for this document.
 pictured_page: ?usize = null,
 /// Target reading position set before the canvas was first mapped.
@@ -895,18 +896,19 @@ pub fn updateWindowTitle(self: *Window) void {
 
 fn updateWindowSubtitle(self: *Window) void {
     const path = self.tab.session.path orelse return;
-    const basename = std.Io.Dir.path.basename(path);
-    var meta_buf: [256]u8 = undefined;
-    const doc_title = if (self.doc) |d| d.title(&meta_buf) else null;
+    const chapter: ?[:0]const u8 = if (self.chapter) |i| blk: {
+        const doc = self.doc orelse break :blk null;
+        const outline = doc.getOutline();
+        break :blk if (i < outline.len) outline[i].title else null;
+    } else null;
     var sub_buf: [256]u8 = undefined;
-    const outline = if (self.doc) |d| d.getOutline() else &.{};
-    const chapter: ?[:0]const u8 = if (self.chapter) |i| if (i < outline.len) outline[i].title else null else null;
     const sub_z = if (chapter) |ch|
         ch
-    else if (doc_title != null)
-        ui.copyZ(&sub_buf, basename) orelse ""
-    else
-        "";
+    else blk: {
+        var meta_buf: [256]u8 = undefined;
+        const has_title = if (self.doc) |d| d.title(&meta_buf) != null else false;
+        break :blk if (has_title) ui.copyZ(&sub_buf, std.Io.Dir.path.basename(path)) orelse "" else "";
+    };
     c.adw_window_title_set_subtitle(self.window_title, sub_z.ptr);
 }
 
@@ -1084,18 +1086,27 @@ fn onActiveChanged(win: *c.GtkWindow, _: ?*c.GParamSpec, userdata: ?*anyopaque) 
 
 pub fn savePositionSoon(self: *Window) void {
     if (self.tab.session.path == null) return;
-    ui.removeSource(&self.position_timer);
+    if (self.position_timer != 0) {
+        self.position_dirty = true;
+        return;
+    }
+    self.position_dirty = false;
     self.position_timer = c.g_timeout_add(1000, &onPositionTimer, self);
 }
 
 fn onPositionTimer(userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *Window = cast(*Window, userdata orelse return c.G_SOURCE_REMOVE);
+    if (self.position_dirty) {
+        self.position_dirty = false;
+        return @intFromBool(c.G_SOURCE_CONTINUE);
+    }
     self.position_timer = 0;
     self.savePosition();
     return c.G_SOURCE_REMOVE;
 }
 
 fn cancelSavePosition(self: *Window) void {
+    self.position_dirty = false;
     ui.removeSource(&self.position_timer);
 }
 
@@ -1106,11 +1117,13 @@ pub fn savePosition(self: *Window) void {
     var changed = recents.moved(self.allocator, self.io, path, pos);
     if (self.pictured_page != pos.page) {
         self.pictured_page = pos.page;
-        if (pos.page == 0)
-            covers.delete(self.io, path, .page)
-        else
+        if (pos.page == 0) {
+            covers.delete(self.io, path, .page);
+            changed = true;
+        } else if (self.tab.session.password == null) {
             self.tab.session.drawPicture(.page, pos.page);
-        changed = true;
+            changed = true;
+        }
     }
     if (changed) refreshRecents();
 }
@@ -2024,7 +2037,8 @@ pub fn showContextMenu(self: *Window, x: f64, y: f64) void {
         self.allocator.free(old);
         self.context_link_uri = null;
     }
-    if (Viewport.linkAtViewport(self, x, y)) |lnk| switch (lnk.target) {
+    const page_hit = self.hitTestViewport(x, y);
+    if (page_hit) |hit| if (Viewport.linkAt(self, hit)) |lnk| switch (lnk.target) {
         .external => |uri| self.context_link_uri = self.allocator.dupeSentinel(u8, uri, 0) catch null,
         .internal => {},
     };
@@ -2032,31 +2046,32 @@ pub fn showContextMenu(self: *Window, x: f64, y: f64) void {
     self.context_annot = null;
     self.context_signature = null;
     var annot_kind: ?Document.AnnotType.Kind = null;
-    if (self.annotator.annotAtViewport(x, y, false) orelse self.annotator.annotAtViewport(x, y, true)) |hit| {
-        self.context_annot = hit.ref();
-        annot_kind = hit.annot.annot_type.kind();
-        if (hit.annot.widget_type == .signed) self.context_signature = hit.annot.obj_num;
-    }
+    if (page_hit) |hit| if (self.annotator.annotAt(hit, false) orelse self.annotator.annotAt(hit, true)) |ah| {
+        self.context_annot = ah.ref();
+        annot_kind = ah.annot.annot_type.kind();
+        if (ah.annot.widget_type == .signed) self.context_signature = ah.annot.obj_num;
+    };
     const pdf = self.hasPdf();
     self.context_point = null;
-    if (pdf and annot_kind == null) if (self.hitTestViewport(x, y)) |hit| {
-        self.context_point = .{ .page = hit.page_index, .at = .{ .x = hit.x_pt, .y = hit.y_pt } };
-    };
-
     self.bookmark_point = null;
-    if (pdf) if (self.hitTestViewport(x, y)) |hit| {
+    if (pdf) if (page_hit) |hit| {
+        if (annot_kind == null) {
+            self.context_point = .{ .page = hit.page_index, .at = .{ .x = hit.x_pt, .y = hit.y_pt } };
+        }
         self.bookmark_point = .{ .page = hit.page_index, .y_pt = @floatCast(@max(0, hit.y_pt)) };
     };
 
     self.context.clearTransient(self.allocator);
-    self.context.image_hit = self.imageAtViewport(x, y);
-    if (annot_kind == null) if (self.doc) |doc| if (self.hitTestViewport(x, y)) |hit| {
-        const sel = self.selection;
-        const box: ?SelectionRect = if (sel.page == hit.page_index) sel.box() else null;
-        if (box) |b| if (hit.x_pt >= b.x0 and hit.x_pt <= b.x1 and hit.y_pt >= b.y0 and hit.y_pt <= b.y1) {
-            self.context.area = .{ .page = hit.page_index, .box = b };
-        };
-        self.context.findTable(self.allocator, doc, hit.page_index, .{ .x = hit.x_pt, .y = hit.y_pt }, box);
+    if (page_hit) |hit| if (self.doc) |doc| {
+        self.context.image_hit = if (doc.imageAt(hit.page_index, hit.x_pt, hit.y_pt)) hit else null;
+        if (annot_kind == null) {
+            const sel = self.selection;
+            const box: ?SelectionRect = if (sel.page == hit.page_index) sel.box() else null;
+            if (box) |b| if (hit.x_pt >= b.x0 and hit.x_pt <= b.x1 and hit.y_pt >= b.y0 and hit.y_pt <= b.y1) {
+                self.context.area = .{ .page = hit.page_index, .box = b };
+            };
+            self.context.findTable(self.allocator, doc, hit.page_index, .{ .x = hit.x_pt, .y = hit.y_pt }, box);
+        }
     };
 
     menus.showContextMenu(self.window, self.canvas, x, y, .{

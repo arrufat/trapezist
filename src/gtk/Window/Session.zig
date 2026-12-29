@@ -372,11 +372,18 @@ pub fn reflow(self: *Session) void {
 
 pub fn setDirty(self: *Session, dirty: bool) void {
     const w = self.window();
+    const changed = self.dirty != dirty;
     self.dirty = dirty;
-    w.tabs.syncInhibit();
-    self.tab().updatePage();
-    if (!self.shown()) return;
-    w.updateWindowTitle();
+    if (changed) {
+        w.tabs.syncInhibit();
+        if (!self.shown()) {
+            self.tab().updatePage();
+            return;
+        }
+        if (self.path != null) w.updateWindowTitle() else self.tab().updatePage();
+    } else if (!self.shown()) {
+        return;
+    }
     w.syncSave();
     w.annotator.updateUndoRedoState();
 }
