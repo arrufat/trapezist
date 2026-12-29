@@ -396,7 +396,8 @@ const Scan = struct {
 
         for (to_probe.items) |path| {
             if (ch.isCanceled()) return;
-            const probe = library.probe(gpa, io, path, .{ .w = covers.cover_px.w, .h = covers.cover_px.h }) catch |e| {
+            const cover_size: ?library.CoverSize = if (covers.isFresh(io, path, .cover)) null else .{ .w = covers.cover_px.w, .h = covers.cover_px.h };
+            const probe = library.probe(gpa, io, path, cover_size) catch |e| {
                 log.info("can't read {s}: {s}", .{ path, @errorName(e) });
                 ch.send(.{ .probed = .{ .path = gpa.dupeSentinel(u8, path, 0) catch continue, .details = .{} } });
                 continue;
@@ -405,6 +406,8 @@ const Scan = struct {
                 if (draw.textureFromRgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, true, &Document.freeSamples)) |texture| {
                     defer draw.unref(texture);
                     covers.save(io, path, .cover, texture);
+                } else {
+                    pix.deinit();
                 }
             }
             ch.send(.{ .probed = .{ .path = gpa.dupeSentinel(u8, path, 0) catch {

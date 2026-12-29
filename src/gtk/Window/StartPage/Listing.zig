@@ -259,14 +259,24 @@ fn ensureColumns(self: *Listing) void {
     ui.connect(c.gtk_column_view_get_sorter(self.columns), "changed", &onColumnSort, self);
 }
 
-fn syncViewModel(self: *Listing) void {
+pub fn syncViewModel(self: *Listing) void {
+    const active = self.owner.shownListing() == self;
     const is_list = self.layout() == .list;
-    if (is_list) self.ensureColumns();
+    if (active and is_list) self.ensureColumns();
     const model = cast(*c.GtkSelectionModel, self.selection);
-    const grid_model: ?*c.GtkSelectionModel = if (is_list) null else model;
-    const cols_model: ?*c.GtkSelectionModel = if (is_list) model else null;
+    const grid_model: ?*c.GtkSelectionModel = if (active and !is_list) model else null;
+    const cols_model: ?*c.GtkSelectionModel = if (active and is_list) model else null;
     if (c.gtk_grid_view_get_model(self.grid) != grid_model) c.gtk_grid_view_set_model(self.grid, grid_model);
     if (c.gtk_column_view_get_model(self.columns) != cols_model) c.gtk_column_view_set_model(self.columns, cols_model);
+}
+
+/// Release transient cover turn/page buffers on realized cards (when the start page hides).
+pub fn releaseTransients(self: *Listing) void {
+    for (self.bound.items) |list_item| {
+        if (!isCard(list_item)) continue;
+        const card = c.gtk_list_item_get_child(list_item) orelse continue;
+        if (coverOfCard(card)) |cover| cover.releaseTransient();
+    }
 }
 
 /// Release owned stores, stamps, folders, and signal subscriptions.
@@ -290,15 +300,16 @@ fn freeStamps(self: *Listing) void {
     self.stamps.clearAndFree(a);
 }
 
-const Pending = enum { none, rebind, refilter, resort };
+const Pending = enum { none, rebind, refilter, resort, reload };
 
 /// Notify the listing that it is now visible, flushing any deferred collection updates.
 pub fn shown(self: *Listing) void {
     if (self.source == .collection) collection.ensureScanned();
-    self.syncState();
     const pending = self.pending;
     self.pending = .none;
-    if (@backingInt(pending) >= @backingInt(Pending.refilter)) self.relist(pending == .resort);
+    if (pending == .reload) self.reload();
+    self.syncState();
+    if (@backingInt(pending) >= @backingInt(Pending.refilter)) self.relist(pending == .resort or pending == .reload);
     if (pending != .none) self.rebindAll();
 }
 
@@ -351,6 +362,16 @@ pub fn scrollToTop(self: *Listing) void {
     }
 }
 
+fn samePaths(store: *c.GtkStringList, paths: []const [:0]const u8) bool {
+    const model = cast(*c.GListModel, store);
+    if (c.g_list_model_get_n_items(model) != paths.len) return false;
+    for (paths, 0..) |p, i| {
+        const s = c.gtk_string_list_get_string(store, @intCast(i)) orelse return false;
+        if (!std.mem.eql(u8, std.mem.span(s), p)) return false;
+    }
+    return true;
+}
+
 /// Replace the recent-document path store and stamps, preserving selection where possible.
 pub fn setPaths(self: *Listing, paths: []const [:0]const u8, file_stamps: []const ui.FileStamp) void {
     std.debug.assert(self.source == .recents);
@@ -360,6 +381,12 @@ pub fn setPaths(self: *Listing, paths: []const [:0]const u8, file_stamps: []cons
     for (paths, file_stamps) |p, s| {
         const key = a.dupe(u8, p) catch continue;
         self.stamps.put(a, key, s) catch a.free(key);
+    }
+    if (samePaths(self.store, paths)) {
+        self.rebindAll();
+        c.gtk_sorter_changed(cast(*c.GtkSorter, self.sorter), c.GTK_SORTER_CHANGE_DIFFERENT);
+        self.syncState();
+        return;
     }
     var was = self.selectedPaths(a, false);
     defer was.deinit(a);
@@ -434,10 +461,12 @@ fn onEvent(data: ?*anyopaque, event: collection.Event) void {
     const self: *Listing = cast(*Listing, data orelse return);
     switch (event) {
         .splice => |s| {
+            if (self.waitFor(.reload)) return;
             self.splice(self.store, s.pos, s.removed, collection.all()[s.pos..][0..s.added]) catch return self.reload();
             self.syncState();
         },
         .changed => |pos| {
+            if (self.waitFor(.resort)) return;
             const path = collection.all()[pos].path;
             c.g_list_model_items_changed(cast(*c.GListModel, self.store), pos, 1, 1);
             self.rebind(path);
@@ -445,7 +474,10 @@ fn onEvent(data: ?*anyopaque, event: collection.Event) void {
             self.recountSoon();
             if (self.owner.shownListing() == self) if (self.selectedRow()) |sel| if (std.mem.eql(u8, sel.path, path)) self.owner.showSelected();
         },
-        .progress => self.syncState(),
+        .progress => {
+            if (self.owner.view != .collection) return;
+            self.syncState();
+        },
     }
 }
 
@@ -878,6 +910,11 @@ fn onUnbind(_: *c.GtkSignalListItemFactory, obj: *c.GObject, data: ?*anyopaque) 
             c.gtk_picture_set_paintable(cast(*c.GtkPicture, t), null);
         }
         c.g_object_set_data(obj_data, THUMB_LOADED_KEY, null);
+        if (c.g_object_get_data(obj_data, COVER_BOX_KEY)) |cb| {
+            c.gtk_overlay_set_child(cast(*c.GtkOverlay, cb), null);
+        }
+        c.g_object_set_data(obj_data, COVER_KEY, null);
+        c.g_object_set_data(obj_data, COVER_STAMP_KEY, null);
     }
     for (self.bound.items, 0..) |b, i| if (b == list_item) {
         _ = self.bound.swapRemove(i);
@@ -1007,6 +1044,13 @@ fn onTitleCellSetup(_: *c.GtkSignalListItemFactory, obj: *c.GObject, _: ?*anyopa
     c.gtk_list_item_set_child(cast(*c.GtkListItem, obj), box);
 }
 
+fn thumbStamp(io: std.Io, path: []const u8) ?*anyopaque {
+    var hash: std.hash.Wyhash = .init(0);
+    hash.update(path);
+    hash.update(std.mem.asBytes(&covers.version(io, path, .cover)));
+    return @ptrFromInt(@as(usize, @truncate(hash.final())) | 1);
+}
+
 fn bindTitleVisual(self: *Listing, child: *c.GObject, is_folder: bool, path: ?[:0]const u8, reload_thumb: bool) void {
     const slot = cast(*c.GtkWidget, c.g_object_get_data(child, SLOT_KEY) orelse return);
     const slot_stack = cast(*c.GtkStack, slot);
@@ -1021,8 +1065,10 @@ fn bindTitleVisual(self: *Listing, child: *c.GObject, is_folder: bool, path: ?[:
         if (is_folder) {
             c.gtk_picture_set_paintable(thumb_pic, null);
             c.g_object_set_data(child, THUMB_LOADED_KEY, null);
+            c.g_object_set_data(child, COVER_STAMP_KEY, null);
         } else if (reload_thumb) {
             c.g_object_set_data(child, THUMB_LOADED_KEY, null);
+            c.g_object_set_data(child, COVER_STAMP_KEY, null);
         }
         c.gtk_image_set_from_icon_name(cast(*c.GtkImage, icon), if (is_folder) "folder-symbolic" else "x-office-document-symbolic");
         c.gtk_image_set_pixel_size(cast(*c.GtkImage, icon), if (size == 16) 16 else @min(size, 48));
@@ -1032,10 +1078,18 @@ fn bindTitleVisual(self: *Listing, child: *c.GObject, is_folder: bool, path: ?[:
     }
 
     var tex: ?*c.GdkTexture = null;
-    if (reload_thumb or c.g_object_get_data(child, THUMB_LOADED_KEY) == null) {
+    const loaded_before = c.g_object_get_data(child, THUMB_LOADED_KEY) != null;
+    const io = self.owner.window().io;
+    const stamp = if (reload_thumb) (if (path) |p| thumbStamp(io, p) else null) else null;
+    const need_load = if (reload_thumb)
+        !loaded_before or c.g_object_get_data(child, COVER_STAMP_KEY) != stamp
+    else
+        !loaded_before;
+    if (need_load) {
         c.g_object_set_data(child, THUMB_LOADED_KEY, @ptrFromInt(1));
+        c.g_object_set_data(child, COVER_STAMP_KEY, stamp);
         if (path) |p| {
-            if (covers.load(self.owner.window().io, p, .cover)) |loaded| {
+            if (covers.load(io, p, .cover)) |loaded| {
                 tex = loaded;
                 c.gtk_picture_set_paintable(thumb_pic, cast(*c.GdkPaintable, loaded));
                 c.g_object_unref(loaded);

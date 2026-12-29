@@ -86,10 +86,21 @@ pub fn clear(self: *Outline, update_ui: bool) void {
 /// Populate the outline list from `doc`; returns true if `doc` has any outline items.
 pub fn show(self: *Outline, doc: *Document) bool {
     const outline = doc.getOutline();
-    self.populate(outline, doc);
     c.gtk_stack_set_visible_child_name(self.stack, if (outline.len > 0) "list" else "empty");
     c.gtk_widget_set_visible(self.add_bookmark, @intFromBool(doc.isPdf() and !self.sidebar().preview));
-    return outline.len > 0;
+    if (outline.len == 0) {
+        self.stale = false;
+        self.targets.clearRetainingCapacity();
+        c.gtk_list_box_remove_all(self.list);
+        return false;
+    }
+    if (!self.sidebar().tabShown(.outline)) {
+        self.stale = true;
+        return true;
+    }
+    self.stale = false;
+    self.populate(outline, doc);
+    return true;
 }
 
 pub fn markStale(self: *Outline, behind: bool) void {

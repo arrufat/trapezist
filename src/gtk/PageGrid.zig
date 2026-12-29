@@ -27,7 +27,7 @@ pub const Labels = struct {
 
     allocator: Allocator,
     widget: *c.GtkWidget,
-    layouts: std.ArrayList(?*c.PangoLayout) = .empty,
+    layouts: std.ArrayList(?Entry) = .empty,
     serial: c.guint = 0,
 
     pub fn init(allocator: Allocator, widget: *c.GtkWidget) Labels {
@@ -40,7 +40,7 @@ pub const Labels = struct {
     }
 
     pub fn clear(self: *Labels) void {
-        for (self.layouts.items) |l| if (l) |layout| c.g_object_unref(layout);
+        for (self.layouts.items) |l| if (l) |entry| c.g_object_unref(entry.layout);
         self.layouts.clearRetainingCapacity();
     }
 
@@ -52,16 +52,15 @@ pub const Labels = struct {
         }
         const n = self.layouts.items.len;
         if (page >= n) self.layouts.appendNTimes(self.allocator, null, page + 1 - n) catch return null;
-        const layout = self.layouts.items[page] orelse blk: {
-            var buf: [24]u8 = undefined;
-            const l = c.gtk_widget_create_pango_layout(self.widget, ui.pageLabel(d, page, &buf).ptr) orelse return null;
-            self.layouts.items[page] = l;
-            break :blk l;
-        };
+        if (self.layouts.items[page]) |entry| return entry;
+        var buf: [24]u8 = undefined;
+        const l = c.gtk_widget_create_pango_layout(self.widget, ui.pageLabel(d, page, &buf).ptr) orelse return null;
         var w: c_int = 0;
         var h: c_int = 0;
-        c.pango_layout_get_pixel_size(layout, &w, &h);
-        return .{ .layout = layout, .w = @floatFromInt(w), .h = @floatFromInt(h) };
+        c.pango_layout_get_pixel_size(l, &w, &h);
+        const entry: Entry = .{ .layout = l, .w = @floatFromInt(w), .h = @floatFromInt(h) };
+        self.layouts.items[page] = entry;
+        return entry;
     }
 };
 
@@ -258,7 +257,10 @@ pub fn close(self: *PageGrid) void {
     self.dropDrag();
     self.layout.clear();
     self.labels.clear();
-    self.selected.resize(self.allocator, 0, false) catch {};
+    self.selected.deinit(self.allocator);
+    self.selected = .{};
+    self.band_base.deinit(self.allocator);
+    self.band_base = .{};
 }
 
 /// Relayout, keeping the same pages selected; the caller requests renders
@@ -972,7 +974,9 @@ fn onScroll(userdata: ?*anyopaque, _: f64, _: f64) void {
 
 fn onScaleChanged(userdata: ?*anyopaque, scale: f64) void {
     const self: *PageGrid = cast(*PageGrid, userdata orelse return);
+    if (@abs(self.surface_scale - scale) < 1e-4) return;
     self.surface_scale = scale;
+    if (!self.shown) return;
     self.scheduleVisible();
     Canvas.queueDraw(self.canvas);
 }

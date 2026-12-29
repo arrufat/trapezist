@@ -70,6 +70,31 @@ pub fn create(allocator: std.mem.Allocator, io: std.Io, cover: *c.GdkTexture, pa
     return self;
 }
 
+fn freeTurnBuffers(self: *Cover) void {
+    if (self.turned) |t| {
+        c.g_object_unref(t);
+        self.turned = null;
+    }
+    self.turned_angle = -1.0;
+    if (self.pixels) |px| {
+        self.allocator.free(px.data);
+        self.pixels = null;
+    }
+}
+
+/// Drop transient turn/page buffers and snap shut (e.g. when the start page is hidden).
+pub fn releaseTransient(self: *Cover) void {
+    const was_open = self.angle != 0.0;
+    self.stopSwing();
+    self.angle = 0.0;
+    self.freeTurnBuffers();
+    if (!self.held) if (self.page) |p| {
+        c.g_object_unref(p);
+        self.page = null;
+    };
+    if (was_open) c.gtk_widget_queue_draw(self.widget);
+}
+
 /// Refit the already-loaded cover texture to `(w, h)` without re-reading from disk.
 pub fn resize(self: *Cover, w: c_int, h: c_int) c_int {
     const fitted = fit(self.cover, @floatFromInt(w), @floatFromInt(h)).size;
@@ -80,11 +105,7 @@ pub fn resize(self: *Cover, w: c_int, h: c_int) c_int {
     c.gtk_widget_get_size_request(self.widget, &cur_w, &cur_h);
     if (cur_w == width and cur_h == height) return width;
     c.gtk_widget_set_size_request(self.widget, width, height);
-    if (self.turned) |t| {
-        c.g_object_unref(t);
-        self.turned = null;
-    }
-    self.turned_angle = -1.0;
+    self.freeTurnBuffers();
     c.gtk_widget_queue_draw(self.widget);
     return width;
 }
@@ -93,8 +114,7 @@ fn onDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Cover = cast(*Cover, userdata orelse return);
     self.stopSwing();
     c.g_object_unref(self.cover);
-    if (self.pixels) |px| self.allocator.free(px.data);
-    if (self.turned) |t| c.g_object_unref(t);
+    self.freeTurnBuffers();
     if (self.page) |p| c.g_object_unref(p);
     if (self.page_path) |p| self.allocator.free(p);
     self.allocator.destroy(self);
@@ -436,11 +456,7 @@ fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int, heig
     const h: f32 = @floatFromInt(height);
     const whole: c.graphene_rect_t = .{ .origin = .{ .x = 0, .y = 0 }, .size = .{ .width = w, .height = h } };
     if (self.page_path == null or self.angle <= 0.0) {
-        if (self.turned) |t| c.g_object_unref(t);
-        self.turned = null;
-        self.turned_angle = -1.0;
-        if (self.pixels) |px| self.allocator.free(px.data);
-        self.pixels = null;
+        self.freeTurnBuffers();
         if (!self.held) if (self.page) |p| {
             c.g_object_unref(p);
             self.page = null;

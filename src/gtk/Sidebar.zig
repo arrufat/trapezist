@@ -228,6 +228,7 @@ pub fn loadDocument(self: *Sidebar, doc: *Document, renderer: *Renderer, surface
     self.signatures.load(doc);
     const has_outline = self.outline.show(doc);
     if (!self.preview) self.showTab(if (has_outline) .outline else .pages);
+    self.thumbnails.refreshIfVisible();
     self.refreshAnnotations();
 }
 
@@ -313,14 +314,20 @@ pub fn showDocumentTabs(self: *Sidebar, shown: bool) void {
     if (!shown) self.showTab(.details);
 }
 
-pub fn documentTabShown(self: *const Sidebar) bool {
+fn viewsShown(self: *const Sidebar) bool {
     if (!self.visible) return false;
+    const content_name = c.gtk_stack_get_visible_child_name(self.content) orelse return false;
+    return std.mem.eql(u8, std.mem.span(content_name), "views");
+}
+
+pub fn documentTabShown(self: *const Sidebar) bool {
+    if (!self.viewsShown()) return false;
     const name = c.adw_view_stack_get_visible_child_name(self.stack) orelse return false;
     return !std.mem.eql(u8, std.mem.span(name), @tagName(Tab.details));
 }
 
 pub fn tabShown(self: *const Sidebar, tab: Tab) bool {
-    if (!self.visible) return false;
+    if (!self.viewsShown()) return false;
     const name = c.adw_view_stack_get_visible_child_name(self.stack) orelse return false;
     return std.mem.eql(u8, std.mem.span(name), @tagName(tab));
 }
@@ -386,9 +393,20 @@ fn updateAnnotEmptyState(self: *Sidebar) void {
 
 fn insertPageRows(self: *Sidebar, doc: *Document, page_idx: usize, pos: usize) void {
     var at = pos;
-    const marked = doc.markedTexts(self.allocator, page_idx) catch &.{};
-    defer Document.freeMarkedTexts(self.allocator, marked);
     const annots = doc.getPageAnnots(page_idx);
+    var has_visible = false;
+    var has_markup = false;
+    for (annots) |a| {
+        if (a.annot_type == .widget or a.in_reply_to != 0) continue;
+        has_visible = true;
+        switch (a.annot_type) {
+            .highlight, .underline, .strike_out, .squiggly => has_markup = true,
+            else => {},
+        }
+    }
+    if (!has_visible) return;
+    const marked = if (has_markup) doc.markedTexts(self.allocator, page_idx) catch &.{} else &.{};
+    defer if (marked.len > 0) Document.freeMarkedTexts(self.allocator, marked);
     for (annots) |a| {
         if (a.annot_type == .widget) continue;
         if (a.in_reply_to != 0) continue;
@@ -614,6 +632,12 @@ pub fn selectedRowCenter(list: *c.GtkListBox) ?[2]f64 {
 pub fn setSearchMode(self: *Sidebar, on: bool) void {
     c.gtk_stack_set_visible_child_name(self.content, if (on) "search" else "views");
     c.adw_toolbar_view_set_reveal_bottom_bars(self.toolbar_view, @intFromBool(!on));
+    if (!on) {
+        self.thumbnails.followPage();
+        self.thumbnails.refreshIfVisible();
+        self.outline.rebuildIfShown();
+        self.rebuildAnnotationsIfShown();
+    }
     if (self.preview) return;
     if ((c.gtk_toggle_button_get_active(self.search_toggle) != 0) != on) {
         c.gtk_toggle_button_set_active(self.search_toggle, @intFromBool(on));
@@ -709,6 +733,7 @@ fn onStackVisibleChildNotify(_: *c.AdwViewStack, _: ?*c.GParamSpec, userdata: ?*
     self.outline.rebuildIfShown();
     self.rebuildAnnotationsIfShown();
     self.thumbnails.followPage();
+    self.thumbnails.refreshIfVisible();
     self.emit(.tab_shown);
 }
 

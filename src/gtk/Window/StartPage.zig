@@ -307,7 +307,14 @@ pub fn selectedPaths(self: *StartPage, allocator: std.mem.Allocator, pdf_only: b
 
 /// Its buttons in the window's header bar, while it shows and lists some
 pub fn showHeaderButtons(self: *StartPage, shown: bool) void {
-    if (!shown) self.closeSearch();
+    if (!shown) {
+        self.closeSearch();
+        if (self.reading) |t| {
+            self.reading = null;
+            t.cancel();
+        }
+        self.shownListing().releaseTransients();
+    }
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.view_btn), @intFromBool(shown and self.listing()));
 }
 
@@ -322,10 +329,15 @@ pub fn setView(self: *StartPage, view: settings.StartView) void {
 fn showView(self: *StartPage) void {
     switch (self.view) {
         .collection => {
+            self.recents_list.syncViewModel();
             c.gtk_stack_set_visible_child_name(self.root, "collection");
             self.collection.shown();
         },
-        .recents => c.gtk_stack_set_visible_child_name(self.root, if (self.has_listable) "recents" else "none"),
+        .recents => {
+            self.collection.syncViewModel();
+            self.recents_list.syncViewModel();
+            c.gtk_stack_set_visible_child_name(self.root, if (self.has_listable) "recents" else "none");
+        },
     }
     self.showHeaderButtons(true);
     self.syncViewButton();

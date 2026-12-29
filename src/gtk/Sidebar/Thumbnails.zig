@@ -93,15 +93,13 @@ pub fn load(self: *Thumbnails, doc: *Document, surface_scale: f64) void {
     }
     Canvas.setVirtualSize(self.canvas, self.layout.total_width, self.layout.total_height);
     Canvas.setScroll(self.canvas, 0.0, 0.0);
-    if (self.sidebar().visible) self.scheduleVisible();
-    Canvas.queueDraw(self.canvas);
 }
 
 pub fn pagesChanged(self: *Thumbnails, doc: *Document) void {
     self.layout.setPages(doc.page_sizes) catch {};
     self.labels.clear();
     Canvas.setVirtualSize(self.canvas, self.layout.total_width, self.layout.total_height);
-    if (self.sidebar().visible) Canvas.queueDraw(self.canvas);
+    if (self.sidebar().tabShown(.pages)) Canvas.queueDraw(self.canvas);
 }
 
 pub fn setPageLayout(self: *Thumbnails, dual: bool, odd_left: bool, rtl: bool) void {
@@ -115,7 +113,7 @@ pub fn setPageLayout(self: *Thumbnails, dual: bool, odd_left: bool, rtl: bool) v
 }
 
 pub fn refreshIfVisible(self: *Thumbnails) void {
-    if (!self.sidebar().visible) return;
+    if (!self.sidebar().tabShown(.pages)) return;
     self.scheduleVisible();
     Canvas.queueDraw(self.canvas);
 }
@@ -123,7 +121,7 @@ pub fn refreshIfVisible(self: *Thumbnails) void {
 pub fn setActivePage(self: *Thumbnails, page_index: usize) void {
     if (self.active_page == page_index) return;
     self.active_page = page_index;
-    if (self.sidebar().visible) {
+    if (self.sidebar().tabShown(.pages)) {
         self.followPage();
         Canvas.queueDraw(self.canvas);
     }
@@ -149,12 +147,12 @@ pub fn followPage(self: *Thumbnails) void {
 }
 
 pub fn rendered(self: *Thumbnails) void {
-    if (self.sidebar().visible) Canvas.queueDraw(self.canvas);
+    if (self.sidebar().tabShown(.pages)) Canvas.queueDraw(self.canvas);
 }
 
 pub fn scheduleVisible(self: *Thumbnails) void {
     const sb = self.sidebar();
-    if (!sb.visible) return;
+    if (!sb.tabShown(.pages)) return;
     const r = sb.renderer orelse return;
     if (self.layout.pageCount() == 0) return;
 

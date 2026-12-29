@@ -96,6 +96,8 @@ pub fn rebuild(self: *Folders) void {
     self.freeItems(a);
     if (l.browsing() and !l.flattened()) {
         const h = self.here();
+        var index_by_path: std.StringHashMapUnmanaged(usize) = .empty;
+        defer index_by_path.deinit(a);
         for (collection.all()) |*item| {
             const child: []const u8 = if (h) |dir|
                 childOf(item.path, dir) orelse continue
@@ -103,16 +105,21 @@ pub fn rebuild(self: *Folders) void {
                 collection.rootOf(std.Io.Dir.path.dirname(item.path) orelse continue) orelse continue;
             const row = l.rowAt(item.path) orelse continue;
             if (!row.passes(l.owner.filter)) continue;
-            const folder = for (self.items.items) |*f| {
-                if (std.mem.eql(u8, f.path, child)) break f;
-            } else blk: {
+            const idx = index_by_path.get(child) orelse blk: {
                 const path = a.dupeSentinel(u8, child, 0) catch continue;
+                const new_idx = self.items.items.len;
                 self.items.append(a, .{ .path = path }) catch {
                     a.free(path);
                     continue;
                 };
-                break :blk &self.items.items[self.items.items.len - 1];
+                index_by_path.put(a, path, new_idx) catch {
+                    _ = self.items.pop();
+                    a.free(path);
+                    continue;
+                };
+                break :blk new_idx;
             };
+            const folder = &self.items.items[idx];
             if (folder.count < folder.samples.len) folder.samples[folder.count] = a.dupeSentinel(u8, item.path, 0) catch null;
             folder.count += 1;
             folder.pdfs += @intFromBool(row.pdf);
