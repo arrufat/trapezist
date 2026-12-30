@@ -780,6 +780,8 @@ pub fn syncSave(self: *Window) void {
 
 fn showStartChrome(self: *Window, start: bool) void {
     c.gtk_stack_set_visible_child_name(self.sidebar_stack, if (start) "start" else "document");
+    // GTK focuses a clicked card after activating it, taking the focus back from the document it opened
+    c.gtk_widget_set_can_focus(cast(*c.GtkWidget, self.start_page.root), @intFromBool(start));
     c.gtk_widget_set_visible(self.page_slot, @intFromBool(!start));
     c.gtk_widget_set_visible(self.doc_menu_btn, @intFromBool(!start));
     if (start) {
