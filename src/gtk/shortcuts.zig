@@ -41,22 +41,8 @@ pub fn tabsController() *c.GtkEventController {
     const ctrl = controllerFor(struct {
         fn wanted(b: keymap.Binding) bool {
             return switch (b.action) {
-                .new_tab,
-                .next_tab,
-                .prev_tab,
-                .move_tab_left,
-                .move_tab_right,
-                .tab_1,
-                .tab_2,
-                .tab_3,
-                .tab_4,
-                .tab_5,
-                .tab_6,
-                .tab_7,
-                .tab_8,
-                .tab_last,
-                => true,
-                else => false,
+                .new_tab, .next_tab, .prev_tab, .move_tab_left, .move_tab_right, .tab_last => true,
+                else => b.action.tabIndex() != null,
             };
         }
     }.wanted);

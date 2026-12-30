@@ -513,7 +513,7 @@ fn setSearchScope(self: *StartPage, mode: SearchMode) void {
 /// A key that types, with no shortcut modifier, starts a search, or goes on with the one
 /// open: the entry takes it as typed there, through the input method for accents and the like
 pub fn typeToSearch(self: *StartPage, keys: *c.GtkEventControllerKey, keyval: c.guint, state: c.GdkModifierType) bool {
-    if ((state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK | c.GDK_SUPER_MASK)) != 0) return false;
+    if (ui.hasCommandModifier(state)) return false;
     if (!self.listing() or !typesText(keyval)) return false;
     const editable = cast(*c.GtkEditable, self.search_entry);
     if (self.search_mode == null) {

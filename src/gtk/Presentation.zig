@@ -863,7 +863,7 @@ pub fn onKeyPressed(
         return 1;
     }
     if (self.jump_len > 0) {
-        if (keyval == c.GDK_KEY_Return or keyval == c.GDK_KEY_KP_Enter) {
+        if (keyval == c.GDK_KEY_Return or keyval == c.GDK_KEY_KP_Enter or keyval == c.GDK_KEY_g or keyval == c.GDK_KEY_G) {
             self.commitJumpDigits();
             return 1;
         }
@@ -889,27 +889,11 @@ pub fn onKeyPressed(
             self.hidePointer();
             self.step(-1);
         },
-        c.GDK_KEY_g => {
-            if (self.jump_len > 0) {
-                self.commitJumpDigits();
-            } else {
-                self.hidePointer();
-                self.goTo(0, true);
-            }
-        },
-        c.GDK_KEY_G => {
-            if (self.jump_len > 0) {
-                self.commitJumpDigits();
-            } else {
-                self.hidePointer();
-                self.goTo(self.page_count - 1, true);
-            }
-        },
-        c.GDK_KEY_Home => {
+        c.GDK_KEY_Home, c.GDK_KEY_g => {
             self.hidePointer();
             self.goTo(0, true);
         },
-        c.GDK_KEY_End => {
+        c.GDK_KEY_End, c.GDK_KEY_G => {
             self.hidePointer();
             self.goTo(self.page_count - 1, true);
         },

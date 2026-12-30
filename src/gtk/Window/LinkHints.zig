@@ -12,7 +12,6 @@ const VimNav = @import("VimNav.zig");
 const draw = @import("../draw.zig");
 const ui = @import("../ui.zig");
 const tr = @import("../i18n.zig").tr;
-const cast = ui.cast;
 
 pub const Item = struct {
     page: usize,
@@ -82,7 +81,8 @@ pub fn enter(self: *LinkHints, w: *Window) void {
 
     const len = VimNav.HintLabels.labelLen(self.items.items.len);
     for (self.items.items, 0..) |*item, i| {
-        item.label_len = VimNav.HintLabels.labelFor(i, len, &item.label);
+        VimNav.HintLabels.labelFor(i, len, &item.label);
+        item.label_len = len;
     }
 
     self.active = true;
@@ -91,18 +91,23 @@ pub fn enter(self: *LinkHints, w: *Window) void {
     Canvas.queueDraw(w.canvas);
 }
 
-pub fn cancel(self: *LinkHints, w: *Window) void {
-    if (!self.active) return;
+/// Drop the hints without touching widgets
+pub fn reset(self: *LinkHints) void {
     self.active = false;
     self.typed_len = 0;
     self.items.clearRetainingCapacity();
+}
+
+pub fn cancel(self: *LinkHints, w: *Window) void {
+    if (!self.active) return;
+    self.reset();
     w.syncVimBadge();
     Canvas.queueDraw(w.canvas);
 }
 
 pub fn onKey(self: *LinkHints, w: *Window, keyval: c.guint, state: c.GdkModifierType) bool {
     if (!self.active) return false;
-    if ((state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK | c.GDK_SUPER_MASK)) != 0) {
+    if (ui.hasCommandModifier(state)) {
         self.cancel(w);
         return false;
     }
@@ -121,45 +126,24 @@ pub fn onKey(self: *LinkHints, w: *Window, keyval: c.guint, state: c.GdkModifier
         return true;
     }
 
-    const ch: ?u8 = if (keyval >= c.GDK_KEY_a and keyval <= c.GDK_KEY_z)
-        @intCast('a' + (keyval - c.GDK_KEY_a))
-    else if (keyval >= c.GDK_KEY_A and keyval <= c.GDK_KEY_Z)
-        @intCast('a' + (keyval - c.GDK_KEY_A))
-    else
-        null;
-
-    if (ch) |letter| {
-        if (self.typed_len < self.typed.len) {
-            var candidate: [4]u8 = undefined;
-            @memcpy(candidate[0..self.typed_len], self.typed[0..self.typed_len]);
-            candidate[self.typed_len] = letter;
-            const next_len = self.typed_len + 1;
-            switch (VimNav.HintLabels.matchTyped(candidate[0..next_len], self.items.items)) {
-                .exact => |idx| {
-                    const item = self.items.items[idx];
-                    self.cancel(w);
-                    if (w.doc) |doc| {
-                        const links = doc.getPageLinks(item.page);
-                        if (item.link_index < links.len) {
-                            switch (links[item.link_index].target) {
-                                .internal => |dest| Viewport.jumpToLocation(w, dest.page, dest.y_pt, true),
-                                .external => |uri| ui.launchUri(cast(*c.GtkWindow, w.window), uri.ptr),
-                            }
-                        }
-                    }
-                },
-                .partial => {
-                    self.typed[self.typed_len] = letter;
-                    self.typed_len = next_len;
-                    w.syncVimBadge();
-                    Canvas.queueDraw(w.canvas);
-                },
-                .none => {},
-            }
-        }
-        return true;
+    const ch = ui.asciiChar(keyval) orelse return true;
+    if (!std.ascii.isAlphabetic(ch) or self.typed_len == self.typed.len) return true;
+    self.typed[self.typed_len] = std.ascii.toLower(ch);
+    switch (VimNav.HintLabels.matchTyped(self.typed[0 .. self.typed_len + 1], self.items.items)) {
+        .exact => |idx| {
+            const item = self.items.items[idx];
+            self.cancel(w);
+            const doc = w.doc orelse return true;
+            const links = doc.getPageLinks(item.page);
+            if (item.link_index < links.len) Viewport.followLink(w, links[item.link_index]);
+        },
+        .partial => {
+            self.typed_len += 1;
+            w.syncVimBadge();
+            Canvas.queueDraw(w.canvas);
+        },
+        .none => {},
     }
-
     return true;
 }
 

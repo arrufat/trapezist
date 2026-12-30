@@ -220,6 +220,13 @@ pub const Action = enum {
         return needs.available();
     }
 
+    /// The tab `tab_1` to `tab_8` select, from 0
+    pub fn tabIndex(self: Action) ?usize {
+        const first = @backingInt(Action.tab_1);
+        const at = @backingInt(self);
+        return if (at >= first and at <= @backingInt(Action.tab_8)) at - first else null;
+    }
+
     pub fn info(a: Action) Info {
         return switch (a) {
             .none => .{},

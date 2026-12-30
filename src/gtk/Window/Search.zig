@@ -162,21 +162,24 @@ pub fn enterBackward(self: *WindowSearch) void {
 
 fn enterMode(self: *WindowSearch, reverse: bool) void {
     const w = self.window();
-    w.clearVimPending();
-    w.link_hints.cancel(w);
+    w.cancelKeyModes();
     self.reverse = reverse;
     w.setChromeVisible(true);
     self.activate();
-    c.gtk_search_entry_set_placeholder_text(self.entry, if (reverse) tr("Search backward…") else tr("Search document…"));
+    self.syncPlaceholder();
     _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, self.entry));
     c.gtk_editable_select_region(self.editable(), 0, -1);
+}
+
+fn syncPlaceholder(self: *WindowSearch) void {
+    c.gtk_search_entry_set_placeholder_text(self.entry, if (self.reverse) tr("Search backward…") else tr("Search document…"));
 }
 
 fn activate(self: *WindowSearch) void {
     if (self.active) return;
     const w = self.window();
     self.active = true;
-    c.gtk_search_entry_set_placeholder_text(self.entry, if (self.reverse) tr("Search backward…") else tr("Search document…"));
+    self.syncPlaceholder();
     w.sidebar.setSearchMode(true);
     w.showHeaderSearch(true);
 }
@@ -312,9 +315,7 @@ pub fn select(self: *WindowSearch, idx: usize) void {
     const y_top = w.layout.viewYScrollY(m.page_index, w.layout.pageRectToView(m.page_index, m.rect).y);
     const scroll_y = @max(0.0, y_top - w.layout.viewport_height * 0.35);
     const scroll = w.scrollPos();
-    w.history.push(.{ .x = scroll.x, .y = scroll.y });
-    w.marks.recordJump(.{ .x = scroll.x, .y = scroll.y });
-    w.syncHistoryActions();
+    w.recordJump();
     w.scrollToView(scroll.x, scroll_y, m.page_index);
     w.sidebar.selectSearchResult(target);
     self.updateLabel();

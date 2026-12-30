@@ -163,20 +163,7 @@ fn scrollToSelected(data: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *Outline = cast(*Outline, data.?);
     self.scroll_idle = 0;
     const row = c.gtk_list_box_get_selected_row(self.list) orelse return 0;
-    const list = cast(*c.GtkWidget, self.list);
-    const scrolled = c.gtk_widget_get_ancestor(list, c.gtk_scrolled_window_get_type()) orelse return 0;
-    const adj = c.gtk_scrolled_window_get_vadjustment(cast(*c.GtkScrolledWindow, scrolled));
-    var bounds: c.graphene_rect_t = undefined;
-    if (c.gtk_widget_compute_bounds(cast(*c.GtkWidget, row), list, &bounds) == 0) return 0;
-    const top: f64 = bounds.origin.y;
-    const bottom = top + bounds.size.height;
-    const value = c.gtk_adjustment_get_value(adj);
-    const page = c.gtk_adjustment_get_page_size(adj);
-    if (top < value) {
-        c.gtk_adjustment_set_value(adj, top - bounds.size.height);
-    } else if (bottom > value + page) {
-        c.gtk_adjustment_set_value(adj, bottom - page + bounds.size.height);
-    }
+    Sidebar.scrollRowIntoView(self.list, row, 1);
     return 0;
 }
 
@@ -315,8 +302,7 @@ fn menuAt(self: *Outline, x: f64, y: f64) void {
 
 fn onKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.GdkModifierType, userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *Outline = cast(*Outline, userdata orelse return 0);
-    if (state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK | c.GDK_SUPER_MASK) != 0) return 0;
-    if (Sidebar.handleListVimKey(self.list, keyval, state)) return 1;
+    if (ui.hasCommandModifier(state)) return 0;
     if (keyval == c.GDK_KEY_Left or keyval == c.GDK_KEY_h or keyval == c.GDK_KEY_Right or keyval == c.GDK_KEY_l) {
         const idx = self.selected() orelse return 0;
         const t = self.targets.items[idx];

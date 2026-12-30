@@ -239,30 +239,27 @@ fn onClick(_: *c.GtkGestureClick, _: c_int, x: f64, y: f64, userdata: ?*anyopaqu
 
 fn onKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.GdkModifierType, userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *Thumbnails = cast(*Thumbnails, userdata orelse return 0);
-    if ((state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK | c.GDK_SUPER_MASK)) != 0) return 0;
+    if (ui.hasCommandModifier(state)) return 0;
     const n = self.layout.pageCount();
     if (n == 0) return 0;
+    const cur = @min(self.active_page, n - 1);
     const target: usize = switch (keyval) {
         c.GDK_KEY_Return, c.GDK_KEY_KP_Enter, c.GDK_KEY_space => {
-            self.sidebar().emit(.{ .jump = .{ .page = @min(self.active_page, n - 1), .y_pt = 0.0 } });
+            self.sidebar().emit(.{ .jump = .{ .page = cur, .y_pt = 0.0 } });
             return 1;
         },
-        c.GDK_KEY_j, c.GDK_KEY_Down => self.layout.rowEnd(self.layout.rowStart(@min(self.active_page, n - 1))),
-        c.GDK_KEY_k, c.GDK_KEY_Up => blk: {
-            const start = self.layout.rowStart(@min(self.active_page, n - 1));
-            break :blk if (start > 0) self.layout.rowStart(start - 1) else 0;
-        },
-        c.GDK_KEY_h, c.GDK_KEY_Left => self.active_page -| 1,
-        c.GDK_KEY_l, c.GDK_KEY_Right => @min(n - 1, self.active_page + 1),
+        c.GDK_KEY_j, c.GDK_KEY_Down => self.layout.rowAfter(cur) orelse n - 1,
+        c.GDK_KEY_k, c.GDK_KEY_Up => self.layout.rowBefore(cur) orelse 0,
+        c.GDK_KEY_h, c.GDK_KEY_Left => cur -| 1,
+        c.GDK_KEY_l, c.GDK_KEY_Right => cur + 1,
         c.GDK_KEY_g, c.GDK_KEY_Home => 0,
         c.GDK_KEY_G, c.GDK_KEY_End => n - 1,
-        c.GDK_KEY_d, c.GDK_KEY_Page_Down => @min(n - 1, self.active_page + 5),
-        c.GDK_KEY_u, c.GDK_KEY_Page_Up => self.active_page -| 5,
+        c.GDK_KEY_d, c.GDK_KEY_Page_Down => cur + 5,
+        c.GDK_KEY_u, c.GDK_KEY_Page_Up => cur -| 5,
         else => return 0,
     };
-    const clamped = @min(target, n - 1);
     self.scrolled_at = null;
-    self.active_page = clamped;
+    self.active_page = @min(target, n - 1);
     self.followPage();
     Canvas.queueDraw(self.canvas);
     return 1;

@@ -136,6 +136,18 @@ pub fn rowEnd(self: *const Layout, row_start: usize) usize {
     return @min(n, row_start + 2);
 }
 
+/// First page of the row after the one holding `page_index`
+pub fn rowAfter(self: *const Layout, page_index: usize) ?usize {
+    const next = self.rowEnd(self.rowStart(page_index));
+    return if (next < self.page_sizes_pt.len) next else null;
+}
+
+/// First page of the row before the one holding `page_index`
+pub fn rowBefore(self: *const Layout, page_index: usize) ?usize {
+    const start = self.rowStart(page_index);
+    return if (start > 0) self.rowStart(start - 1) else null;
+}
+
 /// Slot of the row holding `page_index`
 pub fn rowBand(self: *const Layout, page_index: usize) Band {
     if (self.page_slots.len == 0) return .{ .top = 0, .bottom = self.total_height };

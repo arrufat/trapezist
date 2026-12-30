@@ -576,16 +576,19 @@ fn onKey(self: *PageGrid, keyval: c.guint, state: c.GdkModifierType) bool {
     const cols = self.layout.columns;
 
     // Keyboard page reordering: Alt+hjkl or Ctrl+Arrows
-    if ((alt and !ctrl) or (ctrl and !alt)) {
-        const reorder: ?isize = switch (keyval) {
-            c.GDK_KEY_h => if (alt) -1 else null,
-            c.GDK_KEY_l => if (alt) 1 else null,
-            c.GDK_KEY_k => if (alt) -@as(isize, @intCast(cols)) else null,
-            c.GDK_KEY_j => if (alt) @as(isize, @intCast(cols)) else null,
-            c.GDK_KEY_Left => if (ctrl) -1 else null,
-            c.GDK_KEY_Right => if (ctrl) 1 else null,
-            c.GDK_KEY_Up => if (ctrl) -@as(isize, @intCast(cols)) else null,
-            c.GDK_KEY_Down => if (ctrl) @as(isize, @intCast(cols)) else null,
+    if (alt != ctrl) {
+        const row: isize = @intCast(cols);
+        const reorder: ?isize = if (alt) switch (keyval) {
+            c.GDK_KEY_h => -1,
+            c.GDK_KEY_l => 1,
+            c.GDK_KEY_k => -row,
+            c.GDK_KEY_j => row,
+            else => null,
+        } else switch (keyval) {
+            c.GDK_KEY_Left => -1,
+            c.GDK_KEY_Right => 1,
+            c.GDK_KEY_Up => -row,
+            c.GDK_KEY_Down => row,
             else => null,
         };
         if (reorder) |delta| {

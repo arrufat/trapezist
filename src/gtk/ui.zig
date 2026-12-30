@@ -37,6 +37,21 @@ pub fn isA(obj: anytype, gtype: c.GType) bool {
     return c.g_type_check_instance_is_a(cast(*c.GTypeInstance, obj), gtype) != 0;
 }
 
+pub fn isTextInput(widget: *c.GtkWidget) bool {
+    return isA(widget, c.gtk_editable_get_type()) or isA(widget, c.gtk_text_view_get_type());
+}
+
+/// Whether Ctrl, Alt or Super is held, so the key isn't a plain one
+pub fn hasCommandModifier(state: c.GdkModifierType) bool {
+    return (state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK | c.GDK_SUPER_MASK)) != 0;
+}
+
+/// The ASCII character `keyval` types, the keypad's included
+pub fn asciiChar(keyval: c.guint) ?u8 {
+    const ch = c.gdk_keyval_to_unicode(keyval);
+    return if (ch > 0 and ch < 0x80) @intCast(ch) else null;
+}
+
 /// Copy `text` into `buf` with a NUL terminator; returns null if it does not fit.
 pub fn copyZ(buf: []u8, text: []const u8) ?[:0]const u8 {
     if (text.len >= buf.len) return null;

@@ -431,13 +431,17 @@ pub const Direction = enum { prev, next };
 
 /// Show the tab before or after the shown one, round from the ends
 pub fn step(self: *Tabs, dir: Direction) void {
+    self.stepBy(if (dir == .next) 1 else -1);
+}
+
+/// Show the tab `delta` places from the shown one, round from the ends
+pub fn stepBy(self: *Tabs, delta: isize) void {
     if (self.busy()) return;
-    const n = c.adw_tab_view_get_n_pages(self.view);
+    const n = self.pageCount();
     const page = self.window().tab.page orelse return;
     if (n < 2) return;
     const at = c.adw_tab_view_get_page_position(self.view, page);
-    const to = @mod(at + @as(c_int, if (dir == .next) 1 else -1), n);
-    c.adw_tab_view_set_selected_page(self.view, c.adw_tab_view_get_nth_page(self.view, to));
+    self.selectIndex(@intCast(@mod(at + delta, n)));
 }
 
 /// Move the shown tab a place before or after
@@ -452,17 +456,14 @@ pub fn move(self: *Tabs, dir: Direction) void {
 /// Select the tab at 0-based `index`, if it exists.
 pub fn selectIndex(self: *Tabs, index: usize) void {
     if (self.busy()) return;
-    const n = c.adw_tab_view_get_n_pages(self.view);
-    if (n <= 0 or index >= @as(usize, @intCast(n))) return;
+    if (index >= self.pageCount()) return;
     c.adw_tab_view_set_selected_page(self.view, c.adw_tab_view_get_nth_page(self.view, @intCast(index)));
 }
 
 /// Select the last tab, if any.
 pub fn selectLast(self: *Tabs) void {
-    if (self.busy()) return;
-    const n = c.adw_tab_view_get_n_pages(self.view);
-    if (n <= 0) return;
-    c.adw_tab_view_set_selected_page(self.view, c.adw_tab_view_get_nth_page(self.view, n - 1));
+    const n = self.pageCount();
+    if (n > 0) self.selectIndex(@intCast(n - 1));
 }
 
 fn select(self: *Tabs, tab: *Tab) void {
@@ -497,8 +498,6 @@ fn park(self: *Tabs) void {
     w.savePosition();
     var parked: Tab.Parked = .of(&w.layout, w.history);
     parked.position = w.readingPosition();
-    parked.marks = w.marks;
-    w.marks.clear();
     w.history = .init(w.allocator);
     const tab = w.tab;
     tab.doc = w.detachDocument(true);
@@ -523,7 +522,6 @@ fn unpark(self: *Tabs) void {
         p.restore(&w.layout);
         w.history.deinit();
         w.history = p.history;
-        w.marks = p.marks;
     }
     w.syncLayoutToggles();
     w.showDocument(doc, .{ .switched = if (parked) |p| p.position else null });

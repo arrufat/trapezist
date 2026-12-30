@@ -275,13 +275,10 @@ fn edgeDirection(w: *Window, dy: f64) ?FlipDir {
 }
 
 fn flipRow(w: *Window, dir: FlipDir) void {
-    const n = w.layout.pageCount();
-    const start = w.layout.rowStart(w.shown_row);
     const target = switch (dir) {
-        .next => w.layout.rowEnd(start),
-        .prev => if (start == 0) n else w.layout.rowStart(start - 1),
-    };
-    if (target >= n) return;
+        .next => w.layout.rowAfter(w.shown_row),
+        .prev => w.layout.rowBefore(w.shown_row),
+    } orelse return;
     w.shown_row = target;
     applyBand(w);
     const band = w.layout.rowBand(target);
@@ -355,11 +352,7 @@ pub fn jumpTo(w: *Window, page_index: usize, y_pt: f32) void {
 pub fn jumpToLocation(w: *Window, page_index: usize, y_pt: f32, record_history: bool) void {
     if (w.layout.pageCount() == 0) return;
     const scroll = scrollPos(w);
-    if (record_history) {
-        w.history.push(scroll);
-        w.marks.recordJump(scroll);
-        w.syncHistoryActions();
-    }
+    if (record_history) w.recordJump();
     const y = if (y_pt > 0.0)
         w.layout.pagePointScrollY(page_index, y_pt)
     else
@@ -572,7 +565,7 @@ fn onCanvasResize(userdata: ?*anyopaque, width: c_int, height: c_int) void {
 
 fn onCanvasScroll(userdata: ?*anyopaque, _: f64, scroll_y: f64) void {
     const w: *Window = cast(*Window, userdata orelse return);
-    if (w.link_hints.active) w.link_hints.cancel(w);
+    w.link_hints.cancel(w);
     w.savePositionSoon();
     w.updatePageIndicator(scroll_y);
     w.updateChapter(scroll_y);
@@ -724,7 +717,7 @@ fn readHoveredText(w: *Window) void {
 
 fn onCanvasClick(gesture: *c.GtkGestureClick, n_press: c_int, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const w: *Window = cast(*Window, userdata orelse return);
-    if (w.link_hints.active) w.link_hints.cancel(w);
+    w.link_hints.cancel(w);
     const button = c.gtk_gesture_single_get_current_button(cast(*c.GtkGestureSingle, gesture));
     if (button == 8) return w.executeAction(.history_back);
     if (button == 9) return w.executeAction(.history_forward);
@@ -739,11 +732,13 @@ fn onCanvasClick(gesture: *c.GtkGestureClick, n_press: c_int, x: f64, y: f64, us
         3 => .lines,
         else => .chars,
     };
-    if (linkAtViewport(w, x, y)) |lnk| {
-        switch (lnk.target) {
-            .internal => |dest| jumpToLocation(w, dest.page, dest.y_pt, true),
-            .external => |uri| ui.launchUri(cast(*c.GtkWindow, w.window), uri.ptr),
-        }
+    if (linkAtViewport(w, x, y)) |lnk| followLink(w, lnk);
+}
+
+pub fn followLink(w: *Window, link: PageLink) void {
+    switch (link.target) {
+        .internal => |dest| jumpToLocation(w, dest.page, dest.y_pt, true),
+        .external => |uri| ui.launchUri(cast(*c.GtkWindow, w.window), uri.ptr),
     }
 }
 
