@@ -46,6 +46,12 @@ pub fn hasCommandModifier(state: c.GdkModifierType) bool {
     return (state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK | c.GDK_SUPER_MASK)) != 0;
 }
 
+/// Whether `ctrl`'s current event is a bare modifier key press (Shift, AltGr, Ctrl, …)
+pub fn isModifierKey(ctrl: *c.GtkEventControllerKey) bool {
+    const ev = c.gtk_event_controller_get_current_event(cast(*c.GtkEventController, ctrl)) orelse return false;
+    return c.gdk_key_event_is_modifier(ev) != 0;
+}
+
 /// The ASCII character `keyval` types, the keypad's included
 pub fn asciiChar(keyval: c.guint) ?u8 {
     const ch = c.gdk_keyval_to_unicode(keyval);

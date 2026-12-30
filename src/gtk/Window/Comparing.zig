@@ -504,6 +504,7 @@ fn makeTab(self: *Comparing, w: *Window) void {
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, list), "navigation-sidebar");
     c.gtk_list_box_set_selection_mode(list, c.GTK_SELECTION_SINGLE);
     c.gtk_list_box_set_filter_func(list, &rowShown, self, null);
+    Sidebar.attachListKeys(list);
     connect(list, "row-activated", &onRowActivated, self);
     const scrolled = ui.scrolledFor(cast(*c.GtkWidget, list), .{ .vexpand = true });
     c.gtk_box_append(cast(*c.GtkBox, box), cast(*c.GtkWidget, scrolled));

@@ -362,12 +362,17 @@ pub fn jumpTo(self: *Sidebar, page: usize, y_pt: f32) void {
     self.emit(.{ .jump = .{ .page = page, .y_pt = y_pt } });
 }
 
+/// Attach Vim list navigation keys (`j`/`k`/`g`/`G`/`d`/`u`) to `list`.
+pub fn attachListKeys(list: *c.GtkListBox) void {
+    ui.onKey(list, false, &onListKey, null);
+}
+
 /// Create a scrollable list tab in `stack`, initially hidden.
 pub fn listTab(stack: *c.AdwViewStack, name: [*:0]const u8, title: [*:0]const u8, icon: [*:0]const u8, mode: c.GtkSelectionMode) struct { page: *c.AdwViewStackPage, list: *c.GtkListBox } {
     const list: *c.GtkListBox = cast(*c.GtkListBox, c.gtk_list_box_new());
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, list), "navigation-sidebar");
     c.gtk_list_box_set_selection_mode(list, mode);
-    ui.onKey(list, false, &onListKey, null);
+    attachListKeys(list);
     const scrolled = ui.scrolledFor(cast(*c.GtkWidget, list), .{});
     const page = c.adw_view_stack_add_titled_with_icon(stack, cast(*c.GtkWidget, scrolled), name, title, icon).?;
     c.adw_view_stack_page_set_visible(page, 0);
@@ -390,10 +395,7 @@ fn showTab(self: *Sidebar, tab: Tab) void {
 
 /// Switch to `tab` (if views are shown, or exit search view first) and focus its main widget.
 pub fn focusTab(self: *Sidebar, tab: Tab) void {
-    if (!self.viewsShown()) {
-        c.gtk_stack_set_visible_child_name(self.content, "views");
-        c.adw_toolbar_view_set_reveal_bottom_bars(self.toolbar_view, 1);
-    }
+    if (!self.viewsShown()) self.setSearchMode(false);
     self.showTab(tab);
     self.shownChanged();
     self.focusCurrentTab();
@@ -412,16 +414,27 @@ pub fn focusCurrentTab(self: *Sidebar) void {
     }
     const name = c.adw_view_stack_get_visible_child_name(self.stack) orelse return;
     const span = std.mem.span(name);
+    var focused = false;
     if (std.mem.eql(u8, span, @tagName(Tab.outline))) {
-        focusListBox(self.outline.list);
+        focused = focusListBox(self.outline.list);
     } else if (std.mem.eql(u8, span, @tagName(Tab.pages))) {
-        _ = c.gtk_widget_grab_focus(self.thumbnails.canvas);
+        focused = c.gtk_widget_grab_focus(self.thumbnails.canvas) != 0;
     } else if (std.mem.eql(u8, span, @tagName(Tab.annots))) {
-        focusListBox(self.annot_list);
+        focused = focusListBox(self.annot_list);
     } else if (std.mem.eql(u8, span, @tagName(Tab.signatures))) {
-        focusListBox(self.signatures.list);
+        focused = focusListBox(self.signatures.list);
     } else if (std.mem.eql(u8, span, "layers")) {
-        focusListBox(self.layers.list);
+        focused = focusListBox(self.layers.list);
+    } else if (c.adw_view_stack_get_visible_child(self.stack)) |vc| {
+        if (findVisibleListBox(vc)) |list| focused = focusListBox(list);
+    }
+    if (!focused) {
+        if (c.adw_view_stack_get_visible_child(self.stack)) |vc| {
+            focused = c.gtk_widget_child_focus(vc, c.GTK_DIR_TAB_FORWARD) != 0;
+        }
+    }
+    if (!focused) {
+        _ = c.gtk_widget_child_focus(self.switcher, c.GTK_DIR_TAB_FORWARD);
     }
 }
 
@@ -454,10 +467,22 @@ pub fn stepVisibleTab(self: *Sidebar, delta: isize) void {
     self.focusCurrentTab();
 }
 
-fn focusListBox(list: *c.GtkListBox) void {
+fn findVisibleListBox(widget: *c.GtkWidget) ?*c.GtkListBox {
+    if (c.gtk_widget_get_visible(widget) == 0 or c.gtk_widget_get_child_visible(widget) == 0) return null;
+    if (ui.isA(widget, c.gtk_list_box_get_type())) return cast(*c.GtkListBox, widget);
+    var child = c.gtk_widget_get_first_child(widget);
+    while (child) |ch| : (child = c.gtk_widget_get_next_sibling(ch)) {
+        if (findVisibleListBox(ch)) |found| return found;
+    }
+    return null;
+}
+
+fn focusListBox(list: *c.GtkListBox) bool {
     const selected: ?*c.GtkListBoxRow = c.gtk_list_box_get_selected_row(list);
     const row = if (selected) |r| (if (isRowShown(cast(*c.GtkWidget, r))) r else null) else null;
-    if (row orelse firstVisibleRow(list)) |r| focusRow(list, r);
+    const target = row orelse firstVisibleRow(list) orelse return false;
+    focusRow(list, target);
+    return true;
 }
 
 fn isRowShown(widget: *c.GtkWidget) bool {
@@ -860,7 +885,7 @@ pub fn createListTab(
     const list: *c.GtkListBox = cast(*c.GtkListBox, c.gtk_list_box_new());
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, list), "navigation-sidebar");
     c.gtk_list_box_set_selection_mode(list, c.GTK_SELECTION_SINGLE);
-    ui.onKey(list, false, &onListKey, null);
+    attachListKeys(list);
 
     const scrolled = ui.scrolledFor(cast(*c.GtkWidget, list), .{});
     _ = c.gtk_stack_add_named(inner_stack, cast(*c.GtkWidget, scrolled), "list");

@@ -2108,6 +2108,7 @@ fn jumpTo1BasedPage(self: *Window, page_1: usize) void {
 }
 
 fn focusSidebarTab(self: *Window, tab: Sidebar.Tab) void {
+    if (self.search.active) self.search.leave(false);
     c.adw_overlay_split_view_set_show_sidebar(self.split_view, 1);
     self.sidebar.focusTab(tab);
 }
@@ -2230,9 +2231,10 @@ fn countedMotion(keyval: c.guint, state: c.GdkModifierType) ?keymap.Action {
     };
 }
 
-fn onCanvasKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.GdkModifierType, userdata: ?*anyopaque) callconv(.c) c.gboolean {
+fn onCanvasKey(ctrl: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.GdkModifierType, userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *Window = cast(*Window, userdata orelse return 0);
     if (c.gtk_widget_has_focus(self.canvas) == 0 or self.organizing()) return 0;
+    if (ui.isModifierKey(ctrl)) return 0;
     if (self.link_hints.onKey(self, keyval, state)) return 1;
     if (self.annotator.onKey(keyval, state)) return 1;
     if (self.handleVimKey(keyval, state)) return 1;
