@@ -276,6 +276,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "page-grid-tests", .path = "src/gtk/PageGrid.zig" },
         .{ .name = "keymap-tests", .path = "src/gtk/keymap.zig" },
         .{ .name = "history-tests", .path = "src/gtk/Window/JumpHistory.zig" },
+        .{ .name = "vim-nav-tests", .path = "src/gtk/Window/VimNav.zig" },
         .{ .name = "annotator-tests", .path = "src/gtk/Annotator.zig" },
         .{ .name = "signatures-tests", .path = "src/gtk/signatures.zig" },
         .{ .name = "page-picker-tests", .path = "src/gtk/PagePicker.zig" },

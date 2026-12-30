@@ -28,6 +28,7 @@ const Entry = struct {
 /// Create the Layers tab in `stack` (initially hidden).
 pub fn create(allocator: std.mem.Allocator, stack: *c.AdwViewStack) Layers {
     const tab = Sidebar.listTab(stack, "layers", tr("Layers"), "layers-symbolic", c.GTK_SELECTION_NONE);
+    ui.onKey(tab.list, false, &Sidebar.onListKey, null);
     return .{ .allocator = allocator, .page = tab.page, .list = tab.list };
 }
 

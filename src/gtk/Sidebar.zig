@@ -36,9 +36,12 @@ pub const Event = union(enum) {
     signature_menu: struct { obj_num: i32, widget: *c.GtkWidget, x: f64, y: f64 },
     bookmark_key: struct { index: usize, key: OutlineKey },
     search_result: usize,
+    leave,
     tab_shown,
     signatures_checked: signature_status.Summary,
 };
+
+pub const ListMove = enum { up, down, first, last, page_up, page_down };
 
 allocator: Allocator,
 io: std.Io,
@@ -184,6 +187,9 @@ pub fn create(
     connect(stack, "notify::visible-child", &onStackVisibleChildNotify, self);
     connect(annot_tab.list, "row-activated", &onAnnotRowActivated, self);
     ui.onContextMenu(cast(*c.GtkWidget, annot_tab.list), Sidebar, self, .{ .show = annotMenuAt, .keyboardPoint = annotMenuPoint });
+    ui.onKey(self.root, false, &onRootKey, self);
+    ui.onKey(annot_tab.list, false, &onListKey, null);
+    ui.onKey(results_view, false, &onResultsKey, self);
     self.outline.connectSignals();
     self.thumbnails.connectSignals();
     self.signatures.connect();
@@ -378,6 +384,296 @@ pub fn removeView(self: *Sidebar, child: *c.GtkWidget) void {
 
 fn showTab(self: *Sidebar, tab: Tab) void {
     c.adw_view_stack_set_visible_child_name(self.stack, @tagName(tab));
+}
+
+/// Switch to `tab` (if views are shown, or exit search view first) and focus its main widget.
+pub fn focusTab(self: *Sidebar, tab: Tab) void {
+    if (!self.viewsShown()) {
+        c.gtk_stack_set_visible_child_name(self.content, "views");
+        c.adw_toolbar_view_set_reveal_bottom_bars(self.toolbar_view, 1);
+    }
+    self.showTab(tab);
+    self.shownChanged();
+    self.focusCurrentTab();
+}
+
+/// Focus the active sidebar tab's primary list/canvas widget.
+pub fn focusCurrentTab(self: *Sidebar) void {
+    const content_name = c.gtk_stack_get_visible_child_name(self.content) orelse return;
+    if (std.mem.eql(u8, std.mem.span(content_name), "search")) {
+        const n = c.g_list_model_get_n_items(cast(*c.GListModel, self.results_model));
+        if (n > 0 and c.gtk_single_selection_get_selected(self.results_selection) == c.GTK_INVALID_LIST_POSITION) {
+            self.selectSearchResult(0);
+        }
+        _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, self.results_view));
+        return;
+    }
+    const name = c.adw_view_stack_get_visible_child_name(self.stack) orelse return;
+    const span = std.mem.span(name);
+    if (std.mem.eql(u8, span, @tagName(Tab.outline))) {
+        focusListBox(self.outline.list);
+    } else if (std.mem.eql(u8, span, @tagName(Tab.pages))) {
+        _ = c.gtk_widget_grab_focus(self.thumbnails.canvas);
+    } else if (std.mem.eql(u8, span, @tagName(Tab.annots))) {
+        focusListBox(self.annot_list);
+    } else if (std.mem.eql(u8, span, @tagName(Tab.signatures))) {
+        focusListBox(self.signatures.list);
+    } else if (std.mem.eql(u8, span, "layers")) {
+        focusListBox(self.layers.list);
+    }
+}
+
+/// Cycle to the next (`delta > 0`) or previous (`delta < 0`) visible sidebar tab and focus it.
+pub fn stepVisibleTab(self: *Sidebar, delta: isize) void {
+    const pages = c.adw_view_stack_get_pages(self.stack) orelse return;
+    defer c.g_object_unref(pages);
+    const total = c.g_list_model_get_n_items(cast(*c.GListModel, pages));
+    if (total == 0) return;
+
+    const current_child = c.adw_view_stack_get_visible_child(self.stack);
+    var visible_children: [16]*c.GtkWidget = undefined;
+    var count: usize = 0;
+    var cur_idx: usize = 0;
+
+    var i: c.guint = 0;
+    while (i < total and count < visible_children.len) : (i += 1) {
+        const obj = c.g_list_model_get_item(cast(*c.GListModel, pages), i) orelse continue;
+        defer c.g_object_unref(obj);
+        const page = cast(*c.AdwViewStackPage, obj);
+        if (c.adw_view_stack_page_get_visible(page) == 0) continue;
+        const child = c.adw_view_stack_page_get_child(page) orelse continue;
+        if (child == current_child) cur_idx = count;
+        visible_children[count] = child;
+        count += 1;
+    }
+    if (count < 2) return;
+    const next_idx: usize = @intCast(@mod(@as(isize, @intCast(cur_idx)) + delta, @as(isize, @intCast(count))));
+    c.adw_view_stack_set_visible_child(self.stack, visible_children[next_idx]);
+    self.shownChanged();
+    self.focusCurrentTab();
+}
+
+fn focusListBox(list: *c.GtkListBox) void {
+    const row = c.gtk_list_box_get_selected_row(list) orelse firstVisibleRow(list);
+    if (row) |r| {
+        if (c.gtk_widget_get_visible(cast(*c.GtkWidget, r)) != 0 and
+            c.gtk_widget_get_child_visible(cast(*c.GtkWidget, r)) != 0)
+        {
+            return focusRow(list, r);
+        }
+    }
+    if (firstVisibleRow(list)) |r| focusRow(list, r);
+}
+
+fn isRowShown(widget: *c.GtkWidget) bool {
+    return ui.isA(widget, c.gtk_list_box_row_get_type()) and
+        c.gtk_widget_get_visible(widget) != 0 and
+        c.gtk_widget_get_child_visible(widget) != 0;
+}
+
+fn firstVisibleRow(list: *c.GtkListBox) ?*c.GtkListBoxRow {
+    var w = c.gtk_widget_get_first_child(cast(*c.GtkWidget, list));
+    while (w) |cur| : (w = c.gtk_widget_get_next_sibling(cur)) {
+        if (isRowShown(cur)) return cast(*c.GtkListBoxRow, cur);
+    }
+    return null;
+}
+
+fn lastVisibleRow(list: *c.GtkListBox) ?*c.GtkListBoxRow {
+    var w = c.gtk_widget_get_last_child(cast(*c.GtkWidget, list));
+    while (w) |cur| : (w = c.gtk_widget_get_prev_sibling(cur)) {
+        if (isRowShown(cur)) return cast(*c.GtkListBoxRow, cur);
+    }
+    return null;
+}
+
+fn activeRow(list: *c.GtkListBox) ?*c.GtkListBoxRow {
+    if (c.gtk_widget_get_root(cast(*c.GtkWidget, list))) |root| {
+        if (c.gtk_root_get_focus(root)) |focused| {
+            if (ui.isA(focused, c.gtk_list_box_row_get_type()) and
+                c.gtk_widget_get_parent(focused) == cast(*c.GtkWidget, list))
+            {
+                return cast(*c.GtkListBoxRow, focused);
+            }
+            if (c.gtk_widget_get_ancestor(focused, c.gtk_list_box_row_get_type())) |anc| {
+                if (c.gtk_widget_get_parent(anc) == cast(*c.GtkWidget, list)) {
+                    return cast(*c.GtkListBoxRow, anc);
+                }
+            }
+        }
+    }
+    return c.gtk_list_box_get_selected_row(list);
+}
+
+fn focusRow(list: *c.GtkListBox, row: *c.GtkListBoxRow) void {
+    const mode = c.gtk_list_box_get_selection_mode(list);
+    if (mode != c.GTK_SELECTION_NONE) {
+        c.gtk_list_box_select_row(list, row);
+        _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, row));
+    } else {
+        // For non-selectable lists (e.g. Layers), focus the inner toggle widget so Space toggles it.
+        const child = c.gtk_list_box_row_get_child(row);
+        if (child != null and c.gtk_widget_get_focusable(child) != 0) {
+            _ = c.gtk_widget_grab_focus(child);
+        } else {
+            _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, row));
+        }
+    }
+    scrollRowIntoView(list, row);
+}
+
+fn scrollRowIntoView(list: *c.GtkListBox, row: *c.GtkListBoxRow) void {
+    const list_w = cast(*c.GtkWidget, list);
+    const scrolled = c.gtk_widget_get_ancestor(list_w, c.gtk_scrolled_window_get_type()) orelse return;
+    const adj = c.gtk_scrolled_window_get_vadjustment(cast(*c.GtkScrolledWindow, scrolled));
+    var bounds: c.graphene_rect_t = undefined;
+    if (c.gtk_widget_compute_bounds(cast(*c.GtkWidget, row), list_w, &bounds) == 0) return;
+    const top: f64 = bounds.origin.y;
+    const bottom = top + bounds.size.height;
+    const value = c.gtk_adjustment_get_value(adj);
+    const page = c.gtk_adjustment_get_page_size(adj);
+    if (top < value) {
+        c.gtk_adjustment_set_value(adj, top);
+    } else if (bottom > value + page) {
+        c.gtk_adjustment_set_value(adj, @max(0.0, bottom - page));
+    }
+}
+
+/// Move selection/focus in a `GtkListBox`, skipping hidden/filtered rows (e.g. folded Outline items).
+pub fn moveListBox(list: *c.GtkListBox, dir: ListMove) bool {
+    const cur = activeRow(list);
+    const target: ?*c.GtkListBoxRow = switch (dir) {
+        .first => firstVisibleRow(list),
+        .last => lastVisibleRow(list),
+        .down, .page_down => blk: {
+            var row = cur orelse break :blk firstVisibleRow(list);
+            const steps: usize = if (dir == .page_down) 8 else 1;
+            for (0..steps) |_| {
+                var w = c.gtk_widget_get_next_sibling(cast(*c.GtkWidget, row));
+                var next: ?*c.GtkListBoxRow = null;
+                while (w) |n| : (w = c.gtk_widget_get_next_sibling(n)) {
+                    if (isRowShown(n)) {
+                        next = cast(*c.GtkListBoxRow, n);
+                        break;
+                    }
+                }
+                row = next orelse break;
+            }
+            break :blk row;
+        },
+        .up, .page_up => blk: {
+            var row = cur orelse break :blk firstVisibleRow(list);
+            const steps: usize = if (dir == .page_up) 8 else 1;
+            for (0..steps) |_| {
+                var w = c.gtk_widget_get_prev_sibling(cast(*c.GtkWidget, row));
+                var prev: ?*c.GtkListBoxRow = null;
+                while (w) |n| : (w = c.gtk_widget_get_prev_sibling(n)) {
+                    if (isRowShown(n)) {
+                        prev = cast(*c.GtkListBoxRow, n);
+                        break;
+                    }
+                }
+                row = prev orelse break;
+            }
+            break :blk row;
+        },
+    };
+    const t = target orelse return false;
+    focusRow(list, t);
+    return true;
+}
+
+/// Handle Vim navigation keys (`j`/`k`/`g`/`G`/`d`/`u`) for a `GtkListBox`.
+pub fn handleListVimKey(list: *c.GtkListBox, keyval: c.guint, state: c.GdkModifierType) bool {
+    if ((state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK | c.GDK_SUPER_MASK)) != 0) return false;
+    const move: ListMove = switch (keyval) {
+        c.GDK_KEY_j => .down,
+        c.GDK_KEY_k => .up,
+        c.GDK_KEY_g => .first,
+        c.GDK_KEY_G => .last,
+        c.GDK_KEY_d => .page_down,
+        c.GDK_KEY_u => .page_up,
+        else => return false,
+    };
+    return moveListBox(list, move);
+}
+
+pub fn onListKey(
+    ctrl: *c.GtkEventControllerKey,
+    keyval: c.guint,
+    _: c.guint,
+    state: c.GdkModifierType,
+    _: ?*anyopaque,
+) callconv(.c) c.gboolean {
+    const widget = c.gtk_event_controller_get_widget(cast(*c.GtkEventController, ctrl)) orelse return 0;
+    return @intFromBool(handleListVimKey(cast(*c.GtkListBox, widget), keyval, state));
+}
+
+fn isTextInput(widget: *c.GtkWidget) bool {
+    return ui.isA(widget, c.gtk_editable_get_type()) or ui.isA(widget, c.gtk_text_view_get_type());
+}
+
+fn onRootKey(
+    _: *c.GtkEventControllerKey,
+    keyval: c.guint,
+    _: c.guint,
+    state: c.GdkModifierType,
+    userdata: ?*anyopaque,
+) callconv(.c) c.gboolean {
+    const self: *Sidebar = cast(*Sidebar, userdata orelse return 0);
+    if ((state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK | c.GDK_SUPER_MASK)) != 0) return 0;
+    if (c.gtk_widget_get_root(self.root)) |root| {
+        if (c.gtk_root_get_focus(root)) |focused| {
+            if (isTextInput(focused)) return 0;
+        }
+    }
+    if (keyval == c.GDK_KEY_Escape) {
+        self.emit(.leave);
+        return 1;
+    }
+    if (self.viewsShown()) {
+        if (keyval == c.GDK_KEY_H) {
+            self.stepVisibleTab(-1);
+            return 1;
+        }
+        if (keyval == c.GDK_KEY_L) {
+            self.stepVisibleTab(1);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+fn onResultsKey(
+    _: *c.GtkEventControllerKey,
+    keyval: c.guint,
+    _: c.guint,
+    state: c.GdkModifierType,
+    userdata: ?*anyopaque,
+) callconv(.c) c.gboolean {
+    const self: *Sidebar = cast(*Sidebar, userdata orelse return 0);
+    if ((state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK | c.GDK_SUPER_MASK)) != 0) return 0;
+    if (keyval == c.GDK_KEY_Return or keyval == c.GDK_KEY_KP_Enter) {
+        self.emit(.leave);
+        return 1;
+    }
+    const n = c.g_list_model_get_n_items(cast(*c.GListModel, self.results_model));
+    if (n == 0) return 0;
+    const cur_raw = c.gtk_single_selection_get_selected(self.results_selection);
+    const cur: usize = if (cur_raw == c.GTK_INVALID_LIST_POSITION) 0 else cur_raw;
+    const last: usize = n - 1;
+    const target: usize = switch (keyval) {
+        c.GDK_KEY_j => @min(last, cur + 1),
+        c.GDK_KEY_k => cur -| 1,
+        c.GDK_KEY_g => 0,
+        c.GDK_KEY_G => last,
+        c.GDK_KEY_d => @min(last, cur + 8),
+        c.GDK_KEY_u => cur -| 8,
+        else => return 0,
+    };
+    c.gtk_single_selection_set_selected(self.results_selection, @intCast(target));
+    c.gtk_list_view_scroll_to(self.results_view, @intCast(target), c.GTK_LIST_SCROLL_NONE, null);
+    return 1;
 }
 
 fn rebuildAnnotationsIfShown(self: *Sidebar) void {

@@ -249,16 +249,16 @@ pub fn handleKey(self: *Overview, p: *Presentation, keyval: c.guint) bool {
     if (!self.isOpen()) return false;
     const g = self.layoutFor(p);
     switch (keyval) {
-        c.GDK_KEY_Tab, c.GDK_KEY_ISO_Left_Tab, c.GDK_KEY_Escape => p.closeOverview(p.current_slide, false),
+        c.GDK_KEY_Tab, c.GDK_KEY_ISO_Left_Tab, c.GDK_KEY_Escape, c.GDK_KEY_q => p.closeOverview(p.current_slide, false),
         c.GDK_KEY_Return, c.GDK_KEY_KP_Enter, c.GDK_KEY_space => p.closeOverview(self.focused, true),
         c.GDK_KEY_Left, c.GDK_KEY_h => self.setFocused(p, self.focused -| 1),
         c.GDK_KEY_Right, c.GDK_KEY_l => self.setFocused(p, self.focused + 1),
         c.GDK_KEY_Up, c.GDK_KEY_k => self.setFocused(p, self.focused -| g.cols),
         c.GDK_KEY_Down, c.GDK_KEY_j => self.setFocused(p, self.focused + g.cols),
-        c.GDK_KEY_Home => self.setFocused(p, 0),
-        c.GDK_KEY_End => self.setFocused(p, p.page_count - 1),
-        c.GDK_KEY_Page_Up => self.setFocused(p, self.focused -| g.cols * 2),
-        c.GDK_KEY_Page_Down => self.setFocused(p, self.focused + g.cols * 2),
+        c.GDK_KEY_Home, c.GDK_KEY_g => self.setFocused(p, 0),
+        c.GDK_KEY_End, c.GDK_KEY_G => self.setFocused(p, p.page_count - 1),
+        c.GDK_KEY_Page_Up, c.GDK_KEY_u => self.setFocused(p, self.focused -| g.cols * 2),
+        c.GDK_KEY_Page_Down, c.GDK_KEY_d => self.setFocused(p, self.focused + g.cols * 2),
         else => return false,
     }
     return true;

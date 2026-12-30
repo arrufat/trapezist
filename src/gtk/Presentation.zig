@@ -881,13 +881,29 @@ pub fn onKeyPressed(
     switch (keyval) {
         c.GDK_KEY_Tab, c.GDK_KEY_ISO_Left_Tab => self.toggleOverview(),
         c.GDK_KEY_Escape, c.GDK_KEY_F5, c.GDK_KEY_q, c.GDK_KEY_Q => self.requestExit(),
-        c.GDK_KEY_Right, c.GDK_KEY_Down, c.GDK_KEY_Page_Down, c.GDK_KEY_space, c.GDK_KEY_Return, c.GDK_KEY_KP_Enter, c.GDK_KEY_n, c.GDK_KEY_N => {
+        c.GDK_KEY_Right, c.GDK_KEY_Down, c.GDK_KEY_Page_Down, c.GDK_KEY_space, c.GDK_KEY_Return, c.GDK_KEY_KP_Enter, c.GDK_KEY_n, c.GDK_KEY_N, c.GDK_KEY_j, c.GDK_KEY_J => {
             self.hidePointer();
             self.step(1);
         },
-        c.GDK_KEY_Left, c.GDK_KEY_Up, c.GDK_KEY_Page_Up, c.GDK_KEY_BackSpace, c.GDK_KEY_p, c.GDK_KEY_P => {
+        c.GDK_KEY_Left, c.GDK_KEY_Up, c.GDK_KEY_Page_Up, c.GDK_KEY_BackSpace, c.GDK_KEY_p, c.GDK_KEY_P, c.GDK_KEY_k, c.GDK_KEY_K, c.GDK_KEY_h, c.GDK_KEY_H => {
             self.hidePointer();
             self.step(-1);
+        },
+        c.GDK_KEY_g => {
+            if (self.jump_len > 0) {
+                self.commitJumpDigits();
+            } else {
+                self.hidePointer();
+                self.goTo(0, true);
+            }
+        },
+        c.GDK_KEY_G => {
+            if (self.jump_len > 0) {
+                self.commitJumpDigits();
+            } else {
+                self.hidePointer();
+                self.goTo(self.page_count - 1, true);
+            }
         },
         c.GDK_KEY_Home => {
             self.hidePointer();

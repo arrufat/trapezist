@@ -68,6 +68,7 @@ pub fn create(allocator: Allocator, parent_stack: *c.AdwViewStack, thumbs: *ui.T
 pub fn connectSignals(self: *Thumbnails) void {
     _ = ui.onClick(self.canvas, 1, &onClick, self);
     ui.onContextMenu(self.canvas, Thumbnails, self, .{ .show = menuAt });
+    ui.onKey(self.canvas, false, &onKey, self);
 }
 
 pub fn deinit(self: *Thumbnails) void {
@@ -234,6 +235,37 @@ fn onClick(_: *c.GtkGestureClick, _: c_int, x: f64, y: f64, userdata: ?*anyopaqu
     const self: *Thumbnails = cast(*Thumbnails, userdata orelse return);
     const page = self.at(x, y) orelse return;
     self.sidebar().emit(.{ .jump = .{ .page = page, .y_pt = 0.0 } });
+}
+
+fn onKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.GdkModifierType, userdata: ?*anyopaque) callconv(.c) c.gboolean {
+    const self: *Thumbnails = cast(*Thumbnails, userdata orelse return 0);
+    if ((state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK | c.GDK_SUPER_MASK)) != 0) return 0;
+    const n = self.layout.pageCount();
+    if (n == 0) return 0;
+    const target: usize = switch (keyval) {
+        c.GDK_KEY_Return, c.GDK_KEY_KP_Enter, c.GDK_KEY_space => {
+            self.sidebar().emit(.{ .jump = .{ .page = @min(self.active_page, n - 1), .y_pt = 0.0 } });
+            return 1;
+        },
+        c.GDK_KEY_j, c.GDK_KEY_Down => self.layout.rowEnd(self.layout.rowStart(@min(self.active_page, n - 1))),
+        c.GDK_KEY_k, c.GDK_KEY_Up => blk: {
+            const start = self.layout.rowStart(@min(self.active_page, n - 1));
+            break :blk if (start > 0) self.layout.rowStart(start - 1) else 0;
+        },
+        c.GDK_KEY_h, c.GDK_KEY_Left => self.active_page -| 1,
+        c.GDK_KEY_l, c.GDK_KEY_Right => @min(n - 1, self.active_page + 1),
+        c.GDK_KEY_g, c.GDK_KEY_Home => 0,
+        c.GDK_KEY_G, c.GDK_KEY_End => n - 1,
+        c.GDK_KEY_d, c.GDK_KEY_Page_Down => @min(n - 1, self.active_page + 5),
+        c.GDK_KEY_u, c.GDK_KEY_Page_Up => self.active_page -| 5,
+        else => return 0,
+    };
+    const clamped = @min(target, n - 1);
+    self.scrolled_at = null;
+    self.active_page = clamped;
+    self.followPage();
+    Canvas.queueDraw(self.canvas);
+    return 1;
 }
 
 fn menuAt(self: *Thumbnails, x: f64, y: f64) void {

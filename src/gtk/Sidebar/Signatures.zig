@@ -65,6 +65,7 @@ pub fn create(allocator: std.mem.Allocator, stack: *c.AdwViewStack) Signatures {
 pub fn connect(self: *Signatures) void {
     ui.connect(self.list, "row-activated", &onRowActivated, self);
     ui.onContextMenu(cast(*c.GtkWidget, self.list), Signatures, self, .{ .show = menuAt, .keyboardPoint = menuPoint });
+    ui.onKey(self.list, false, &Sidebar.onListKey, null);
 }
 
 fn menuPoint(self: *Signatures) ?[2]f64 {

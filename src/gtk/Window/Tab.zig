@@ -11,6 +11,7 @@ const Layout = @import("core").Layout;
 const Window = @import("../Window.zig");
 const Session = @import("Session.zig");
 const JumpHistory = @import("JumpHistory.zig");
+const VimNav = @import("VimNav.zig");
 const recents = @import("../recents.zig");
 const ui = @import("../ui.zig");
 const tr = @import("../i18n.zig").tr;
@@ -49,6 +50,7 @@ pub const Parked = struct {
     odd_left: bool,
     rtl: bool,
     history: JumpHistory,
+    marks: VimNav.Marks = .{},
     chapter: ?usize = null,
 
     /// As the window's view is laid out, with `history`

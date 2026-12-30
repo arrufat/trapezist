@@ -115,6 +115,16 @@ pub fn start(self: *Search, page_count: usize, query: []const u8, anchor_page: u
     self.query.appendAssumeCapacity(0);
 }
 
+/// Reverse the pending scan order so searches scan backward from `anchor_page`.
+pub fn reverseScanOrder(self: *Search, anchor_page: usize) void {
+    if (self.pending.items.len <= 1) return;
+    if (self.pending.items[0] == anchor_page) {
+        std.mem.reverse(usize, self.pending.items[1..]);
+    } else {
+        std.mem.reverse(usize, self.pending.items);
+    }
+}
+
 /// Search the next pending page. Returns the index in `matches` of the first match
 /// found on it, or null if it has none (or the page could not be searched).
 pub fn stepPage(self: *Search, doc: *Document) ?usize {
@@ -308,4 +318,23 @@ test "textAt finds lines of text, not blank page" {
     try std.testing.expect(doc.textAt(0, 100, 88));
     try std.testing.expect(!doc.textAt(0, 100, 400));
     try std.testing.expect(!doc.textAt(0, 400, 88));
+}
+
+test "reverseScanOrder keeps anchor first when present" {
+    const alloc = std.testing.allocator;
+    var search = Search.init(alloc);
+    defer search.deinit();
+
+    try search.start(5, "foo", 2, .{});
+    // Forward order from anchor 2: [2, 3, 4, 0, 1]
+    try std.testing.expectEqualSlices(usize, &.{ 2, 3, 4, 0, 1 }, search.pending.items);
+    search.reverseScanOrder(2);
+    // Backward order from anchor 2: [2, 1, 0, 4, 3]
+    try std.testing.expectEqualSlices(usize, &.{ 2, 1, 0, 4, 3 }, search.pending.items);
+
+    // When anchor isn't the first pending page (e.g. refined search)
+    search.pending.clearRetainingCapacity();
+    try search.pending.appendSlice(alloc, &.{ 3, 4, 1 });
+    search.reverseScanOrder(2);
+    try std.testing.expectEqualSlices(usize, &.{ 1, 4, 3 }, search.pending.items);
 }

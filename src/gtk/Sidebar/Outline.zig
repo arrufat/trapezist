@@ -315,12 +315,13 @@ fn menuAt(self: *Outline, x: f64, y: f64) void {
 
 fn onKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.GdkModifierType, userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *Outline = cast(*Outline, userdata orelse return 0);
-    if (state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK) != 0) return 0;
-    if (keyval == c.GDK_KEY_Left or keyval == c.GDK_KEY_Right) {
+    if (state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK | c.GDK_SUPER_MASK) != 0) return 0;
+    if (Sidebar.handleListVimKey(self.list, keyval, state)) return 1;
+    if (keyval == c.GDK_KEY_Left or keyval == c.GDK_KEY_h or keyval == c.GDK_KEY_Right or keyval == c.GDK_KEY_l) {
         const idx = self.selected() orelse return 0;
         const t = self.targets.items[idx];
         self.targets.items[idx].auto = false;
-        if (keyval == c.GDK_KEY_Right) {
+        if (keyval == c.GDK_KEY_Right or keyval == c.GDK_KEY_l) {
             self.setExpanded(idx, true);
         } else if (t.arrow != null and t.expanded) {
             self.setExpanded(idx, false);
@@ -328,6 +329,17 @@ fn onKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.GdkM
             const row = c.gtk_list_box_get_row_at_index(self.list, @intCast(p)) orelse return 1;
             c.gtk_list_box_select_row(self.list, row);
             _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, row));
+        }
+        return 1;
+    }
+    if (keyval == c.GDK_KEY_space) {
+        const idx = self.selected() orelse return 0;
+        const t = self.targets.items[idx];
+        if (t.arrow != null) {
+            self.targets.items[idx].auto = false;
+            self.setExpanded(idx, !t.expanded);
+        } else if (t.page) |p| {
+            self.sidebar().emit(.{ .jump = .{ .page = p, .y_pt = t.y_pt } });
         }
         return 1;
     }

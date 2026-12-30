@@ -34,6 +34,9 @@ idle: c.guint = 0,
 select_idle: c.guint = 0,
 /// True while document search owns the header entry and sidebar results view.
 active: bool = false,
+/// True when search was opened backward (`?`).
+reverse: bool = false,
+performed_reverse: bool = false,
 
 pub fn create(allocator: Allocator) WindowSearch {
     const bar: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6));
@@ -149,9 +152,22 @@ fn option(self: *const WindowSearch, name: [*:0]const u8) bool {
 
 /// Show and focus the header search bar for the open document.
 pub fn enter(self: *WindowSearch) void {
+    self.enterMode(false);
+}
+
+/// Show and focus the header search bar searching backward (`?`).
+pub fn enterBackward(self: *WindowSearch) void {
+    self.enterMode(true);
+}
+
+fn enterMode(self: *WindowSearch, reverse: bool) void {
     const w = self.window();
+    w.clearVimPending();
+    w.link_hints.cancel(w);
+    self.reverse = reverse;
     w.setChromeVisible(true);
     self.activate();
+    c.gtk_search_entry_set_placeholder_text(self.entry, if (reverse) tr("Search backward…") else tr("Search document…"));
     _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, self.entry));
     c.gtk_editable_select_region(self.editable(), 0, -1);
 }
@@ -160,7 +176,7 @@ fn activate(self: *WindowSearch) void {
     if (self.active) return;
     const w = self.window();
     self.active = true;
-    c.gtk_search_entry_set_placeholder_text(self.entry, tr("Search document…"));
+    c.gtk_search_entry_set_placeholder_text(self.entry, if (self.reverse) tr("Search backward…") else tr("Search document…"));
     w.sidebar.setSearchMode(true);
     w.showHeaderSearch(true);
 }
@@ -207,18 +223,22 @@ fn updateLabel(self: *WindowSearch) void {
     self.setStatus(txt.ptr);
 }
 
-fn perform(self: *WindowSearch) void {
+pub fn perform(self: *WindowSearch) void {
     const w = self.window();
     const query = ui.textOf(self.entry);
     if (query.len > 0 and std.mem.eql(u8, query, self.search.queryText()) and
-        std.meta.eql(self.searchOptions(), self.search.options)) return;
+        std.meta.eql(self.searchOptions(), self.search.options) and
+        self.performed_reverse == self.reverse) return;
     self.stopScan();
     defer Canvas.queueDraw(w.canvas);
     const doc = w.doc orelse return self.clear(true);
     if (query.len == 0) return self.clear(true);
 
     const options = self.searchOptions();
-    self.search.start(doc.pageCount(), query, w.currentPage(), options) catch return self.clear(true);
+    const anchor = w.currentPage();
+    self.search.start(doc.pageCount(), query, anchor, options) catch return self.clear(true);
+    if (self.reverse) self.search.reverseScanOrder(anchor);
+    self.performed_reverse = self.reverse;
     w.sidebar.searchCleared();
     if (!doc.searchNeedleValid(self.search.needleText(), options)) {
         self.clear(true);
@@ -265,8 +285,11 @@ fn onIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
         const before = self.search.matches.items.len;
         if (self.search.stepPage(doc)) |idx| {
             found = true;
-            w.sidebar.searchInserted(idx, self.search.matches.items.len - before);
-            if (self.search.current == null) self.select(idx);
+            const inserted = self.search.matches.items.len - before;
+            w.sidebar.searchInserted(idx, inserted);
+            if (self.search.current == null) {
+                self.select(if (self.reverse) idx + inserted - 1 else idx);
+            }
         }
         if (slice.over()) break;
     }
@@ -290,6 +313,7 @@ pub fn select(self: *WindowSearch, idx: usize) void {
     const scroll_y = @max(0.0, y_top - w.layout.viewport_height * 0.35);
     const scroll = w.scrollPos();
     w.history.push(.{ .x = scroll.x, .y = scroll.y });
+    w.marks.recordJump(.{ .x = scroll.x, .y = scroll.y });
     w.syncHistoryActions();
     w.scrollToView(scroll.x, scroll_y, m.page_index);
     w.sidebar.selectSearchResult(target);
@@ -303,6 +327,11 @@ pub fn step(self: *WindowSearch, delta: isize) void {
     if (n == 0) return;
     const cur: isize = @intCast(self.search.current orelse 0);
     self.select(@intCast(@mod(cur + delta, n)));
+}
+
+/// Step relative to the active search direction (`/` vs `?`).
+pub fn stepDirected(self: *WindowSearch, delta: isize) void {
+    self.step(if (self.reverse) -delta else delta);
 }
 
 pub fn hasMatches(self: *const WindowSearch) bool {
@@ -323,7 +352,9 @@ fn onChanged(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
 
 fn onActivate(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
     const self: *WindowSearch = cast(*WindowSearch, userdata orelse return);
-    if (self.active) self.step(1);
+    if (!self.active) return;
+    self.perform();
+    _ = c.gtk_widget_grab_focus(self.window().canvas);
 }
 
 fn onStop(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {

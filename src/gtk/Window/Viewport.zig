@@ -357,6 +357,7 @@ pub fn jumpToLocation(w: *Window, page_index: usize, y_pt: f32, record_history: 
     const scroll = scrollPos(w);
     if (record_history) {
         w.history.push(scroll);
+        w.marks.recordJump(scroll);
         w.syncHistoryActions();
     }
     const y = if (y_pt > 0.0)
@@ -445,6 +446,7 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
         w.annotator.drawPage(snapshot, p, rx, ry);
     }
     w.annotator.drawSelection(snapshot);
+    w.link_hints.drawHints(w, snapshot);
 }
 
 fn drawFillableFields(w: *Window, snapshot: draw.Snapshot, doc: *Document, page: usize, rx: f32, ry: f32) void {
@@ -570,6 +572,7 @@ fn onCanvasResize(userdata: ?*anyopaque, width: c_int, height: c_int) void {
 
 fn onCanvasScroll(userdata: ?*anyopaque, _: f64, scroll_y: f64) void {
     const w: *Window = cast(*Window, userdata orelse return);
+    if (w.link_hints.active) w.link_hints.cancel(w);
     w.savePositionSoon();
     w.updatePageIndicator(scroll_y);
     w.updateChapter(scroll_y);
@@ -721,6 +724,7 @@ fn readHoveredText(w: *Window) void {
 
 fn onCanvasClick(gesture: *c.GtkGestureClick, n_press: c_int, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const w: *Window = cast(*Window, userdata orelse return);
+    if (w.link_hints.active) w.link_hints.cancel(w);
     const button = c.gtk_gesture_single_get_current_button(cast(*c.GtkGestureSingle, gesture));
     if (button == 8) return w.executeAction(.history_back);
     if (button == 9) return w.executeAction(.history_forward);

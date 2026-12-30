@@ -13,6 +13,8 @@ const PointPt = geometry.PointPt;
 const Renderer = @import("Renderer.zig");
 const CompletedRender = Renderer.CompletedRender;
 const JumpHistory = @import("Window/JumpHistory.zig");
+const VimNav = @import("Window/VimNav.zig");
+const LinkHints = @import("Window/LinkHints.zig");
 const Sidebar = @import("Sidebar.zig");
 const Annotator = @import("Annotator.zig");
 const InlineText = Annotator.InlineText;
@@ -66,6 +68,7 @@ const SCROLL_STEP_PX: f64 = 72.0;
 const ZOOM_STEP_FACTOR: f64 = 1.15;
 const FLOATING_HIDE_MS = 1000;
 const FLOATING_REACH = 80.0;
+const VIM_TIMEOUT_MS: c.guint = 3000;
 const WINDOW_KEY = "tpz-window";
 
 const Window = @This();
@@ -105,6 +108,7 @@ start_menu_btn: *c.GtkMenuButton,
 zoom_button: *c.GtkButton,
 /// Auto-hiding floating zoom controls over the bottom-right of the viewport.
 floating: AutoHide,
+vim_badge: *c.GtkLabel,
 annot_bar: *Annotator.Bar,
 present_btn: *c.GtkWidget,
 progress: Progress,
@@ -141,6 +145,10 @@ cache: ui.TextureCache,
 /// Shared thumbnail texture cache for the sidebar and Organize Pages.
 thumbs: ui.TextureCache,
 history: JumpHistory,
+vim: VimNav.Pending = .{},
+vim_timer: c.guint = 0,
+marks: VimNav.Marks = .{},
+link_hints: LinkHints = .{},
 position_timer: c.guint = 0,
 position_dirty: bool = false,
 /// Page index last rendered as the start-page hover preview for this document.
@@ -337,6 +345,18 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.gtk_overlay_set_child(viewer_overlay, cast(*c.GtkWidget, scrolled));
     c.gtk_overlay_add_overlay(viewer_overlay, cast(*c.GtkWidget, floating));
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, floating), "tpz-autohide");
+    const vim_badge: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(""));
+    const vim_badge_w = cast(*c.GtkWidget, vim_badge);
+    c.gtk_widget_add_css_class(vim_badge_w, "tpz-floating");
+    c.gtk_widget_add_css_class(vim_badge_w, "tpz-vim-badge");
+    c.gtk_widget_add_css_class(vim_badge_w, "numeric");
+    c.gtk_widget_set_halign(vim_badge_w, c.GTK_ALIGN_START);
+    c.gtk_widget_set_valign(vim_badge_w, c.GTK_ALIGN_END);
+    c.gtk_widget_set_margin_start(vim_badge_w, 18);
+    c.gtk_widget_set_margin_bottom(vim_badge_w, 18);
+    c.gtk_widget_set_can_target(vim_badge_w, 0);
+    c.gtk_widget_set_visible(vim_badge_w, 0);
+    c.gtk_overlay_add_overlay(viewer_overlay, vim_badge_w);
     c.gtk_overlay_add_overlay(viewer_overlay, annot_bar.pill);
     c.gtk_widget_set_hexpand(cast(*c.GtkWidget, viewer_overlay), 1);
 
@@ -391,6 +411,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .start_menu_btn = start_menu_btn,
         .zoom_button = zoom_button,
         .floating = .{ .widget = cast(*c.GtkWidget, floating), .in_use = &hasFocusInside, .shown = true },
+        .vim_badge = vim_badge,
         .annot_bar = annot_bar,
         .present_btn = present_btn,
         .progress = progress,
@@ -557,6 +578,7 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
     if (update_ui) self.savePosition() else self.cancelSavePosition();
     self.tab.session.forget();
     self.history.clear();
+    self.marks.clear();
     self.syncHistoryActions();
     if (self.detachDocument(update_ui)) |d| {
         d.deinit();
@@ -638,6 +660,16 @@ fn closeProperties(self: *Window) void {
 pub fn detachDocument(self: *Window, update_ui: bool) ?*Document {
     self.closeProperties();
     self.cancelSavePosition();
+    if (update_ui) {
+        self.clearVimPending();
+        self.link_hints.cancel(self);
+    } else {
+        ui.removeSource(&self.vim_timer);
+        self.vim.clear();
+        self.link_hints.active = false;
+        self.link_hints.typed_len = 0;
+        self.link_hints.items.clearRetainingCapacity();
+    }
     self.pictured_page = null;
     self.unshown_position = null;
     if (self.context_link_uri) |uri| {
@@ -1214,6 +1246,9 @@ fn pagesChanged(self: *Window) void {
     self.selection.clear(self.allocator);
     self.search.clear(true);
     self.history.clear();
+    self.marks.clear();
+    self.clearVimPending();
+    self.link_hints.cancel(self);
     self.syncHistoryActions();
     self.chapter = null;
 
@@ -1248,6 +1283,8 @@ pub fn organizing(self: *const Window) bool {
 }
 
 fn enterOrganize(self: *Window, page: usize) void {
+    self.clearVimPending();
+    self.link_hints.cancel(self);
     const pg = self.ensurePageGrid() orelse return;
     const zoom_from = self.page_zoom.pageInView();
     const zoom_texture = if (zoom_from != null) Viewport.pageInViewTexture(self) else null;
@@ -1349,6 +1386,15 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
         .zoom_in => return self.start_page.zoomCovers(.in),
         .zoom_out => return self.start_page.zoomCovers(.out),
         .zoom_reset => return self.start_page.zoomCovers(.reset),
+        .tab_1 => return self.tabs.selectIndex(0),
+        .tab_2 => return self.tabs.selectIndex(1),
+        .tab_3 => return self.tabs.selectIndex(2),
+        .tab_4 => return self.tabs.selectIndex(3),
+        .tab_5 => return self.tabs.selectIndex(4),
+        .tab_6 => return self.tabs.selectIndex(5),
+        .tab_7 => return self.tabs.selectIndex(6),
+        .tab_8 => return self.tabs.selectIndex(7),
+        .tab_last => return self.tabs.selectLast(),
         else => {},
     };
     if (action.info().pdf and !self.hasPdf() and !(self.doc == null and (action.info().files or action.info().opens))) return;
@@ -1390,23 +1436,32 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
         .scroll_up => Viewport.scrollVertically(self, -SCROLL_STEP_PX),
         .scroll_left => Canvas.scrollBy(self.canvas, -SCROLL_STEP_PX, 0.0),
         .scroll_right => Canvas.scrollBy(self.canvas, SCROLL_STEP_PX, 0.0),
+        .scroll_left_edge => {
+            const pos = self.scrollPos();
+            Viewport.scrollToView(self, 0.0, pos.y, null);
+        },
+        .scroll_right_edge => {
+            const pos = self.scrollPos();
+            const max_x = @max(0.0, self.layout.total_width - self.layout.viewport_width);
+            Viewport.scrollToView(self, max_x, pos.y, null);
+        },
         .half_page_down => Viewport.scrollVertically(self, vh * 0.5),
         .half_page_up => Viewport.scrollVertically(self, -vh * 0.5),
         .page_down => Viewport.scrollVertically(self, vh * 0.92),
         .page_up => Viewport.scrollVertically(self, -vh * 0.92),
         .next_page => {
-            if (self.search.hasMatches()) return self.search.step(1);
-            const next = self.layout.rowEnd(self.layout.rowStart(self.currentPage()));
-            if (next < self.layout.pageCount()) Viewport.jumpToPage(self, next);
+            if (self.search.hasMatches()) return self.search.stepDirected(1);
+            self.stepPageRows(1);
         },
-        .prev_page => {
-            const start = self.layout.rowStart(self.currentPage());
-            if (start > 0) Viewport.jumpToPage(self, self.layout.rowStart(start - 1));
-        },
+        .step_next_page => self.stepPageRows(1),
+        .prev_page => self.stepPageRows(-1),
         .first_page => Viewport.jumpToPage(self, 0),
         .last_page => {
             if (self.layout.pageCount() > 0) Viewport.jumpToPage(self, self.layout.pageCount() - 1);
         },
+        .next_chapter => self.jumpChapter(1),
+        .prev_chapter => self.jumpChapter(-1),
+        .follow_links => self.link_hints.enter(self),
         .zoom_in => Viewport.zoomAtCenter(self, .manual, self.layout.zoom * ZOOM_STEP_FACTOR),
         .zoom_out => Viewport.zoomAtCenter(self, .manual, self.layout.zoom / ZOOM_STEP_FACTOR),
         .zoom_reset => Viewport.zoomAtCenter(self, .manual, 1.0),
@@ -1442,9 +1497,10 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
         .undo => self.annotator.undo(),
         .redo => self.annotator.redo(),
         .open_search => if (self.doc != null) self.search.enter() else self.start_page.openSearch(.name),
+        .open_search_backward => if (self.doc != null) self.search.enterBackward() else self.start_page.openSearch(.name),
         .search_text => if (self.doc != null) self.search.enter() else self.start_page.openSearch(.text),
-        .search_next => self.search.step(1),
-        .search_prev => self.search.step(-1),
+        .search_next => self.search.stepDirected(1),
+        .search_prev => self.search.stepDirected(-1),
         .copy_selection => if (!self.selection.isEmpty()) {
             self.copySelectionToClipboard();
         } else if (self.annotator.selected) |ref| {
@@ -1479,6 +1535,11 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
             if (c.adw_overlay_split_view_get_collapsed(self.split_view) == 0) {
                 settings.setShowSidebar(!shown);
             }
+        },
+        .focus_sidebar => {
+            if (self.doc == null) return;
+            c.adw_overlay_split_view_set_show_sidebar(self.split_view, 1);
+            self.sidebar.focusCurrentTab();
         },
         .toggle_dark_mode => {
             self.dark_mode = !self.dark_mode;
@@ -1517,6 +1578,15 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
         .prev_tab => self.tabs.step(.prev),
         .move_tab_left => self.tabs.move(.prev),
         .move_tab_right => self.tabs.move(.next),
+        .tab_1 => self.tabs.selectIndex(0),
+        .tab_2 => self.tabs.selectIndex(1),
+        .tab_3 => self.tabs.selectIndex(2),
+        .tab_4 => self.tabs.selectIndex(3),
+        .tab_5 => self.tabs.selectIndex(4),
+        .tab_6 => self.tabs.selectIndex(5),
+        .tab_7 => self.tabs.selectIndex(6),
+        .tab_8 => self.tabs.selectIndex(7),
+        .tab_last => self.tabs.selectLast(),
         .quit => forEachWindow(struct {
             fn call(w: *Window) void {
                 c.gtk_window_close(cast(*c.GtkWindow, w.window));
@@ -1927,17 +1997,303 @@ fn onKeyPressed(
             return 1;
         }
         if (keyval == c.GDK_KEY_Return and (state & c.GDK_SHIFT_MASK) != 0) {
+            self.search.perform();
             self.search.step(-1);
+            _ = c.gtk_widget_grab_focus(self.canvas);
             return 1;
         }
     }
     return 0;
 }
 
+pub fn syncVimBadge(self: *Window) void {
+    const w = cast(*c.GtkWidget, self.vim_badge);
+    var buf: [32]u8 = undefined;
+    if (self.link_hints.active) {
+        c.gtk_label_set_text(self.vim_badge, self.link_hints.formatBadge(&buf).ptr);
+        c.gtk_widget_set_visible(w, 1);
+    } else if (self.vim.isActive()) {
+        c.gtk_label_set_text(self.vim_badge, self.vim.format(&buf).ptr);
+        c.gtk_widget_set_visible(w, 1);
+    } else {
+        c.gtk_widget_set_visible(w, 0);
+    }
+}
+
+pub fn clearVimPending(self: *Window) void {
+    ui.removeSource(&self.vim_timer);
+    if (!self.vim.isActive()) return;
+    self.vim.clear();
+    self.syncVimBadge();
+}
+
+fn bumpVimTimer(self: *Window) void {
+    ui.removeSource(&self.vim_timer);
+    self.vim_timer = c.g_timeout_add(VIM_TIMEOUT_MS, &onVimTimer, self);
+}
+
+fn onVimTimer(userdata: ?*anyopaque) callconv(.c) c.gboolean {
+    const self: *Window = cast(*Window, userdata orelse return c.G_SOURCE_REMOVE);
+    self.vim_timer = 0;
+    self.vim.clear();
+    self.syncVimBadge();
+    return c.G_SOURCE_REMOVE;
+}
+
+fn stepPageRows(self: *Window, delta: isize) void {
+    const n = self.layout.pageCount();
+    if (n == 0 or delta == 0) return;
+    var row = self.layout.rowStart(self.currentPage());
+    const steps: usize = @intCast(@abs(delta));
+    if (delta > 0) {
+        for (0..steps) |_| {
+            const next = self.layout.rowEnd(row);
+            if (next >= n) break;
+            row = next;
+        }
+    } else {
+        for (0..steps) |_| {
+            if (row == 0) break;
+            row = self.layout.rowStart(row - 1);
+        }
+    }
+    Viewport.jumpToPage(self, row);
+}
+
+fn jumpChapter(self: *Window, delta: isize) void {
+    const doc = self.doc orelse return;
+    const marks = self.chapterMarks();
+    if (marks.len == 0 or delta == 0) return;
+    const cur_y = self.scrollPos().y;
+    const target_mark: ?ChapterMark = if (delta > 0) blk: {
+        const next_idx = std.sort.partitionPoint(ChapterMark, marks, cur_y + 4.0, struct {
+            fn before(line: f64, m: ChapterMark) bool {
+                return m.y <= line;
+            }
+        }.before);
+        if (next_idx >= marks.len) break :blk null;
+        const offset: usize = @intCast(delta - 1);
+        break :blk marks[@min(marks.len - 1, next_idx + offset)];
+    } else blk: {
+        const prev_end = std.sort.partitionPoint(ChapterMark, marks, cur_y - 4.0, struct {
+            fn before(line: f64, m: ChapterMark) bool {
+                return m.y < line;
+            }
+        }.before);
+        if (prev_end == 0) break :blk null;
+        const steps: usize = @intCast(-delta);
+        break :blk marks[prev_end -| steps];
+    };
+    const m = target_mark orelse return;
+    const outline = doc.getOutline();
+    if (m.outline_index >= outline.len) return;
+    const page = outline[m.outline_index].page;
+    const here = self.scrollPos();
+    self.history.push(here);
+    self.marks.recordJump(here);
+    self.syncHistoryActions();
+    Viewport.scrollToView(self, here.x, @max(0.0, m.y), page);
+}
+
+fn jumpPercent(self: *Window, pct_raw: usize) void {
+    if (self.layout.pageCount() == 0) return;
+    const pct: f64 = @floatFromInt(@min(pct_raw, 100));
+    const max_y = @max(0.0, self.layout.total_height - self.layout.viewport_height);
+    const y = max_y * (pct / 100.0);
+    const here = self.scrollPos();
+    self.history.push(here);
+    self.marks.recordJump(here);
+    self.syncHistoryActions();
+    Viewport.scrollToView(self, here.x, y, null);
+}
+
+fn jumpTo1BasedPage(self: *Window, page_1: usize) void {
+    const n = self.layout.pageCount();
+    if (n == 0) return;
+    const idx = if (page_1 <= 1) 0 else @min(page_1 - 1, n - 1);
+    Viewport.jumpToPage(self, idx);
+}
+
+fn focusSidebarTab(self: *Window, tab: Sidebar.Tab) void {
+    c.adw_overlay_split_view_set_show_sidebar(self.split_view, 1);
+    self.sidebar.focusTab(tab);
+}
+
+fn asciiLetter(keyval: c.guint) ?u8 {
+    if (keyval >= c.GDK_KEY_a and keyval <= c.GDK_KEY_z) return @intCast('a' + (keyval - c.GDK_KEY_a));
+    if (keyval >= c.GDK_KEY_A and keyval <= c.GDK_KEY_Z) return @intCast('A' + (keyval - c.GDK_KEY_A));
+    return null;
+}
+
+fn handleVimKey(self: *Window, keyval: c.guint, state: c.GdkModifierType) bool {
+    if (self.doc == null) return false;
+    if ((state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK | c.GDK_SUPER_MASK)) != 0) {
+        if (self.vim.isActive()) self.clearVimPending();
+        return false;
+    }
+    if (keyval == c.GDK_KEY_Escape and self.vim.isActive()) {
+        self.clearVimPending();
+        return true;
+    }
+
+    switch (self.vim.mode) {
+        .mark_set => {
+            self.clearVimPending();
+            if (asciiLetter(keyval)) |ch| {
+                if (ch >= 'a' and ch <= 'z' and self.marks.set(ch, self.scrollPos())) {
+                    var buf: [64]u8 = undefined;
+                    var ch_buf = [2]u8{ ch, 0 };
+                    // Translators: %s is a single mark letter a-z
+                    self.showToast(i18n.print(&buf, tr("Mark %s set"), .{@as([*:0]const u8, @ptrCast(&ch_buf))}).ptr);
+                }
+            }
+            return true;
+        },
+        .mark_jump => {
+            self.clearVimPending();
+            const here = self.scrollPos();
+            if (keyval == c.GDK_KEY_apostrophe or keyval == c.GDK_KEY_grave) {
+                if (self.marks.swapLastJump(here)) |dest| {
+                    self.history.push(here);
+                    self.syncHistoryActions();
+                    Viewport.scrollToView(self, dest.x, dest.y, null);
+                }
+                return true;
+            }
+            if (asciiLetter(keyval)) |ch| {
+                if (ch >= 'a' and ch <= 'z') {
+                    if (self.marks.get(ch)) |dest| {
+                        self.history.push(here);
+                        self.marks.recordJump(here);
+                        self.syncHistoryActions();
+                        Viewport.scrollToView(self, dest.x, dest.y, null);
+                    } else {
+                        self.showToast(tr("Mark not set"));
+                    }
+                }
+            }
+            return true;
+        },
+        .g => {
+            const count = self.vim.takeCount();
+            self.clearVimPending();
+            switch (keyval) {
+                c.GDK_KEY_g => if (count) |n| self.jumpTo1BasedPage(n) else Viewport.jumpToPage(self, 0),
+                c.GDK_KEY_G => if (count) |n| self.jumpTo1BasedPage(n) else {
+                    if (self.layout.pageCount() > 0) Viewport.jumpToPage(self, self.layout.pageCount() - 1);
+                },
+                c.GDK_KEY_t => if (count) |n| self.tabs.selectIndex(n -| 1) else self.tabs.step(.next),
+                c.GDK_KEY_T => {
+                    const steps = count orelse 1;
+                    for (0..steps) |_| self.tabs.step(.prev);
+                },
+                c.GDK_KEY_0 => self.tabs.selectIndex(0),
+                c.GDK_KEY_dollar => self.tabs.selectLast(),
+                c.GDK_KEY_o => self.focusSidebarTab(.outline),
+                c.GDK_KEY_p => self.focusSidebarTab(.pages),
+                c.GDK_KEY_a => self.focusSidebarTab(.annots),
+                c.GDK_KEY_s => {
+                    c.adw_overlay_split_view_set_show_sidebar(self.split_view, 1);
+                    self.sidebar.focusCurrentTab();
+                },
+                else => {},
+            }
+            return true;
+        },
+        .none => {
+            const digit: ?u8 = if (keyval >= c.GDK_KEY_0 and keyval <= c.GDK_KEY_9)
+                @intCast('0' + (keyval - c.GDK_KEY_0))
+            else if (keyval >= c.GDK_KEY_KP_0 and keyval <= c.GDK_KEY_KP_9)
+                @intCast('0' + (keyval - c.GDK_KEY_KP_0))
+            else
+                null;
+            if (digit) |d| {
+                if (self.vim.pushDigit(d)) {
+                    self.bumpVimTimer();
+                    self.syncVimBadge();
+                    return true;
+                }
+                return false;
+            }
+            if (keyval == c.GDK_KEY_BackSpace and self.vim.count_len > 0) {
+                _ = self.vim.popDigit();
+                if (self.vim.isActive()) self.bumpVimTimer() else ui.removeSource(&self.vim_timer);
+                self.syncVimBadge();
+                return true;
+            }
+            switch (keyval) {
+                c.GDK_KEY_g => {
+                    self.vim.mode = .g;
+                    self.bumpVimTimer();
+                    self.syncVimBadge();
+                    return true;
+                },
+                c.GDK_KEY_m => {
+                    self.vim.clear();
+                    self.vim.mode = .mark_set;
+                    self.bumpVimTimer();
+                    self.syncVimBadge();
+                    return true;
+                },
+                c.GDK_KEY_apostrophe, c.GDK_KEY_grave => {
+                    self.vim.clear();
+                    self.vim.mode = .mark_jump;
+                    self.bumpVimTimer();
+                    self.syncVimBadge();
+                    return true;
+                },
+                c.GDK_KEY_percent => {
+                    if (self.vim.takeCount()) |pct| {
+                        self.clearVimPending();
+                        self.jumpPercent(pct);
+                        return true;
+                    }
+                    return false;
+                },
+                else => {},
+            }
+            if (self.vim.count_len == 0) return false;
+            const n = self.vim.parseCount().?;
+            self.clearVimPending();
+            const nf: f64 = @floatFromInt(n);
+            const vh = self.layout.viewport_height;
+            switch (keyval) {
+                c.GDK_KEY_j, c.GDK_KEY_Down => Viewport.scrollVertically(self, SCROLL_STEP_PX * nf),
+                c.GDK_KEY_k, c.GDK_KEY_Up => Viewport.scrollVertically(self, -SCROLL_STEP_PX * nf),
+                c.GDK_KEY_h, c.GDK_KEY_Left => Canvas.scrollBy(self.canvas, -SCROLL_STEP_PX * nf, 0.0),
+                c.GDK_KEY_l, c.GDK_KEY_Right => Canvas.scrollBy(self.canvas, SCROLL_STEP_PX * nf, 0.0),
+                c.GDK_KEY_d => Viewport.scrollVertically(self, vh * 0.5 * nf),
+                c.GDK_KEY_u => Viewport.scrollVertically(self, -vh * 0.5 * nf),
+                c.GDK_KEY_Page_Down => Viewport.scrollVertically(self, vh * 0.92 * nf),
+                c.GDK_KEY_Page_Up, c.GDK_KEY_b => Viewport.scrollVertically(self, -vh * 0.92 * nf),
+                c.GDK_KEY_space => {
+                    const sign: f64 = if ((state & c.GDK_SHIFT_MASK) != 0) -1.0 else 1.0;
+                    Viewport.scrollVertically(self, sign * vh * 0.92 * nf);
+                },
+                c.GDK_KEY_J => self.stepPageRows(@intCast(n)),
+                c.GDK_KEY_K, c.GDK_KEY_p => self.stepPageRows(-@as(isize, @intCast(n))),
+                c.GDK_KEY_n => if (self.search.hasMatches()) self.search.stepDirected(@intCast(n)) else self.stepPageRows(@intCast(n)),
+                c.GDK_KEY_N => self.search.stepDirected(-@as(isize, @intCast(n))),
+                c.GDK_KEY_G => self.jumpTo1BasedPage(n),
+                c.GDK_KEY_braceright => self.jumpChapter(@intCast(n)),
+                c.GDK_KEY_braceleft => self.jumpChapter(-@as(isize, @intCast(n))),
+                c.GDK_KEY_bracketleft => for (0..n) |_| self.executeAction(.history_back),
+                c.GDK_KEY_bracketright => for (0..n) |_| self.executeAction(.history_forward),
+                c.GDK_KEY_plus, c.GDK_KEY_equal, c.GDK_KEY_KP_Add => Viewport.zoomAtCenter(self, .manual, self.layout.zoom * std.math.pow(f64, ZOOM_STEP_FACTOR, nf)),
+                c.GDK_KEY_minus, c.GDK_KEY_KP_Subtract => Viewport.zoomAtCenter(self, .manual, self.layout.zoom / std.math.pow(f64, ZOOM_STEP_FACTOR, nf)),
+                else => return false,
+            }
+            return true;
+        },
+    }
+}
+
 fn onCanvasKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.GdkModifierType, userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *Window = cast(*Window, userdata orelse return 0);
     if (c.gtk_widget_has_focus(self.canvas) == 0 or self.organizing()) return 0;
+    if (self.link_hints.onKey(self, keyval, state)) return 1;
     if (self.annotator.onKey(keyval, state)) return 1;
+    if (self.handleVimKey(keyval, state)) return 1;
     if (keyval != c.GDK_KEY_Escape) return 0;
     if (!self.selection.isEmpty() or self.selection.box() != null) {
         self.selection.clear(self.allocator);
@@ -1995,6 +2351,11 @@ fn onSidebarEvent(userdata: ?*anyopaque, event: Sidebar.Event) void {
             .delete => self.context.editBookmark(self, e.index, .remove),
         },
         .search_result => |index| self.search.select(index),
+        .leave => {
+            if (c.adw_overlay_split_view_get_collapsed(self.split_view) != 0)
+                c.adw_overlay_split_view_set_show_sidebar(self.split_view, 0);
+            _ = c.gtk_widget_grab_focus(self.canvas);
+        },
         .tab_shown => {},
         .signatures_checked => |summary| self.toastSignatures(summary),
     }
@@ -2107,6 +2468,8 @@ fn onWindowDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     self.page_zoom.deinit();
     self.viewport.deinit();
     self.floating.deinit();
+    ui.removeSource(&self.vim_timer);
+    self.link_hints.deinit(self.allocator);
     self.progress.deinit();
     self.tools.deinit();
     self.closeDocument(false);

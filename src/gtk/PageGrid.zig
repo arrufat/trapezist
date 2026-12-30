@@ -551,27 +551,67 @@ fn onCanvasKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: 
     return @intFromBool(self.onKey(keyval, state));
 }
 
+/// Move the selected pages by `delta` positions (negative moves earlier, positive later).
+fn moveSelectionBy(self: *PageGrid, delta: isize) void {
+    const n = self.pageCount();
+    if (n == 0 or delta == 0) return;
+    const pages = self.selection() catch return;
+    defer self.allocator.free(pages);
+    if (pages.len == 0) return;
+    const before: usize = if (delta < 0)
+        pages[0] -| @as(usize, @intCast(-delta))
+    else
+        @min(n, pages[pages.len - 1] + 1 + @as(usize, @intCast(delta)));
+    self.moveSelection(before);
+    self.revealFocus(false);
+}
+
 /// Handle a key the grid knows; false lets the window have it
 fn onKey(self: *PageGrid, keyval: c.guint, state: c.GdkModifierType) bool {
     const ctrl = (state & c.GDK_CONTROL_MASK) != 0;
+    const alt = (state & c.GDK_ALT_MASK) != 0;
     const shift = (state & c.GDK_SHIFT_MASK) != 0;
     const n = self.pageCount();
     if (n == 0) return false;
     const cols = self.layout.columns;
+
+    // Keyboard page reordering: Alt+hjkl or Ctrl+Arrows
+    if ((alt and !ctrl) or (ctrl and !alt)) {
+        const reorder: ?isize = switch (keyval) {
+            c.GDK_KEY_h => if (alt) -1 else null,
+            c.GDK_KEY_l => if (alt) 1 else null,
+            c.GDK_KEY_k => if (alt) -@as(isize, @intCast(cols)) else null,
+            c.GDK_KEY_j => if (alt) @as(isize, @intCast(cols)) else null,
+            c.GDK_KEY_Left => if (ctrl) -1 else null,
+            c.GDK_KEY_Right => if (ctrl) 1 else null,
+            c.GDK_KEY_Up => if (ctrl) -@as(isize, @intCast(cols)) else null,
+            c.GDK_KEY_Down => if (ctrl) @as(isize, @intCast(cols)) else null,
+            else => null,
+        };
+        if (reorder) |delta| {
+            self.moveSelectionBy(delta);
+            return true;
+        }
+    }
+
+    const half_rows = @max(1, self.rowsPerPage() / 2);
     const target: ?usize = switch (keyval) {
-        c.GDK_KEY_Left, c.GDK_KEY_h => self.focus -| 1,
-        c.GDK_KEY_Right, c.GDK_KEY_l => @min(n - 1, self.focus + 1),
-        c.GDK_KEY_Up, c.GDK_KEY_k => if (self.focus >= cols) self.focus - cols else self.focus,
-        c.GDK_KEY_Down, c.GDK_KEY_j => if (self.focus + cols < n) self.focus + cols else self.focus,
+        c.GDK_KEY_Left, c.GDK_KEY_h, c.GDK_KEY_H => self.focus -| 1,
+        c.GDK_KEY_Right, c.GDK_KEY_l, c.GDK_KEY_L => @min(n - 1, self.focus + 1),
+        c.GDK_KEY_Up, c.GDK_KEY_k, c.GDK_KEY_K => if (self.focus >= cols) self.focus - cols else self.focus,
+        c.GDK_KEY_Down, c.GDK_KEY_j, c.GDK_KEY_J => if (self.focus + cols < n) self.focus + cols else self.focus,
         c.GDK_KEY_Home, c.GDK_KEY_g => 0,
         c.GDK_KEY_End, c.GDK_KEY_G => n - 1,
         c.GDK_KEY_Page_Up => self.focus -| cols * self.rowsPerPage(),
         c.GDK_KEY_Page_Down => @min(n - 1, self.focus + cols * self.rowsPerPage()),
+        c.GDK_KEY_u => self.focus -| cols * half_rows,
+        c.GDK_KEY_d => @min(n - 1, self.focus + cols * half_rows),
         else => null,
     };
     if (target) |t| {
-        if (ctrl) return false;
-        if (shift) self.selectRange(t, false) else self.selectOnly(t);
+        if (ctrl or alt) return false;
+        const extend = shift and keyval != c.GDK_KEY_G;
+        if (extend) self.selectRange(t, false) else self.selectOnly(t);
         self.revealFocus(false);
         self.announceFocus();
         return true;
@@ -581,11 +621,11 @@ fn onKey(self: *PageGrid, keyval: c.guint, state: c.GdkModifierType) bool {
             self.selectAll();
             return true;
         },
-        c.GDK_KEY_space => if (!ctrl) {
+        c.GDK_KEY_space => if (!ctrl and !alt) {
             self.toggle(self.focus);
             return true;
         },
-        c.GDK_KEY_Delete, c.GDK_KEY_BackSpace => if (!ctrl) {
+        c.GDK_KEY_Delete, c.GDK_KEY_BackSpace, c.GDK_KEY_x => if (!ctrl and !alt) {
             self.deleteSelection();
             return true;
         },
