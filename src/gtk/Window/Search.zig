@@ -13,11 +13,18 @@ const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
 const cast = ui.cast;
 
-const option_items = [_]struct { [*:0]const u8, [:0]const u8 }{
-    .{ i18n.mark("_Case Sensitive"), "case-sensitive" },
-    .{ i18n.mark("_Whole Words Only"), "whole-words" },
-    .{ i18n.mark("Ignore _Accents"), "ignore-accents" },
-    .{ i18n.mark("_Regular Expression"), "regex" },
+const Option = struct {
+    label: [*:0]const u8,
+    action: [:0]const u8,
+    /// In `Search.Options`
+    field: []const u8,
+};
+/// Also the options of the Find and Redact dialog
+pub const option_items = [_]Option{
+    .{ .label = i18n.mark("_Case Sensitive"), .action = "case-sensitive", .field = "case_sensitive" },
+    .{ .label = i18n.mark("_Whole Words Only"), .action = "whole-words", .field = "whole_words" },
+    .{ .label = i18n.mark("Ignore _Accents"), .action = "ignore-accents", .field = "ignore_accents" },
+    .{ .label = i18n.mark("_Regular Expression"), .action = "regex", .field = "regex" },
 };
 
 root: *c.GtkWidget,
@@ -26,6 +33,9 @@ status: *c.GtkLabel,
 options_box: *c.GtkBox,
 option_checks: *c.GtkWidget,
 options: *c.GActionMap,
+options_popover: *c.GtkPopover,
+redact_sep: *c.GtkWidget,
+redact_btn: *c.GtkWidget,
 /// True while the header bar shows the search bar instead of the title/view-switch.
 shown: bool = false,
 
@@ -54,7 +64,7 @@ pub fn create(allocator: Allocator) WindowSearch {
     const group = c.g_simple_action_group_new().?;
     defer c.g_object_unref(group);
     for (option_items) |item| {
-        const act = c.g_simple_action_new_stateful(item[1], null, c.g_variant_new_boolean(0));
+        const act = c.g_simple_action_new_stateful(item.action, null, c.g_variant_new_boolean(0));
         defer c.g_object_unref(act);
         c.g_action_map_add_action(cast(*c.GActionMap, group), cast(*c.GAction, act));
     }
@@ -66,11 +76,17 @@ pub fn create(allocator: Allocator) WindowSearch {
     c.gtk_box_append(box, cast(*c.GtkWidget, checks));
     for (option_items) |item| {
         var detailed: [64]u8 = undefined;
-        const name = std.fmt.bufPrintSentinel(&detailed, "search.{s}", .{item[1]}, 0) catch unreachable;
-        const check = c.gtk_check_button_new_with_mnemonic(tr(item[0]));
+        const name = std.fmt.bufPrintSentinel(&detailed, "search.{s}", .{item.action}, 0) catch unreachable;
+        const check = c.gtk_check_button_new_with_mnemonic(tr(item.label));
         c.gtk_actionable_set_action_name(cast(*c.GtkActionable, check), name.ptr);
         c.gtk_box_append(checks, check);
     }
+    const redact_sep = c.gtk_separator_new(c.GTK_ORIENTATION_HORIZONTAL);
+    c.gtk_box_append(box, redact_sep);
+    const redact_btn = c.gtk_button_new_with_label(tr("Find and Redact…"));
+    c.gtk_widget_add_css_class(redact_btn, "flat");
+    c.gtk_box_append(box, redact_btn);
+
     const popover = c.gtk_popover_new();
     c.gtk_popover_set_child(cast(*c.GtkPopover, popover), cast(*c.GtkWidget, box));
     const button = c.gtk_menu_button_new();
@@ -88,6 +104,9 @@ pub fn create(allocator: Allocator) WindowSearch {
         .options_box = box,
         .option_checks = cast(*c.GtkWidget, checks),
         .options = cast(*c.GActionMap, group),
+        .options_popover = cast(*c.GtkPopover, popover),
+        .redact_sep = redact_sep,
+        .redact_btn = redact_btn,
         .search = .init(allocator),
     };
 }
@@ -115,6 +134,21 @@ pub fn connect(self: *WindowSearch) void {
     ui.connect(self.entry, "activate", &onActivate, self);
     ui.connect(self.entry, "stop-search", &onStop, self);
     ui.connect(self.options, "action-state-changed", &onOptionChanged, self);
+    ui.connect(self.options_popover, "show", &onOptionsPopoverShow, self);
+    ui.connect(self.redact_btn, "clicked", &onFindAndRedact, self);
+}
+
+fn onOptionsPopoverShow(_: *c.GtkPopover, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *WindowSearch = cast(*WindowSearch, userdata orelse return);
+    const show = self.active and self.window().hasPdf();
+    c.gtk_widget_set_visible(self.redact_sep, @intFromBool(show));
+    c.gtk_widget_set_visible(self.redact_btn, @intFromBool(show));
+}
+
+fn onFindAndRedact(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *WindowSearch = cast(*WindowSearch, userdata orelse return);
+    c.gtk_popover_popdown(self.options_popover);
+    self.window().openFindAndRedact(ui.textOf(self.entry), self.searchOptions());
 }
 
 pub fn setStatus(self: *const WindowSearch, text: [*:0]const u8) void {
@@ -122,24 +156,16 @@ pub fn setStatus(self: *const WindowSearch, text: [*:0]const u8) void {
 }
 
 pub fn searchOptions(self: *const WindowSearch) Search.Options {
-    return .{
-        .case_sensitive = self.option("case-sensitive"),
-        .whole_words = self.option("whole-words"),
-        .ignore_accents = self.option("ignore-accents"),
-        .regex = self.option("regex"),
-    };
+    var options: Search.Options = .{};
+    inline for (option_items) |item| @field(options, item.field) = self.option(item.action);
+    return options;
 }
 
 fn setSearchOptions(self: *const WindowSearch, options: Search.Options) void {
-    const values = [_]struct { [*:0]const u8, bool }{
-        .{ "case-sensitive", options.case_sensitive },
-        .{ "whole-words", options.whole_words },
-        .{ "ignore-accents", options.ignore_accents },
-        .{ "regex", options.regex },
-    };
-    for (values) |v| {
-        const act = c.g_action_map_lookup_action(self.options, v[0]) orelse continue;
-        c.g_action_change_state(act, c.g_variant_new_boolean(@intFromBool(v[1])));
+    inline for (option_items) |item| {
+        if (c.g_action_map_lookup_action(self.options, item.action)) |act| {
+            c.g_action_change_state(act, c.g_variant_new_boolean(@intFromBool(@field(options, item.field))));
+        }
     }
 }
 

@@ -926,6 +926,23 @@ fn commitRedactArea(self: *Annotator) void {
     self.keepAdded(.{ .page_index = area.page, .obj_num = obj });
 }
 
+/// Mark all `targets` for redaction as one undo step and enter Redact mode for review.
+pub fn markRedactions(self: *Annotator, targets: []const Document.RedactionTarget) void {
+    const w = self.window();
+    const doc = w.doc orelse return;
+    if (targets.len == 0) return;
+    doc.addRedactions(targets, self.redaction()) catch {
+        w.showDocError(tr("Couldn't mark the matches for redaction"));
+        return;
+    };
+    if (!self.inEditMode()) c.gtk_toggle_button_set_active(w.annot_bar.toggle, 1);
+    w.selection.clear(w.allocator);
+    self.setTool(.redact);
+    self.last_edit = null;
+    var buf: [64]u8 = undefined;
+    w.showToast(i18n.print(&buf, i18n.trn("Marked %d match for redaction", "Marked %d matches for redaction", targets.len), .{@as(c_int, @intCast(targets.len))}).ptr);
+}
+
 /// Confirm and permanently apply all pending redaction marks across the document.
 pub fn applyRedactions(self: *Annotator) void {
     const w = self.window();

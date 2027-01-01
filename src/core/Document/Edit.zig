@@ -528,6 +528,25 @@ pub fn applyRedactions(self: Edit) Error!usize {
     return changed;
 }
 
+/// Marks all `targets` as Redact annotations, loading the page once per run of targets on it.
+pub fn addRedactions(self: Edit, targets: []const Document.RedactionTarget, opts: Document.Redaction) Error!void {
+    var i: usize = 0;
+    while (i < targets.len) {
+        const page_index = targets[i].page_index;
+        const page = try self.loadPage(self.pdf, page_index);
+        defer self.dropPage(page);
+        while (i < targets.len and targets[i].page_index == page_index) : (i += 1) {
+            _ = try self.addAnnotOn(page, .{
+                .type = mc.PDF_ANNOT_REDACT,
+                .quads = @ptrCast(targets[i].rects),
+                .rgb = opts.fill,
+                .overlay_text = opts.text,
+                .overlay_repeat = opts.repeat,
+            });
+        }
+    }
+}
+
 /// Creates a Redact annotation from `spec` and applies it immediately.
 pub fn redactNow(self: Edit, page_index: usize, spec: AnnotSpec) Error!void {
     try self.redact(page_index, try self.addAnnot(page_index, spec));

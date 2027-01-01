@@ -50,6 +50,7 @@ pub const Event = union(enum) {
     overlay_text: [:0]const u8,
     overlay_repeat: bool,
     change_image,
+    find_redact,
     apply_redactions,
     undo,
     redo,
@@ -97,6 +98,7 @@ spacing_values: [spacing_presets.len + 1]f32 = undefined,
 spacing_count: usize = 0,
 list_btns: [list_specs.len]*c.GtkWidget,
 text_widgets: [5]*c.GtkWidget,
+find_redact_btn: *c.GtkWidget,
 apply_btn: *c.GtkWidget,
 overlay_entry: *c.GtkWidget,
 repeat_btn: *c.GtkWidget,
@@ -296,6 +298,9 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     const repeat_btn = ui.iconToggle("media-playlist-repeat-symbolic", tr("Repeat Text to Fill the Area"));
     c.adw_wrap_box_append(options, repeat_btn);
 
+    const find_redact_btn = ui.iconButton("edit-find-symbolic", tr("Find and Redact…"), &.{});
+    c.adw_wrap_box_append(options, find_redact_btn);
+
     const apply_btn = c.gtk_button_new_with_label(tr("Apply"));
     c.gtk_widget_add_css_class(apply_btn, "destructive-action");
     c.adw_wrap_box_append(options, apply_btn);
@@ -357,6 +362,7 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
         .spacing_list = spacing_list,
         .list_btns = list_btns,
         .text_widgets = .{ decoration_box, highlight_btn, ui.cast(*c.GtkWidget, align_group), spacing_drop, list_box },
+        .find_redact_btn = find_redact_btn,
         .apply_btn = apply_btn,
         .overlay_entry = overlay_entry,
         .repeat_btn = repeat_btn,
@@ -395,6 +401,7 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     for (list_btns) |btn| ui.connect(btn, "toggled", &onListToggled, self);
     ui.connect(overlay_entry, "changed", &onOverlayChanged, self);
     ui.connect(repeat_btn, "toggled", &onRepeatToggled, self);
+    ui.connect(find_redact_btn, "clicked", &buttonHandler(.find_redact), self);
     ui.connect(apply_btn, "clicked", &buttonHandler(.apply_redactions), self);
     ui.connect(change_image_btn, "clicked", &buttonHandler(.change_image), self);
     ui.connect(undo_btn, "clicked", &buttonHandler(.undo), self);
@@ -504,6 +511,7 @@ fn showOptionsFor(self: *Bar, kind: Tool, text: bool) void {
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.text_family), @intFromBool(text));
     for (self.text_widgets) |w| c.gtk_widget_set_visible(w, @intFromBool(text));
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.width_spin), @intFromBool(kind == .ink or kind == .shape));
+    c.gtk_widget_set_visible(self.find_redact_btn, @intFromBool(kind == .redact));
     c.gtk_widget_set_visible(self.apply_btn, @intFromBool(kind == .redact));
     c.gtk_widget_set_visible(self.overlay_entry, @intFromBool(kind == .redact));
     c.gtk_widget_set_visible(self.repeat_btn, @intFromBool(kind == .redact));

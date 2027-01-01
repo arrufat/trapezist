@@ -718,6 +718,47 @@ fn onTrimIdle(_: ?*anyopaque) callconv(.c) c.gboolean {
     return c.G_SOURCE_REMOVE;
 }
 
+/// Display a search match snippet on `label`, trimming leading context and bolding the match.
+pub fn setMatchSnippet(label: *c.GtkLabel, line: [:0]const u8, match_start: usize, match_len: usize) void {
+    if (match_start + match_len > line.len) {
+        c.gtk_label_set_text(label, "");
+        c.gtk_label_set_attributes(label, null);
+        return;
+    }
+    var from = match_start -| 24;
+    if (from > 0) {
+        if (std.mem.findScalarPos(u8, line[0..match_start], from, ' ')) |sp| from = sp + 1;
+        while (from < match_start and (line[from] & 0xC0) == 0x80) from += 1;
+    }
+    c.gtk_label_set_text(label, line[from..].ptr);
+    const attrs = c.pango_attr_list_new();
+    defer c.pango_attr_list_unref(attrs);
+    const bold = c.pango_attr_weight_new(c.PANGO_WEIGHT_BOLD);
+    bold.*.start_index = @intCast(match_start - from);
+    bold.*.end_index = @intCast(match_start - from + match_len);
+    c.pango_attr_list_insert(attrs, bold);
+    c.gtk_label_set_attributes(label, attrs);
+}
+
+pub fn clearStrings(model: *c.GtkStringList) void {
+    const n = c.g_list_model_get_n_items(cast(*c.GListModel, model));
+    if (n > 0) c.gtk_string_list_splice(model, 0, n, null);
+}
+
+/// Insert `n` empty placeholder rows into a `GtkStringList` at `pos` in bounded chunks.
+pub fn spliceStrings(model: *c.GtkStringList, pos: usize, n: usize) void {
+    var left = n;
+    var at = pos;
+    while (left > 0) {
+        const k = @min(left, 64);
+        var chunk: [65]?[*:0]const u8 = @splat(null);
+        for (chunk[0..k]) |*e| e.* = "";
+        c.gtk_string_list_splice(model, @intCast(at), 0, @ptrCast(&chunk));
+        at += k;
+        left -= k;
+    }
+}
+
 /// Format Unix `seconds` in local time using a `g_date_time_format` specifier.
 pub fn formatDateAs(seconds: i64, format: [*:0]const u8, out: []u8) ?[:0]const u8 {
     const local = c.g_date_time_new_from_unix_local(seconds) orelse return null;

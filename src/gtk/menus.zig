@@ -401,6 +401,7 @@ pub const tool_sections = [_][]const Tool{
     &.{
         .{ .label = i18n.mark("Recognize Te_xt…"), .document = "win.recognize-text", .page = "win.page-recognize-text", .files = .pdfs, .batch = true },
         .{ .label = i18n.mark("Remove Reco_gnized Text"), .document = "win.remove-recognized-text", .page = "win.page-remove-recognized-text", .files = .pdfs, .batch = true },
+        .{ .label = i18n.mark("Find and Redact…"), .document = "win.find-and-redact" },
     },
     &.{
         .{ .label = i18n.mark("Comp_ress…"), .document = "win.compress", .files = .pdfs, .batch = true },

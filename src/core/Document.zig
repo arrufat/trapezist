@@ -1348,6 +1348,37 @@ fn searchMatch(allocator: Allocator, page_index: usize, m: *const mc.fz_search_m
     };
 }
 
+/// Scoped page text handle for running multiple searches without rebuilding `fz_stext_page`.
+pub const PageText = struct {
+    doc: *Document,
+    page_index: usize,
+    stext: *mc.fz_stext_page,
+    owned: bool,
+
+    pub fn deinit(self: PageText) void {
+        if (self.owned) mupdf.dropStext(self.doc.root_ctx, self.stext);
+    }
+
+    pub fn search(
+        self: PageText,
+        allocator: Allocator,
+        needle_z: [:0]const u8,
+        options: SearchOptions,
+        out: *std.ArrayList(SearchMatch),
+    ) !void {
+        if (needle_z.len == 0) return;
+        return self.doc.searchStext(allocator, self.stext, self.page_index, needle_z, options, out);
+    }
+};
+
+/// Acquires cached or temporary `fz_stext_page` for `page_index`; release with `deinit`.
+pub fn openPageText(self: *Document, page_index: usize) !PageText {
+    // Use a temporary stext if uncached, so searching doesn't evict the hovered page
+    const cached = self.cachedStext(page_index);
+    const stext = cached orelse self.newStext(page_index, false) orelse return error.SearchFailed;
+    return .{ .doc = self, .page_index = page_index, .stext = stext, .owned = cached == null };
+}
+
 /// Appends matches to `out`
 pub fn searchPage(
     self: *Document,
@@ -1358,11 +1389,9 @@ pub fn searchPage(
     out: *std.ArrayList(SearchMatch),
 ) !void {
     if (needle_z.len == 0) return;
-    // Use a temporary stext if uncached, so searching doesn't evict the hovered page
-    const cached = self.cachedStext(page_index);
-    const stext = cached orelse self.newStext(page_index, false) orelse return error.SearchFailed;
-    defer if (cached == null) mupdf.dropStext(self.root_ctx, stext);
-    return self.searchStext(allocator, stext, page_index, needle_z, options, out);
+    const pt = try self.openPageText(page_index);
+    defer pt.deinit();
+    return pt.search(allocator, needle_z, options, out);
 }
 
 fn searchStext(
@@ -1536,8 +1565,7 @@ pub fn tableIn(self: *Document, allocator: Allocator, page_index: usize, area: S
     var best_overlap: f32 = 0;
     for (tables, 0..) |t, i| {
         if (t.tight) continue;
-        const b = t.bounds;
-        const overlap = @max(0, @min(b.x1, area.x1) - @max(b.x0, area.x0)) * @max(0, @min(b.y1, area.y1) - @max(b.y0, area.y0));
+        const overlap = t.bounds.intersect(area).area();
         if (overlap > best_overlap) {
             best = i;
             best_overlap = overlap;
@@ -1963,6 +1991,13 @@ pub fn edited(self: *Document, page_index: usize) void {
     self.invalidatePage(page_index);
     self.noteStep(.{ .page = page_index }, null, &.{});
     self.notify(.{ .pages = &.{page_index} });
+}
+
+pub fn editedPages(self: *Document, pages: []const usize) void {
+    if (pages.len == 1) return self.edited(pages[0]);
+    for (pages) |p| self.invalidatePage(p);
+    self.noteStep(.any, null, &.{});
+    self.notify(.{ .pages = pages });
 }
 
 /// Records `changed` on the current undo step (taking ownership of `page_map` and `turned`).
@@ -2627,10 +2662,30 @@ pub const Redaction = struct {
     repeat: bool = false,
 };
 
+/// One redaction mark to create on `page_index`, covering one or more line `rects`.
+pub const RedactionTarget = struct {
+    page_index: usize,
+    rects: []const SelectionRect,
+};
+
 /// Creates one Redact annotation covering all `rects` on `page_index`; returns its object number.
 pub fn addRedaction(self: *Document, page_index: usize, rects: []const SelectionRect, opts: Redaction) !i32 {
     if (rects.len == 0) return error.InvalidArgument;
     return self.addAnnot(page_index, "Mark for Redaction", false, .{ .type = mc.PDF_ANNOT_REDACT, .quads = @ptrCast(rects), .rgb = opts.fill, .overlay_text = opts.text, .overlay_repeat = opts.repeat });
+}
+
+/// Creates one Redact annotation per target, all in one undo step. Each run of targets on
+/// the same page loads it once, so keep them grouped by page.
+pub fn addRedactions(self: *Document, targets: []const RedactionTarget, opts: Redaction) !void {
+    if (targets.len == 0) return error.InvalidArgument;
+    var pages: std.ArrayList(usize) = .empty;
+    defer pages.deinit(self.allocator);
+    for (targets) |t| {
+        if (t.rects.len == 0) return error.InvalidArgument;
+        if (pages.getLastOrNull() != t.page_index) try pages.append(self.allocator, t.page_index);
+    }
+    try self.editStep("Mark Matches for Redaction", false, error.AnnotFailed, Edit.addRedactions, .{ targets, opts });
+    self.editedPages(pages.items);
 }
 
 fn addMarkup(self: *Document, page_index: usize, annot_type: Edit.AnnotType, step: [*:0]const u8, rects: []const SelectionRect, rgb: ?[3]f32, opacity: ?f32) !i32 {
@@ -2805,10 +2860,7 @@ pub fn transformAnnot(
 /// One undo step; returns the new object number
 pub fn moveAnnotToPage(self: *Document, src_page: usize, obj_num: i32, dst_page: usize, m: Matrix) !i32 {
     const moved = try self.editStep("Move Annotation", false, error.AnnotFailed, Edit.moveAnnot, .{ src_page, obj_num, dst_page, m });
-    self.invalidatePage(src_page);
-    self.invalidatePage(dst_page);
-    self.noteStep(.any, null, &.{});
-    self.notify(.{ .pages = &.{ src_page, dst_page } });
+    self.editedPages(&.{ src_page, dst_page });
     return moved;
 }
 

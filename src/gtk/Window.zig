@@ -42,6 +42,7 @@ const tr = i18n.tr;
 const Canvas = @import("Canvas.zig");
 const dialogs = @import("dialogs.zig");
 const crop = @import("crop.zig");
+const find_redact = @import("find_redact.zig");
 const recognize = @import("recognize.zig");
 const properties = @import("properties.zig");
 const settings = @import("settings.zig");
@@ -813,7 +814,7 @@ pub fn syncHistoryActions(self: *Window) void {
     ui.setActionEnabled(map, "history-forward", can_fwd);
 }
 
-fn hasPdf(self: *const Window) bool {
+pub fn hasPdf(self: *const Window) bool {
     const doc = self.doc orelse return false;
     return doc.isPdf();
 }
@@ -1461,6 +1462,7 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
         .page_remove_recognized_text => self.removeRecognized(self.context_page),
         .add_watermark => if (self.doc != null) self.showMarks(.watermark, self.currentPage()) else self.tools.rewrite(.watermark),
         .add_bates_numbers => if (self.doc != null) self.showMarks(.bates, self.currentPage()) else self.tools.rewrite(.bates),
+        .find_and_redact => self.openFindAndRedact("", .{}),
         .organize_at => if (self.organizing()) self.page_grid.?.showPage(self.context_page) else self.enterOrganize(self.context_page),
         .scroll_down,
         .scroll_up,
@@ -1938,11 +1940,29 @@ fn onAnnotBarEvent(userdata: ?*anyopaque, event: Annotator.Bar.Event) void {
         .overlay_text => |t| self.annotator.setOverlayText(t),
         .overlay_repeat => |r| self.annotator.setOverlayRepeat(r),
         .change_image => if (self.annotator.selected) |ref| self.annotator.changeImage(ref),
+        .find_redact => self.openFindAndRedact("", .{}),
         .apply_redactions => self.annotator.applyRedactions(),
         .undo => self.executeAction(.undo),
         .redo => self.executeAction(.redo),
         .save => self.executeAction(.save_file),
     }
+}
+
+pub fn openFindAndRedact(self: *Window, query: [:0]const u8, options: Document.SearchOptions) void {
+    const doc = self.doc orelse return;
+    if (!doc.isPdf()) return;
+    self.annotator.finishPending();
+    find_redact.show(
+        self.allocator,
+        self.io,
+        cast(*c.GtkWidget, self.window),
+        doc,
+        self.currentPage(),
+        .{ .query = query, .options = options },
+        Annotator,
+        &self.annotator,
+        Annotator.markRedactions,
+    );
 }
 
 fn onPageEntryActivate(entry: *c.GtkEntry, userdata: ?*anyopaque) callconv(.c) void {
@@ -2415,10 +2435,10 @@ fn onWindowDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     self.viewport.deinit();
     self.floating.deinit();
     ui.removeSource(&self.vim_timer);
-    self.link_hints.deinit(self.allocator);
     self.progress.deinit();
     self.tools.deinit();
     self.closeDocument(false);
+    self.link_hints.deinit(self.allocator);
     self.tabs.deinit();
     self.annot_bar.destroy();
     self.annotator.deinit(self.allocator);

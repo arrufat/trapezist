@@ -77,6 +77,19 @@ pub const RectPt = extern struct {
         return .{ .x0 = self.x0 + dx, .y0 = self.y0 + dy, .x1 = self.x1 + dx, .y1 = self.y1 + dy };
     }
 
+    pub fn area(self: RectPt) f32 {
+        return @max(0.0, self.x1 - self.x0) * @max(0.0, self.y1 - self.y0);
+    }
+
+    pub fn intersect(self: RectPt, other: RectPt) RectPt {
+        return .{
+            .x0 = @max(self.x0, other.x0),
+            .y0 = @max(self.y0, other.y0),
+            .x1 = @min(self.x1, other.x1),
+            .y1 = @min(self.y1, other.y1),
+        };
+    }
+
     /// Shifted left or up to fit in the page, never past its left or top edge
     pub fn shiftedOnto(self: RectPt, size: PageSizePt) RectPt {
         const dx = @max(@min(0.0, size.width - self.x1), @min(0.0, -self.x0));

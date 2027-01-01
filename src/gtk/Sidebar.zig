@@ -928,21 +928,11 @@ pub fn setSearchMode(self: *Sidebar, on: bool) void {
 
 /// Notify the search list model that `n` matches were inserted at `pos`.
 pub fn searchInserted(self: *Sidebar, pos: usize, n: usize) void {
-    var left = n;
-    var at = pos;
-    while (left > 0) {
-        const k = @min(left, 64);
-        var chunk: [65]?[*:0]const u8 = @splat(null);
-        for (chunk[0..k]) |*e| e.* = "";
-        c.gtk_string_list_splice(self.results_model, @intCast(at), 0, @ptrCast(&chunk));
-        at += k;
-        left -= k;
-    }
+    ui.spliceStrings(self.results_model, pos, n);
 }
 
 pub fn searchCleared(self: *Sidebar) void {
-    const n = c.g_list_model_get_n_items(cast(*c.GListModel, self.results_model));
-    if (n > 0) c.gtk_string_list_splice(self.results_model, 0, n, null);
+    ui.clearStrings(self.results_model);
 }
 
 pub fn selectSearchResult(self: *Sidebar, index: usize) void {
@@ -987,27 +977,10 @@ fn onResultBind(_: *c.GtkSignalListItemFactory, object: *c.GObject, userdata: ?*
     if (pos >= search.matches.items.len) return;
     const m = search.matches.items[pos];
 
-    setResultText(text, m.context orelse "", m.match_start, m.match_len);
+    ui.setMatchSnippet(text, m.context orelse "", m.match_start, m.match_len);
 
     var num_buf: [24]u8 = undefined;
     c.gtk_label_set_text(page, ui.pageLabel(self.doc, m.page_index, &num_buf).ptr);
-}
-
-fn setResultText(label: *c.GtkLabel, line: [:0]const u8, match_start: usize, match_len: usize) void {
-    if (match_start + match_len > line.len) return c.gtk_label_set_text(label, "");
-    var from = match_start -| 24;
-    if (from > 0) {
-        if (std.mem.findScalarPos(u8, line[0..match_start], from, ' ')) |sp| from = sp + 1;
-        while (from < match_start and (line[from] & 0xC0) == 0x80) from += 1;
-    }
-    c.gtk_label_set_text(label, line[from..].ptr);
-    const attrs = c.pango_attr_list_new();
-    defer c.pango_attr_list_unref(attrs);
-    const bold = c.pango_attr_weight_new(c.PANGO_WEIGHT_BOLD);
-    bold.*.start_index = @intCast(match_start - from);
-    bold.*.end_index = @intCast(match_start - from + match_len);
-    c.pango_attr_list_insert(attrs, bold);
-    c.gtk_label_set_attributes(label, attrs);
 }
 
 fn onStackVisibleChildNotify(_: *c.AdwViewStack, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {

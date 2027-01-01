@@ -7,6 +7,7 @@ pub const dark = @import("dark.zig");
 pub const diff = @import("diff.zig");
 pub const bookmarks = @import("bookmarks.zig");
 pub const Search = @import("Search.zig");
+pub const redact_patterns = @import("redact_patterns.zig");
 pub const Layout = @import("Layout.zig");
 pub const cache = @import("cache.zig");
 pub const page_ranges = @import("page_ranges.zig");
@@ -24,6 +25,7 @@ test {
     _ = testing;
     _ = bookmarks;
     _ = Search;
+    _ = redact_patterns;
     _ = ocr;
     _ = signing;
     _ = library;
