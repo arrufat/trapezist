@@ -66,6 +66,18 @@
   </branding>
 
   <releases>
+    <release version="0.7.0" date="2027-01-01">
+      <description>
+        <p>Vim-style keyboard navigation and link hints, faster rendering with lower memory usage, a refined mobile/web annotation toolbar, and bug fixes.</p>
+        <ul>
+          <li>Vim-style keyboard navigation with numeric counts, g/m/' chords, per-tab marks, chapter jumps, backward search (?), Alt+1..9 tab switching, and keyboard link hints (f) across the document view, sidebar, Organize Pages, and Presentation mode</li>
+          <li>Faster rendering and lower memory usage with an O(1) LRU render cache, batched worker wakes, and reduced retained memory across the start page, sidebar, page grid, annotator, and presentation mode</li>
+          <li>Compact phone annotation toolbar with grouped tools, a bottom-sheet Go-to-Page scrubber, and refined menus in the web and mobile reader</li>
+          <li>More accurate word and line selection snapping across columns and line ends</li>
+          <li>Fixes for collection folder display, refreshes and crashes, page focus when opening cards from the start page, and inline text editing font lifetimes</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.6.0" date="2026-12-26">
       <description>
         <p>Present PDF slides with speaker notes, edit and restyle page text in any document font, and use the interface in nine new languages.</p>
