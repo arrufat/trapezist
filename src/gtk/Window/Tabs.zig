@@ -187,6 +187,32 @@ fn onBusyChanged(_: *c.GtkWidget, _: ?*c.GParamSpec, userdata: ?*anyopaque) call
     c.gtk_widget_set_sensitive(cast(*c.GtkWidget, self.bar), @intFromBool(!busy_now));
 }
 
+/// Open the initial document of a newly created window asynchronously.
+pub fn openInitialAsync(self: *Tabs, path: [:0]const u8) void {
+    self.window().tab.session.openAsyncInitial(path);
+}
+
+fn addBackgroundTab(self: *Tabs) ?*Tab {
+    const w = self.window();
+    const tab = Tab.create(w) catch return null;
+    tab.background = true;
+    self.pending.append(w.allocator, tab) catch {
+        tab.destroy();
+        return null;
+    };
+    return tab;
+}
+
+/// Open `path` in a new background tab asynchronously without blocking the main thread.
+pub fn openBackgroundAsync(self: *Tabs, path: [:0]const u8) void {
+    const w = self.window();
+    if (find(path) != null) return;
+    if (w.tab.session.isOpening(path)) return;
+    for (self.pending.items) |t| if (t.session.isOpening(path)) return;
+    const tab = self.addBackgroundTab() orelse return;
+    tab.session.openAsyncInitial(path);
+}
+
 /// Open `path` in a new tab, or show the one it's open in, in any window; then run `then`
 pub fn open(self: *Tabs, path: [:0]const u8, then: keymap.Action) void {
     self.openWithOrigin(path, then, false);
@@ -209,7 +235,7 @@ fn openWithOrigin(self: *Tabs, path: [:0]const u8, then: keymap.Action, from_sta
         return;
     }
     const w = self.window();
-    if (w.doc == null and w.tab.isRecents() and w.tab.session.pending_pw_path == null) {
+    if (w.doc == null and w.tab.isRecents() and w.tab.session.pending_pw_path == null and w.tab.session.opening == null) {
         w.tab.from_start = from_start;
         return w.tab.session.openThen(path, then);
     }
@@ -226,9 +252,7 @@ pub fn openInBackground(self: *Tabs, path: [:0]const u8) void {
         if (tab.window == w) w.showToast(tr("Already open in a tab"));
         return;
     }
-    const tab = Tab.create(w) catch return;
-    tab.background = true;
-    self.pending.append(w.allocator, tab) catch return tab.destroy();
+    const tab = self.addBackgroundTab() orelse return;
     tab.session.openThen(path, .none);
 }
 

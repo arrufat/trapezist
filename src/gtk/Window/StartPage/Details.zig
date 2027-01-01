@@ -49,21 +49,22 @@ shown_path: [std.Io.Dir.max_path_bytes]u8 = undefined,
 shown_path_len: usize = 0,
 shown_stamp: u64 = 0,
 open_btn: *c.GtkWidget,
-folder_title: *c.GtkLabel,
-folder_location: *c.GtkLabel,
-folder_open_btn: *c.GtkWidget,
-folder_show_row: *c.AdwActionRow,
-folder_values: [folder_facts.len]*c.GtkLabel,
+multi_built: bool = false,
+folder_title: *c.GtkLabel = undefined,
+folder_location: *c.GtkLabel = undefined,
+folder_open_btn: *c.GtkWidget = undefined,
+folder_show_row: *c.AdwActionRow = undefined,
+folder_values: [folder_facts.len]*c.GtkLabel = undefined,
 /// "selection" or "folder"
-multi_head: *c.GtkStack,
-tools_heading: *c.GtkLabel,
-multi_title: *c.GtkLabel,
-multi_subtitle: *c.GtkLabel,
-select_all_btn: *c.GtkWidget,
-clear_sel_btn: *c.GtkWidget,
-batch_edit_row: *c.GtkWidget,
+multi_head: *c.GtkStack = undefined,
+tools_heading: *c.GtkLabel = undefined,
+multi_title: *c.GtkLabel = undefined,
+multi_subtitle: *c.GtkLabel = undefined,
+select_all_btn: *c.GtkWidget = undefined,
+clear_sel_btn: *c.GtkWidget = undefined,
+batch_edit_row: *c.GtkWidget = undefined,
 /// A row per tool with a `batch` label in `menus.tool_sections`, in order
-batch_rows: [batch_count]*c.AdwActionRow,
+batch_rows: [batch_count]*c.AdwActionRow = undefined,
 
 const edited_fields = writeback.fields;
 
@@ -142,6 +143,43 @@ pub fn create() Details {
     if (c.gtk_scrolled_window_get_child(scrolled)) |vp| {
         c.gtk_viewport_set_scroll_to_focus(cast(*c.GtkViewport, vp), 0);
     }
+
+    const none: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
+    c.adw_status_page_set_icon_name(none, App.app_id);
+    c.adw_status_page_set_title(none, tr("No Recent Documents"));
+    c.adw_status_page_set_description(none, tr("Documents you open show here"));
+    c.gtk_widget_add_css_class(cast(*c.GtkWidget, none), "compact");
+    const unselected: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
+    c.adw_status_page_set_icon_name(unselected, App.app_id);
+    c.adw_status_page_set_title(unselected, tr("No Document Selected"));
+    c.adw_status_page_set_description(unselected, tr("Select one to preview it, or several to work on them all"));
+    c.gtk_widget_add_css_class(cast(*c.GtkWidget, unselected), "compact");
+    const content: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
+    _ = c.gtk_stack_add_named(content, cast(*c.GtkWidget, scrolled), "details");
+    _ = c.gtk_stack_add_named(content, cast(*c.GtkWidget, unselected), "unselected");
+    _ = c.gtk_stack_add_named(content, cast(*c.GtkWidget, none), "none");
+    c.gtk_stack_set_visible_child_name(content, "none");
+    c.gtk_widget_set_vexpand(cast(*c.GtkWidget, content), 1);
+
+    return .{
+        .root = cast(*c.GtkWidget, content),
+        .content = content,
+        .details_scrolled = scrolled,
+        .title = title,
+        .author = author,
+        .progress = progress,
+        .progress_label = progress_label,
+        .props_box = props_box,
+        .edit_group = edit_group,
+        .lookup_row = lookup_row,
+        .edit_rows = edit_rows,
+        .open_btn = open_btn,
+    };
+}
+
+fn ensureMulti(self: *Details) void {
+    if (self.multi_built) return;
+    self.multi_built = true;
 
     const folder_box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 12);
     const folder_icon = c.gtk_image_new_from_icon_name("folder-symbolic");
@@ -255,63 +293,33 @@ pub fn create() Details {
     if (c.gtk_scrolled_window_get_child(multi_scrolled)) |vp| {
         c.gtk_viewport_set_scroll_to_focus(cast(*c.GtkViewport, vp), 0);
     }
+    _ = c.gtk_stack_add_named(self.content, cast(*c.GtkWidget, multi_scrolled), "multi");
 
-    const none: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
-    c.adw_status_page_set_icon_name(none, App.app_id);
-    c.adw_status_page_set_title(none, tr("No Recent Documents"));
-    c.adw_status_page_set_description(none, tr("Documents you open show here"));
-    c.gtk_widget_add_css_class(cast(*c.GtkWidget, none), "compact");
-    const unselected: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
-    c.adw_status_page_set_icon_name(unselected, App.app_id);
-    c.adw_status_page_set_title(unselected, tr("No Document Selected"));
-    c.adw_status_page_set_description(unselected, tr("Select one to preview it, or several to work on them all"));
-    c.gtk_widget_add_css_class(cast(*c.GtkWidget, unselected), "compact");
-    const content: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
-    _ = c.gtk_stack_add_named(content, cast(*c.GtkWidget, scrolled), "details");
-    _ = c.gtk_stack_add_named(content, cast(*c.GtkWidget, multi_scrolled), "multi");
-    _ = c.gtk_stack_add_named(content, cast(*c.GtkWidget, unselected), "unselected");
-    _ = c.gtk_stack_add_named(content, cast(*c.GtkWidget, none), "none");
-    c.gtk_stack_set_visible_child_name(content, "none");
-    c.gtk_widget_set_vexpand(cast(*c.GtkWidget, content), 1);
+    self.folder_title = folder_title;
+    self.folder_location = folder_location;
+    self.folder_open_btn = folder_open_btn;
+    self.folder_show_row = folder_show_row;
+    self.folder_values = folder_values;
+    self.multi_head = head;
+    self.tools_heading = tools_heading;
+    self.multi_title = multi_title;
+    self.multi_subtitle = multi_subtitle;
+    self.select_all_btn = select_all_btn;
+    self.clear_sel_btn = clear_sel_btn;
+    self.batch_edit_row = batch_edit_row;
+    self.batch_rows = batch_rows;
 
-    return .{
-        .root = cast(*c.GtkWidget, content),
-        .content = content,
-        .details_scrolled = scrolled,
-        .title = title,
-        .author = author,
-        .progress = progress,
-        .progress_label = progress_label,
-        .props_box = props_box,
-        .edit_group = edit_group,
-        .lookup_row = lookup_row,
-        .edit_rows = edit_rows,
-        .open_btn = open_btn,
-        .folder_title = folder_title,
-        .folder_location = folder_location,
-        .folder_open_btn = folder_open_btn,
-        .folder_show_row = folder_show_row,
-        .folder_values = folder_values,
-        .multi_head = head,
-        .tools_heading = tools_heading,
-        .multi_title = multi_title,
-        .multi_subtitle = multi_subtitle,
-        .select_all_btn = select_all_btn,
-        .clear_sel_btn = clear_sel_btn,
-        .batch_edit_row = batch_edit_row,
-        .batch_rows = batch_rows,
-    };
-}
-
-pub fn connect(self: *Details) void {
-    ui.connect(self.open_btn, "clicked", &onOpenClicked, self);
     ui.connect(self.folder_open_btn, "clicked", &onOpenClicked, self);
     ui.connect(self.folder_show_row, "activated", &onShowFolder, self);
     ui.connect(self.select_all_btn, "clicked", &onSelectAllClicked, self);
     ui.connect(self.clear_sel_btn, "clicked", &onClearSelClicked, self);
+    ui.connect(self.batch_edit_row, "activated", &onBatchEdit, self);
+}
+
+pub fn connect(self: *Details) void {
+    ui.connect(self.open_btn, "clicked", &onOpenClicked, self);
     for (self.edit_rows) |row| ui.connect(row, "apply", &onFieldApplied, self);
     ui.connect(self.lookup_row, "activated", &onLookUp, self);
-    ui.connect(self.batch_edit_row, "activated", &onBatchEdit, self);
 }
 
 pub fn deinit(self: *Details) void {
@@ -462,8 +470,8 @@ pub fn showNone(self: *Details, listed: bool) void {
     c.gtk_stack_set_visible_child_name(self.content, if (listed) "unselected" else "none");
 }
 
-/// Show `e`, as listed now
-pub fn show(self: *Details, e: recents.Entry) void {
+/// Show `e`, as listed now, reusing `known_stamp` when already stat'd to avoid redundant I/O.
+pub fn show(self: *Details, e: recents.Entry, known_stamp: ?ui.FileStamp) void {
     c.gtk_stack_set_visible_child_name(self.content, "details");
 
     const name = ui.basename(e.path);
@@ -484,7 +492,7 @@ pub fn show(self: *Details, e: recents.Entry) void {
 
     // Keep existing property rows when refreshing the same document with unchanged metadata
     const io = self.startPage().window().io;
-    const stamp = entryStamp(io, e);
+    const stamp = entryStamp(io, e, known_stamp);
     const same_path = self.shown_path_len == e.path.len and std.mem.eql(u8, self.shown_path[0..self.shown_path_len], e.path);
     if (same_path and self.shown_stamp == stamp) return;
     self.shown_stamp = stamp;
@@ -513,11 +521,13 @@ pub fn show(self: *Details, e: recents.Entry) void {
         .{
             .last_read = last_read,
             .annotations = e.annotations,
+            .file_size = if (known_stamp) |s| s.size else null,
         },
     );
 }
 
 pub fn showFolder(self: *Details, f: *const Listing.Folder) void {
+    self.ensureMulti();
     self.shown_path_len = 0;
     self.shown_stamp = 0;
     c.gtk_stack_set_visible_child_name(self.content, "multi");
@@ -555,6 +565,7 @@ fn onShowFolder(_: *c.AdwActionRow, userdata: ?*anyopaque) callconv(.c) void {
 
 /// Batch actions for the `total` (two or more) documents selected
 pub fn showMulti(self: *Details, total: usize, pdf_count: usize) void {
+    self.ensureMulti();
     c.gtk_stack_set_visible_child_name(self.content, "multi");
     c.gtk_stack_set_visible_child_name(self.multi_head, "selection");
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.tools_heading), 0);
@@ -586,14 +597,14 @@ fn syncTools(self: *Details, total: usize, pdf_count: usize) void {
     }
 }
 
-fn entryStamp(io: std.Io, e: recents.Entry) u64 {
+fn entryStamp(io: std.Io, e: recents.Entry, known_stamp: ?ui.FileStamp) u64 {
     var h = std.hash.Wyhash.init(0);
     h.update(e.path);
     h.update(std.mem.asBytes(&e.opened));
     const annots: u64 = e.annotations orelse std.math.maxInt(u64);
     h.update(std.mem.asBytes(&annots));
     // Metadata edits can keep the size
-    const stamp: ui.FileStamp = ui.fileStamp(io, e.path) orelse .{ .modified = std.math.minInt(i64), .size = std.math.maxInt(u64) };
+    const stamp: ui.FileStamp = known_stamp orelse ui.fileStamp(io, e.path) orelse .{ .modified = std.math.minInt(i64), .size = std.math.maxInt(u64) };
     h.update(std.mem.asBytes(&stamp.size));
     h.update(std.mem.asBytes(&stamp.modified));
     return h.final();

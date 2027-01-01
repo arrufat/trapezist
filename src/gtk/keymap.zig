@@ -203,6 +203,13 @@ pub const Action = enum {
                 .signing => signing.available,
             };
         }
+
+        pub fn builtIn(f: Feature) bool {
+            return switch (f) {
+                .ocr => recognize.compiledIn(),
+                .signing => signing.available,
+            };
+        }
     };
 
     /// The action that `win.*` action `name` is, as menus name it
@@ -219,6 +226,12 @@ pub const Action = enum {
     pub fn available(a: Action) bool {
         const needs = a.info().needs orelse return true;
         return needs.available();
+    }
+
+    /// Compiled in without triggering runtime probes (e.g. Tesseract).
+    pub fn builtIn(a: Action) bool {
+        const needs = a.info().needs orelse return true;
+        return needs.builtIn();
     }
 
     /// The tab `tab_1` to `tab_8` select, from 0

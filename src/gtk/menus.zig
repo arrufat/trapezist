@@ -6,6 +6,7 @@ const ui = @import("ui.zig");
 const Document = @import("core").Document;
 const keymap = @import("keymap.zig");
 const settings = @import("settings.zig");
+const recognize = @import("recognize.zig");
 const i18n = @import("i18n.zig");
 const tr = i18n.tr;
 
@@ -107,7 +108,18 @@ pub fn addAction(map: *c.GActionMap, name: [*:0]const u8, comptime T: type, targ
     c.g_action_map_add_action(map, ui.cast(*c.GAction, act));
 }
 
-/// Build the primary menu button and register all available `win.*` actions on `window`.
+/// Remove OCR actions lazily if runtime probing finds Tesseract unavailable.
+pub fn syncOcrActions(window: *c.AdwApplicationWindow) void {
+    if (recognize.available()) return;
+    const map = ui.cast(*c.GActionMap, window);
+    inline for (win_actions) |a| {
+        if (comptime a.info().needs == .ocr) {
+            c.g_action_map_remove_action(map, a.info().name.?);
+        }
+    }
+}
+
+/// Build the primary menu button and register all built-in `win.*` actions on `window`.
 pub fn primaryMenuButton(
     window: *c.AdwApplicationWindow,
     comptime T: type,
@@ -115,7 +127,7 @@ pub fn primaryMenuButton(
     comptime onAction: fn (*T, keymap.Action) void,
 ) *c.GtkWidget {
     const map = ui.cast(*c.GActionMap, window);
-    inline for (win_actions) |a| if (a.available()) {
+    inline for (win_actions) |a| if (a.builtIn()) {
         const Handler = struct {
             fn activate(_: *c.GSimpleAction, _: ?*c.GVariant, data: ?*anyopaque) callconv(.c) void {
                 onAction(ui.cast(*T, data.?), a);
@@ -151,7 +163,6 @@ pub fn primaryMenuButton(
 
 /// Build the document menu button (expects `win.*` actions registered by `primaryMenuButton`).
 pub fn documentMenuButton() *c.GtkWidget {
-    const book_font = BookFont.create();
     const root = c.g_menu_new().?;
     defer c.g_object_unref(root);
     appendSection(root, &.{
@@ -201,7 +212,6 @@ pub fn documentMenuButton() *c.GtkWidget {
     const btn = menuButton(root, "view-more-symbolic", tr("Document Menu"));
     const obj = ui.cast(*c.GObject, btn);
     c.g_object_set_data_full(obj, SLOT_KEY, c.g_object_ref(slot), &c.g_object_unref);
-    c.g_object_set_data_full(obj, BOOK_FONT_KEY, c.g_object_ref_sink(book_font), &c.g_object_unref);
     return btn;
 }
 
@@ -222,13 +232,21 @@ pub fn showBookFont(button: *c.GtkWidget, show: bool) void {
     c.g_object_set_data(obj, BOOK_FONT_SHOWN_KEY, if (show) @ptrCast(button) else null);
     const slot = ui.cast(*c.GMenu, c.g_object_get_data(obj, SLOT_KEY).?);
     const popover = ui.cast(*c.GtkPopoverMenu, c.gtk_menu_button_get_popover(ui.cast(*c.GtkMenuButton, button)));
-    const controls = ui.cast(*c.GtkWidget, c.g_object_get_data(obj, BOOK_FONT_KEY).?);
     if (!show) {
-        _ = c.gtk_popover_menu_remove_child(popover, controls);
+        if (c.g_object_get_data(obj, BOOK_FONT_KEY)) |ptr| {
+            _ = c.gtk_popover_menu_remove_child(popover, ui.cast(*c.GtkWidget, ptr));
+        }
         c.g_menu_remove_all(slot);
         return appendOrganize(slot);
     }
 
+    const controls = if (c.g_object_get_data(obj, BOOK_FONT_KEY)) |ptr|
+        ui.cast(*c.GtkWidget, ptr)
+    else blk: {
+        const created = BookFont.create();
+        c.g_object_set_data_full(obj, BOOK_FONT_KEY, c.g_object_ref_sink(created), &c.g_object_unref);
+        break :blk created;
+    };
     c.g_menu_remove_all(slot);
     appendCustom(slot, BOOK_FONT_ID);
     if (c.gtk_popover_menu_add_child(popover, controls, BOOK_FONT_ID) == 0) std.log.err("book font controls not added", .{});

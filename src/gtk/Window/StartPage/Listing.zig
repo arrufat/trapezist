@@ -850,11 +850,13 @@ fn bindCard(self: *Listing, list_item: *c.GtkListItem, with_cover: bool) void {
     if (self.folderOfItem(list_item)) |f| return bindFolder(io, card, bar, f);
     const row = self.rowOf(c.gtk_list_item_get_item(list_item)) orelse return;
     const size = settings.coverSize();
-    const stamp = if (with_cover) coverStamp(io, row) else null;
+    const cover_info = if (with_cover) coverStamp(io, row) else null;
+    const stamp = if (cover_info) |ci| ci.stamp else null;
     if (with_cover and c.g_object_get_data(card, COVER_STAMP_KEY) != stamp) {
         c.g_object_set_data(card, COVER_STAMP_KEY, stamp);
         const cover_box = cast(*c.GtkOverlay, c.g_object_get_data(card, COVER_BOX_KEY));
-        const made = Cover.forDocument(self.owner.window().allocator, io, row.path, row.reading_on, row.locked, size.w, size.h);
+        const preloaded = self.owner.takePreloadedCover(row.path);
+        const made = Cover.forDocument(self.owner.window().allocator, row.path, cover_info.?.has_page, row.locked, preloaded, size.w, size.h);
         c.gtk_widget_set_valign(made.widget, c.GTK_ALIGN_END);
         c.gtk_overlay_set_child(cover_box, made.widget);
         c.g_object_set_data(card, COVER_KEY, made.cover);
@@ -878,13 +880,14 @@ fn bindCard(self: *Listing, list_item: *c.GtkListItem, with_cover: bool) void {
     setCaption(cast(*c.GtkLabel, c.g_object_get_data(card, CAPTION_KEY)), caption);
 }
 
-fn coverStamp(io: std.Io, row: Row) ?*anyopaque {
+fn coverStamp(io: std.Io, row: Row) struct { stamp: ?*anyopaque, has_page: bool } {
     var hash: std.hash.Wyhash = .init(0);
     hash.update(row.path);
     hash.update(std.mem.asBytes(&[_]bool{ row.reading_on, row.locked }));
     hash.update(std.mem.asBytes(&covers.version(io, row.path, .cover)));
-    if (row.reading_on) hash.update(std.mem.asBytes(&covers.version(io, row.path, .page)));
-    return Folders.stampOf(&hash);
+    const page_ver: i64 = if (row.reading_on) covers.version(io, row.path, .page) else 0;
+    if (row.reading_on) hash.update(std.mem.asBytes(&page_ver));
+    return .{ .stamp = Folders.stampOf(&hash), .has_page = page_ver != 0 };
 }
 
 fn bindFolder(io: std.Io, card: *c.GObject, bar: *c.GtkWidget, f: *const Folder) void {

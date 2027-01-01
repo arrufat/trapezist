@@ -28,11 +28,15 @@ var app_io: std.Io = undefined;
 var cache_dir_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
 var cache_dir: ?[:0]const u8 = null;
 
-/// Initialize OCR cache directory and probe Tesseract availability once at startup.
-pub fn probe(io: std.Io) void {
+/// Initialize OCR cache directory at startup without probing Tesseract yet.
+pub fn init(io: std.Io) void {
     app_io = io;
     cache_dir = ui.paths.tessdata(&cache_dir_buf);
-    _ = ocr.engineAvailable();
+}
+
+/// True when MuPDF was compiled with the Tesseract OCR device.
+pub fn compiledIn() bool {
+    return ocr.built_in;
 }
 
 /// Text can be read: MuPDF has Tesseract built in (languages can be downloaded on demand)

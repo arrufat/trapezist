@@ -73,6 +73,7 @@ const State = struct {
 pub const SidebarExtra = struct {
     last_read: ?[]const u8 = null,
     annotations: ?u32 = null,
+    file_size: ?u64 = null,
 };
 
 /// Populate `container` with the File property group from the Properties dialog
@@ -89,7 +90,7 @@ pub fn buildSidebarGroups(
     const dir = std.Io.Dir.path.dirname(path) orelse "/";
     actionRow(file, tr("Name"), std.Io.Dir.path.basename(path), path, "adw-external-link-symbolic", tr("Open With…"), &onOpenWith);
     actionRow(file, tr("Folder"), std.Io.Dir.path.basename(dir), path, "folder-open-symbolic", tr("Open File Location"), &onOpenLocation);
-    pathAndSize(io, toasts, file, path);
+    pathAndSize(io, toasts, file, path, extra.file_size);
     if (extra.last_read) |lr| _ = ui.propertyRow(file, tr("Last Read"), lr);
     if (extra.annotations) |n| if (n > 0) {
         var abuf: [16]u8 = undefined;
@@ -100,9 +101,9 @@ pub fn buildSidebarGroups(
     c.gtk_box_append(container, ui.cast(*c.GtkWidget, file));
 }
 
-fn pathAndSize(io: std.Io, toasts: *c.AdwToastOverlay, g: *c.AdwPreferencesGroup, path: []const u8) void {
+fn pathAndSize(io: std.Io, toasts: *c.AdwToastOverlay, g: *c.AdwPreferencesGroup, path: []const u8, known_size: ?u64) void {
     copyRow(toasts, g, tr("Path"), path, path, tr("Copy Path"), i18n.mark("Path copied"));
-    const size = ui.fileSize(io, path) orelse return;
+    const size = known_size orelse ui.fileSize(io, path) orelse return;
     const text = c.g_format_size(size);
     defer c.g_free(text);
     _ = ui.propertyRow(g, tr("Size"), std.mem.span(text));
@@ -184,7 +185,7 @@ pub fn show(
     const dir = std.Io.Dir.path.dirname(path) orelse "/";
     copyRow(state.toasts, file, tr("Name"), std.Io.Dir.path.basename(path), std.Io.Dir.path.basename(path), tr("Copy Name"), i18n.mark("Name copied"));
     copyRow(state.toasts, file, tr("Folder"), std.Io.Dir.path.basename(dir), dir, tr("Copy Folder Path"), i18n.mark("Folder path copied"));
-    pathAndSize(doc.io, state.toasts, file, path);
+    pathAndSize(doc.io, state.toasts, file, path, null);
 
     const content = rows.group(page, tr("Content"), null);
     state.content_group = ui.cast(*c.GtkWidget, content);

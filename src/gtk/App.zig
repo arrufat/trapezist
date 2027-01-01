@@ -37,7 +37,18 @@ pub fn run(allocator: Allocator, io: Io, argv: [][*:0]u8) u8 {
     mupdf.findSystemFont = &fonts.find;
     if (builtin.os.tag != .windows and !builtin.os.tag.isDarwin()) core.installed_fonts.listFamilies = &fonts.listFamilies;
     // Windows GSettings writes to the registry, leaving uninstall remnants; Trapezist stores settings in a file.
-    if (builtin.os.tag == .windows) _ = c.g_setenv("GSETTINGS_BACKEND", "memory", 0);
+    if (builtin.os.tag == .windows) {
+        _ = c.g_setenv("GSETTINGS_BACKEND", "memory", 0);
+        // Use native Win32/DirectWrite text backend for Pango UI instead of Fontconfig.
+        _ = c.g_setenv("PANGOCAIRO_BACKEND", "win32", 0);
+        var dir_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+        if (std.process.executableDirPath(io, &dir_buf)) |len| {
+            var fc_buf: [std.Io.Dir.max_path_bytes + 32]u8 = undefined;
+            if (std.fmt.bufPrintSentinel(&fc_buf, "{s}/../etc/fonts", .{dir_buf[0..len]}, 0)) |fc_dir| {
+                if (ui.exists(io, fc_dir)) _ = c.g_setenv("FONTCONFIG_PATH", fc_dir.ptr, 0);
+            } else |_| {}
+        } else |_| {}
+    }
     const adw_app = c.adw_application_new(app_id, c.G_APPLICATION_HANDLES_OPEN) orelse return 1;
     defer c.g_object_unref(adw_app);
     // Resource path is fixed regardless of `.Devel` app_id.
@@ -79,15 +90,17 @@ pub fn run(allocator: Allocator, io: Io, argv: [][*:0]u8) u8 {
 
 fn onStartup(gapp: *c.GApplication, userdata: ?*anyopaque) callconv(.c) void {
     const self: *App = ui.cast(*App, userdata orelse return);
-    if (c.gdk_display_get_default()) |display| {
-        const theme = c.gtk_icon_theme_get_for_display(display);
-        c.gtk_icon_theme_add_search_path(theme, "data/icons");
-        c.gtk_icon_theme_add_search_path(theme, "zig-out/share/icons");
+    if (builtin.mode == .debug) {
+        if (c.gdk_display_get_default()) |display| {
+            const theme = c.gtk_icon_theme_get_for_display(display);
+            c.gtk_icon_theme_add_search_path(theme, "data/icons");
+            c.gtk_icon_theme_add_search_path(theme, "zig-out/share/icons");
+        }
     }
     c.gtk_window_set_default_icon_name(app_id);
     settings.load(self.io);
     collection.init(self.allocator, self.io);
-    recognize.probe(self.io);
+    recognize.init(self.io);
     var lists_buf: [1024]u8 = undefined;
     if (ui.paths.trustedLists(&lists_buf)) |dir| {
         signing.trusted_lists.setCacheDir(self.io, dir);
@@ -164,6 +177,20 @@ fn onOpen(
     }
     const count: usize = if (n_files > 0) @intCast(n_files) else 0;
     const target = self.activeOrCreateWindow(gapp) orelse return;
+    if (target.created and count > 0) {
+        const first_ptr = c.g_file_get_path(files[0]);
+        if (first_ptr) |p0| {
+            defer c.g_free(p0);
+            target.win.revealForDocument();
+            target.win.tabs.openInitialAsync(std.mem.span(p0));
+            for (1..count) |i| {
+                const path_ptr = c.g_file_get_path(files[i]) orelse continue;
+                defer c.g_free(path_ptr);
+                target.win.tabs.openBackgroundAsync(std.mem.span(path_ptr));
+            }
+            return;
+        }
+    }
     var opened_here = count == 0;
     for (0..count) |i| {
         const path_ptr = c.g_file_get_path(files[i]) orelse continue;

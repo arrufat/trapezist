@@ -134,8 +134,49 @@ jobs:
           cp /ucrt64/share/glib-2.0/schemas/org.gtk.gtk4.*.xml "$dist/share/glib-2.0/schemas/"
           glib-compile-schemas "$dist/share/glib-2.0/schemas"
 
-          cp -r /ucrt64/share/icons/Adwaita /ucrt64/share/icons/hicolor "$dist/share/icons/"
-          gtk4-update-icon-cache -q -t -f "$dist/share/icons/Adwaita" || true
+          # Minimal hicolor theme: app icons are embedded in GResource, avoiding ~700 empty dirs on NTFS
+          mkdir -p "$dist/share/icons/hicolor"
+          cat > "$dist/share/icons/hicolor/index.theme" <<EOF
+          [Icon Theme]
+          Name=Hicolor
+          Comment=Fallback icon theme
+          Directories=
+          EOF
+
+          # Symbolic-only Adwaita theme: drops ~12 MB of X11 cursors and non-symbolic icons
+          mkdir -p "$dist/share/icons/Adwaita"
+          cp -r /ucrt64/share/icons/Adwaita/symbolic "$dist/share/icons/Adwaita/"
+          awk '
+            /^\[/ { keep = ($0 == "[Icon Theme]" || $0 ~ /^\[symbolic\//) }
+            !keep { next }
+            /^Inherits=/ { sub(/AdwaitaLegacy,/, "") }
+            /^Directories=/ {
+              val = substr($0, 13)
+              n = split(val, parts, ",")
+              out = ""
+              for (i = 1; i <= n; i++) {
+                if (parts[i] ~ /^symbolic\//) out = out (out == "" ? "" : ",") parts[i]
+              }
+              print "Directories=" out
+              next
+            }
+            { print }
+          ' /ucrt64/share/icons/Adwaita/index.theme > "$dist/share/icons/Adwaita/index.theme"
+          gtk4-update-icon-cache -q -t -f "$dist/share/icons/Adwaita"
+          test -f "$dist/share/icons/Adwaita/icon-theme.cache"
+
+          # Minimal Fontconfig config so libfontconfig finds a cache dir instead of rescanning C:\Windows\Fonts
+          mkdir -p "$dist/etc/fonts"
+          cat > "$dist/etc/fonts/fonts.conf" <<EOF
+          <?xml version="1.0"?>
+          <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+          <fontconfig>
+            <dir>WINDOWSFONTDIR</dir>
+            <dir>WINDOWSUSERFONTDIR</dir>
+            <cachedir>LOCAL_APPDATA_FONTCONFIG_CACHE</cachedir>
+            <cachedir prefix="xdg">fontconfig</cachedir>
+          </fontconfig>
+          EOF
 
           cp LICENSE "$dist/"
           du -sh "$dist"
@@ -157,6 +198,8 @@ jobs:
           set -euo pipefail
           rm -rf msix-stage
           cp -r trapezist-windows-x86_64 msix-stage
+          # Keep cache mtime >= Adwaita/ dir mtime after recursive copy creates symbolic/
+          touch msix-stage/share/icons/Adwaita/icon-theme.cache
           mkdir -p msix-stage/Assets
           svg=data/icons/hicolor/scalable/apps/io.arrufat.trapezist.svg
           rsvg-convert -w 44  -h 44  "$svg" -o msix-stage/Assets/Square44x44Logo.png

@@ -34,8 +34,12 @@ monitor: ?*dialogs.FileMonitor = null,
 dirty: bool = false,
 /// Pending `updateCard`
 card_idle: c.guint = 0,
+/// Deferred `recents.opened` write flushed in `updateCard` or `savePosition`
+card_save_recent: bool = false,
 /// Re-render the cover even if its cached PNG is newer than the file on disk
 card_force_cover: bool = false,
+/// In-flight async initial document open task
+opening: ?*InitialOpenTask = null,
 
 fn tab(self: *Session) *Tab {
     return @alignCast(@fieldParentPtr("session", self));
@@ -55,16 +59,35 @@ fn shown(self: *Session) bool {
 }
 
 pub fn deinit(self: *Session) void {
+    if (self.opening) |t| {
+        self.opening = null;
+        t.cancelAndWait();
+    }
     self.forget();
     if (self.pending_pw_path) |p| self.window().allocator.free(p);
     self.pending_pw_path = null;
 }
 
+/// True while `path` is being opened in the background
+pub fn isOpening(self: *const Session, path: []const u8) bool {
+    const t = self.opening orelse return false;
+    return std.mem.eql(u8, t.state().path, path);
+}
+
+fn cancelOpening(self: *Session) void {
+    if (self.opening) |t| {
+        self.opening = null;
+        t.cancel();
+    }
+}
+
 /// Forget the file as its document closes
 pub fn forget(self: *Session) void {
+    self.cancelOpening();
     const allocator = self.window().allocator;
     self.watch(null);
     ui.removeSource(&self.card_idle);
+    self.card_save_recent = false;
     if (self.path) |p| allocator.free(p);
     secret.free(allocator, self.password);
     self.path = null;
@@ -108,39 +131,124 @@ pub fn reload(self: *Session) void {
     self.load(copy, pw_copy, true);
 }
 
+/// Open the initial document on a worker thread so the window presents before MuPDF finishes loading.
+pub fn openAsyncInitial(self: *Session, path_z: [:0]const u8) void {
+    const w = self.window();
+    self.cancelOpening();
+    const dup = w.allocator.dupeSentinel(u8, path_z, 0) catch return self.open(path_z);
+    self.opening = InitialOpenTask.start(std.heap.c_allocator, w.io, .{
+        .allocator = w.allocator,
+        .io = w.io,
+        .path = dup,
+        .layout = bookLayout(),
+        .owner = self,
+    }, .{
+        .work = InitialOpenJob.work,
+        .on_done = InitialOpenJob.done,
+        .deinit = InitialOpenJob.deinit,
+    }) catch {
+        w.allocator.free(dup);
+        self.open(path_z);
+        return;
+    };
+}
+
+const InitialOpenJob = struct {
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    path: [:0]u8,
+    layout: Document.BookLayout,
+    owner: *Session,
+    doc: ?*Document = null,
+    err: anyerror = error.OpenFailed,
+    err_buf: [256]u8 = @splat(0),
+
+    fn work(job: *InitialOpenJob, _: *const std.atomic.Value(bool)) void {
+        job.doc = Document.openWithLayout(job.allocator, job.io, job.path, null, job.layout, Document.default_store, &job.err_buf) catch |err| {
+            job.err = err;
+            return;
+        };
+    }
+
+    fn done(job: *InitialOpenJob) void {
+        const self = job.owner;
+        self.opening = null;
+        if (job.doc) |doc| {
+            job.doc = null;
+            self.finishOpen(doc, job.path, null, false, .{ .x = 0.0, .y = 0.0 });
+            return;
+        }
+        self.handleOpenError(job.path, null, false, job.err, &job.err_buf, true);
+    }
+
+    fn deinit(_: std.mem.Allocator, job: *InitialOpenJob) void {
+        if (job.doc) |d| d.deinit();
+        job.allocator.free(job.path);
+    }
+};
+
+const InitialOpenTask = async.Task(InitialOpenJob);
+
 /// Open `path_z`, asking for a password if needed; reloading keeps the view and errors quiet
 fn load(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8, reloading: bool) void {
+    self.cancelOpening();
     const w = self.window();
-    const t = self.tab();
     const prev = if (reloading) Canvas.getScroll(w.canvas) else geometry.ScrollPos{ .x = 0.0, .y = 0.0 };
 
     var err_buf: [256]u8 = @splat(0);
     const previewed = if (reloading or password_z != null or !self.shown()) null else w.preview.take(path_z);
     const new_doc = if (previewed) |d| d else Document.openWithLayout(w.allocator, w.io, path_z, password_z, bookLayout(), Document.default_store, &err_buf) catch |err| {
-        if (err == Document.OpenError.NeedsPassword and !reloading) {
-            if (recents.needsPassword(w.allocator, w.io, path_z)) Window.refreshRecents();
-            if (self.pending_pw_path) |old| w.allocator.free(old);
-            self.pending_pw_path = w.allocator.dupeSentinel(u8, path_z, 0) catch return;
-            const body: [*:0]const u8 = if (password_z != null)
-                tr("Incorrect password. Try again.")
-            else
-                tr("Enter the password to open this document.");
-            if (c.gtk_widget_get_visible(cast(*c.GtkWidget, w.window)) == 0)
-                c.gtk_window_present(cast(*c.GtkWindow, w.window));
-            dialogs.promptPasswordCancelable(cast(*c.GtkWidget, w.window), body, Session, self, onPasswordSubmitted, onPasswordCancelled);
-            return;
-        }
-        const reason = std.mem.sliceTo(&err_buf, 0);
-        std.log.warn("couldn't open {s}: {s}", .{ path_z, if (reason.len > 0) reason else @errorName(err) });
-        if (!reloading) {
-            self.then = .none;
-            if (t.isRecents()) t.from_start = false;
-            w.showToast(tr("Couldn't open the document"));
-            w.tabs.dropPending(t);
-        }
+        self.handleOpenError(path_z, password_z, reloading, err, &err_buf, false);
         return;
     };
+    self.finishOpen(new_doc, path_z, password_z, reloading, prev);
+}
 
+fn handleOpenError(
+    self: *Session,
+    path_z: [:0]const u8,
+    password_z: ?[:0]const u8,
+    reloading: bool,
+    err: anyerror,
+    err_buf: *const [256]u8,
+    fallback_to_start: bool,
+) void {
+    const w = self.window();
+    const t = self.tab();
+    if (err == Document.OpenError.NeedsPassword and !reloading) {
+        if (recents.needsPassword(w.allocator, w.io, path_z)) Window.refreshRecents();
+        if (self.pending_pw_path) |old| w.allocator.free(old);
+        self.pending_pw_path = w.allocator.dupeSentinel(u8, path_z, 0) catch return;
+        const body: [*:0]const u8 = if (password_z != null)
+            tr("Incorrect password. Try again.")
+        else
+            tr("Enter the password to open this document.");
+        if (c.gtk_widget_get_visible(cast(*c.GtkWidget, w.window)) == 0)
+            c.gtk_window_present(cast(*c.GtkWindow, w.window));
+        dialogs.promptPasswordCancelable(cast(*c.GtkWidget, w.window), body, Session, self, onPasswordSubmitted, onPasswordCancelled);
+        return;
+    }
+    const reason = std.mem.sliceTo(err_buf, 0);
+    std.log.warn("couldn't open {s}: {s}", .{ path_z, if (reason.len > 0) reason else @errorName(err) });
+    if (!reloading) {
+        self.then = .none;
+        if (t.isRecents()) t.from_start = false;
+        if (fallback_to_start and self.shown() and w.doc == null) w.showStart(null, null, null);
+        w.showToast(tr("Couldn't open the document"));
+        w.tabs.dropPending(t);
+    }
+}
+
+fn finishOpen(
+    self: *Session,
+    new_doc: *Document,
+    path_z: [:0]const u8,
+    password_z: ?[:0]const u8,
+    reloading: bool,
+    prev: geometry.ScrollPos,
+) void {
+    const w = self.window();
+    const t = self.tab();
     if (!self.shown() and t.page != null and self.path != null) {
         if (t.doc) |old| old.deinit();
         t.doc = new_doc;
@@ -243,26 +351,37 @@ pub fn openAsync(
     });
 }
 
-/// Put the document first in the recent ones; returns where reading stopped
+/// Look up where reading stopped now, and defer writing `recents.ini` until idle.
 fn remember(self: *Session) ?recents.Position {
     const w = self.window();
     const path = self.path orelse return null;
-    const d = self.document() orelse return null;
+    const pos = recents.positionOf(w.allocator, w.io, path);
+    self.card_save_recent = true;
+    self.updateCardSoon(false);
+    return pos;
+}
+
+/// Write any deferred `recents.opened` entry (along with annotation count) in a single atomic write.
+pub fn flushRecent(self: *Session) void {
+    if (!self.card_save_recent) return;
+    self.card_save_recent = false;
+    const w = self.window();
+    const path = self.path orelse return;
+    const d = self.document() orelse return;
     var title_buf: [512]u8 = undefined;
     var author_buf: [256]u8 = undefined;
     var format_buf: [64]u8 = undefined;
-    const pos = recents.opened(w.allocator, w.io, path, d.pageCount(), .{
+    recents.opened(w.allocator, w.io, path, d.pageCount(), .{
         .title = d.title(&title_buf),
         .author = d.metadata("info:Author", &author_buf),
         .format = d.metadata("format", &format_buf),
+        .annotations = d.annotationCount(),
         .locked = self.password != null,
     });
     if (c.g_filename_to_uri(path.ptr, null, null)) |uri| {
         defer c.g_free(uri);
         _ = c.gtk_recent_manager_add_item(c.gtk_recent_manager_get_default(), uri);
     }
-    self.updateCardSoon(false);
-    return pos;
 }
 
 /// Once the pages on screen are drawn, as a save may have changed the first page
@@ -286,7 +405,11 @@ fn updateCard(self: *Session) void {
     if (force or (self.path != null and !covers.isFresh(w.io, self.path.?, .cover))) {
         self.drawPicture(.cover, 0);
     }
-    if (self.document()) |d| if (self.path) |path| recents.annotated(w.allocator, w.io, path, d.annotationCount());
+    if (self.card_save_recent) {
+        self.flushRecent();
+    } else if (self.document()) |d| {
+        if (self.path) |path| recents.annotated(w.allocator, w.io, path, d.annotationCount());
+    }
     Window.refreshRecents();
 }
 
@@ -321,6 +444,7 @@ fn onPasswordCancelled(self: *Session) void {
     self.then = .none;
     const t = self.tab();
     t.from_start = false;
+    if (w.doc == null) w.showStart(null, null, null);
     w.tabs.dropPending(t);
 }
 

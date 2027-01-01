@@ -276,6 +276,7 @@ pub fn redo(self: *Annotator) void {
 /// Synchronize the annotation toolbar options with active inline text, selection, or tool defaults.
 pub fn syncBar(self: *Annotator) void {
     const bar = self.window().annot_bar;
+    if (!bar.built) return;
     if (self.inline_text.isActive()) {
         const t = self.inline_text.target;
         if (t.replaces) |r| if (r.recognized) return bar.showOptions(.edit_text);

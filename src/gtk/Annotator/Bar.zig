@@ -59,53 +59,57 @@ pub const Event = union(enum) {
 
 revealer: *c.GtkWidget,
 strip: *c.GtkWidget,
-strip_box: *c.GtkBox,
+strip_box: *c.GtkBox = undefined,
 pill: *c.GtkWidget,
-undo_box: *c.GtkWidget,
+undo_box: *c.GtkWidget = undefined,
 revealed: bool = false,
 chrome: bool = true,
+built: bool = false,
+dirty: bool = false,
+can_undo: bool = false,
+can_redo: bool = false,
 toggle: *c.GtkToggleButton,
-tools: [tool_groups.len]*c.GtkWidget,
-tool_btns: [tool_specs.len]*c.GtkWidget,
-main_row: *c.AdwWrapBox,
-options: *c.GtkWidget,
-options_row: *c.GtkBox,
-narrow: bool = true,
+tools: [tool_groups.len]*c.GtkWidget = undefined,
+tool_btns: [tool_specs.len]*c.GtkWidget = undefined,
+main_row: *c.AdwWrapBox = undefined,
+options: *c.GtkWidget = undefined,
+options_row: *c.GtkBox = undefined,
+narrow: bool = false,
 has_options: bool = false,
-color_btn: *c.GtkWidget,
-color_box: *c.GtkWidget,
-swatches: [swatch_colors.len]*c.GtkWidget,
-markup_group: *c.AdwToggleGroup,
-shape_group: *c.AdwToggleGroup,
-field_group: *c.AdwToggleGroup,
-font_box: *c.GtkWidget,
-font_family: *c.GtkDropDown,
-font_size: *c.GtkSpinButton,
-width_spin: *c.GtkSpinButton,
-text_family: *c.GtkDropDown,
-family_lists: [3]*c.GtkStringList,
+color_btn: *c.GtkWidget = undefined,
+color_box: *c.GtkWidget = undefined,
+swatches: [swatch_colors.len]*c.GtkWidget = undefined,
+markup_group: *c.AdwToggleGroup = undefined,
+shape_group: *c.AdwToggleGroup = undefined,
+field_group: *c.AdwToggleGroup = undefined,
+font_box: *c.GtkWidget = undefined,
+font_family: *c.GtkDropDown = undefined,
+font_size: *c.GtkSpinButton = undefined,
+width_spin: *c.GtkSpinButton = undefined,
+text_family: *c.GtkDropDown = undefined,
+family_lists: [3]*c.GtkStringList = undefined,
 doc_families: []const fonts.DocFamily = &.{},
 installed: []const installed_fonts.Family = &.{},
 shows_text: bool = false,
-decoration_btns: [decoration_specs.len]*c.GtkWidget,
-highlight_btn: *c.GtkWidget,
-highlight_swatches: [MarkupPicker.colors.len]*c.GtkWidget,
+decoration_btns: [decoration_specs.len]*c.GtkWidget = undefined,
+highlight_btn: *c.GtkWidget = undefined,
+highlight_swatches: [MarkupPicker.colors.len]*c.GtkWidget = undefined,
 highlight: ?[3]f32 = null,
-align_group: *c.AdwToggleGroup,
-spacing_drop: *c.GtkDropDown,
-spacing_list: *c.GtkStringList,
+align_group: *c.AdwToggleGroup = undefined,
+spacing_drop: *c.GtkDropDown = undefined,
+spacing_list: *c.GtkStringList = undefined,
 spacing_values: [spacing_presets.len + 1]f32 = undefined,
 spacing_count: usize = 0,
-list_btns: [list_specs.len]*c.GtkWidget,
-text_widgets: [5]*c.GtkWidget,
-find_redact_btn: *c.GtkWidget,
-apply_btn: *c.GtkWidget,
-overlay_entry: *c.GtkWidget,
-repeat_btn: *c.GtkWidget,
-change_image_btn: *c.GtkWidget,
-undo_btn: *c.GtkWidget,
-redo_btn: *c.GtkWidget,
-save_btn: *c.GtkWidget,
+list_btns: [list_specs.len]*c.GtkWidget = undefined,
+text_widgets: [5]*c.GtkWidget = undefined,
+find_redact_btn: *c.GtkWidget = undefined,
+apply_btn: *c.GtkWidget = undefined,
+overlay_entry: *c.GtkWidget = undefined,
+repeat_btn: *c.GtkWidget = undefined,
+change_image_btn: *c.GtkWidget = undefined,
+undo_btn: *c.GtkWidget = undefined,
+redo_btn: *c.GtkWidget = undefined,
+save_btn: *c.GtkWidget = undefined,
 updating: bool = false,
 on_event: *const fn (?*anyopaque, Event) void,
 userdata: ?*anyopaque,
@@ -169,12 +173,39 @@ const markup_specs = blk: {
     break :blk specs;
 };
 
-/// Construct the toolbar widgets and bind event callbacks; free with `destroy`.
+/// Construct the toolbar outer shells and defer inner controls until first reveal; free with `destroy`.
 pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaque) !*Bar {
     const self = try std.heap.c_allocator.create(Bar);
 
     const revealer = c.gtk_revealer_new();
     c.gtk_revealer_set_transition_type(ui.cast(*c.GtkRevealer, revealer), c.GTK_REVEALER_TRANSITION_TYPE_SLIDE_UP);
+
+    const strip = c.gtk_revealer_new();
+    c.gtk_revealer_set_transition_type(ui.cast(*c.GtkRevealer, strip), c.GTK_REVEALER_TRANSITION_TYPE_SLIDE_LEFT);
+
+    const pill = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
+    for ([_][*:0]const u8{ "toolbar", "tpz-floating", "tpz-options" }) |class| c.gtk_widget_add_css_class(pill, class);
+    c.gtk_widget_set_halign(pill, c.GTK_ALIGN_CENTER);
+    c.gtk_widget_set_valign(pill, c.GTK_ALIGN_START);
+    c.gtk_widget_set_margin_top(pill, 12);
+    c.gtk_widget_set_visible(pill, 0);
+
+    const toggle = ui.iconToggle("document-edit-symbolic", tr("Annotate"));
+
+    self.* = .{
+        .revealer = revealer,
+        .strip = strip,
+        .pill = pill,
+        .toggle = ui.cast(*c.GtkToggleButton, toggle),
+        .on_event = on_event,
+        .userdata = userdata,
+    };
+    return self;
+}
+
+fn ensureBuilt(self: *Bar) void {
+    if (self.built) return;
+    self.built = true;
 
     const box_w = wrapBox();
     const box = ui.cast(*c.AdwWrapBox, box_w);
@@ -203,11 +234,6 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
 
     const options_w = wrapBox();
     const options = ui.cast(*c.AdwWrapBox, options_w);
-    const pill = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
-    for ([_][*:0]const u8{ "toolbar", "tpz-floating", "tpz-options" }) |class| c.gtk_widget_add_css_class(pill, class);
-    c.gtk_widget_set_halign(pill, c.GTK_ALIGN_CENTER);
-    c.gtk_widget_set_valign(pill, c.GTK_ALIGN_START);
-    c.gtk_widget_set_margin_top(pill, 12);
 
     const cdlg = c.gtk_color_dialog_new();
     c.gtk_color_dialog_set_with_alpha(cdlg, 0);
@@ -317,65 +343,59 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
 
     const save_btn = ui.iconButton("document-save-symbolic", tr("Save PDF"), &.{});
 
-    const strip = c.gtk_revealer_new();
-    c.gtk_revealer_set_transition_type(ui.cast(*c.GtkRevealer, strip), c.GTK_REVEALER_TRANSITION_TYPE_SLIDE_LEFT);
     c.gtk_widget_add_css_class(strip_box_w, "tpz-tool-column");
-    c.gtk_revealer_set_child(ui.cast(*c.GtkRevealer, strip), strip_box_w);
+    c.gtk_revealer_set_child(ui.cast(*c.GtkRevealer, self.strip), strip_box_w);
     for ([_]*c.GtkWidget{ undo_btn, redo_btn, save_btn }) |b| c.gtk_widget_set_sensitive(b, 0);
 
     const rows = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
     c.gtk_box_append(ui.cast(*c.GtkBox, rows), options_row_w);
     c.gtk_box_append(ui.cast(*c.GtkBox, rows), box_w);
-    c.gtk_revealer_set_child(ui.cast(*c.GtkRevealer, revealer), rows);
+    c.gtk_revealer_set_child(ui.cast(*c.GtkRevealer, self.revealer), rows);
 
-    const toggle = ui.iconToggle("document-edit-symbolic", tr("Annotate"));
+    self.strip_box = ui.cast(*c.GtkBox, strip_box_w);
+    self.undo_box = undo_box;
+    self.tools = tools;
+    self.tool_btns = tool_btns;
+    self.main_row = box;
+    self.options = options_w;
+    self.options_row = ui.cast(*c.GtkBox, options_row_w);
+    self.color_btn = color_btn;
+    self.color_box = color_box;
+    self.swatches = swatches;
+    self.markup_group = markup_group;
+    self.shape_group = shape_group;
+    self.field_group = field_group;
+    self.font_box = font_box;
+    self.font_family = ui.cast(*c.GtkDropDown, font_family);
+    self.font_size = ui.cast(*c.GtkSpinButton, font_size);
+    self.width_spin = ui.cast(*c.GtkSpinButton, width_spin);
+    self.text_family = ui.cast(*c.GtkDropDown, text_family.widget);
+    self.family_lists = text_family.lists;
+    self.decoration_btns = decoration_btns;
+    self.highlight_btn = highlight_btn;
+    self.highlight_swatches = highlight_swatches;
+    self.align_group = align_group;
+    self.spacing_drop = ui.cast(*c.GtkDropDown, spacing_drop);
+    self.spacing_list = spacing_list;
+    self.list_btns = list_btns;
+    self.text_widgets = .{ decoration_box, highlight_btn, ui.cast(*c.GtkWidget, align_group), spacing_drop, list_box };
+    self.find_redact_btn = find_redact_btn;
+    self.apply_btn = apply_btn;
+    self.overlay_entry = overlay_entry;
+    self.repeat_btn = repeat_btn;
+    self.change_image_btn = change_image_btn;
+    self.undo_btn = undo_btn;
+    self.redo_btn = redo_btn;
+    self.save_btn = save_btn;
 
-    self.* = .{
-        .revealer = revealer,
-        .strip = strip,
-        .strip_box = ui.cast(*c.GtkBox, strip_box_w),
-        .pill = pill,
-        .undo_box = undo_box,
-        .toggle = ui.cast(*c.GtkToggleButton, toggle),
-        .tools = tools,
-        .tool_btns = tool_btns,
-        .main_row = box,
-        .options = options_w,
-        .options_row = ui.cast(*c.GtkBox, options_row_w),
-        .color_btn = color_btn,
-        .color_box = color_box,
-        .swatches = swatches,
-        .markup_group = markup_group,
-        .shape_group = shape_group,
-        .field_group = field_group,
-        .font_box = font_box,
-        .font_family = ui.cast(*c.GtkDropDown, font_family),
-        .font_size = ui.cast(*c.GtkSpinButton, font_size),
-        .width_spin = ui.cast(*c.GtkSpinButton, width_spin),
-        .text_family = ui.cast(*c.GtkDropDown, text_family.widget),
-        .family_lists = text_family.lists,
-        .decoration_btns = decoration_btns,
-        .highlight_btn = highlight_btn,
-        .highlight_swatches = highlight_swatches,
-        .align_group = align_group,
-        .spacing_drop = ui.cast(*c.GtkDropDown, spacing_drop),
-        .spacing_list = spacing_list,
-        .list_btns = list_btns,
-        .text_widgets = .{ decoration_box, highlight_btn, ui.cast(*c.GtkWidget, align_group), spacing_drop, list_box },
-        .find_redact_btn = find_redact_btn,
-        .apply_btn = apply_btn,
-        .overlay_entry = overlay_entry,
-        .repeat_btn = repeat_btn,
-        .change_image_btn = change_image_btn,
-        .undo_btn = undo_btn,
-        .redo_btn = redo_btn,
-        .save_btn = save_btn,
-        .on_event = on_event,
-        .userdata = userdata,
-    };
+    self.applyNarrow();
     self.showOptions(.select);
-    self.setNarrow(false);
     self.setFamilyHeaders();
+    self.setDirty(self.dirty);
+    self.setUndoRedo(self.can_undo, self.can_redo);
+    const installed = self.installed;
+    self.installed = &.{};
+    self.setFamilies(self.doc_families, installed);
 
     for (tool_btns) |btn| ui.connect(btn, "toggled", &onToolToggled, self);
     ui.connect(color_btn, "notify::rgba", &onColorNotify, self);
@@ -407,7 +427,6 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     ui.connect(undo_btn, "clicked", &buttonHandler(.undo), self);
     ui.connect(redo_btn, "clicked", &buttonHandler(.redo), self);
     ui.connect(save_btn, "clicked", &buttonHandler(.save), self);
-    return self;
 }
 
 /// Free the `Bar` struct (call after GTK has destroyed its widgets).
@@ -423,6 +442,7 @@ pub fn widget(self: *const Bar) *c.GtkWidget {
 /// Show or hide the annotation toolbar.
 pub fn setRevealed(self: *Bar, revealed: bool) void {
     self.revealed = revealed;
+    if (revealed) self.ensureBuilt();
     self.sync();
 }
 
@@ -436,6 +456,11 @@ pub fn setChrome(self: *Bar, visible: bool) void {
 pub fn setNarrow(self: *Bar, narrow: bool) void {
     if (narrow == self.narrow) return;
     self.narrow = narrow;
+    if (self.built) self.applyNarrow();
+}
+
+fn applyNarrow(self: *Bar) void {
+    const narrow = self.narrow;
     const orientation: c.GtkOrientation = if (narrow) c.GTK_ORIENTATION_HORIZONTAL else c.GTK_ORIENTATION_VERTICAL;
     for (self.tools) |group| self.placeTool(group);
     for (self.tools) |group| c.gtk_orientable_set_orientation(ui.cast(*c.GtkOrientable, group), orientation);
@@ -473,6 +498,7 @@ fn wrapBox() *c.GtkWidget {
 }
 
 fn sync(self: *Bar) void {
+    if (!self.built) return;
     const shown = self.revealed and self.chrome;
     c.gtk_revealer_set_reveal_child(ui.cast(*c.GtkRevealer, self.revealer), @intFromBool(self.narrow and self.revealed));
     c.gtk_revealer_set_reveal_child(ui.cast(*c.GtkRevealer, self.strip), @intFromBool(!self.narrow and shown));
@@ -482,6 +508,7 @@ fn sync(self: *Bar) void {
 
 /// Select `tool` and display its option controls without emitting an event.
 pub fn setTool(self: *Bar, tool: Tool) void {
+    if (!self.built) return;
     self.updating = true;
     defer self.updating = false;
     c.gtk_toggle_button_set_active(ui.cast(*c.GtkToggleButton, self.tool_btns[@backingInt(tool)]), 1);
@@ -540,6 +567,11 @@ pub fn showTextLook(self: *Bar, look: InlineText.Look) void {
 
 /// Populate the rich-text font dropdown with `document` and `installed` families (slices borrowed).
 pub fn setFamilies(self: *Bar, document: []const fonts.DocFamily, installed: []const installed_fonts.Family) void {
+    if (!self.built) {
+        self.doc_families = document;
+        self.installed = installed;
+        return;
+    }
     self.updating = true;
     defer self.updating = false;
     const a = std.heap.c_allocator;
@@ -560,7 +592,7 @@ pub fn setFamilies(self: *Bar, document: []const fonts.DocFamily, installed: []c
 /// Drop borrowed document font families, optionally clearing the dropdown list.
 pub fn clearDocFamilies(self: *Bar, update_ui: bool) void {
     self.doc_families = &.{};
-    if (!update_ui) return;
+    if (!self.built or !update_ui) return;
     self.updating = true;
     defer self.updating = false;
     setStrings(self.family_lists[1], &.{}) catch {};
@@ -699,6 +731,8 @@ pub fn setStrokeWidth(self: *Bar, width_pt: f32) void {
 
 /// Update the Save button's sensitivity and suggested-action highlight.
 pub fn setDirty(self: *Bar, dirty: bool) void {
+    self.dirty = dirty;
+    if (!self.built) return;
     c.gtk_widget_set_sensitive(self.save_btn, @intFromBool(dirty));
     if (dirty) {
         c.gtk_widget_add_css_class(self.save_btn, "suggested-action");
@@ -709,6 +743,9 @@ pub fn setDirty(self: *Bar, dirty: bool) void {
 
 /// Update Undo and Redo button sensitivity.
 pub fn setUndoRedo(self: *Bar, can_undo: bool, can_redo: bool) void {
+    self.can_undo = can_undo;
+    self.can_redo = can_redo;
+    if (!self.built) return;
     c.gtk_widget_set_sensitive(self.undo_btn, @intFromBool(can_undo));
     c.gtk_widget_set_sensitive(self.redo_btn, @intFromBool(can_redo));
 }

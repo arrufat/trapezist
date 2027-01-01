@@ -488,7 +488,19 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
 
 /// Present the window, showing the start page unless a document or password prompt is active.
 pub fn reveal(self: *Window) void {
-    if (self.doc == null and self.tab.session.pending_pw_path == null) self.showStart(null, null, null);
+    if (self.doc == null and self.tab.session.pending_pw_path == null) {
+        self.showStartChromeOnly(c.GTK_STACK_TRANSITION_TYPE_NONE);
+        c.gtk_window_present(cast(*c.GtkWindow, self.window));
+        self.start_page.refreshAsync();
+        return;
+    }
+    c.gtk_window_present(cast(*c.GtkWindow, self.window));
+}
+
+/// Present the window immediately in viewer chrome while the initial document opens asynchronously.
+pub fn revealForDocument(self: *Window) void {
+    self.showStartChrome(false);
+    c.gtk_stack_set_visible_child_full(self.stack, "viewer", c.GTK_STACK_TRANSITION_TYPE_NONE);
     c.gtk_window_present(cast(*c.GtkWindow, self.window));
 }
 
@@ -724,13 +736,28 @@ pub fn backToStart(self: *Window) void {
     self.showStart(path, zoom_texture, zoom_from);
 }
 
-/// Display the start page, optionally animating a closing page back into `path`'s card.
-pub fn showStart(self: *Window, path: ?[]const u8, zoom_texture: ?*c.GdkTexture, zoom_from: ?c.graphene_rect_t) void {
+fn resetDocumentHeader(self: *Window) void {
     c.gtk_toggle_button_set_active(self.annot_bar.toggle, 0);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_bar.toggle), 0);
     c.gtk_widget_set_visible(self.present_btn, 0);
     c.adw_window_title_set_subtitle(self.window_title, "");
     c.gtk_window_set_title(cast(*c.GtkWindow, self.window), "Trapezist");
+}
+
+fn showStartChromeOnly(self: *Window, transition: c.GtkStackTransitionType) void {
+    self.resetDocumentHeader();
+    self.showStartChrome(true);
+    c.gtk_stack_set_visible_child_full(self.stack, "empty", transition);
+}
+
+/// Display the start page, optionally animating a closing page back into `path`'s card.
+pub fn showStart(self: *Window, path: ?[]const u8, zoom_texture: ?*c.GdkTexture, zoom_from: ?c.graphene_rect_t) void {
+    if (path == null and zoom_texture == null) {
+        self.showStartChromeOnly(c.GTK_STACK_TRANSITION_TYPE_CROSSFADE);
+        self.start_page.refreshAsync();
+        return;
+    }
+    self.resetDocumentHeader();
     self.start_page.refresh();
     if (path) |p| self.start_page.select(p);
     self.showStartChrome(true);
@@ -760,7 +787,9 @@ fn syncTextLayerAction(self: *Window) void {
 
 fn onDocMenuActive(btn: *c.GtkMenuButton, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
     if (c.gtk_menu_button_get_active(btn) == 0) return;
-    cast(*Window, userdata orelse return).syncTextLayerAction();
+    const self = cast(*Window, userdata orelse return);
+    menus.syncOcrActions(self.window);
+    self.syncTextLayerAction();
 }
 
 /// Enable/disable PDF and file-tool actions according to the active document and running jobs.
@@ -1070,14 +1099,9 @@ pub fn reflowAllBooks() void {
 pub fn refreshRecents() void {
     forEachWindow(struct {
         fn call(w: *Window) void {
-            if (w.doc == null) w.refreshStartPage();
+            if (w.doc == null) w.start_page.refreshAsync();
         }
     }.call);
-}
-
-fn refreshStartPage(self: *Window) void {
-    self.start_page.refresh();
-    self.syncStartTitle();
 }
 
 pub fn showHeaderSearch(self: *Window, on: bool) void {
@@ -1088,7 +1112,7 @@ pub fn showHeaderSearch(self: *Window, on: bool) void {
         c.adw_overlay_split_view_set_show_sidebar(self.split_view, 0);
 }
 
-fn syncStartTitle(self: *Window) void {
+pub fn syncStartTitle(self: *Window) void {
     const has_items = self.start_page.listing();
     const label = switch (self.start_page.view) {
         .collection => tr("Collection"),
@@ -1123,7 +1147,9 @@ pub fn saveAllPositions() void {
 
 fn onActiveChanged(win: *c.GtkWindow, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Window = cast(*Window, userdata orelse return);
-    if (c.gtk_window_is_active(win) != 0 and self.doc == null) self.refreshStartPage();
+    if (c.gtk_window_is_active(win) != 0 and self.doc == null and !self.start_page.recentlyRefreshed()) {
+        self.start_page.refreshAsync();
+    }
 }
 
 pub fn savePositionSoon(self: *Window) void {
@@ -1154,6 +1180,7 @@ fn cancelSavePosition(self: *Window) void {
 
 pub fn savePosition(self: *Window) void {
     self.cancelSavePosition();
+    self.tab.session.flushRecent();
     const path = self.tab.session.path orelse return;
     const pos = self.readingPosition() orelse return;
     var changed = recents.moved(self.allocator, self.io, path, pos);
@@ -1902,7 +1929,12 @@ fn onAnnotToggleChanged(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv
     const active = c.gtk_toggle_button_get_active(btn) != 0;
     if (active and !self.hasPdf()) return c.gtk_toggle_button_set_active(btn, 0);
     self.annot_bar.setRevealed(active);
-    if (!active) self.annotator.setTool(.select);
+    if (active) {
+        self.annot_bar.setTool(self.annotator.tool);
+        self.annotator.syncBar();
+    } else {
+        self.annotator.setTool(.select);
+    }
     Canvas.queueDraw(self.canvas);
 }
 
@@ -2312,6 +2344,7 @@ fn onSidebarEvent(userdata: ?*anyopaque, event: Sidebar.Event) void {
             const doc = self.doc orelse return;
             if (!doc.isPdf()) return;
             self.context_page = e.page;
+            menus.syncOcrActions(self.window);
             menus.showThumbContextMenu(self.window, e.widget, e.x, e.y, .{
                 .can_delete = doc.pageCount() > 1,
                 .has_text_layer = doc.isPdf() and (doc.hasTextLayers(&.{e.page}) catch true),
@@ -2415,6 +2448,7 @@ pub fn showContextMenu(self: *Window, x: f64, y: f64) void {
         }
     };
 
+    menus.syncOcrActions(self.window);
     menus.showContextMenu(self.window, self.canvas, x, y, .{
         .has_selection = !self.selection.isEmpty(),
         .markup_picker = if (pdf and !self.selection.isEmpty()) Annotator.MarkupPicker.create(&self.annotator) else null,

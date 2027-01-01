@@ -98,14 +98,6 @@ pub fn isLoaded() bool {
     return cache_loaded;
 }
 
-fn ensureLoaded() void {
-    if (!started or cache_loaded) return;
-    cache_loaded = true;
-    readRoots();
-    loadCache();
-    if (items.items.len > 0) tell(.{ .splice = .{ .pos = 0, .removed = 0, .added = @intCast(items.items.len) } });
-}
-
 pub fn deinit() void {
     if (!started) return;
     if (scan) |s| {
@@ -209,7 +201,6 @@ pub fn ensureScanned() void {
 
 pub fn rescan() void {
     if (!started) return;
-    ensureLoaded();
     scanned = true;
     readRoots();
     if (scan) |s| {
@@ -343,6 +334,7 @@ fn setDetails(pos: u32, details: library.Details) *Item {
 }
 
 const Message = union(enum) {
+    cached: []Item,
     listing: struct { found: []Found, to_probe: u32 },
     probed: struct { path: [:0]u8, details: library.Details },
 };
@@ -352,6 +344,7 @@ const ScanChannel = async.BatchChannel(Scan, Message);
 const Scan = struct {
     folders: [][:0]u8,
     known: std.StringHashMapUnmanaged(Stamp),
+    load_cache: bool,
 
     fn deinit(allocator: Allocator, self: *Scan) void {
         var keys = self.known.keyIterator();
@@ -361,10 +354,49 @@ const Scan = struct {
     }
 
     fn run(self: *Scan, ch: *ScanChannel) void {
+        const per_folder = gpa.alloc(std.ArrayList(Found), self.folders.len) catch return;
+        for (per_folder) |*list| list.* = .empty;
+        defer {
+            for (per_folder) |*list| {
+                for (list.items) |f| gpa.free(f.path);
+                list.deinit(gpa);
+            }
+            gpa.free(per_folder);
+        }
+
+        {
+            var walk_group: Io.Group = .init;
+            defer walk_group.cancel(io);
+            for (self.folders, per_folder) |folder, *list| {
+                walk_group.async(io, walk, .{ ch, folder, list, 0 });
+            }
+            if (self.load_cache and !ch.isCanceled()) {
+                var cached = readCache(gpa, io);
+                defer {
+                    for (cached.items) |item| item.deinit(gpa);
+                    cached.deinit(gpa);
+                }
+                self.known.ensureUnusedCapacity(gpa, @intCast(cached.items.len)) catch {};
+                for (cached.items) |item| {
+                    if (ch.isCanceled()) break;
+                    if (self.known.contains(item.path)) continue;
+                    const key = gpa.dupe(u8, item.path) catch continue;
+                    self.known.put(gpa, key, .{ .modified = item.modified, .size = item.size }) catch {
+                        gpa.free(key);
+                        continue;
+                    };
+                }
+                if (!ch.isCanceled()) {
+                    if (cached.toOwnedSlice(gpa)) |slice| ch.send(.{ .cached = slice }) else |_| {}
+                }
+            }
+            walk_group.await(io) catch {};
+        }
+
         var found: std.ArrayList(Found) = .empty;
-        for (self.folders) |folder| {
-            if (ch.isCanceled()) break;
-            walk(ch, folder, &found, 0);
+        for (per_folder) |*list| {
+            found.appendSlice(gpa, list.items) catch continue;
+            list.clearRetainingCapacity();
         }
         // Probe newest files first so recently added documents show metadata soonest.
         std.mem.sort(Found, found.items, {}, struct {
@@ -418,7 +450,7 @@ const Scan = struct {
 
 fn startScan() !*ScanChannel {
     const folders = try settings.libraryFolders(gpa);
-    var s: Scan = .{ .folders = folders, .known = .empty };
+    var s: Scan = .{ .folders = folders, .known = .empty, .load_cache = !cache_loaded };
     errdefer Scan.deinit(gpa, &s);
     try s.known.ensureTotalCapacity(gpa, @intCast(items.items.len));
     for (items.items) |item| {
@@ -467,6 +499,10 @@ fn walk(ch: *ScanChannel, folder: [:0]const u8, found: *std.ArrayList(Found), de
 
 fn freeMessage(allocator: Allocator, message: Message) void {
     switch (message) {
+        .cached => |list| {
+            for (list) |item| item.deinit(allocator);
+            allocator.free(list);
+        },
         .listing => |l| {
             for (l.found) |f| if (!f.taken) allocator.free(f.path);
             allocator.free(l.found);
@@ -480,6 +516,7 @@ fn freeMessage(allocator: Allocator, message: Message) void {
 
 fn onScanBatch(_: *Scan, messages: []Message, finished: bool) void {
     for (messages) |message| switch (message) {
+        .cached => |list| applyCached(list),
         .listing => |l| {
             applyListing(l.found);
             freeMessage(gpa, message);
@@ -569,12 +606,13 @@ pub fn readCache(allocator: Allocator, app_io: Io) std.ArrayList(Item) {
     return out;
 }
 
-fn loadCache() void {
-    var cached = readCache(gpa, io);
-    defer cached.deinit(gpa);
-    items.ensureUnusedCapacity(gpa, cached.items.len) catch {};
-    positions.ensureUnusedCapacity(gpa, @intCast(cached.items.len)) catch {};
-    for (cached.items) |item| {
+fn applyCached(cached: []Item) void {
+    defer gpa.free(cached);
+    cache_loaded = true;
+    const first = items.items.len;
+    items.ensureUnusedCapacity(gpa, cached.len) catch {};
+    positions.ensureUnusedCapacity(gpa, @intCast(cached.len)) catch {};
+    for (cached) |item| {
         if (positions.contains(item.path)) {
             item.deinit(gpa);
             continue;
@@ -587,6 +625,9 @@ fn loadCache() void {
             _ = items.pop();
             item.deinit(gpa);
         };
+    }
+    if (items.items.len > first) {
+        tell(.{ .splice = .{ .pos = @intCast(first), .removed = 0, .added = @intCast(items.items.len - first) } });
     }
 }
 

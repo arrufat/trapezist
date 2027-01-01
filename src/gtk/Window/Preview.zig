@@ -92,6 +92,7 @@ pub fn setVisible(self: *Preview, visible: bool) void {
     self.sidebar.setVisible(visible);
     if (visible) {
         self.openIfShown();
+        self.window().start_page.sidebarShown();
     } else if (self.thumbs.used_bytes > 0) {
         self.thumbs.clearAndFree();
         ui.trimHeap();

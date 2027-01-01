@@ -92,7 +92,7 @@ listed_at: std.StringHashMapUnmanaged(u8) = .empty,
 /// What the cards show of `listed`, to leave them be while it stays the same
 listed_stamp: u64 = 0,
 /// Of the files `listed` came from, and which listed documents were on disk
-files_stamp: u64 = 0,
+files_stamp: FilesStamp = .{},
 has_listable: bool = false,
 /// Per entry of `listed`: its document was there as listed
 present: [recents.max]bool = @splat(false),
@@ -100,8 +100,96 @@ present: [recents.max]bool = @splat(false),
 stamps: [recents.max]ui.FileStamp = @splat(.none),
 filter: Filter = .all,
 sort: Sort = .recent,
+refreshing: ?*RefreshTask = null,
+refresh_pending: bool = false,
+last_refresh_us: i64 = 0,
+/// Per entry of `listed`: its pre-decoded cover, until a card takes it
+preloaded: [recents.max]?*c.GdkTexture = @splat(null),
 reading: ?*DetailsTask = null,
+details_settle_timer: c.guint = 0,
+details_pending_path: ?[:0]u8 = null,
 unreadable: ?[:0]u8 = null,
+
+const MAX_PREDECODE = 24;
+const DETAILS_SETTLE_MS = 250;
+const REFRESH_DEBOUNCE_US: i64 = 500 * std.time.us_per_ms;
+
+const FilesStamp = struct {
+    list_version: i64 = 0,
+    pictures_version: i64 = 0,
+    present: u64 = 0,
+};
+
+/// Reads the recent documents, on a worker for `refreshAsync` or in place for `refresh`.
+const RefreshJob = struct {
+    const Previous = struct {
+        paths: [][:0]u8,
+        files_stamp: FilesStamp,
+        listed_stamp: u64,
+    };
+
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    owner: *StartPage,
+    /// What the start page lists now; null reads everything
+    prev: ?Previous,
+    predecode: bool,
+    /// Null if nothing changed since `prev`, or when canceled
+    list: ?recents.List = null,
+    present: [recents.max]bool = @splat(false),
+    stamps: [recents.max]ui.FileStamp = @splat(.none),
+    textures: [recents.max]?*c.GdkTexture = @splat(null),
+    files_stamp: FilesStamp = .{},
+    listed_stamp: u64 = 0,
+
+    fn work(self: *RefreshJob, cancel_flag: *const std.atomic.Value(bool)) void {
+        self.files_stamp = .{
+            .list_version = recents.listVersion(self.io),
+            .pictures_version = covers.dirVersion(self.io),
+        };
+        if (self.prev) |prev| {
+            if (self.files_stamp.list_version == prev.files_stamp.list_version and
+                self.files_stamp.pictures_version == prev.files_stamp.pictures_version)
+            {
+                var present: [recents.max]bool = @splat(false);
+                if (!probeExists(self.io, prev.paths, present[0..prev.paths.len], cancel_flag)) return;
+                if (presentStamp(present[0..prev.paths.len]) == prev.files_stamp.present) return;
+            }
+        }
+        var list = recents.load(self.allocator, self.io);
+        const entries = list.items.items;
+        const present = self.present[0..entries.len];
+        var entry_stamps: [recents.max]u64 = @splat(0);
+        if (!probeEntries(self.io, entries, present, self.stamps[0..entries.len], entry_stamps[0..entries.len], cancel_flag)) {
+            list.deinit();
+            return;
+        }
+        self.files_stamp.present = presentStamp(present);
+        self.listed_stamp = combineEntryStamps(present, entry_stamps[0..entries.len]);
+        self.list = list;
+        const same = if (self.prev) |prev| prev.listed_stamp == self.listed_stamp else false;
+        if (self.predecode and !same) decodeCovers(self.io, entries, present, self.textures[0..entries.len], cancel_flag);
+    }
+
+    fn done(self: *RefreshJob) void {
+        const sp = self.owner;
+        sp.refreshing = null;
+        sp.applyRefresh(self);
+        sp.window().syncStartTitle();
+        if (sp.refresh_pending) {
+            sp.refresh_pending = false;
+            if (sp.window().doc == null) sp.refreshAsync();
+        }
+    }
+
+    fn deinit(allocator: std.mem.Allocator, self: *RefreshJob) void {
+        unrefTextures(&self.textures);
+        if (self.list) |*l| l.deinit();
+        if (self.prev) |prev| ui.freePaths(allocator, prev.paths);
+    }
+};
+
+const RefreshTask = async.Task(RefreshJob);
 
 const DetailsRead = struct {
     allocator: std.mem.Allocator,
@@ -140,6 +228,9 @@ pub fn window(self: *StartPage) *Window {
 
 pub fn create() StartPage {
     const root: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
+
+    const loading = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
+    _ = c.gtk_stack_add_named(root, loading, "loading");
 
     const none: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
     c.adw_status_page_set_title(none, tr("Open a Document"));
@@ -203,7 +294,7 @@ pub fn create() StartPage {
     c.g_object_unref(filter_action);
     c.g_object_unref(sort_action);
 
-    c.gtk_stack_set_visible_child_name(root, "none");
+    c.gtk_stack_set_visible_child_name(root, "loading");
     return .{
         .root = root,
         .collection = collection_view,
@@ -309,10 +400,8 @@ pub fn selectedPaths(self: *StartPage, allocator: std.mem.Allocator, pdf_only: b
 pub fn showHeaderButtons(self: *StartPage, shown: bool) void {
     if (!shown) {
         self.closeSearch();
-        if (self.reading) |t| {
-            self.reading = null;
-            t.cancel();
-        }
+        self.cancelDetails();
+        unrefTextures(&self.preloaded);
         self.shownListing().releaseTransients();
     }
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.view_btn), @intFromBool(shown and self.listing()));
@@ -685,10 +774,9 @@ fn onSortChanged(action: *c.GSimpleAction, value: ?*c.GVariant, userdata: ?*anyo
 }
 
 pub fn deinit(self: *StartPage) void {
-    if (self.reading) |t| {
-        self.reading = null;
-        t.cancel();
-    }
+    self.cancelRefresh();
+    unrefTextures(&self.preloaded);
+    self.cancelDetails();
     if (self.unreadable) |u| self.window().allocator.free(u);
     self.details.deinit();
     self.collection.deinit();
@@ -699,42 +787,123 @@ pub fn deinit(self: *StartPage) void {
     self.listed = null;
 }
 
+fn cancelRefresh(self: *StartPage) void {
+    self.refresh_pending = false;
+    if (self.refreshing) |t| {
+        self.refreshing = null;
+        t.cancel();
+    }
+}
+
+fn cancelDetailsTimer(self: *StartPage) void {
+    ui.removeSource(&self.details_settle_timer);
+    if (self.details_pending_path) |p| {
+        self.window().allocator.free(p);
+        self.details_pending_path = null;
+    }
+}
+
+fn cancelDetails(self: *StartPage) void {
+    self.cancelDetailsTimer();
+    if (self.reading) |t| {
+        self.reading = null;
+        t.cancel();
+    }
+}
+
+fn unrefTextures(textures: *[recents.max]?*c.GdkTexture) void {
+    for (textures) |texture| if (texture) |t| c.g_object_unref(t);
+    textures.* = @splat(null);
+}
+
+/// Remove and return a pre-decoded cover texture for `path`, if available (caller owns ref).
+pub fn takePreloadedCover(self: *StartPage, path: []const u8) ?*c.GdkTexture {
+    const i = self.listed_at.get(path) orelse return null;
+    defer self.preloaded[i] = null;
+    return self.preloaded[i];
+}
+
+/// True while an async refresh is in flight or completed recently enough to debounce focus refreshes.
+pub fn recentlyRefreshed(self: *StartPage) bool {
+    if (self.refreshing != null) return true;
+    const now = std.Io.Clock.awake.now(self.window().io).toMicroseconds();
+    return now - self.last_refresh_us < REFRESH_DEBOUNCE_US;
+}
+
+fn refreshJob(self: *StartPage, allocator: std.mem.Allocator, predecode: bool) RefreshJob {
+    return .{
+        .allocator = allocator,
+        .io = self.window().io,
+        .owner = self,
+        .prev = if (self.listed) |l| blk: {
+            const paths = dupePaths(allocator, l.items.items) catch break :blk null;
+            break :blk .{ .paths = paths, .files_stamp = self.files_stamp, .listed_stamp = self.listed_stamp };
+        } else null,
+        .predecode = predecode,
+    };
+}
+
+fn dupePaths(allocator: std.mem.Allocator, entries: []const recents.Entry) ![][:0]u8 {
+    var paths: std.ArrayList([:0]u8) = try .initCapacity(allocator, entries.len);
+    errdefer {
+        for (paths.items) |p| allocator.free(p);
+        paths.deinit(allocator);
+    }
+    for (entries) |e| paths.appendAssumeCapacity(try allocator.dupeSentinel(u8, e.path, 0));
+    return paths.toOwnedSlice(allocator);
+}
+
+/// Refresh recents on a background worker thread, pre-decoding the covers their grid is about to show.
+pub fn refreshAsync(self: *StartPage) void {
+    if (self.refreshing != null) {
+        self.refresh_pending = true;
+        return;
+    }
+    self.refresh_pending = false;
+    const alloc = std.heap.c_allocator;
+    var job = self.refreshJob(alloc, self.view == .recents and settings.current.start_layout == .covers);
+    self.refreshing = RefreshTask.start(alloc, job.io, job, .{
+        .work = RefreshJob.work,
+        .on_done = RefreshJob.done,
+        .deinit = RefreshJob.deinit,
+    }) catch {
+        RefreshJob.deinit(alloc, &job);
+        self.refresh();
+        return;
+    };
+}
+
 /// List the documents still on disk
 pub fn refresh(self: *StartPage) void {
+    self.cancelRefresh();
+    const alloc = std.heap.c_allocator;
+    var job = self.refreshJob(alloc, false);
+    defer RefreshJob.deinit(alloc, &job);
+    const never_canceled: std.atomic.Value(bool) = .init(false);
+    job.work(&never_canceled);
+    self.applyRefresh(&job);
+}
+
+/// Show what `job` read, taking its list and textures if they changed
+fn applyRefresh(self: *StartPage, job: *RefreshJob) void {
     const w = self.window();
-    const list_version = recents.listVersion(w.io);
-    const pictures_version = covers.dirVersion(w.io);
-    if (self.listed) |l| {
-        var present: [recents.max]bool = undefined;
-        for (l.items.items, 0..) |e, i| present[i] = ui.exists(w.io, e.path);
-        if (filesStamp(list_version, pictures_version, present[0..l.items.items.len]) == self.files_stamp) return self.showSelected();
-    }
-    var list = recents.load(w.allocator, w.io);
-    const entries = list.items.items;
-    var present: [recents.max]bool = @splat(false);
-    var stamps: [recents.max]ui.FileStamp = @splat(.none);
-    var shown: std.hash.Wyhash = .init(0);
-    for (entries, 0..) |e, i| {
-        if (ui.fileStamp(w.io, e.path)) |s| {
-            present[i] = true;
-            stamps[i] = s;
-            shown.update(std.mem.asBytes(&entryStamp(w.io, e)));
-        }
-    }
-    self.files_stamp = filesStamp(list_version, pictures_version, present[0..entries.len]);
-    const stamp = shown.final();
-    if (self.listed != null and stamp == self.listed_stamp) {
-        list.deinit();
-        return self.showSelected();
-    }
-    self.listed_stamp = stamp;
+    self.last_refresh_us = std.Io.Clock.awake.now(w.io).toMicroseconds();
+    const list = job.list orelse return self.showSelected();
+    self.files_stamp = job.files_stamp;
+    if (self.listed != null and job.listed_stamp == self.listed_stamp) return self.showSelected();
+    job.list = null;
+    self.listed_stamp = job.listed_stamp;
     if (self.listed) |*old| old.deinit();
-    self.present = present;
-    self.stamps = stamps;
     self.listed = list;
+    self.present = job.present;
+    self.stamps = job.stamps;
+    unrefTextures(&self.preloaded);
+    self.preloaded = job.textures;
+    job.textures = @splat(null);
+    const entries = list.items.items;
     self.listed_at.clearRetainingCapacity();
     for (entries, 0..) |e, i| self.listed_at.put(w.allocator, e.path, @intCast(i)) catch {};
-    self.has_listable = std.mem.findScalar(bool, present[0..entries.len], true) != null;
+    self.has_listable = std.mem.findScalar(bool, self.present[0..entries.len], true) != null;
     self.listRecents();
     self.searchChanged();
 }
@@ -777,6 +946,84 @@ fn relist(self: *StartPage, sort: bool) void {
     }
 }
 
+fn probeExists(io: std.Io, paths: []const [:0]u8, present: []bool, cancel_flag: *const std.atomic.Value(bool)) bool {
+    const Check = struct {
+        fn run(check_io: std.Io, path: [:0]const u8, out: *bool, cancel: *const std.atomic.Value(bool)) void {
+            if (cancel.load(.acquire)) return;
+            out.* = ui.exists(check_io, path);
+        }
+    };
+    var group: std.Io.Group = .init;
+    defer group.cancel(io);
+    for (paths, present) |p, *out| group.async(io, Check.run, .{ io, p, out, cancel_flag });
+    group.await(io) catch return false;
+    return !cancel_flag.load(.acquire);
+}
+
+fn probeEntries(
+    io: std.Io,
+    entries: []const recents.Entry,
+    present: []bool,
+    stamps: []ui.FileStamp,
+    entry_stamps: []u64,
+    cancel_flag: *const std.atomic.Value(bool),
+) bool {
+    const Probe = struct {
+        fn run(
+            probe_io: std.Io,
+            e: recents.Entry,
+            present_out: *bool,
+            stamp_out: *ui.FileStamp,
+            entry_stamp_out: *u64,
+            cancel: *const std.atomic.Value(bool),
+        ) void {
+            if (cancel.load(.acquire)) return;
+            stamp_out.* = ui.fileStamp(probe_io, e.path) orelse return;
+            present_out.* = true;
+            entry_stamp_out.* = entryStamp(probe_io, e);
+        }
+    };
+    var group: std.Io.Group = .init;
+    defer group.cancel(io);
+    for (entries, present, stamps, entry_stamps) |e, *p, *s, *es| group.async(io, Probe.run, .{ io, e, p, s, es, cancel_flag });
+    group.await(io) catch return false;
+    return !cancel_flag.load(.acquire);
+}
+
+/// Decode the covers of the first `MAX_PREDECODE` entries on disk
+fn decodeCovers(
+    io: std.Io,
+    entries: []const recents.Entry,
+    present: []const bool,
+    textures: []?*c.GdkTexture,
+    cancel_flag: *const std.atomic.Value(bool),
+) void {
+    const Decode = struct {
+        fn run(decode_io: std.Io, path: [:0]const u8, out: *?*c.GdkTexture, cancel: *const std.atomic.Value(bool)) void {
+            if (cancel.load(.acquire)) return;
+            out.* = covers.loadIo(decode_io, path, .cover);
+        }
+    };
+    var group: std.Io.Group = .init;
+    defer group.cancel(io);
+    var left: usize = MAX_PREDECODE;
+    for (entries, present, textures) |e, on_disk, *out| {
+        if (!on_disk) continue;
+        if (left == 0) break;
+        left -= 1;
+        group.async(io, Decode.run, .{ io, e.path, out, cancel_flag });
+    }
+    group.await(io) catch {};
+}
+
+fn combineEntryStamps(present: []const bool, entry_stamps: []const u64) u64 {
+    var shown: std.hash.Wyhash = .init(0);
+    for (present, entry_stamps) |is_present, est| {
+        if (is_present) shown.update(std.mem.asBytes(&est));
+    }
+    return shown.final();
+}
+
 /// Of all that `e`'s card and details show
 fn entryStamp(io: std.Io, e: recents.Entry) u64 {
     var h: std.hash.Wyhash = .init(0);
@@ -798,12 +1045,8 @@ fn entryStamp(io: std.Io, e: recents.Entry) u64 {
 }
 
 /// Of the files the list came from, and which of its documents are on disk
-fn filesStamp(list_version: i64, pictures_version: i64, present: []const bool) u64 {
-    var h: std.hash.Wyhash = .init(0);
-    h.update(std.mem.asBytes(&list_version));
-    h.update(std.mem.asBytes(&pictures_version));
-    h.update(std.mem.sliceAsBytes(present));
-    return h.final();
+fn presentStamp(present: []const bool) u64 {
+    return std.hash.Wyhash.hash(0, std.mem.sliceAsBytes(present));
 }
 
 /// Listing some, under the window's title "Recent Documents"
@@ -853,16 +1096,29 @@ fn showSelectedIn(self: *StartPage, l: *Listing) void {
     entry.title = @constCast(if (row.title.ptr == ui.basename(row.path).ptr) entry.title else row.title);
     entry.author = @constCast(row.author);
     entry.format = @constCast(row.format);
-    self.details.show(entry);
+    const known_stamp: ?ui.FileStamp = if (self.listed_at.get(row.path)) |idx| self.stamps[idx] else null;
+    self.details.show(entry, known_stamp);
     self.showEditable(row.path);
     w.preview.want(row.path, entry.position.page);
 }
 
+/// Called when the start-page preview sidebar becomes visible so deferred metadata loads.
+pub fn sidebarShown(self: *StartPage) void {
+    const row = self.shownListing().selectedRow() orelse return;
+    self.showEditable(row.path);
+}
+
 /// What `path` says of itself, to change in the sidebar: as the collection read it, else
-/// read in the background
+/// read in the background after settling while the sidebar is visible.
 fn showEditable(self: *StartPage, path: []const u8) void {
-    if (library_index.get(path)) |item| if (item.probed) return self.details.showEditable(path, item.details);
-    if (!library.writableByName(path)) return self.details.showEditable(path, null);
+    if (library_index.get(path)) |item| if (item.probed) {
+        self.cancelDetailsTimer();
+        return self.details.showEditable(path, item.details);
+    };
+    if (!library.writableByName(path)) {
+        self.cancelDetailsTimer();
+        return self.details.showEditable(path, null);
+    }
     if (self.details.showsEditable(path)) return;
     if (self.unreadable) |u| if (std.mem.eql(u8, u, path)) return self.details.showEditable(path, null);
     if (self.reading) |t| {
@@ -872,20 +1128,40 @@ fn showEditable(self: *StartPage, path: []const u8) void {
     }
     self.details.showEditable(path, null);
     const w = self.window();
-    const dup = w.allocator.dupeSentinel(u8, path, 0) catch return;
+    if (!w.preview.sidebar.visible) {
+        self.cancelDetailsTimer();
+        return;
+    }
+    if (self.details_pending_path) |p| if (std.mem.eql(u8, p, path)) return;
+    self.cancelDetailsTimer();
+    self.details_pending_path = w.allocator.dupeSentinel(u8, path, 0) catch return;
+    self.details_settle_timer = c.g_timeout_add(DETAILS_SETTLE_MS, &onDetailsSettled, self);
+}
+
+fn onDetailsSettled(userdata: ?*anyopaque) callconv(.c) c.gboolean {
+    const self: *StartPage = cast(*StartPage, userdata orelse return c.G_SOURCE_REMOVE);
+    self.details_settle_timer = 0;
+    const w = self.window();
+    const path = self.details_pending_path orelse return c.G_SOURCE_REMOVE;
+    self.details_pending_path = null;
+    if (!w.preview.sidebar.visible) {
+        w.allocator.free(path);
+        return c.G_SOURCE_REMOVE;
+    }
     self.reading = DetailsTask.start(std.heap.c_allocator, w.io, .{
         .allocator = w.allocator,
         .io = w.io,
-        .path = dup,
+        .path = path,
         .owner = self,
     }, .{
         .work = DetailsRead.work,
         .on_done = DetailsRead.done,
         .deinit = DetailsRead.deinit,
     }) catch {
-        w.allocator.free(dup);
-        return;
+        w.allocator.free(path);
+        return c.G_SOURCE_REMOVE;
     };
+    return c.G_SOURCE_REMOVE;
 }
 
 fn selectedCount(self: *StartPage) usize {
@@ -945,6 +1221,7 @@ fn selectionMenu(self: *StartPage) ?*c.GMenu {
     if (folder) menus.appendSection(root, &.{.{ i18n.mark("Open in File _Manager"), "card.show-folder" }});
     if (total == 0) return root;
 
+    menus.syncOcrActions(self.window().window);
     menus.appendToolsSubmenu(root, .{ .files = .{ .total = total, .pdfs = pdf_count } });
 
     if (writable > 1) {

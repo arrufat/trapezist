@@ -58,7 +58,9 @@ Name: fileassoc; Description: "Offer Trapezist to open PDF, EPUB, MOBI, FB2, XPS
 Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "{#BundleDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "{#BundleDir}\*"; DestDir: "{app}"; Excludes: "*\icon-theme.cache"; Flags: recursesubdirs createallsubdirs ignoreversion
+; Stamp cache after symbolic/ so GTK4 doesn't discard it as older than Adwaita/'s mtime
+Source: "{#BundleDir}\share\icons\Adwaita\icon-theme.cache"; DestDir: "{app}\share\icons\Adwaita"; Flags: ignoreversion touch
 
 [Icons]
 Name: "{autoprograms}\Trapezist"; Filename: "{app}\bin\tpz.exe"

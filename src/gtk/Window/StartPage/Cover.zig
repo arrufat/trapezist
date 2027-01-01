@@ -141,10 +141,10 @@ pub const Made = struct {
     cover: ?*Cover,
 };
 
-pub fn forDocument(allocator: std.mem.Allocator, io: std.Io, path: []const u8, page: bool, locked: bool, w: c_int, h: c_int) Made {
-    const texture = covers.load(path, .cover);
+/// Takes ownership of `preloaded` if non-null; otherwise loads the cover PNG from disk.
+pub fn forDocument(allocator: std.mem.Allocator, path: []const u8, has_page: bool, locked: bool, preloaded: ?*c.GdkTexture, w: c_int, h: c_int) Made {
+    const texture = preloaded orelse covers.load(path, .cover);
     defer if (texture) |t| c.g_object_unref(t);
-    const has_page = page and covers.version(io, path, .page) != 0;
     if (texture) |t| {
         const size = fit(t, @floatFromInt(w), @floatFromInt(h)).size;
         const width: c_int = @intFromFloat(@round(size.width));

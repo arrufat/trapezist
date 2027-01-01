@@ -23,6 +23,8 @@ pub const Info = struct {
     author: ?[]const u8 = null,
     /// "PDF 1.7", "EPUB"…
     format: ?[]const u8 = null,
+    /// As last saved; null leaves any previously saved count unchanged
+    annotations: ?u32 = null,
     /// Opened with a password
     locked: bool = false,
 };
@@ -192,34 +194,40 @@ fn save(io: std.Io, list: *const List) void {
     _ = ui.saveKeyFile(io, kf, path);
 }
 
-/// Puts `path` first, opened now, and returns where reading stopped in it, if it was there
-pub fn opened(allocator: Allocator, io: std.Io, path: []const u8, page_count: usize, info: Info) ?Position {
+/// Read-only lookup of where reading last stopped in `path` without writing `recents.ini`.
+pub fn positionOf(allocator: Allocator, io: std.Io, path: []const u8) ?Position {
+    var list = load(allocator, io);
+    defer list.deinit();
+    const i = list.find(path) orelse return null;
+    return list.items.items[i].position;
+}
+
+/// Puts `path` first, opened now, keeping where reading stopped in it
+pub fn opened(allocator: Allocator, io: std.Io, path: []const u8, page_count: usize, info: Info) void {
     var list = load(allocator, io);
     defer list.deinit();
     var entry: Entry = .{
-        .path = allocator.dupeSentinel(u8, path, 0) catch return null,
+        .path = allocator.dupeSentinel(u8, path, 0) catch return,
         .page_count = @intCast(page_count),
         .position = .{},
         .title = dupeZ(allocator, info.title),
         .author = dupeZ(allocator, info.author),
         .format = dupeZ(allocator, info.format),
         .opened = std.Io.Clock.real.now(io).toSeconds(),
+        .annotations = info.annotations,
         .locked = info.locked,
     };
-    var found: ?Position = null;
     if (list.find(path)) |i| {
-        found = list.items.items[i].position;
-        entry.position = found.?;
-        entry.annotations = list.items.items[i].annotations;
+        entry.position = list.items.items[i].position;
+        if (entry.annotations == null) entry.annotations = list.items.items[i].annotations;
         list.items.orderedRemove(i).free(allocator);
     }
     list.items.insert(allocator, 0, entry) catch {
         entry.free(allocator);
-        return found;
+        return;
     };
     while (list.items.items.len > max) list.removeAt(io, list.items.items.len - 1);
     save(io, &list);
-    return found;
 }
 
 /// Remembers where reading stopped in `path`, if it is listed; true if that changed it

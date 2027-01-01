@@ -28,6 +28,18 @@ pub fn load(path: []const u8, picture: Picture) ?*c.GdkTexture {
     return c.gdk_texture_new_from_filename(file.ptr, null);
 }
 
+/// Load cached `picture` via `std.Io` file reads (cancelable and avoids GLib GVfs setup on workers).
+/// Caller owns the returned texture.
+pub fn loadIo(io: std.Io, path: []const u8, picture: Picture) ?*c.GdkTexture {
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const file = filePath(&buf, path, picture) orelse return null;
+    const data = std.Io.Dir.cwd().readFileAlloc(io, file, std.heap.c_allocator, .limited(16 << 20)) catch return null;
+    defer std.heap.c_allocator.free(data);
+    const bytes = c.g_bytes_new(data.ptr, data.len) orelse return null;
+    defer c.g_bytes_unref(bytes);
+    return c.gdk_texture_new_from_bytes(bytes, null);
+}
+
 pub const Size = struct { w: u32, h: u32 };
 
 /// Width and height of `path`'s cached cover PNG from its 24-byte IHDR header, without decoding pixels.
