@@ -5539,6 +5539,34 @@ test "diffRgba leaves matching pixels transparent and marks differing ones" {
     try std.testing.expect(masks[1][5] > masks[1][4]); // emerald on new
 }
 
+test "renderPageContents ignores added annotations while renderPage includes them" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_render_contents.pdf");
+    try writeVectorPdf(io, path, &.{"0 0 0 rg 40 300 80 40 re f"});
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    const before_contents = doc.renderPageContents(doc.root_ctx, 0, 1.0) orelse return error.TestUnexpectedResult;
+    defer before_contents.deinit();
+    const before_full = doc.renderPage(doc.root_ctx, 0, 1.0, 0, false, null, false) orelse return error.TestUnexpectedResult;
+    defer before_full.deinit();
+
+    _ = try doc.addShape(0, .rectangle, .{ .x = 60, .y = 60 }, .{ .x = 200, .y = 200 }, .{ 0.9, 0.1, 0.1 }, 4);
+
+    const after_contents = doc.renderPageContents(doc.root_ctx, 0, 1.0) orelse return error.TestUnexpectedResult;
+    defer after_contents.deinit();
+    const after_full = doc.renderPage(doc.root_ctx, 0, 1.0, 0, false, null, false) orelse return error.TestUnexpectedResult;
+    defer after_full.deinit();
+
+    try std.testing.expectEqualSlices(u8, before_contents.samples[0..before_contents.len], after_contents.samples[0..after_contents.len]);
+    try std.testing.expect(!std.mem.eql(u8, before_full.samples[0..before_full.len], after_full.samples[0..after_full.len]));
+}
+
 /// A self-signed certificate for "Test Signer", allowed to sign
 fn testCertificate() !signing.Certificate {
     const leaf = try signing.TestPki.issue("Test Signer", null, "critical,digitalSignature,nonRepudiation", false);

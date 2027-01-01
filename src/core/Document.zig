@@ -3329,6 +3329,15 @@ pub fn renderPageTransient(self: *Document, worker_ctx: *mupdf.Ctx, page_index: 
     return .draw(worker_ctx, dl, at.ctm, at.bbox, .{ .dark = recolor_dark });
 }
 
+/// RGBA8888 of the page's contents without annotations or form fields. Thread-safe.
+pub fn renderPageContents(self: *Document, worker_ctx: *mupdf.Ctx, page_index: usize, scale: f32) ?RenderedPixmap {
+    if (page_index > std.math.maxInt(c_int)) return null;
+    const dl = self.read(worker_ctx, Read.contentsDisplayList, .{page_index}) catch return null;
+    defer mupdf.dropDisplayList(worker_ctx, dl);
+    const at = placePage(worker_ctx, dl, scale, 0, null) orelse return null;
+    return .draw(worker_ctx, dl, at.ctm, at.bbox, .{});
+}
+
 /// RGBA8888, of the whole page or one physical-pixel `clip` tile. Thread-safe. `keep`
 /// caches the display list: false for thumbnails, which would evict the pages being read
 pub fn renderPage(

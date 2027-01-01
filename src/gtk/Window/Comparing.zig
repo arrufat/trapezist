@@ -20,6 +20,7 @@ const connect = ui.connect;
 const draw = @import("../draw.zig");
 const dialogs = @import("../dialogs.zig");
 const Window = @import("../Window.zig");
+const Canvas = @import("../Canvas.zig");
 const PagePane = @import("../PagePane.zig");
 const Sidebar = @import("../Sidebar.zig");
 const Secret = @import("../tools/password.zig").Secret;
@@ -48,7 +49,9 @@ marks: [2]std.ArrayList(Placed) = .{ .empty, .empty },
 selected: ?usize = null,
 following: bool = false,
 old_monitor: ?*dialogs.FileMonitor = null,
-diff_cache: [DIFF_CACHE_SLOTS]?DiffEntry = @splat(null),
+diff_cache: std.ArrayList(DiffEntry) = .empty,
+diff_task: ?*DiffTask = null,
+diff_queue: std.ArrayList([2]usize) = .empty,
 
 reviewed: std.AutoHashMapUnmanaged(u64, void) = .empty,
 changes: []ChangeState = &.{},
@@ -57,7 +60,7 @@ list: ?*c.GtkListBox = null,
 summary_label: ?*c.GtkLabel = null,
 filter: Filter = .all,
 
-const DIFF_CACHE_SLOTS = 8;
+const DIFF_CACHE_SLOTS = 16;
 const DiffEntry = struct {
     /// Old, then new
     pages: [2]usize,
@@ -68,6 +71,42 @@ const DiffEntry = struct {
         for (self.tex) |t| if (t) |tex| draw.unref(tex);
     }
 };
+
+const DiffTaskData = struct {
+    owner: *Comparing,
+    docs: [2]*Document,
+    ctxs: [2]*mupdf.Ctx,
+    pages: [2]usize,
+    scale: f32,
+    masks: [2]?[]u8 = .{ null, null },
+    dims: [2][2]i32 = .{ .{ 0, 0 }, .{ 0, 0 } },
+
+    fn work(data: *DiffTaskData, cancel: *const std.atomic.Value(bool)) void {
+        if (cancel.load(.acquire)) return;
+        const old_pix = data.docs[0].renderPageContents(data.ctxs[0], data.pages[0], data.scale) orelse return;
+        defer old_pix.deinit();
+        if (cancel.load(.acquire)) return;
+        const new_pix = data.docs[1].renderPageContents(data.ctxs[1], data.pages[1], data.scale) orelse return;
+        defer new_pix.deinit();
+        if (cancel.load(.acquire)) return;
+        if (old_pix.width == new_pix.width and old_pix.height == new_pix.height and old_pix.stride == new_pix.stride and
+            std.mem.eql(u8, old_pix.samples[0..old_pix.len], new_pix.samples[0..new_pix.len])) return;
+
+        const masks = Files.diffRgba(gpa, raster(old_pix), raster(new_pix)) catch return;
+        data.masks = .{ masks[0], masks[1] };
+        data.dims = .{ .{ old_pix.width, old_pix.height }, .{ new_pix.width, new_pix.height } };
+    }
+
+    fn deinit(_: std.mem.Allocator, data: *DiffTaskData) void {
+        for (data.ctxs) |ctx| Document.freeContext(ctx);
+        for (&data.masks) |*m| if (m.*) |buf| {
+            gpa.free(buf);
+            m.* = null;
+        };
+    }
+};
+
+const DiffTask = async.Task(DiffTaskData);
 
 const Filter = enum { all, insert, delete, replace, unreviewed };
 const Placed = struct { page: usize, rect: RectPt, change: usize, caret: bool };
@@ -270,6 +309,7 @@ fn onWorked(data: *CompareData) void {
         self.stop();
         return dialogs.showMessage(cast(*c.GtkWidget, w.window), tr("No Differences"), body.ptr);
     }
+    self.cancelDiffTask();
     self.clearDiffCache();
     if (self.comparison) |*old| old.deinit();
     self.comparison = found;
@@ -288,6 +328,7 @@ fn failed(self: *Comparing, err: anyerror) void {
 fn resetView(self: *Comparing) void {
     const w = self.window();
     self.cancelTask();
+    self.cancelDiffTask();
     if (self.old_side) |side| {
         c.gtk_overlay_set_child(cast(*c.GtkOverlay, side), null);
         c.gtk_box_remove(w.compare_split, side);
@@ -298,6 +339,8 @@ fn resetView(self: *Comparing) void {
     if (self.old_monitor) |m| m.destroy();
     if (self.pane) |p| p.destroy();
     self.clearDiffCache();
+    self.diff_cache.deinit(w.allocator);
+    self.diff_queue.deinit(w.allocator);
     if (self.old_doc) |d| d.deinit();
     if (self.comparison) |*cmp| cmp.deinit();
     for (&self.marks) |*m| m.deinit(w.allocator);
@@ -310,10 +353,8 @@ fn resetView(self: *Comparing) void {
 }
 
 fn clearDiffCache(self: *Comparing) void {
-    for (&self.diff_cache) |*slot| {
-        if (slot.*) |entry| entry.deinit();
-        slot.* = null;
-    }
+    for (self.diff_cache.items) |entry| entry.deinit();
+    self.diff_cache.clearRetainingCapacity();
 }
 
 /// Exit comparison mode and free all comparison state.
@@ -471,21 +512,137 @@ fn drawOld(data: ?*anyopaque, snapshot: draw.Snapshot, page: usize, x: f32, y: f
     self.drawPage(snapshot, .old, page, x, y, &self.pane.?.layout);
 }
 
+fn cancelDiffTask(self: *Comparing) void {
+    self.diff_queue.clearRetainingCapacity();
+    if (self.diff_task) |t| {
+        self.diff_task = null;
+        t.cancelAndWait();
+    }
+}
+
+pub fn setDiffVisible(self: *Comparing, on: bool) void {
+    if (!on) {
+        self.cancelDiffTask();
+        self.clearDiffCache();
+    }
+    self.redraw();
+}
+
+fn isPageVisible(layout: *const Layout, canvas: *c.GtkWidget, page: usize) bool {
+    if (layout.pageCount() == 0) return false;
+    const vis = layout.visibleRange(Canvas.getScroll(canvas).y, layout.viewport_height, 1);
+    return page >= vis.start and page < vis.end;
+}
+
+fn isDiffVisible(self: *Comparing, pages: [2]usize) bool {
+    if (self.pane) |pane| if (isPageVisible(&pane.layout, pane.canvas, pages[0])) return true;
+    const w = self.window();
+    return isPageVisible(&w.layout, w.canvas, pages[1]);
+}
+
 fn cacheDiff(self: *Comparing, entry: DiffEntry) void {
-    if (self.diff_cache[DIFF_CACHE_SLOTS - 1]) |evicted| evicted.deinit();
-    std.mem.copyBackwards(?DiffEntry, self.diff_cache[1..], self.diff_cache[0 .. DIFF_CACHE_SLOTS - 1]);
-    self.diff_cache[0] = entry;
+    for (self.diff_cache.items, 0..) |existing, i| {
+        if (existing.pages[0] == entry.pages[0] and existing.pages[1] == entry.pages[1]) {
+            self.diff_cache.orderedRemove(i).deinit();
+            break;
+        }
+    }
+    self.diff_cache.insert(self.window().allocator, 0, entry) catch {
+        entry.deinit();
+        return;
+    };
+    var i = self.diff_cache.items.len;
+    while (self.diff_cache.items.len > DIFF_CACHE_SLOTS and i > 1) {
+        i -= 1;
+        if (!self.isDiffVisible(self.diff_cache.items[i].pages)) {
+            self.diff_cache.orderedRemove(i).deinit();
+        }
+    }
+}
+
+fn queueDiff(self: *Comparing, pages: [2]usize) void {
+    if (self.diff_task) |t| if (std.mem.eql(usize, &t.state().pages, &pages)) return;
+    for (self.diff_queue.items, 0..) |queued, i| {
+        if (std.mem.eql(usize, &queued, &pages)) {
+            _ = self.diff_queue.orderedRemove(i);
+            self.diff_queue.appendAssumeCapacity(pages);
+            return;
+        }
+    }
+    if (self.diff_queue.items.len >= DIFF_CACHE_SLOTS) {
+        var i: usize = 0;
+        while (i < self.diff_queue.items.len) {
+            if (!self.isDiffVisible(self.diff_queue.items[i])) {
+                _ = self.diff_queue.orderedRemove(i);
+            } else i += 1;
+        }
+    }
+    self.diff_queue.append(self.window().allocator, pages) catch return;
+    self.pumpDiffQueue();
+}
+
+fn pumpDiffQueue(self: *Comparing) void {
+    if (self.diff_task != null) return;
+    const docs = [2]*Document{ self.old_doc orelse return, self.window().doc orelse return };
+    while (self.diff_queue.pop()) |pages| {
+        if (!self.isDiffVisible(pages)) continue;
+        const cached = for (self.diff_cache.items) |entry| {
+            if (entry.pages[0] == pages[0] and entry.pages[1] == pages[1]) break true;
+        } else false;
+        if (cached) continue;
+        if (pages[0] >= docs[0].page_sizes.len or pages[1] >= docs[1].page_sizes.len) continue;
+
+        const old_ctx = docs[0].cloneContext() orelse return;
+        const new_ctx = docs[1].cloneContext() orelse {
+            Document.freeContext(old_ctx);
+            return;
+        };
+        const old_size = docs[0].page_sizes[pages[0]];
+        const new_size = docs[1].page_sizes[pages[1]];
+        var initial: DiffTaskData = .{
+            .owner = self,
+            .docs = docs,
+            .ctxs = .{ old_ctx, new_ctx },
+            .pages = pages,
+            .scale = Files.visualCompareScale(.{ old_size.width, old_size.height }, .{ new_size.width, new_size.height }),
+        };
+        self.diff_task = DiffTask.start(gpa, self.window().io, initial, .{
+            .work = DiffTaskData.work,
+            .on_done = onDiffDone,
+            .deinit = DiffTaskData.deinit,
+        }) catch {
+            DiffTaskData.deinit(gpa, &initial);
+            return;
+        };
+        return;
+    }
+}
+
+fn onDiffDone(data: *DiffTaskData) void {
+    const self = data.owner;
+    self.diff_task = null;
+    var tex: [2]?draw.Texture = .{ null, null };
+    for (&tex, &data.masks, data.dims) |*t, *maybe_mask, dim| {
+        const mask = maybe_mask.* orelse continue;
+        // Clear before handing ownership to GTK, which frees even on null return
+        maybe_mask.* = null;
+        t.* = draw.textureFromRgba(mask.ptr, mask.len, dim[0], dim[1], dim[0] * 4, true, &Document.freeSamples);
+    }
+    self.cacheDiff(.{ .pages = data.pages, .tex = tex });
+    self.pumpDiffQueue();
+    if (tex[0] != null or tex[1] != null) self.redraw();
 }
 
 fn diffTexture(self: *Comparing, version: Version, page: usize) ?draw.Texture {
     const cmp = &(self.comparison orelse return null);
     const side = @backingInt(version);
 
-    for (self.diff_cache, 0..) |slot, i| {
-        const entry = slot orelse continue;
+    for (self.diff_cache.items, 0..) |entry, i| {
         if (entry.pages[side] != page) continue;
-        std.mem.copyBackwards(?DiffEntry, self.diff_cache[1 .. i + 1], self.diff_cache[0..i]);
-        self.diff_cache[0] = entry;
+        if (i > 0) {
+            std.mem.copyBackwards(DiffEntry, self.diff_cache.items[1 .. i + 1], self.diff_cache.items[0..i]);
+            self.diff_cache.items[0] = entry;
+        }
         return entry.tex[side];
     }
 
@@ -495,30 +652,8 @@ fn diffTexture(self: *Comparing, version: Version, page: usize) ?draw.Texture {
     const docs = [2]*Document{ self.old_doc orelse return null, self.window().doc orelse return null };
     for (docs, pages) |doc, p| if (p >= doc.page_sizes.len) return null;
 
-    const tex = renderDiff(docs, pages);
-    self.cacheDiff(.{ .pages = pages, .tex = tex });
-    return tex[side];
-}
-
-/// The pixels that differ between a pair of pages, over each; null if none or it failed
-fn renderDiff(docs: [2]*Document, pages: [2]usize) [2]?draw.Texture {
-    const none: [2]?draw.Texture = .{ null, null };
-    const old_size = docs[0].page_sizes[pages[0]];
-    const new_size = docs[1].page_sizes[pages[1]];
-    const scale: f32 = @min(@as(f32, @floatCast(core.geometry.PT_TO_CSS_PX)), 1200.0 / @max(old_size.width, old_size.height, new_size.width, new_size.height));
-    const old_pix = docs[0].renderPage(docs[0].root_ctx, pages[0], scale, 0, false, null, false) orelse return none;
-    defer old_pix.deinit();
-    const new_pix = docs[1].renderPage(docs[1].root_ctx, pages[1], scale, 0, false, null, false) orelse return none;
-    defer new_pix.deinit();
-    if (old_pix.width == new_pix.width and old_pix.height == new_pix.height and old_pix.stride == new_pix.stride and
-        std.mem.eql(u8, old_pix.samples[0..old_pix.len], new_pix.samples[0..new_pix.len])) return none;
-
-    const masks = Files.diffRgba(gpa, raster(old_pix), raster(new_pix)) catch return none;
-    var tex = none;
-    for (&tex, masks, [2]Document.RenderedPixmap{ old_pix, new_pix }) |*t, mask, pix| {
-        t.* = draw.textureFromRgba(mask.ptr, mask.len, pix.width, pix.height, pix.width * 4, true, &Document.freeSamples);
-    }
-    return tex;
+    self.queueDiff(pages);
+    return null;
 }
 
 fn raster(pix: Document.RenderedPixmap) Files.Raster {

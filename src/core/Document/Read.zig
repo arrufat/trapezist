@@ -75,7 +75,7 @@ fn Recorded(comptime kind: Recording) type {
 }
 
 /// Annotations drawn in widget list order; replies left out, as they show with their parent
-fn drawPage(self: Read, index: usize, comptime kind: Recording) mupdf.Error!Recorded(kind) {
+fn drawPage(self: Read, index: usize, comptime kind: Recording, contents_only: bool) mupdf.Error!Recorded(kind) {
     const fz = self.fz;
     const page = try self.call(.fz_load_page, .{ self.doc, @as(c_int, @intCast(index)) }) orelse return mupdf.fail(fz, "No such page");
     defer mc.fz_drop_page(fz, page);
@@ -99,10 +99,12 @@ fn drawPage(self: Read, index: usize, comptime kind: Recording) mupdf.Error!Reco
     defer mc.fz_drop_device(fz, dev);
     if (mc.pdf_page_from_fz_page(fz, page)) |pdf_page| {
         try self.call(.pdf_run_page_contents, .{ pdf_page, dev, mc.fz_identity, null });
-        var annots: mupdf.AnnotsInOrder = try .init(fz, pdf_page);
-        while (try annots.next()) |item| {
-            if (!item.is_widget and try self.isReplyNote(item.annot)) continue;
-            try self.call(.pdf_run_annot, .{ item.annot, dev, mc.fz_identity, null });
+        if (!contents_only) {
+            var annots: mupdf.AnnotsInOrder = try .init(fz, pdf_page);
+            while (try annots.next()) |item| {
+                if (!item.is_widget and try self.isReplyNote(item.annot)) continue;
+                try self.call(.pdf_run_annot, .{ item.annot, dev, mc.fz_identity, null });
+            }
         }
     } else {
         try self.call(.fz_run_page, .{ page, dev, mc.fz_identity, null });
@@ -112,12 +114,17 @@ fn drawPage(self: Read, index: usize, comptime kind: Recording) mupdf.Error!Reco
 }
 
 pub fn displayList(self: Read, index: usize) mupdf.Error!*mc.fz_display_list {
-    return self.drawPage(index, .display_list);
+    return self.drawPage(index, .display_list, false);
+}
+
+/// Display list of the page's contents without annotations or form fields
+pub fn contentsDisplayList(self: Read, index: usize) mupdf.Error!*mc.fz_display_list {
+    return self.drawPage(index, .display_list, true);
 }
 
 /// Page text without images, read without a display list, for search
 pub fn pageText(self: Read, index: usize) mupdf.Error!*mc.fz_stext_page {
-    return self.drawPage(index, .text);
+    return self.drawPage(index, .text, false);
 }
 
 /// Display list of one annotation alone

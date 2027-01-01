@@ -1330,7 +1330,7 @@ fn analyzeVisual(allocator: Allocator, io: Io, ctx: *mupdf.Ctx, old: Files.Sourc
             .{ .page = op, .y = @max(0.0, old_sz[1] - 1.0) },
             .{ .page = np, .y = @max(0.0, new_sz[1] - 1.0) },
         });
-        const scale = @min(VISUAL_SCALE, VISUAL_MAX_DIM / @max(@max(old_sz[0], old_sz[1]), @max(new_sz[0], new_sz[1])));
+        const scale = visualScale(old_sz, new_sz);
         try diffPagePair(
             allocator,
             io,
@@ -1372,6 +1372,11 @@ const MaskPainter = struct {
         }
     }
 };
+
+/// Scale (px/pt) used to compare a pair of pages of sizes `old_size` and `new_size` in points
+pub fn visualScale(old_size: [2]f32, new_size: [2]f32) f32 {
+    return @min(VISUAL_SCALE, VISUAL_MAX_DIM / @max(old_size[0], old_size[1], new_size[0], new_size[1]));
+}
 
 /// Premultiplied RGBA overlays for a pair of rendered RGBA pages, each the size of its page
 /// with no gaps between rows: transparent where the colors match within

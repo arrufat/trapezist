@@ -181,6 +181,9 @@ pub const compare = Compare.compare;
 /// Premultiplied RGBA overlays of the pixels that differ in a pair of rendered pages
 pub const diffRgba = Compare.diffRgba;
 
+/// Scale (px/pt) used to compare a pair of pages in visual mode
+pub const visualCompareScale = Compare.visualScale;
+
 pub const Encryption = union(enum) {
     keep,
     remove,

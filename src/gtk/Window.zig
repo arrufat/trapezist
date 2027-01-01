@@ -1352,8 +1352,8 @@ fn onCompareSyncToggled(button: *c.GtkToggleButton, userdata: ?*anyopaque) callc
     if (c.gtk_toggle_button_get_active(button) != 0) cast(*Window, userdata.?).comparing.follow(.new);
 }
 
-fn onCompareDiffToggled(_: *c.GtkToggleButton, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Window, userdata.?).comparing.redraw();
+fn onCompareDiffToggled(button: *c.GtkToggleButton, userdata: ?*anyopaque) callconv(.c) void {
+    cast(*Window, userdata.?).comparing.setDiffVisible(c.gtk_toggle_button_get_active(button) != 0);
 }
 
 fn onOrganizeDone(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
