@@ -102,6 +102,7 @@ compare_split: *c.GtkBox,
 viewer_overlay: *c.GtkOverlay,
 compare_done: *c.GtkWidget,
 compare_sync: *c.GtkToggleButton,
+compare_diff: *c.GtkToggleButton,
 page_entry: *c.GtkEntry,
 page_total_label: *c.GtkLabel,
 main_menu_btn: *c.GtkMenuButton,
@@ -286,6 +287,9 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.gtk_toggle_button_set_active(compare_sync, 1);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, compare_sync), 0);
     c.adw_header_bar_pack_end(header_bar, cast(*c.GtkWidget, compare_sync));
+    const compare_diff = cast(*c.GtkToggleButton, ui.iconToggle("image-x-generic-symbolic", tr("Highlight Changed Pixels")));
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, compare_diff), 0);
+    c.adw_header_bar_pack_end(header_bar, cast(*c.GtkWidget, compare_diff));
 
     const progress = Progress.create();
     c.adw_header_bar_pack_end(header_bar, progress.widget());
@@ -395,6 +399,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .viewer_overlay = viewer_overlay,
         .compare_done = compare_done,
         .compare_sync = compare_sync,
+        .compare_diff = compare_diff,
         .toast_overlay = toast_overlay,
         .split_view = split_view,
         .sidebar_stack = sidebar_stack,
@@ -450,6 +455,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     connect(organize_done, "clicked", &onOrganizeDone, self);
     connect(compare_done, "clicked", &onCompareDone, self);
     connect(compare_sync, "toggled", &onCompareSyncToggled, self);
+    connect(compare_diff, "toggled", &onCompareDiffToggled, self);
     ui.setActionEnabled(cast(*c.GActionMap, win), "save-comparison-report", false);
     self.syncHistoryActions();
     connect(page_entry, "activate", &onPageEntryActivate, self);
@@ -1344,6 +1350,10 @@ fn onCompareDone(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
 
 fn onCompareSyncToggled(button: *c.GtkToggleButton, userdata: ?*anyopaque) callconv(.c) void {
     if (c.gtk_toggle_button_get_active(button) != 0) cast(*Window, userdata.?).comparing.follow(.new);
+}
+
+fn onCompareDiffToggled(_: *c.GtkToggleButton, userdata: ?*anyopaque) callconv(.c) void {
+    cast(*Window, userdata.?).comparing.redraw();
 }
 
 fn onOrganizeDone(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {

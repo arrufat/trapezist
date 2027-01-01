@@ -35,8 +35,19 @@ pub fn diff(allocator: Allocator, a: []const u64, b: []const u64, cancel: Cancel
     return diffWithLimit(allocator, a, b, max_edit_distance, cancel);
 }
 
+/// Runs turning `a` into `b` without merging short equal runs; caller frees
+pub fn diffRaw(allocator: Allocator, a: []const u64, b: []const u64, cancel: Cancel) Error![]Run {
+    return diffRawWithLimit(allocator, a, b, max_edit_distance, cancel);
+}
+
 /// As `diff`, giving up past `d_limit` edits
 pub fn diffWithLimit(allocator: Allocator, a: []const u64, b: []const u64, d_limit: usize, cancel: Cancel) Error![]Run {
+    const raw = try diffRawWithLimit(allocator, a, b, d_limit, cancel);
+    defer allocator.free(raw);
+    return cleanup(allocator, raw);
+}
+
+fn diffRawWithLimit(allocator: Allocator, a: []const u64, b: []const u64, d_limit: usize, cancel: Cancel) Error![]Run {
     if (isCanceled(cancel)) return error.Canceled;
 
     // Only what's between the common ends costs anything
@@ -51,7 +62,7 @@ pub fn diffWithLimit(allocator: Allocator, a: []const u64, b: []const u64, d_lim
         if (n > 0) try raw.append(allocator, .{ .op = .delete, .a = ends.pre, .b = ends.pre, .len = n });
         if (m > 0) try raw.append(allocator, .{ .op = .insert, .a = ends.pre, .b = ends.pre, .len = m });
         if (ends.suf > 0) try raw.append(allocator, .{ .op = .equal, .a = a.len - ends.suf, .b = b.len - ends.suf, .len = ends.suf });
-        return cleanup(allocator, raw.items);
+        return raw.toOwnedSlice(allocator);
     }
 
     const shared = try sharedWords(allocator, a[ends.pre..][0..n], b[ends.pre..][0..m]);
@@ -75,7 +86,7 @@ pub fn diffWithLimit(allocator: Allocator, a: []const u64, b: []const u64, d_lim
     try ctx.emit(.{ .op = .equal, .a = 0, .b = 0, .len = ends.pre });
     try ctx.anchored(ends.pre, a.len - ends.suf, ends.pre, b.len - ends.suf, d_limit, max_anchor_depth);
     try ctx.emit(.{ .op = .equal, .a = a.len - ends.suf, .b = b.len - ends.suf, .len = ends.suf });
-    return cleanup(allocator, raw.items);
+    return raw.toOwnedSlice(allocator);
 }
 
 /// How many words `a` and `b` have in common, repeats counted: at most their longest
@@ -485,9 +496,21 @@ pub fn pairPages(
     errdefer b.sheets.deinit(allocator);
     for (matched.items) |m| {
         try b.gap(m.old_page, m.new_page);
-        try b.sheets.append(allocator, .{ .old = b.old, .new = b.new });
-        b.old += 1;
-        b.new += 1;
+        try b.pair();
+    }
+    try b.gap(old_pages, new_pages);
+    return b.sheets.toOwnedSlice(allocator);
+}
+
+/// Pair pages directly from `runs` (one element per page); unmatched spans between
+/// equal runs are placed side by side as far as both sides have pages. Caller frees.
+pub fn pairRuns(allocator: Allocator, runs: []const Run, old_pages: usize, new_pages: usize) Allocator.Error![]Sheet {
+    var b: SheetBuilder = .{ .allocator = allocator };
+    errdefer b.sheets.deinit(allocator);
+    for (runs) |r| {
+        if (r.op != .equal) continue;
+        try b.gap(r.a, r.b);
+        for (0..r.len) |_| try b.pair();
     }
     try b.gap(old_pages, new_pages);
     return b.sheets.toOwnedSlice(allocator);
@@ -499,6 +522,13 @@ const SheetBuilder = struct {
     /// Next old and new page to place
     old: usize = 0,
     new: usize = 0,
+
+    /// The next page of each, side by side
+    fn pair(self: *SheetBuilder) Allocator.Error!void {
+        try self.sheets.append(self.allocator, .{ .old = self.old, .new = self.new });
+        self.old += 1;
+        self.new += 1;
+    }
 
     /// Pages before `old_end` and `new_end`, side by side while both have some
     fn gap(self: *SheetBuilder, old_end: usize, new_end: usize) Allocator.Error!void {

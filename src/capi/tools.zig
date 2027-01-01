@@ -605,7 +605,7 @@ pub export fn tpz_compare_analyze(old: ?*const Source, new: ?*const Source, out:
     };
     defer ctx.deinit();
     const sides = self.sources();
-    self.analysis = Document.Files.analyze(allocator, common.io(), ctx, sides[0], sides[1], null) catch |e| {
+    self.analysis = Document.Files.analyze(allocator, common.io(), ctx, sides[0], sides[1], .text, null) catch |e| {
         for (self.sides) |s| s.deinit();
         allocator.destroy(self);
         return compareErr(e, ctx, buf);

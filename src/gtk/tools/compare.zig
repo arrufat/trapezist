@@ -5,14 +5,25 @@ const c = @import("c");
 const ui = @import("../ui.zig");
 const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
+const Document = @import("core").Document;
 const dialogs = @import("../dialogs.zig");
 const rows = @import("../rows.zig");
 const tools = @import("../tools.zig");
+
+const Mode = Document.Files.CompareMode;
 
 pub const Options = struct {
     /// Borrowed, for the callback
     old: [:0]const u8,
     new: [:0]const u8,
+    mode: Mode = .text,
+};
+
+var last_mode: Mode = .text;
+
+const mode_labels = [_:null]?[*:0]const u8{
+    i18n.mark("Text"),
+    i18n.mark("Visual (Page Images)"),
 };
 
 const State = struct {
@@ -21,6 +32,7 @@ const State = struct {
     dialog: tools.Dialog,
     chosen: tools.Callback(Options),
     swap: *c.GtkWidget,
+    mode_row: *c.AdwComboRow,
     /// Old, then new
     sides: [2]Side,
 
@@ -56,6 +68,8 @@ pub fn show(
     c.adw_preferences_group_set_header_suffix(group, swap);
     const old = rows.buttonRow(group, tr("Old Version"), tr("Choose…"));
     const new = rows.buttonRow(group, tr("New Version"), tr("Choose…"));
+    const mode_group = d.group(tr("Comparison"), null);
+    const mode_row = rows.comboRow(mode_group, tr("Compare"), &mode_labels, @backingInt(last_mode));
 
     state.* = .{
         .allocator = allocator,
@@ -63,6 +77,7 @@ pub fn show(
         .dialog = d,
         .chosen = .init(T, target, onChosen),
         .swap = swap,
+        .mode_row = mode_row,
         .sides = .{
             .{ .state = state, .row = old.row, .title = tr("Choose Old Version") },
             .{ .state = state, .row = new.row, .title = tr("Choose New Version") },
@@ -75,13 +90,23 @@ pub fn show(
     ui.connect(old.button, "clicked", &onChoose, &state.sides[0]);
     ui.connect(new.button, "clicked", &onChoose, &state.sides[1]);
     ui.connect(swap, "clicked", &onSwap, state);
+    rows.onChange(.{mode_row}, State, state, sync);
     ui.connect(d.ok, "clicked", &onCompare, state);
     sync(state);
     d.present(parent, State, state);
 }
 
+fn currentMode(state: *const State) Mode {
+    return if (c.adw_combo_row_get_selected(state.mode_row) == 1) .visual else .text;
+}
+
 fn sync(state: *State) void {
     for (state.sides) |s| c.adw_action_row_set_subtitle(s.row, if (s.path) |p| ui.basename(p).ptr else tr("No file chosen"));
+    const mode_desc: [*:0]const u8 = switch (currentMode(state)) {
+        .text => tr("Compare words and follow reflowed paragraphs"),
+        .visual => tr("Compare rendered pages for scans, figures and layout"),
+    };
+    c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, state.mode_row), mode_desc);
     const old = state.sides[0].path != null;
     const new = state.sides[1].path != null;
     c.gtk_widget_set_sensitive(state.dialog.ok, @intFromBool(old and new));
@@ -111,5 +136,7 @@ fn onCompare(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     const old = state.sides[0].path orelse return;
     const new = state.sides[1].path orelse return;
-    state.dialog.submit(state.chosen, .{ .old = old, .new = new });
+    const mode = currentMode(state);
+    last_mode = mode;
+    state.dialog.submit(state.chosen, .{ .old = old, .new = new, .mode = mode });
 }

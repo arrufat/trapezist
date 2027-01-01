@@ -163,18 +163,23 @@ pub const Imposition = Write.Imposition;
 pub const NUpLayout = Write.Layout;
 pub const Cut = Write.Cut;
 pub const Poster = Write.Poster;
+pub const CompareMode = Compare.Mode;
 pub const CompareSummary = Compare.Summary;
 pub const CompareLabels = Compare.Labels;
 pub const CompareError = Compare.Error;
 pub const Comparison = Compare.Comparison;
 pub const CompareVersion = Compare.Version;
 pub const CompareMark = Compare.Mark;
+pub const Raster = Compare.Raster;
 
-/// The words of two PDFs compared, to review; on any thread, with its own `ctx`
+/// Two PDFs compared in `mode`, to review; on any thread, with its own `ctx`
 pub const analyze = Compare.analyze;
 
-/// Two PDFs compared by their words, in a report at `dest`
+/// Two PDFs compared in `mode`, in a report at `dest`
 pub const compare = Compare.compare;
+
+/// Premultiplied RGBA overlays of the pixels that differ in a pair of rendered pages
+pub const diffRgba = Compare.diffRgba;
 
 pub const Encryption = union(enum) {
     keep,

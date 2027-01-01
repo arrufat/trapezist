@@ -35,6 +35,7 @@ old_password: Secret = .{},
 new_path: ?[:0]u8 = null,
 new_password: Secret = .{},
 expected: ?[:0]u8 = null,
+mode: Files.CompareMode = .text,
 
 task: ?*CompareTask = null,
 
@@ -47,6 +48,7 @@ marks: [2]std.ArrayList(Placed) = .{ .empty, .empty },
 selected: ?usize = null,
 following: bool = false,
 old_monitor: ?*dialogs.FileMonitor = null,
+diff_cache: [DIFF_CACHE_SLOTS]?DiffEntry = @splat(null),
 
 reviewed: std.AutoHashMapUnmanaged(u64, void) = .empty,
 changes: []ChangeState = &.{},
@@ -54,6 +56,18 @@ tab: ?*c.GtkWidget = null,
 list: ?*c.GtkListBox = null,
 summary_label: ?*c.GtkLabel = null,
 filter: Filter = .all,
+
+const DIFF_CACHE_SLOTS = 8;
+const DiffEntry = struct {
+    /// Old, then new
+    pages: [2]usize,
+    /// Null where nothing differs
+    tex: [2]?draw.Texture,
+
+    fn deinit(self: DiffEntry) void {
+        for (self.tex) |t| if (t) |tex| draw.unref(tex);
+    }
+};
 
 const Filter = enum { all, insert, delete, replace, unreviewed };
 const Placed = struct { page: usize, rect: RectPt, change: usize, caret: bool };
@@ -67,6 +81,7 @@ const CompareData = struct {
     old_password: Secret,
     new_path: [:0]u8,
     new_password: Secret,
+    mode: Files.CompareMode,
     need_old_doc: bool,
     ctx: *mupdf.Ctx,
     found: ?Files.Comparison = null,
@@ -76,7 +91,7 @@ const CompareData = struct {
     fn work(data: *CompareData, cancel: *const std.atomic.Value(bool)) void {
         const old: Files.Source = .{ .from = .{ .path = data.old_path }, .password = data.old_password.nonEmpty() };
         const new: Files.Source = .{ .from = .{ .path = data.new_path }, .password = data.new_password.nonEmpty() };
-        data.found = Files.analyze(gpa, data.io, data.ctx, old, new, cancel) catch |err| {
+        data.found = Files.analyze(gpa, data.io, data.ctx, old, new, data.mode, cancel) catch |err| {
             data.err = err;
             return;
         };
@@ -110,17 +125,18 @@ pub fn active(self: *const Comparing) bool {
     return self.comparison != null;
 }
 
-fn prepare(self: *Comparing, old_path: [:0]const u8, old_password: ?[:0]const u8) bool {
+fn prepare(self: *Comparing, old_path: [:0]const u8, old_password: ?[:0]const u8, mode: Files.CompareMode) bool {
     const w = self.window();
     self.stop();
     self.old_path = w.allocator.dupeSentinel(u8, old_path, 0) catch return false;
     if (old_password) |pw| self.old_password.set(pw);
+    self.mode = mode;
     return true;
 }
 
 /// Queue a comparison of `old_path` against `new_path` once `new_path` is shown in the window.
-pub fn expect(self: *Comparing, old_path: [:0]const u8, old_password: ?[:0]const u8, new_path: [:0]const u8) void {
-    if (!self.prepare(old_path, old_password)) return;
+pub fn expect(self: *Comparing, old_path: [:0]const u8, old_password: ?[:0]const u8, new_path: [:0]const u8, mode: Files.CompareMode) void {
+    if (!self.prepare(old_path, old_password, mode)) return;
     self.expected = self.window().allocator.dupeSentinel(u8, new_path, 0) catch return self.stop();
 }
 
@@ -172,8 +188,8 @@ pub fn documentShown(self: *Comparing) void {
 }
 
 /// Compare `old_path` against the currently shown document.
-pub fn start(self: *Comparing, old_path: [:0]const u8, old_password: ?[:0]const u8) void {
-    if (!self.prepare(old_path, old_password)) return;
+pub fn start(self: *Comparing, old_path: [:0]const u8, old_password: ?[:0]const u8, mode: Files.CompareMode) void {
+    if (!self.prepare(old_path, old_password, mode)) return;
     self.run();
 }
 
@@ -206,6 +222,7 @@ fn run(self: *Comparing) void {
         .old_password = self.old_password,
         .new_path = new_copy,
         .new_password = self.new_password,
+        .mode = self.mode,
         .need_old_doc = self.old_doc == null,
         .ctx = ctx,
     };
@@ -243,11 +260,17 @@ fn onWorked(data: *CompareData) void {
     if (found.summary().identical()) {
         found.deinit();
         var buf: [512]u8 = undefined;
-        // Translators: the old file's name, then the new one's
-        const body = i18n.print(&buf, tr("The text of “%s” and “%s” is the same."), .{ ui.basename(self.old_path.?).ptr, ui.basename(self.new_path.?).ptr });
+        const msg = if (self.mode == .visual)
+            // Translators: the old file's name, then the new one's
+            tr("The pages of “%s” and “%s” look the same.")
+        else
+            // Translators: the old file's name, then the new one's
+            tr("The text of “%s” and “%s” is the same.");
+        const body = i18n.print(&buf, msg, .{ ui.basename(self.old_path.?).ptr, ui.basename(self.new_path.?).ptr });
         self.stop();
         return dialogs.showMessage(cast(*c.GtkWidget, w.window), tr("No Differences"), body.ptr);
     }
+    self.clearDiffCache();
     if (self.comparison) |*old| old.deinit();
     self.comparison = found;
     self.placeMarks() catch |err| return self.failed(err);
@@ -270,10 +293,11 @@ fn resetView(self: *Comparing) void {
         c.gtk_box_remove(w.compare_split, side);
     }
     if (self.new_label) |label| c.gtk_overlay_remove_overlay(w.viewer_overlay, label);
-    showControls(w, false);
+    showControls(w, null);
     if (self.tab) |t| w.sidebar.removeView(t);
     if (self.old_monitor) |m| m.destroy();
     if (self.pane) |p| p.destroy();
+    self.clearDiffCache();
     if (self.old_doc) |d| d.deinit();
     if (self.comparison) |*cmp| cmp.deinit();
     for (&self.marks) |*m| m.deinit(w.allocator);
@@ -281,8 +305,15 @@ fn resetView(self: *Comparing) void {
     for ([_]?[:0]u8{ self.new_path, self.expected }) |p| if (p) |s| w.allocator.free(s);
     self.new_password.clear();
     const had_view = self.comparison != null or self.pane != null;
-    self.* = .{ .old_path = self.old_path, .old_password = self.old_password, .reviewed = self.reviewed };
+    self.* = .{ .old_path = self.old_path, .old_password = self.old_password, .mode = self.mode, .reviewed = self.reviewed };
     if (had_view) Window.queueCanvasDraw(w);
+}
+
+fn clearDiffCache(self: *Comparing) void {
+    for (&self.diff_cache) |*slot| {
+        if (slot.*) |entry| entry.deinit();
+        slot.* = null;
+    }
 }
 
 /// Exit comparison mode and free all comparison state.
@@ -354,7 +385,7 @@ fn show(self: *Comparing) !void {
     c.gtk_overlay_add_overlay(w.viewer_overlay, new_label);
     self.new_label = new_label;
     c.gtk_toggle_button_set_active(w.compare_sync, 1);
-    showControls(w, true);
+    showControls(w, self.mode);
     {
         self.following = true;
         defer self.following = false;
@@ -379,16 +410,21 @@ fn sideLabel(text: [:0]const u8) *c.GtkWidget {
     return label;
 }
 
-fn showControls(w: *Window, on: bool) void {
+/// Show the controls for a comparison in `mode`, or none
+fn showControls(w: *Window, mode: ?Files.CompareMode) void {
+    const on = mode != null;
+    const visual = mode == .visual;
     c.gtk_widget_set_visible(w.compare_done, @intFromBool(on));
     c.gtk_widget_set_visible(cast(*c.GtkWidget, w.compare_sync), @intFromBool(on));
+    if (!visual) c.gtk_toggle_button_set_active(w.compare_diff, 0);
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, w.compare_diff), @intFromBool(visual));
     ui.setActionEnabled(cast(*c.GActionMap, w.window), "save-comparison-report", on);
 }
 
 pub fn saveReport(self: *Comparing) void {
     const old = self.old_path orelse return;
     const new = self.new_path orelse return;
-    self.window().tools.saveComparisonReport(old, self.old_password.nonEmpty(), new, self.new_password.nonEmpty());
+    self.window().tools.saveComparisonReport(old, self.old_password.nonEmpty(), new, self.new_password.nonEmpty(), self.mode);
 }
 
 /// Sync the old pane's zoom to the main viewport.
@@ -435,9 +471,77 @@ fn drawOld(data: ?*anyopaque, snapshot: draw.Snapshot, page: usize, x: f32, y: f
     self.drawPage(snapshot, .old, page, x, y, &self.pane.?.layout);
 }
 
-/// Draw change highlights and carets for `page` of `version` with top-left `(x, y)`.
-pub fn drawPage(self: *const Comparing, snapshot: draw.Snapshot, version: Version, page: usize, x: f32, y: f32, layout: *const Layout) void {
+fn cacheDiff(self: *Comparing, entry: DiffEntry) void {
+    if (self.diff_cache[DIFF_CACHE_SLOTS - 1]) |evicted| evicted.deinit();
+    std.mem.copyBackwards(?DiffEntry, self.diff_cache[1..], self.diff_cache[0 .. DIFF_CACHE_SLOTS - 1]);
+    self.diff_cache[0] = entry;
+}
+
+fn diffTexture(self: *Comparing, version: Version, page: usize) ?draw.Texture {
+    const cmp = &(self.comparison orelse return null);
+    const side = @backingInt(version);
+
+    for (self.diff_cache, 0..) |slot, i| {
+        const entry = slot orelse continue;
+        if (entry.pages[side] != page) continue;
+        std.mem.copyBackwards(?DiffEntry, self.diff_cache[1 .. i + 1], self.diff_cache[0..i]);
+        self.diff_cache[0] = entry;
+        return entry.tex[side];
+    }
+
+    var pages: [2]usize = undefined;
+    pages[side] = page;
+    pages[1 - side] = cmp.pairedPage(version, page) orelse return null;
+    const docs = [2]*Document{ self.old_doc orelse return null, self.window().doc orelse return null };
+    for (docs, pages) |doc, p| if (p >= doc.page_sizes.len) return null;
+
+    const tex = renderDiff(docs, pages);
+    self.cacheDiff(.{ .pages = pages, .tex = tex });
+    return tex[side];
+}
+
+/// The pixels that differ between a pair of pages, over each; null if none or it failed
+fn renderDiff(docs: [2]*Document, pages: [2]usize) [2]?draw.Texture {
+    const none: [2]?draw.Texture = .{ null, null };
+    const old_size = docs[0].page_sizes[pages[0]];
+    const new_size = docs[1].page_sizes[pages[1]];
+    const scale: f32 = @min(@as(f32, @floatCast(core.geometry.PT_TO_CSS_PX)), 1200.0 / @max(old_size.width, old_size.height, new_size.width, new_size.height));
+    const old_pix = docs[0].renderPage(docs[0].root_ctx, pages[0], scale, 0, false, null, false) orelse return none;
+    defer old_pix.deinit();
+    const new_pix = docs[1].renderPage(docs[1].root_ctx, pages[1], scale, 0, false, null, false) orelse return none;
+    defer new_pix.deinit();
+    if (old_pix.width == new_pix.width and old_pix.height == new_pix.height and old_pix.stride == new_pix.stride and
+        std.mem.eql(u8, old_pix.samples[0..old_pix.len], new_pix.samples[0..new_pix.len])) return none;
+
+    const masks = Files.diffRgba(gpa, raster(old_pix), raster(new_pix)) catch return none;
+    var tex = none;
+    for (&tex, masks, [2]Document.RenderedPixmap{ old_pix, new_pix }) |*t, mask, pix| {
+        t.* = draw.textureFromRgba(mask.ptr, mask.len, pix.width, pix.height, pix.width * 4, true, &Document.freeSamples);
+    }
+    return tex;
+}
+
+fn raster(pix: Document.RenderedPixmap) Files.Raster {
+    return .{ .samples = pix.samples, .w = @intCast(pix.width), .h = @intCast(pix.height), .stride = @intCast(pix.stride) };
+}
+
+/// Draw change highlights, carets, and optional visual pixel-diff overlay for `page`.
+pub fn drawPage(self: *Comparing, snapshot: draw.Snapshot, version: Version, page: usize, x: f32, y: f32, layout: *const Layout) void {
     const cmp = &(self.comparison orelse return);
+    const visual = self.mode == .visual;
+    if (visual and c.gtk_toggle_button_get_active(self.window().compare_diff) != 0) {
+        if (self.diffTexture(version, page)) |tex| {
+            const sz = layout.page_sizes_pt[page];
+            const r = layout.pageRectToScreen(page, x, y, .{ .x0 = 0, .y0 = 0, .x1 = sz.width, .y1 = sz.height }, 0);
+            // Drawn upright about its middle, then turned
+            const upright = core.geometry.rotatedSize(.{ .width = r.w, .height = r.h }, layout.rotation_deg);
+            const cx = r.x + r.w * 0.5;
+            const cy = r.y + r.h * 0.5;
+            draw.pushRotation(snapshot, cx, cy, @floatFromInt(layout.rotation_deg));
+            defer draw.restore(snapshot);
+            draw.texture(snapshot, tex, cx - upright.width * 0.5, cy - upright.height * 0.5, upright.width, upright.height, true);
+        }
+    }
     const list = self.marks[@backingInt(version)].items;
     var i = std.sort.partitionPoint(Placed, list, page, struct {
         fn before(p: usize, m: Placed) bool {
@@ -458,8 +562,16 @@ pub fn drawPage(self: *const Comparing, snapshot: draw.Snapshot, version: Versio
             draw.rect(snapshot, r.x, r.y, @max(2, r.w), r.h, draw.rgba3(rgb, 0.9));
             continue;
         }
-        draw.rect(snapshot, r.x, r.y, r.w, r.h, draw.rgba3(rgb, if (selected) 0.45 else 0.28));
-        if (selected) draw.rectOutline(snapshot, r.x, r.y, r.w, r.h, 1.5, draw.rgba3(rgb, 1));
+        const fill_alpha: f32 = if (visual)
+            (if (selected) 0.24 else 0.12)
+        else
+            (if (selected) 0.45 else 0.28);
+        draw.rect(snapshot, r.x, r.y, r.w, r.h, draw.rgba3(rgb, fill_alpha));
+        if (visual or selected) {
+            const line_w: f32 = if (selected) (if (visual) 2.0 else 1.5) else 1.25;
+            const stroke_alpha: f32 = if (selected) 1.0 else 0.75;
+            draw.rectOutline(snapshot, r.x, r.y, r.w, r.h, line_w, draw.rgba3(rgb, stroke_alpha));
+        }
     }
 }
 
@@ -609,7 +721,7 @@ fn onReviewedToggled(check: *c.GtkCheckButton, data: ?*anyopaque) callconv(.c) v
     self.redraw();
 }
 
-fn redraw(self: *Comparing) void {
+pub fn redraw(self: *Comparing) void {
     if (self.pane) |p| p.queueDraw();
     Window.queueCanvasDraw(self.window());
 }

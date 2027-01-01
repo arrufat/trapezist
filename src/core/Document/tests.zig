@@ -5224,10 +5224,10 @@ test "Files.compare marks replacements, insertions, and removed pages with annot
     const ctx = Document.Files.newContext(io) orelse return error.OutOfMemory;
     defer Document.freeContext(ctx);
 
-    try std.testing.expectError(error.OpenFailed, Document.Files.compare(io, ctx, onDisk(tmpPath("trapezist_does_not_exist.pdf"), null), onDisk(new_path, null), .{ .path = out_path }, .{}, null));
-    try std.testing.expectError(error.NoText, Document.Files.compare(io, ctx, onDisk(empty_path, null), onDisk(new_path, null), .{ .path = out_path }, .{}, null));
+    try std.testing.expectError(error.OpenFailed, Document.Files.compare(io, ctx, onDisk(tmpPath("trapezist_does_not_exist.pdf"), null), onDisk(new_path, null), .text, .{ .path = out_path }, .{}, null));
+    try std.testing.expectError(error.NoText, Document.Files.compare(io, ctx, onDisk(empty_path, null), onDisk(new_path, null), .text, .{ .path = out_path }, .{}, null));
 
-    const summary = try Document.Files.compare(io, ctx, onDisk(old_path, null), onDisk(new_path, null), .{ .path = out_path }, .{}, null);
+    const summary = try Document.Files.compare(io, ctx, onDisk(old_path, null), onDisk(new_path, null), .text, .{ .path = out_path }, .{}, null);
     try std.testing.expectEqual(@as(usize, 1), summary.replaced);
     try std.testing.expectEqual(@as(usize, 1), summary.inserted);
     try std.testing.expectEqual(@as(usize, 1), summary.deleted);
@@ -5297,7 +5297,7 @@ test "Files.analyze places changes, follows unchanged text across pages, and ign
 
     const ctx = Document.Files.newContext(io) orelse return error.OutOfMemory;
     defer Document.freeContext(ctx);
-    var cmp = try Document.Files.analyze(alloc, io, ctx, onDisk(old_path, null), onDisk(new_path, null), null);
+    var cmp = try Document.Files.analyze(alloc, io, ctx, onDisk(old_path, null), onDisk(new_path, null), .text, null);
     defer cmp.deinit();
 
     try std.testing.expectEqual(3, cmp.count());
@@ -5369,7 +5369,7 @@ test "Files.compare joins hyphenated words across line breaks and honors custom 
     const ctx = Document.Files.newContext(io) orelse return error.OutOfMemory;
     defer Document.freeContext(ctx);
 
-    const same = try Document.Files.compare(io, ctx, onDisk(hyph_path, null), onDisk(flat_path, null), .{ .path = out_path }, .{}, null);
+    const same = try Document.Files.compare(io, ctx, onDisk(hyph_path, null), onDisk(flat_path, null), .text, .{ .path = out_path }, .{}, null);
     try std.testing.expect(same.identical());
     try std.testing.expectError(error.FileNotFound, std.Io.Dir.accessAbsolute(io, out_path, .{}));
 
@@ -5377,7 +5377,7 @@ test "Files.compare joins hyphenated words across line breaks and honors custom 
         .replaced = "New %2$s (was %1$s)",
         .page_pair = "S %d/%d",
     };
-    const changed = try Document.Files.compare(io, ctx, onDisk(hyph_path, null), onDisk(diff_path, null), .{ .path = out_path }, labels, null);
+    const changed = try Document.Files.compare(io, ctx, onDisk(hyph_path, null), onDisk(diff_path, null), .text, .{ .path = out_path }, labels, null);
     try std.testing.expectEqual(@as(usize, 1), changed.replaced);
 
     const report = try Document.open(alloc, io, out_path, null, &err_buf);
@@ -5386,6 +5386,157 @@ test "Files.compare joins hyphenated words across line breaks and honors custom 
     try std.testing.expectEqual(@as(usize, 2), outline.len);
     try std.testing.expectEqualStrings("S 1/1", outline[0].title);
     try std.testing.expectEqualStrings("New contract (was document)", outline[1].title);
+}
+
+fn writeVectorPdf(io: std.Io, path: []const u8, streams: []const []const u8) !void {
+    var objs: [16][]const u8 = undefined;
+    var bufs: [16][384]u8 = undefined;
+    var kids: std.Io.Writer = .fixed(&bufs[0]);
+    for (0..streams.len) |i| try kids.print(" {d} 0 R", .{3 + 2 * i});
+    objs[0] = "<< /Type /Catalog /Pages 2 0 R >>";
+    objs[1] = try std.fmt.bufPrint(&bufs[1], "<< /Type /Pages /Kids [{s} ] /Count {d} >>", .{ kids.buffered(), streams.len });
+    for (streams, 0..) |s, i| {
+        const page_obj = 3 + 2 * i;
+        objs[page_obj - 1] = try std.fmt.bufPrint(&bufs[page_obj - 1], "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents {d} 0 R >>", .{page_obj + 1});
+        objs[page_obj] = try std.fmt.bufPrint(&bufs[page_obj], "<< /Length {d} >> stream\n{s}\nendstream", .{ s.len, s });
+    }
+    try writePdf(io, path, objs[0 .. 2 + 2 * streams.len]);
+}
+
+test "visual compare detects deleted, replaced, and inserted shapes and writes a report" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    var err_buf: [256]u8 = @splat(0);
+
+    const old_path = tmpPath("trapezist_viscmp_old.pdf");
+    const same_path = tmpPath("trapezist_viscmp_same.pdf");
+    const new_path = tmpPath("trapezist_viscmp_new.pdf");
+    const out_path = tmpPath("trapezist_viscmp_out.pdf");
+    defer for ([_][]const u8{ old_path, same_path, new_path, out_path }) |p| std.Io.Dir.deleteFileAbsolute(io, p) catch {};
+
+    // Top-band shape deleted, middle-band shape recolored (replace), bottom-band shape added.
+    const old_stream = "0 0 0 rg 40 310 60 40 re f 0.1 0.2 0.8 rg 40 180 60 40 re f";
+    const new_stream = "0.9 0.1 0.1 rg 40 180 60 40 re f 0 0.6 0.2 rg 40 40 60 40 re f";
+    try writeVectorPdf(io, old_path, &.{old_stream});
+    try writeVectorPdf(io, same_path, &.{old_stream});
+    try writeVectorPdf(io, new_path, &.{new_stream});
+
+    const ctx = Document.Files.newContext(io) orelse return error.OutOfMemory;
+    defer Document.freeContext(ctx);
+
+    var same = try Document.Files.analyze(alloc, io, ctx, onDisk(old_path, null), onDisk(same_path, null), .visual, null);
+    defer same.deinit();
+    try std.testing.expect(same.summary().identical());
+    try std.testing.expectEqual(@as(usize, 0), same.count());
+
+    var cmp = try Document.Files.analyze(alloc, io, ctx, onDisk(old_path, null), onDisk(new_path, null), .visual, null);
+    defer cmp.deinit();
+    const s = cmp.summary();
+    try std.testing.expectEqual(@as(usize, 1), s.deleted);
+    try std.testing.expectEqual(@as(usize, 1), s.replaced);
+    try std.testing.expectEqual(@as(usize, 1), s.inserted);
+    try std.testing.expectEqual(@as(usize, 3), cmp.count());
+    try std.testing.expectEqual(@as(?usize, 0), cmp.pairedPage(.old, 0));
+    try std.testing.expectEqual(@as(?usize, 0), cmp.pairedPage(.new, 0));
+    try std.testing.expectEqual(cmp.key(0), cmp.key(0));
+    try std.testing.expect(cmp.key(0) != cmp.key(1));
+
+    const followed = cmp.follow(.new, .{ .page = 0, .y = 200 }).?;
+    try std.testing.expectEqual(@as(usize, 0), followed.page);
+    try std.testing.expectApproxEqAbs(@as(f32, 200), followed.y, 2.0);
+
+    const report_sum = try Document.Files.compare(io, ctx, onDisk(old_path, null), onDisk(new_path, null), .visual, .{ .path = out_path }, .{}, null);
+    try std.testing.expectEqual(@as(usize, 3), report_sum.totalChanges());
+    const report = try Document.open(alloc, io, out_path, null, &err_buf);
+    defer report.deinit();
+    const outline = report.getOutline();
+    try std.testing.expectEqual(@as(usize, 4), outline.len);
+    const annots = report.getPageAnnots(0);
+    // 3 changes, each boxed on both old and new side.
+    try std.testing.expectEqual(@as(usize, 6), annots.len);
+    for (annots) |a| try std.testing.expectEqual(AnnotType.square, a.annot_type);
+}
+
+test "visual compare aligns inserted pages without spurious diffs" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+
+    const old_path = tmpPath("trapezist_visalign_old.pdf");
+    const new_path = tmpPath("trapezist_visalign_new.pdf");
+    defer for ([_][]const u8{ old_path, new_path }) |p| std.Io.Dir.deleteFileAbsolute(io, p) catch {};
+
+    const page_a = "0 0 0 rg 40 300 80 40 re f";
+    const page_b = "0.2 0.2 0.8 rg 120 120 90 60 re f";
+    const page_c = "0.8 0.2 0.2 rg 60 200 150 30 re f";
+    try writeVectorPdf(io, old_path, &.{ page_a, page_b });
+    try writeVectorPdf(io, new_path, &.{ page_a, page_c, page_b });
+
+    const ctx = Document.Files.newContext(io) orelse return error.OutOfMemory;
+    defer Document.freeContext(ctx);
+
+    var cmp = try Document.Files.analyze(alloc, io, ctx, onDisk(old_path, null), onDisk(new_path, null), .visual, null);
+    defer cmp.deinit();
+    const s = cmp.summary();
+    try std.testing.expectEqual(@as(usize, 0), s.totalChanges());
+    try std.testing.expectEqual(@as(usize, 1), s.pages_added);
+    try std.testing.expectEqual(@as(usize, 0), s.pages_removed);
+    try std.testing.expectEqual(@as(?usize, 0), cmp.pairedPage(.old, 0));
+    try std.testing.expectEqual(@as(?usize, 2), cmp.pairedPage(.old, 1));
+    try std.testing.expectEqual(@as(?usize, null), cmp.pairedPage(.new, 1));
+}
+
+test "visual compare keeps 2 identical pages aligned after an inserted cover page" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+
+    const old_path = tmpPath("trapezist_viscover_old.pdf");
+    const new_path = tmpPath("trapezist_viscover_new.pdf");
+    defer for ([_][]const u8{ old_path, new_path }) |p| std.Io.Dir.deleteFileAbsolute(io, p) catch {};
+
+    const cover = "0.9 0.4 0.0 rg 20 20 260 360 re f";
+    const page_a = "0 0 0 rg 40 300 80 40 re f";
+    const page_b = "0.2 0.2 0.8 rg 120 120 90 60 re f";
+    const page_c = "0.8 0.2 0.2 rg 60 200 150 30 re f";
+    const page_c_edited = "0.8 0.2 0.2 rg 60 200 150 30 re f 0 0.7 0.2 rg 40 40 50 30 re f";
+    try writeVectorPdf(io, old_path, &.{ page_a, page_b, page_c });
+    try writeVectorPdf(io, new_path, &.{ cover, page_a, page_b, page_c_edited });
+
+    const ctx = Document.Files.newContext(io) orelse return error.OutOfMemory;
+    defer Document.freeContext(ctx);
+
+    var cmp = try Document.Files.analyze(alloc, io, ctx, onDisk(old_path, null), onDisk(new_path, null), .visual, null);
+    defer cmp.deinit();
+    const s = cmp.summary();
+    try std.testing.expectEqual(@as(usize, 1), s.pages_added);
+    try std.testing.expectEqual(@as(usize, 0), s.pages_removed);
+    try std.testing.expectEqual(@as(usize, 1), s.inserted);
+    try std.testing.expectEqual(@as(usize, 1), s.totalChanges());
+    try std.testing.expectEqual(@as(?usize, null), cmp.pairedPage(.new, 0));
+    try std.testing.expectEqual(@as(?usize, 0), cmp.pairedPage(.new, 1));
+    try std.testing.expectEqual(@as(?usize, 1), cmp.pairedPage(.new, 2));
+    try std.testing.expectEqual(@as(?usize, 2), cmp.pairedPage(.new, 3));
+}
+
+test "diffRgba leaves matching pixels transparent and marks differing ones" {
+    const alloc = std.testing.allocator;
+    const old_px = [_]u8{
+        255, 255, 255, 255, 0,  0,  0,  255,
+        200, 200, 200, 255, 10, 20, 30, 255,
+    };
+    const new_px = [_]u8{
+        250, 250, 250, 255, 255, 255, 255, 255,
+        200, 200, 200, 255, 10,  20,  30,  255,
+    };
+    const masks = try Document.Files.diffRgba(alloc, .{ .samples = &old_px, .w = 2, .h = 2, .stride = 8 }, .{ .samples = &new_px, .w = 2, .h = 2, .stride = 8 });
+    defer for (masks) |m| alloc.free(m);
+    // Pixel (0,0) differs by 5 <= threshold -> transparent.
+    try std.testing.expectEqual(@as(u8, 0), masks[0][3]);
+    try std.testing.expectEqual(@as(u8, 0), masks[1][3]);
+    // Pixel (1,0) differs strongly -> opaque alpha > 0 on both sides.
+    try std.testing.expect(masks[0][7] > 0);
+    try std.testing.expect(masks[1][7] > 0);
+    try std.testing.expect(masks[0][4] > masks[0][5]); // crimson on old
+    try std.testing.expect(masks[1][5] > masks[1][4]); // emerald on new
 }
 
 /// A self-signed certificate for "Test Signer", allowed to sign

@@ -16,7 +16,7 @@ pub const Task = union(enum) {
     rewrite: struct { kind: Tools.Kind, opts: Document.Files.RewriteOptions },
     merge,
     split: struct { opts: tools.split.Options, page_count: usize },
-    compare: Document.Files.CompareLabels,
+    compare: struct { labels: Document.Files.CompareLabels, mode: Document.Files.CompareMode },
     export_files: struct { opts: tools.convert.Options, page_count: usize },
     recognize: recognize.Options,
     remove_recognized,
@@ -72,7 +72,7 @@ pub fn run(job: *Job, cancel: *const std.atomic.Value(bool)) void {
         .rewrite => |rw| job.runRewrite(rw.kind, rw.opts),
         .merge => job.runMerge(),
         .split => |sp| job.runSplit(sp.opts, sp.page_count),
-        .compare => |labels| job.runCompare(labels, cancel),
+        .compare => |cmp| job.runCompare(cmp.labels, cmp.mode, cancel),
         .export_files => |ex| job.runExport(ex.opts, ex.page_count),
         .recognize => |opts| job.runRecognize(opts, cancel),
         .remove_recognized => job.runRemoveRecognized(cancel),
@@ -239,12 +239,13 @@ fn runSplit(job: *Job, opts: tools.split.Options, page_count: usize) void {
     job.tally(Document.Files.split(job.allocator, job.io, job.ctx, job.sources[0], job.password(0), how, job.dest));
 }
 
-fn runCompare(job: *Job, labels: Document.Files.CompareLabels, cancel: *const std.atomic.Value(bool)) void {
+fn runCompare(job: *Job, labels: Document.Files.CompareLabels, mode: Document.Files.CompareMode, cancel: *const std.atomic.Value(bool)) void {
     const summary = Document.Files.compare(
         job.io,
         job.ctx,
         job.source(0),
         job.source(1),
+        mode,
         .{ .path = job.dest },
         labels,
         cancel,

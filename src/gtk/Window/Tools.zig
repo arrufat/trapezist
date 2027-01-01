@@ -536,6 +536,7 @@ pub fn compare(self: *Tools) void {
 
 fn onCompareChosen(self: *Tools, opts: tools.compare.Options) void {
     if (!self.setSources(&.{ opts.old, opts.new })) return self.forget();
+    self.pending = .{ .compare = .{ .labels = compareLabels(), .mode = opts.mode } };
     if (self.openedSource()) |i| {
         if (i == 1) self.window().comparing.stop();
         if (!self.saveFirst()) return self.forget();
@@ -558,23 +559,25 @@ fn openedSource(self: *Tools) ?usize {
 fn review(self: *Tools) void {
     const w = self.window();
     defer self.forget();
+    if (self.pending != .compare) return;
+    const mode = self.pending.compare.mode;
     const old = self.sources.items[0];
     const new = self.sources.items[1];
-    if (self.openedSource() == 1) return w.comparing.start(old, self.passwordOf(0));
+    if (self.openedSource() == 1) return w.comparing.start(old, self.passwordOf(0), mode);
     const new_win = if (w.doc != null) w.tabs.newWindow() orelse return w.showToast(tr("Couldn't open the PDF")) else null;
     const target = new_win orelse w;
-    target.comparing.expect(old, self.passwordOf(0), new);
+    target.comparing.expect(old, self.passwordOf(0), new, mode);
     target.tab.session.openUnlocked(new, self.passwordOf(1));
     if (new_win) |nw| nw.reveal();
 }
 
 /// Prompt for a destination and write a PDF comparison report between `old` and `new`.
-pub fn saveComparisonReport(self: *Tools, old: [:0]const u8, old_password: ?[:0]const u8, new: [:0]const u8, new_password: ?[:0]const u8) void {
+pub fn saveComparisonReport(self: *Tools, old: [:0]const u8, old_password: ?[:0]const u8, new: [:0]const u8, new_password: ?[:0]const u8, mode: Document.Files.CompareMode) void {
     if (!self.ready() or !self.setSources(&.{ old, new })) return self.forget();
     if (old_password) |pw| self.passwords.items[0].set(pw);
     if (new_password) |pw| self.passwords.items[1].set(pw);
     self.from_doc = true;
-    self.pending = .{ .compare = compareLabels() };
+    self.pending = .{ .compare = .{ .labels = compareLabels(), .mode = mode } };
     self.runner.askPdfDest(tr("Save Comparison"), "compared", false);
 }
 
@@ -582,7 +585,7 @@ pub fn saveComparisonReport(self: *Tools, old: [:0]const u8, old_password: ?[:0]
 pub fn compareErrorMessage(err: anyerror) ?[*:0]const u8 {
     return switch (err) {
         error.OpenFailed => tr("Couldn't open the PDF"),
-        error.NoText => tr("One of the PDFs has no text to compare. Recognize Text first."),
+        error.NoText => tr("One of the PDFs has no text to compare. Try Visual comparison or Recognize Text first."),
         error.TooDifferent => tr("These PDFs are too different to compare"),
         else => null,
     };
@@ -605,6 +608,12 @@ pub fn compareLabels() Document.Files.CompareLabels {
         .page_added = std.mem.span(tr("Page %d (added)")),
         // Translators: the comparison's title; the old file's name, then the new one's
         .title = std.mem.span(tr("Comparison of %s and %s")),
+        // Translators: %d is the 1-based page number
+        .visual_added = std.mem.span(tr("Added area on page %d")),
+        // Translators: %d is the 1-based page number
+        .visual_removed = std.mem.span(tr("Removed area on page %d")),
+        // Translators: %d is the 1-based page number
+        .visual_changed = std.mem.span(tr("Visual change on page %d")),
     };
 }
 

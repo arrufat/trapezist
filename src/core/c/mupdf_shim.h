@@ -177,6 +177,7 @@ extern "C" {
     GET(int64_t, fz_tell, (fz_context *fz, fz_stream *stm), (fz, stm)) \
     GET(int, fz_count_pages, (fz_context *fz, fz_document *doc), (fz, doc)) \
     GET(fz_pixmap *, fz_new_pixmap_from_page, (fz_context *fz, fz_page *page, fz_matrix ctm, fz_colorspace *cs, int alpha), (fz, page, ctm, cs, alpha)) \
+    GET(fz_pixmap *, fz_new_pixmap_from_page_contents, (fz_context *fz, fz_page *page, fz_matrix ctm, fz_colorspace *cs, int alpha), (fz, page, ctm, cs, alpha)) \
     GET(fz_buffer *, fz_new_buffer_from_pixmap_as_png, (fz_context *fz, fz_pixmap *pixmap, fz_color_params color_params), (fz, pixmap, color_params)) \
     GET(fz_document_writer *, fz_new_document_writer, (fz_context *fz, const char *path, const char *format, const char *options), (fz, path, format, options)) \
     GET(fz_document_writer *, fz_new_document_writer_with_output, (fz_context *fz, fz_output *output, const char *format, const char *options), (fz, output, format, options)) \
