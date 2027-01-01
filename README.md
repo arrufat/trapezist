@@ -69,6 +69,7 @@ And for everyday reading and review:
 - Forms filled in from the keyboard, and saved handwritten signatures placed on the page.
 - Documents in tabs (opened in the background on middle-click), moved between windows by
   dragging them, with Back and Forward navigation buttons.
+- Vim-style keyboard navigation with counts, marks, backward search, and link hints.
 - A collection of every document in your library folders, browsed folder by folder, with
   details such as authors or a DOI written into the files and used to rename them.
 - Optional GNOME Shell search provider for finding documents from the desktop overview.
